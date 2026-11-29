@@ -1,58 +1,55 @@
 # Release process
 
-Webzy uses semantic version numbers in `CMakeLists.txt`, `pkg/appinfo.json` and `src/plex/models.h` (client identity). Version 1.0.0 is the first public source release. Tagged source releases are published after the build and test gate; binary distribution is separate.
+Webzy uses semantic versions in `CMakeLists.txt`, `pkg/appinfo.json` and `src/plex/models.h`. Version 1.0.1 implements a tag-triggered binary release pipeline for the official repository `ComicoX/webzy`.
 
-## GitHub setup
+## Local build identity
 
-Push the repository to GitHub with Actions enabled. The workflows use the repository-provided `GITHUB_TOKEN`; no personal access token is required. The publish job requests `contents: write`. Protect the default branch and require the CI jobs before merging; enable private vulnerability reporting if available.
+The version shown in Settings (bottom left) and Software update is the actual build identity. Local Git builds use `VERSION-g<12-character-commit>` and append `-dirty` when tracked or untracked changes are present. A source archive without Git metadata uses `VERSION-local`. The build ID is regenerated on each application build, even without reconfiguring CMake. Plex client identity, IPK metadata and release manifests retain the numeric version.
 
-## Publish a source release
+The tag workflow explicitly enables `WEBZY_OFFICIAL_RELEASE` to produce a plain numeric build ID. The stable release supersedes a local build with the same numeric version, or any lower numeric version; a lower stable version never downgrades a local build. An official build does not offer itself again. Install a local desktop build with `./scripts/dev-desktop.sh install` to enable managed self-updates; the executable inside the source build directory remains manual-update only. On TV, a same-version IPK replacement still depends on the firmware installer accepting it.
 
-1. Update all three version fields and `CHANGELOG.md`.
-2. Run `python3 tools/check-version.py`, desktop conformance and transport tests. Confirm the CI checks and hardware acceptance appropriate to the changes.
-3. Commit the changes, create an annotated tag matching the version, and push it.
+## GitHub setup and publication
 
-```sh
-git tag -a v1.0.0 -m "Webzy 1.0.0"
-git push origin v1.0.0
-```
+Enable Actions and protect the default branch with CI checks. The release job uses the repository-provided `GITHUB_TOKEN` and `contents: write`; no personal token is required. Review [dependency licensing](dependency-licensing.md), actual redistribution rights, corresponding source and hardware acceptance. Only after approval set the repository Actions variable `WEBZY_BINARY_RELEASE_APPROVED` to `true` (Settings > Secrets and variables > Actions > Variables). The publish job uses the `binary-release` environment; optional environment reviewers can enforce approval. Do not bypass these gates.
 
-The release workflow builds and tests the Linux application, checks the tag/version match, creates a source archive from the tagged commit, generates SHA256SUMS, and publishes a GitHub source release with generated notes. A failed build blocks publication. Source releases are intentional at this stage; users build against their system libraries.
-
-## Native binary distribution gate
-
-The manually dispatched **webOS package validation** workflow cross-builds the native IPK and checks its structure. It does not publish or upload the binary. To build an IPK locally, use the command in [building.md](building.md). Before enabling public binary distribution, review the exact dependency licenses and notices, obtain and provide required corresponding source and build instructions for the bundled SDK libraries and FFmpeg, and confirm redistribution rights for every packaged component. Do not distribute proprietary firmware libraries. Confirm actual hardware acceptance and check the exact package digest. The build manifest lists bundled versus expected firmware libraries.
-
-When binary distribution is approved, extend the release workflow to attach the validated IPK, its corresponding-source materials and checksums. Desktop binary packaging is also deferred pending a distribution/compatibility review. Do not claim hardware stability or distribute binaries until the relevant gates are met.
-
-See [dependency licensing review](dependency-licensing.md) for the component inventory and unresolved TLS compatibility gate.
-
-## GitHub updates on TV and desktop
-
-The official repository is configured as `ComicoX/webzy`. Both platforms check it at startup and manually in Settings. Source-only releases do not contain an installable update; the updater checks only stable releases via `/releases/latest`, with tags `vMAJOR.MINOR.PATCH`. Attach installable update assets only after the binary distribution gate above is satisfied. Attach the validated IPK and a UTF-8 JSON asset named `dev.webzy.app.manifest.json` with this structure (replace sample values with the actual version, asset filename and 64-character SHA-256):
-
-```json
-{"id":"dev.webzy.app","version":"0.0.36","ipkUrl":"webzy.ipk","ipkHash":{"sha256":"<actual SHA-256>"}}
-```
-
-Use `sha256sum webzy.ipk` to obtain the digest. Both assets must be attached to the matching tag. No credentials or private repositories are supported. The checksum trusts the configured repository; it is not an independent signature.
-
-Webzy checks once on launch and via Settings > Account > Software update; installing always requires explicit confirmation. Downloads are HTTPS-only, bounded to 128 MiB, staged privately, and checked before invoking the normal developer installer. The native application may lack permission to call this service on some TVs; use the regular IPK deployment workflow if it refuses. The installer may terminate the app. Acknowledged or uncertain handoff retains the verified file under `/media/developer/temp/webzy-update-*`; remove it manually after confirming installation has finished. No automatic rollback or forced relaunch is implemented. Actual installation remains unverified on hardware.
-
-### Linux desktop updates
-
-All desktop builds check stable releases. In-place updates are enabled only for x86-64 builds with OpenSSL running as the regular owner of `$HOME/.local/bin/webzy`. Source-tree builds and package-manager installations use their normal update method. To opt in from a local build:
+Run `python3 tools/check-version.py` and `./scripts/dev-desktop.sh conformance`; commit all changes and wait for branch CI before tagging:
 
 ```sh
-install -d "$HOME/.local/bin"
-install -m 755 build/desktop/webzy "$HOME/.local/bin/webzy"
-install -m 644 pkg/webzy.png "$HOME/.local/bin/largeIcon.png"
+git add -A
+git commit -m "Release v1.0.1 - Automatic cross-platform updates"
+git push origin main
+# Wait for CI and complete the release acceptance gates before tagging.
+git tag -a v1.0.1 -m "Webzy 1.0.1"
+git push origin v1.0.1
 ```
 
-Launch that executable directly. Once binary distribution is approved, attach a compatible Linux executable `webzy-linux-x86_64` and `dev.webzy.app.linux-x86_64.manifest.json` to the matching stable tag. Example manifest (replace version and hash with actual values):
+The tag workflow builds and tests Linux, cross-builds and validates the ARM IPK, collects dependency/build materials, then generates manifests and SHA256SUMS from the actual files. Publication is gated on both jobs and distribution approval. A draft is uploaded before publication; an existing published release is not overwritten. Required assets:
 
-```json
-{"id":"dev.webzy.app","version":"1.0.1","platform":"linux-x86_64","file":"webzy-linux-x86_64","sha256":"<actual SHA-256>"}
-```
+- `webzy.ipk`
+- `webzy-linux-x86_64`
+- `dev.webzy.app.manifest.json`
+- `dev.webzy.app.linux-x86_64.manifest.json`
+- `SHA256SUMS`
+- `webzy-VERSION-source.tar.gz` (VERSION is the tag without `v`)
+- `linux-runtime-dependencies.txt`
+- `webos-build-materials.tar.gz`, `webos-libraries.txt`, `webos-ipk-contents.txt`
 
-Use `sha256sum webzy-linux-x86_64`. HTTPS-only downloads are bounded to 128 MiB, verified, and atomically replace the executable. No sudo, automatic restart, rollback or package-manager modifications. Validate system library compatibility first. Release CI remains source-only pending binary distribution approval.
+GitHub also provides automatic source ZIP and TAR.GZ downloads. These are distinct from the installer assets. The build materials are inputs to the licensing review, not proof that every redistribution obligation has been fulfilled.
+
+A source-only release cannot be installed by the updater. A failed build or missing asset blocks publication. Verify both build jobs and complete hardware and licensing acceptance before public binary distribution. Headless conformance does not establish successful physical-device installation or relaunch. The separately triggered `webOS package validation` workflow uploads reports, not a public IPK.
+
+## Update behavior
+
+Settings > Account > Check for updates at startup defaults to On and is persisted. Software update provides manual checks regardless of that preference. A newer stable release prompts on startup for supported installations, with No focused by default. Yes downloads the platform asset using HTTPS (128 MiB limit), validates manifest identity/version and SHA-256, and starts installation. Checksums trust the official repository; they are not independent signatures. No private repository credentials are supported.
+
+### Linux
+
+The portable `webzy-linux-x86_64` executable within your home directory, or `$HOME/.local/bin/webzy`, is eligible for in-place updates if the executable and containing directory are user-owned and not group/world-writable. The directory must be writable and searchable; set-ID executables and root sessions are excluded. See [binary installation](building.md#installing-a-published-linux-binary). Install runtime libraries required by the release (see `linux-runtime-dependencies.txt`); the executable is built on Ubuntu 24.04 and older distributions may be incompatible. The staged executable must pass a headless version/loader check before atomic replacement. Webzy shuts down normally and relaunches the new executable. System packages, root sessions and unsupported paths use manual updates. No sudo or automatic rollback.
+
+### LG webOS
+
+The verified IPK is staged privately and a detached helper subscribes to the normal developer installer. It waits for terminal success, checks installed executable and appinfo versions, then requests close/relaunch via the application manager. Actual permissions, service response format and helper survival depend on firmware; hardware verification remains required. If installation or launch cannot be confirmed, logs and the staged package are retained under `/media/developer/temp/webzy-update-*`; use the regular IPK installer if necessary. No automatic rollback.
+
+### Manifest format
+
+Generated by `python3 tools/make-release-assets.py dist VERSION`; never hand-edit hashes. TV manifest fields: `id`, `version`, `ipkUrl`, `ipkHash.sha256`. Linux manifest fields: `id`, `version`, `platform`, `file`, `sha256`. Both use `dev.webzy.app` and the exact stable tag version.

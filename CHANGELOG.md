@@ -1,7 +1,17 @@
 # Changelog
+
+## 1.0.1
+- Added Git-derived local build identities, the installed version in Settings, and same-version upgrades from local builds to official releases.
+
+- Persist the startup update-check preference (default on); prompt once for a newer stable release with No focused by default. Manual checks remain available.
+- Confirmed updates download and verify the matching platform asset. Managed Linux installs check loader/version compatibility, atomically replace the executable and relaunch. TV uses a detached installer helper, checks terminal success and installed version before requesting relaunch.
+- Tag-triggered GitHub release workflow builds both platforms, generates manifests and checksums, and publishes only complete releases after distribution approval.
+- Conformance: 1,603 core checks, 145 party traces and fake native controller passed (3/3). GitHub runner builds and real installation/relaunch remain unverified.
+- Reconcile public documentation with current behavior, release assets, installation eligibility and validation limits.
+
 ## 1.0.0
 
-- First public source release for LG webOS and Linux.
+- Prepare the first public source release for LG webOS and Linux.
 - Remove redundant platform prefixes from the distinct audio downmix descriptions.
 - Prepare GitHub release workflow, repository documentation and version consistency checks.
 - Configure official GitHub update checks on both platforms, verified atomic replacement for managed Linux x86-64 installations, and fix the equal-version updater test fixture.
@@ -38,7 +48,7 @@
 - Enable native playback by default in all TV build/staging/deploy entry points; keep browsing-only diagnostics explicit.
 - Check the native marker before packaging, verify its installed checksum, and verify the actual UI backend gate in headless install tests.
 - Preserve audio, subtitle and navigation behavior.
-- Synchronize README, build guide and development bible with common script arguments and standby-safe defaults.
+- Synchronize README and build guide with common script arguments and standby-safe defaults.
 
 - Conformance: 1576 core checks, 145 party traces, fake native controller passed. ARM deployment remains unverified.
 

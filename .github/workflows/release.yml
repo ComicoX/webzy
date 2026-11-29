@@ -4,8 +4,11 @@ on:
     tags: ['v[0-9]*']
 permissions:
   contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  build:
+  linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -15,36 +18,108 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk xvfb xauth
+          sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk fontconfig xvfb xauth
       - name: Build and test release configuration
         run: |
-          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DWEBZY_BUILD_TESTS=ON -DWEBZY_STRICT_PARTY_TRACES=ON
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE=ON -DWEBZY_BUILD_TESTS=ON -DWEBZY_STRICT_PARTY_TRACES=ON
           cmake --build build/release --parallel 2 --target webzy webzy_tests webzy_party_traces webzy_native_engine_tests
           ctest --test-dir build/release --output-on-failure
+          build/release/webzy --verify-update-version "${GITHUB_REF_NAME#v}"
           XDG_CONFIG_HOME="$RUNNER_TEMP/webzy-release-config" WEBZY_RUN_SECS=3 xvfb-run -a build/release/webzy
-      - name: Assemble source archive and checksums
+      - name: Assemble Linux executable and tagged source
         run: |
           mkdir -p dist
+          install -m 755 build/release/webzy dist/webzy-linux-x86_64
+          readelf -h dist/webzy-linux-x86_64
+          ldd dist/webzy-linux-x86_64 > dist/linux-runtime-dependencies.txt
+          if grep -q 'not found' dist/linux-runtime-dependencies.txt; then exit 1; fi
           git archive --format=tar --prefix="webzy-${GITHUB_REF_NAME#v}/" HEAD | gzip -n > "dist/webzy-${GITHUB_REF_NAME#v}-source.tar.gz"
-          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: release-source
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+  webos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/check-version.py "$GITHUB_REF_NAME"
+      - name: Install pinned ARM SDK
+        run: ./scripts/setup-ndk.sh
+      - name: Build native TV IPK
+        env:
+          WEBZY_OFFICIAL_RELEASE: ON
+          WEBZY_JOBS: 2
+          WEBZY_PARTY_RELAY: ''
+        run: ./scripts/deploy-tv.sh package
+      - name: Verify IPK and assemble release materials
+        run: |
+          mkdir -p dist
+          ipk="build/ipk/dev.webzy.app_${GITHUB_REF_NAME#v}_arm.ipk"
+          test -s "$ipk"
+          ar t "$ipk"
+          ar p "$ipk" data.tar.gz | tar tzf - > "$RUNNER_TEMP/ipk-contents.txt"
+          app=usr/palm/applications/dev.webzy.app
+          for file in webzy appinfo.json lib/libass-plx.so.0 lib/libcurl.so.4 lib/libssl.so.3 lib/libcrypto.so.3; do
+            grep -Fx "$app/$file" "$RUNNER_TEMP/ipk-contents.txt"
+          done
+          if grep -E '/lib(ssl|crypto)\.so\.1(\.|$)|/lib(lib)?playerAPIs|/lib/lib(SDL2-2\.0|GLESv2|EGL)\.so' "$RUNNER_TEMP/ipk-contents.txt"; then exit 1; fi
+          ar p "$ipk" data.tar.gz | tar xOzf - "$app/appinfo.json" > "$RUNNER_TEMP/appinfo.json"
+          python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="dev.webzy.app" and j["version"]==sys.argv[2]' "$RUNNER_TEMP/appinfo.json" "${GITHUB_REF_NAME#v}"
+          cp "$ipk" dist/webzy.ipk
+          cp build/webos/stage/libraries.txt dist/webos-libraries.txt
+          cp "$RUNNER_TEMP/ipk-contents.txt" dist/webos-ipk-contents.txt
+          # Retain exact fetched dependency sources and relinking inputs, not SDK/firmware binaries.
+          tar -czf dist/webos-build-materials.tar.gz \
+            build/ffmpeg-webos/*.tar.xz build/tls-webos/*.tar.gz build/tls-webos/*.tar.xz \
+            build/ass-webos/downloads build/webos/CMakeFiles/webzy.dir \
+            build/webos/libwebzy_core.a build/webos/stage/libraries.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-webos
           path: dist/*
           if-no-files-found: error
   publish:
-    needs: build
+    needs: [linux, webos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    environment: binary-release
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: release-source
+          name: release-linux
           path: dist
-      - name: Create source release
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-webos
+          path: dist
+      - name: Verify complete release and create updater manifests
+        run: |
+          python3 tools/check-version.py "$GITHUB_REF_NAME"
+          test -s "dist/webzy-${GITHUB_REF_NAME#v}-source.tar.gz"
+          test -s dist/webos-build-materials.tar.gz
+          python3 tools/make-release-assets.py dist "${GITHUB_REF_NAME#v}"
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Confirm binary distribution approval
+        env:
+          APPROVED: ${{ vars.WEBZY_BINARY_RELEASE_APPROVED }}
+        run: |
+          if [ "$APPROVED" != true ]; then
+            echo '::error::Review the exact dependency licenses, corresponding source, SDK redistribution rights and hardware acceptance in docs/dependency-licensing.md, then set WEBZY_BINARY_RELEASE_APPROVED=true in repository Actions variables. No partial release will be published.'
+            exit 1
+          fi
+      - name: Publish complete release (never source-only)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Webzy ${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft > "$RUNNER_TEMP/draft-status" 2>/dev/null; then
+            test "$(cat "$RUNNER_TEMP/draft-status")" = true || { echo 'Release already published; refusing to mutate it'; exit 1; }
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Webzy ${GITHUB_REF_NAME#v}" --draft
+          fi
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

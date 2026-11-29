@@ -29,9 +29,9 @@ App::App(util::Executor& exec, net::IHttpClient& http, ui::IRenderer& renderer, 
 App::~App(){if(ctx_.glasshouse_bridge)ctx_.storage.remove("glasshouse-status.json");}
 
 void App::start() {
-    if(!ctx_.update_repository.empty()&&!ctx_.update_check_started){
-        ctx_.update_check_started=true;auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.identity.version;
-        ctx_.exec.async<util::Result<UpdateRelease>>([http,repo,version]{return check_update(*http,repo,version);},[this](auto r){if(r)ctx_.update_release=std::move(*r);},life_);
+    if(ctx_.settings.auto_check_updates&&!ctx_.update_repository.empty()&&!ctx_.update_check_started){
+        ctx_.update_check_started=true;auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version();
+        ctx_.exec.async<util::Result<UpdateRelease>>([http,repo,version]{return check_update(*http,repo,version);},[this](auto r){if(r){ctx_.update_release=std::move(*r);ctx_.startup_update_prompt=!ctx_.update_prompt_handled&&ctx_.update_release->available&&bool(ctx_.install_update);}},life_);
     }
     ctx_.nav.reset(std::make_unique<screens::BootScreen>(ctx_));
     apply_nav();
@@ -67,7 +67,7 @@ void App::apply_nav() {
     }
 }
 
-void App::intercept_quit(){if(ctx_.quit){ctx_.quit=false;exit_confirm_=true;exit_yes_=false;}}
+void App::intercept_quit(){if(ctx_.quit&&!ctx_.restart_after_update){ctx_.quit=false;exit_confirm_=true;exit_yes_=false;}}
 bool App::exit_key(ui::Key k){if(!exit_confirm_)return false;
     if(k==ui::Key::Back)exit_confirm_=false;
     else if(k==ui::Key::Left||k==ui::Key::Right)exit_yes_=k==ui::Key::Right;
@@ -158,6 +158,10 @@ void App::tick(int dt_ms) {
     ctx_.exec.drain_main();
     if (ctx_.watch) ctx_.watch->tick(dt_ms);
     apply_nav();
+    if(ctx_.startup_update_prompt && !exit_confirm_ && (dynamic_cast<screens::HomeScreen*>(top())||dynamic_cast<screens::LoginScreen*>(top()))){
+        ctx_.startup_update_prompt=false;
+        if(ctx_.settings.auto_check_updates&&ctx_.update_release&&ctx_.update_release->available&&!ctx_.update_install_submitted){ctx_.nav.push(std::make_unique<screens::UpdateScreen>(ctx_,true));apply_nav();}
+    }
     if (ui::Screen* s = top()) s->update(dt_ms);
     apply_nav();
     if(ctx_.glasshouse_bridge){glasshouse_poll_ms_+=std::clamp(dt_ms,0,250);if(glasshouse_poll_ms_>=250){glasshouse_poll_ms_=0;poll_glasshouse();apply_nav();publish_glasshouse_status();}images_.pump_disk_prefetch();}

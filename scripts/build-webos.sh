@@ -19,7 +19,7 @@ if [ "${WEBZY_ASS:-1}" = 1 ]; then
   ass_library="$ROOT/build/ass-webos/staged/libass-plx.so.0"
 fi
 cmake -S "$ROOT" -B "$B" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/toolchain-webos.cmake" \
-      -DCMAKE_BUILD_TYPE=Release -DWEBZY_BUILD_TESTS=OFF -DWEBZY_DEMUX_PREFIX="$demux_prefix" -DWEBZY_TLS_PREFIX="$tls_prefix"
+      -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE="${WEBZY_OFFICIAL_RELEASE:-OFF}" -DWEBZY_BUILD_TESTS=OFF -DWEBZY_DEMUX_PREFIX="$demux_prefix" -DWEBZY_TLS_PREFIX="$tls_prefix"
 # A source archive can preserve older file mtimes than an existing object file.
 # Force a clean application rebuild on release changes, without rebuilding SDK dependencies.
 version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/pkg/appinfo.json")"
@@ -31,6 +31,9 @@ fi
 cmake --build "$B" --target "$target" -j"${WEBZY_JOBS:-$(nproc)}" "${clean_args[@]}"
 # The same marker is printed by the installed executable's headless version check.
 LC_ALL=C grep -aqF "WEBZY_BUILD_VERSION=$version" "$B/$target" || die "built executable does not contain release $version; refusing stale package"
+if [[ "${WEBZY_OFFICIAL_RELEASE:-OFF}" = ON ]]; then
+  LC_ALL=C grep -aqF "WEBZY_BUILD_ID=$version;" "$B/$target" || die "official release build ID missing"
+fi
 printf '%s\n' "$version" > "$B/.webzy-built-version"
 file "$B/$target" | tee "$B/$target.file.txt"
 readelf -h "$B/$target" | tee "$B/$target.elf.txt"

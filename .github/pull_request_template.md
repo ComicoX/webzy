@@ -10,4 +10,6 @@
 ## Checklist
 
 - [ ] No credentials, personal data or generated binaries committed
-- [ ] Relevant documentation and third-party notices updated
+- [ ] Relevant documentation, changelog and third-party notices updated
+- [ ] Version identifiers consistent (if changed)
+- [ ] Release/update impact and hardware acceptance gaps documented

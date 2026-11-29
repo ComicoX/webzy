@@ -1,6 +1,6 @@
 # Dependency licensing and distribution
 
-This is a source-level review of the build scripts, not certification of a built IPK. Keep public binary publication disabled until the exact staged artifacts and their source packages have been checked.
+This is a source-level review of the build scripts, not certification of a built IPK. The 1.0.1 release workflow builds both platform assets but gates publication on explicit maintainer approval. Keep public binary publication disabled until the exact staged artifacts and their source packages have been checked.
 
 | Component | Expected license / required verification |
 | --- | --- |
@@ -17,12 +17,14 @@ This is a source-level review of the build scripts, not certification of a built
 | CA bundle | Verify the source distribution's notices and redistribution terms. |
 | SDK / firmware | Verify redistribution rights and exact versions. Firmware libraries must not be copied into public packages. |
 
+The release asset `webos-build-materials.tar.gz` collects fetched archives and relinking inputs. Review its actual contents for completeness; packaging it does not by itself certify compliance. Linux uses distribution-provided shared libraries rather than bundling all runtime dependencies.
+
 ## Release checklist
 
 - Inventory every ELF dependency, static archive, font, certificate bundle and its exact version, origin, digest and license.
 - Retain original notices and provide corresponding source, modifications, build recipes and any required relinking materials for the actual distributed binaries.
 - Verify SDK redistribution terms, the absence of legacy OpenSSL in the final package, and all transitive dependencies. Do not assume an SDK library is redistributable just because it can be linked.
 - Test the rebuilt TLS stack against Plex HTTPS and the relay on supported TV models.
-- Publish source-only releases until these checks are complete. The existing webOS validation workflow does not publish IPKs.
+- Keep binary release publication blocked until these checks are complete. The tagged release workflow requires `WEBZY_BINARY_RELEASE_APPROVED=true` and both platform builds; the separate webOS validation workflow does not publish IPKs.
 
 Upstream references: [FFmpeg legal](https://ffmpeg.org/legal.html), [OpenSSL license](https://www.openssl-library.org/source/license/), [GNU license list](https://www.gnu.org/licenses/license-list.html), [libass](https://github.com/libass/libass), [mpv](https://github.com/mpv-player/mpv), [curl](https://curl.se/docs/copyright.html).

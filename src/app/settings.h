@@ -34,6 +34,7 @@ struct PlaybackSettings {
     bool allow_direct_stream = true;
     int subtitle_size = 100;
     int audio_boost = 100;
+    bool auto_check_updates = true;
     bool allow_audio_downmix = true;
     bool allow_hevc = true;          // let the transcoder use HEVC when it re-encodes
 };

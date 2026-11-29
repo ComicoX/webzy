@@ -76,17 +76,33 @@ std::string managed_path(){
     if(getuid()==0||geteuid()!=getuid())return {};
     const char* home=getenv("HOME");if(!home||!*home)return {};
     std::error_code ec;
-    auto target=std::filesystem::path(home)/".local/bin/webzy";
-    auto actual=std::filesystem::read_symlink("/proc/self/exe",ec);if(ec||actual!=target)return {};
-    struct stat st{};if(lstat(target.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_uid!=getuid()||(st.st_mode&(S_ISUID|S_ISGID|0022)))return {};
-    return target.string();
+    auto actual=std::filesystem::read_symlink("/proc/self/exe",ec);if(ec||!actual.is_absolute())return {};
+    auto base=std::filesystem::canonical(home,ec);if(ec)return {};
+    auto rel=actual.lexically_relative(base);
+    if(rel.empty()||rel.is_absolute()||*rel.begin()=="..")return {};
+    // The installed launcher and the official portable release name are supported;
+    // don't replace package-manager paths or the source tree's webzy build.
+    if(actual!=base/".local/bin/webzy"&&actual.filename()!="webzy-linux-x86_64")return {};
+    struct stat st{},dir{};
+    if(lstat(actual.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_uid!=getuid()||(st.st_mode&(S_ISUID|S_ISGID|0022))||
+       stat(actual.parent_path().c_str(),&dir)||dir.st_uid!=getuid()||(dir.st_mode&0022)||access(actual.parent_path().c_str(),W_OK|X_OK))return {};
+    return actual.string();
 }
 }
+std::string update_target(){return managed_path();}
 bool managed_install(){return !managed_path().empty();}
 util::Result<bool> install_update(const app::UpdatePackage& package){
-    auto target=managed_path();if(target.empty())return R::fail("Only user-managed ~/.local/bin/webzy installations can self-update");
+    auto target=managed_path();if(target.empty())return R::fail("Only user-managed Webzy installations in your home directory can self-update");
     if(!package.url.starts_with("https://github.com/ComicoX/webzy/releases/download/")||!package.url.ends_with("/webzy-linux-x86_64")||package.sha256.size()!=64)return R::fail("Invalid desktop update package");
     Stage stage;auto result=stage_package(package,stage,target);if(!result)return result;
+    // Test the verified executable's version and dynamic-loader compatibility without opening the UI.
+    if(chmod(stage.file.c_str(),0700))return R::fail("Cannot make verified update executable");
+    char* argv[]={stage.file.data(),const_cast<char*>("--verify-update-version"),const_cast<char*>(package.version.c_str()),nullptr};
+    pid_t pid=-1;if(posix_spawn(&pid,stage.file.c_str(),nullptr,nullptr,argv,environ)!=0)return R::fail("Update cannot run on this system; existing installation preserved");
+    int status=0;pid_t done=0;auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while(std::chrono::steady_clock::now()<deadline){done=waitpid(pid,&status,WNOHANG);if(done==pid)break;if(done<0&&errno!=EINTR)break;usleep(20000);}
+    if(done!=pid){if(done==0||(done<0&&errno==EINTR)){kill(pid,SIGKILL);while(waitpid(pid,&status,0)<0&&errno==EINTR){}}return R::fail("Update compatibility check did not complete; existing installation preserved");}
+    if(!WIFEXITED(status)||WEXITSTATUS(status)!=0)return R::fail("Update is incompatible or has the wrong version; existing installation preserved");
     // Replace only after verification, on the same filesystem. Running process keeps its old inode.
     if(chmod(stage.file.c_str(),0755)||managed_path()!=target||rename(stage.file.c_str(),target.c_str()))return R::fail("Cannot replace desktop executable; existing installation preserved");
     return R::ok(true);

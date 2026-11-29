@@ -36,6 +36,12 @@ In Discover, Yellow (F3) or Filters / Sort opens Type, Genre and Sort. Active fi
 
 During Live TV playback, select Guide in the action row (desktop shortcut G) to browse with the active channel playing in the top-right preview. Back restores fullscreen; selecting another channel tunes it. Back during tuning or failed playback exits rather than leaving an unusable player. Use the normal Live TV screen for recording actions.
 
-Settings > Audio > Allow app audio downmix toggles the local channel policy for subsequent playback. Green / I opens Info, including engine audio path and effective gain.
+Settings → Audio → Allow app audio downmix toggles the local channel policy for subsequent playback. On TV, Off refuses multichannel downmix and disables local boost. On Linux, Off prefers the original layout; the audio device may still downmix. Green / I opens Info, including engine audio path and effective gain.
 
 During VOD playback, open Subtitles → Subtitle timing. A compact overlay leaves video visible: Left/Right move focus between Earlier, Later, Reset and Done; OK activates the focused button, Back closes; pointer controls are also available. The current offset also appears in Info. Server-burned subtitles do not offer timing adjustment.
+
+## Software updates
+
+The bottom-left of Settings and the Software update header display the installed version, including any local Git commit/dirty suffix.
+
+Settings → Account → Check for updates at startup toggles the saved preference (default On). A startup update prompt defaults to No. On supported installations, select Yes to download, verify, install and request relaunch. Manual checks remain under Software update, even if startup checks are disabled. Unsupported installations show manual update guidance. See [release instructions](releases.md#update-behavior).

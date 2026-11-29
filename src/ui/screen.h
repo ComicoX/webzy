@@ -52,6 +52,8 @@ struct AppContext {
     ImageCache& images;
     webzy::IPlaybackEngine& player;
     plex::ClientIdentity identity;
+    std::string build_id; // local Git identifier; Plex identity retains numeric version
+    std::string installed_version() const { return build_id.empty() ? identity.version : build_id; }
     plex::PlexTv tv;
     app::AuthState auth;
     app::PlaybackSettings settings;
@@ -68,6 +70,7 @@ struct AppContext {
     int glasshouse_pid=0;
     bool glasshouse_bridge=false; // webOS only; private local file protocol
     bool update_check_started=false,update_install_submitted=false;
+    bool startup_update_prompt=false, update_prompt_handled=false, restart_after_update=false;
     std::shared_ptr<plex::PlexServer> server;  // set once a connection has been verified
     net::WebSocketClient::TransportFactory party_transport;
     std::string party_relay;

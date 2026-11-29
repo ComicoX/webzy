@@ -40,8 +40,10 @@ jobs:
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
           python3 -m compileall -q tools
-      - name: Verify versions
-        run: python3 tools/check-version.py
+      - name: Verify versions and local build IDs
+        run: |
+          python3 tools/check-version.py
+          python3 tests/test_build_id.py
   sanitizer:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

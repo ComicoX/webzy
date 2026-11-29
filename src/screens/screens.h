@@ -481,15 +481,15 @@ private:
 
 class UpdateScreen final : public ui::Screen {
 public:
-    using Screen::Screen;
-    void on_enter() override { check(); }
+    explicit UpdateScreen(ui::AppContext& ctx, bool startup=false):Screen(ctx),startup_(startup){}
+    void on_enter() override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
     void focus_hit(int id) override { if(id==0||id==1)focus_=id; }
 private:
     void check();
     void install();
-    bool busy_=false,confirm_=false,submitted_=false;
+    bool busy_=false,confirm_=false,submitted_=false,startup_=false;
     int focus_=0;
     std::string status_;
     std::optional<app::UpdateRelease> release_;

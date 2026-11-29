@@ -3,6 +3,7 @@
 #include "owp/relay_list.h"
 #endif
 // Shared Webzy SDL entry point: desktop and webOS 25. GPL-3.0-or-later.
+#include "webzy_build_id.h"
 #include <SDL.h>
 #include <SDL_image.h>
 #include <SDL_ttf.h>
@@ -67,11 +68,14 @@ ui::Key map_key(SDL_Keycode k) {
 
 }  // namespace
 
-int main() {
+int main(int argc,char** argv) {
+    if(argc==2&&std::string_view(argv[1])=="--version"){std::puts("WEBZY_BUILD_VERSION=" WEBZY_BUILD_VERSION);std::puts("WEBZY_BUILD_ID=" WEBZY_BUILD_ID ";");return 0;}
+    if(argc==3&&std::string_view(argv[1])=="--verify-update-version")return std::string_view(argv[2])==WEBZY_BUILD_ID&&plex::ClientIdentity{}.version==WEBZY_BUILD_VERSION?0:1;
 #ifdef WEBZY_WEBOS
     if(const char* fixture=std::getenv("WEBZY_INSTALL_CHECK")) {
         const std::string version=WEBZY_BUILD_VERSION;
         std::puts("WEBZY_BUILD_VERSION=" WEBZY_BUILD_VERSION);
+        std::puts("WEBZY_BUILD_ID=" WEBZY_BUILD_ID ";");
         if(version!=plex::ClientIdentity{}.version){std::puts("[FAIL] Binary and Plex client versions disagree");return 1;}
         const char* expected=std::getenv("WEBZY_INSTALL_EXPECT_VERSION");
         if(expected&&version!=expected){std::fprintf(stderr,"[FAIL] Installed binary version %s; expected %s\n",version.c_str(),expected);return 1;}
@@ -80,6 +84,8 @@ int main() {
         return platform::webos::install_check(fixture);
     }
 #endif
+    std::string restart_path;
+    std::string update_target;
     std::string config_dir = app::FileStorage::default_dir();
 #ifndef WEBZY_WEBOS
     platform::DesktopInstance instance;
@@ -225,6 +231,7 @@ int main() {
 #endif
         {
             app::App application(exec, http, renderer, storage, player, id);
+            application.context().build_id=WEBZY_BUILD_ID;
             application.context().images.configure_disk(config_dir+"/artwork-cache",4);
             application.context().update_repository=std::string(app::kUpdateRepository);
 #ifdef WEBZY_WEBOS
@@ -234,7 +241,8 @@ int main() {
 #else
             application.context().update_platform="linux-x86_64";
 #ifdef WEBZY_DESKTOP_UPDATER
-            if(platform::desktop::managed_install()) application.context().install_update=platform::desktop::install_update;
+            update_target=platform::desktop::update_target();
+            if(!update_target.empty()) application.context().install_update=platform::desktop::install_update;
 #endif
 #endif
 #ifdef WEBZY_HAVE_OWP_SOCKET
@@ -330,6 +338,9 @@ int main() {
                 if(run_limit>0 && (now-started)/1000.0>=run_limit) running=false;
             }
             WLOG_I("normal shutdown (app requested quit: %s)",application.wants_quit()?"yes":"no");
+            if(application.context().restart_after_update){
+                restart_path=update_target;
+            }
             exec.stop();  // quiesce background work before the app and its services are destroyed
         }
     } catch (const std::exception& ex) {
@@ -341,5 +352,9 @@ int main() {
     IMG_Quit();
     TTF_Quit();
     SDL_Quit();
+    if(!restart_path.empty()&&rc==0){
+        execl(restart_path.c_str(),restart_path.c_str(),static_cast<char*>(nullptr));
+        WLOG_E("Update installed but relaunch failed; reopen Webzy manually");return 7;
+    }
     return rc;
 }

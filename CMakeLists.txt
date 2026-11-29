@@ -1,10 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
-project(webzy VERSION 1.0.0 LANGUAGES CXX)
+project(webzy VERSION 1.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(WEBZY_OFFICIAL_RELEASE "Build an official stable release without local Git suffix" OFF)
 option(WEBZY_BUILD_TESTS "Build unit tests" ON)
 option(WEBZY_SANITIZE "Build with AddressSanitizer + UBSan (desktop debugging)" OFF)
 
@@ -182,6 +183,13 @@ endif()
     endif()
     add_executable(webzy src/platform/desktop_main.cpp src/platform/sdl_renderer.cpp src/net/curl_http.cpp)
     target_compile_definitions(webzy PRIVATE WEBZY_BUILD_VERSION="${PROJECT_VERSION}")
+    add_custom_target(webzy_build_id ALL
+      COMMAND ${CMAKE_COMMAND} "-DBASE=${PROJECT_VERSION}" "-DRELEASE=${WEBZY_OFFICIAL_RELEASE}"
+        "-DSOURCE=${CMAKE_SOURCE_DIR}" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/webzy_build_id.h"
+        -P ${CMAKE_SOURCE_DIR}/cmake/build-id.cmake
+      BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/webzy_build_id.h VERBATIM)
+    add_dependencies(webzy webzy_build_id)
+    target_include_directories(webzy PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_custom_command(TARGET webzy POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/pkg/webzy.png $<TARGET_FILE_DIR:webzy>/largeIcon.png)
     target_link_libraries(webzy PRIVATE webzy_core PkgConfig::SDL2 PkgConfig::SDL2_TTF PkgConfig::SDL2_IMAGE PkgConfig::LIBCURL)
     if(OPENSSL_OK)

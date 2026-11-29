@@ -20,6 +20,7 @@ size_t lang_index(const std::string& code) {
 
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
+    if(ctx_.has_updater()&&row_==relay_row()+15+bool(ctx_.set_desktop_fullscreen)){st.auto_check_updates=!st.auto_check_updates;ctx_.save_settings();return;}
     if(row_==relay_row()+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())){st.allow_server_transcoding=!st.allow_server_transcoding;ctx_.save_settings();return;}
     if(row_==relay_row()+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())){st.allow_audio_downmix=!st.allow_audio_downmix;ctx_.save_settings();return;}
     if(ctx_.has_updater()&&row_==relay_row()+12+bool(ctx_.set_desktop_fullscreen)){ctx_.nav.push(std::make_unique<UpdateScreen>(ctx_));return;}
@@ -74,7 +75,7 @@ std::vector<int> SettingsScreen::group_rows() const {
         case 2:return {2,3,rr+3};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));return rows;}
         case 4:return {rr};
-        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater())rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));return rows;}
+        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}return rows;}
         default:return {};
     }
 }
@@ -148,6 +149,7 @@ void SettingsScreen::on_key(Key k) {
 void SettingsScreen::draw(IRenderer& r) {
     draw_background(r);
     draw_header(r, "Settings", ctx_.auth.profile_name);
+    r.draw_text("Webzy " + ctx_.installed_version(), kMargin, 1010, 26, theme::kTextDim);
     if(editing_relay_){
         r.draw_text("Watch Together relay",kMargin,150,44,theme::kText);
         r.draw_text(relay_edit_.empty()?"Not configured":relay_edit_,kMargin,225,32,theme::kText,Align::Left,1700);
@@ -186,6 +188,7 @@ void SettingsScreen::draw(IRenderer& r) {
     if(ctx_.has_updater())rows.push_back({"Software update",ctx_.update_repository.empty()?"Not configured":ctx_.update_release&&ctx_.update_release->available?"Available":"Check","Check GitHub releases for a newer version of Webzy."});
     rows.push_back({"Allow app audio downmix",st.allow_audio_downmix?"On":"Off",ctx_.identity.platform=="webOS"?"On allows stereo PCM fallback and audio boost. Off refuses multichannel downmix and disables boost.":"On uses mpv safe channel layouts. Off prefers the original layout; your audio device may still downmix."});
     rows.push_back({"Allow server side transcoding",st.allow_server_transcoding?"On":"Off","Permit Plex conversion and server-rendered subtitles. Off uses direct playback only (Live TV requires server streaming)."});
+    if(ctx_.has_updater())rows.push_back({"Check for updates at startup",st.auto_check_updates?"On":"Off","Check GitHub when Webzy starts. Installation always requires your approval."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
     for(int i=0;i<(6);++i){

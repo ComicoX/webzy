@@ -52,6 +52,7 @@ PlaybackSettings load_settings(Storage& st) {
             s.allow_direct_stream = j->get("allowDirectStream").as_bool(true);
             s.subtitle_size = static_cast<int>(std::clamp<int64_t>(j->get("subtitleSize").as_int(100),50,200));
             s.allow_server_transcoding = j->get("allowServerTranscoding").as_bool(true);
+            s.auto_check_updates = j->get("autoCheckUpdates").as_bool(true);
             s.allow_audio_downmix = j->get("allowAudioDownmix").as_bool(true);
             s.audio_boost = static_cast<int>(std::clamp<int64_t>(j->get("audioBoost").as_int(100),100,400));
             s.allow_hevc = j->get("allowHevc").is_null() ? true : j->get("allowHevc").as_bool(true);
@@ -82,6 +83,7 @@ void save_settings(Storage& st, const PlaybackSettings& s) {
     j.set("allowDirectStream", util::Json::boolean(s.allow_direct_stream));
     j.set("subtitleSize", util::Json::integer(s.subtitle_size));
     j.set("allowServerTranscoding", util::Json::boolean(s.allow_server_transcoding));
+    j.set("autoCheckUpdates", util::Json::boolean(s.auto_check_updates));
     j.set("allowAudioDownmix", util::Json::boolean(s.allow_audio_downmix));
     j.set("audioBoost", util::Json::integer(s.audio_boost));
     j.set("allowHevc", util::Json::boolean(s.allow_hevc));

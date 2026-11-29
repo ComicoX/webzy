@@ -69,50 +69,71 @@ R stage_package(const app::UpdatePackage& package,Stage& stage){
     if(hex!=package.sha256)return R::fail("Update package SHA-256 mismatch; not installed");
     return R::ok(true);
 }
-R request_install(Stage& stage){
+// The installer may terminate Webzy. A detached, unprivileged helper owns the
+// subscription and requests relaunch only after terminal success and version checks.
+R request_install(Stage& stage,const std::string& version){
     constexpr char command[]="/usr/bin/luna-send";
-    if(access(command,X_OK)!=0)return R::fail("TV installer client unavailable; use the normal IPK installer");
+    if(access(command,X_OK)!=0||access("/bin/sh",X_OK)!=0)return R::fail("TV installer client unavailable; use the normal IPK installer");
+    char exe[4096];auto len=readlink("/proc/self/exe",exe,sizeof(exe)-1);
+    if(len<=0||len>=static_cast<ssize_t>(sizeof(exe)-1))return R::fail("Cannot locate installed TV application");
+    exe[len]='\0';std::string app_path(exe);
+    if(!app_path.ends_with("/dev.webzy.app/webzy"))return R::fail("Not an installed TV application");
     auto args=util::Json::object();args.set("id",util::Json::string(std::string(app::kUpdateAppId)));args.set("ipkUrl",util::Json::string(stage.file));args.set("subscribe",util::Json::boolean(true));
-    auto json=args.dump();
-    // Use the normal service call, no root elevation or service identity spoofing. The service
-    // can terminate this application while installing. Never delete a package after handoff.
-    int fd[2];if(pipe(fd)!=0)return R::fail("Cannot open installer response pipe");
-    posix_spawn_file_actions_t actions;
-    if(posix_spawn_file_actions_init(&actions)!=0){close(fd[0]);close(fd[1]);return R::fail("Cannot initialize installer process");}
-    int rc=posix_spawn_file_actions_adddup2(&actions,fd[1],STDOUT_FILENO);
-    if(!rc)rc=posix_spawn_file_actions_addclose(&actions,fd[0]);
-    if(!rc)rc=posix_spawn_file_actions_addclose(&actions,fd[1]);
-    char* argv[]={const_cast<char*>(command),const_cast<char*>("-n"),const_cast<char*>("1"),const_cast<char*>("-w"),const_cast<char*>("15000"),const_cast<char*>("luna://com.webos.appInstallService/dev/install"),json.data(),nullptr};
-    pid_t pid=-1;if(!rc)rc=posix_spawn(&pid,command,&actions,nullptr,argv,environ);
-    posix_spawn_file_actions_destroy(&actions);close(fd[1]);
-    if(rc!=0){close(fd[0]);return R::fail("Cannot launch TV installer");}
-    // Once the installer has been contacted, retain the stage unless an explicit refusal is
-    // received: the OS may still be reading the package even if the reply is lost.
+    auto json=args.dump();auto parent=std::to_string(getpid());
+    // No shell interpolation of release values: each is a separate positional argument.
+    // Compact Luna JSON is emitted one response per line (no -f). Bound the logs and wait.
+    constexpr char helper[]=R"SH(
+        dir=$1; request=$2; exe=$3; version=$4; oldpid=$5
+        umask 077
+        exec >>"$dir/helper.log" 2>&1
+        ulimit -f 256 || exit 1
+        /usr/bin/luna-send -i luna://com.webos.appInstallService/dev/install "$request" >"$dir/installer.log" 2>&1 &
+        installer=$!
+        trap 'kill "$installer" 2>/dev/null || true' EXIT
+        i=0
+        while [ "$i" -lt 120 ]; do
+            if grep -Eq '"returnValue"[[:space:]]*:[[:space:]]*false|"status"[[:space:]]*:[[:space:]]*"(FAILED|failed)"' "$dir/installer.log"; then
+                echo 'Installer refused or failed'; exit 1
+            fi
+            if grep -E '"statusValue"[[:space:]]*:[[:space:]]*30([,}[:space:]])' "$dir/installer.log" | grep -Eq '"packageId"[[:space:]]*:[[:space:]]*"dev\.webzy\.app"'; then
+                # Older official binaries predate the build ID. Accept their numeric
+                # marker only when no build-ID marker exists at all.
+                if [ -x "$exe" ] && { grep -aqF "WEBZY_BUILD_ID=$version;" "$exe" ||
+                   { ! grep -aqF 'WEBZY_BUILD_ID=' "$exe" && grep -aqF "WEBZY_BUILD_VERSION=$version" "$exe"; }; } &&
+                   [ "$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${exe%/*}/appinfo.json")" = "$version" ]; then
+                    kill "$installer" 2>/dev/null || true
+                    if kill -0 "$oldpid" 2>/dev/null; then
+                        /usr/bin/luna-send -n 1 -w 10000 luna://com.webos.applicationManager/closeByAppId '{"id":"dev.webzy.app"}' || exit 1
+                    fi
+                    j=0; while kill -0 "$oldpid" 2>/dev/null && [ "$j" -lt 15 ]; do sleep 1; j=$((j+1)); done
+                    if kill -0 "$oldpid" 2>/dev/null; then echo 'Old application still running'; exit 1; fi
+                    /usr/bin/luna-send -n 1 -w 10000 luna://com.webos.applicationManager/launch '{"id":"dev.webzy.app"}' >"$dir/launch.log" 2>&1
+                    if grep -Eq '"returnValue"[[:space:]]*:[[:space:]]*true' "$dir/launch.log"; then
+                        rm -f "$dir/webzy.ipk" "$dir/installer.log" "$dir/launch.log" "$dir/helper.log"; rmdir "$dir"; exit 0
+                    fi
+                    echo 'Installed, but launch was not acknowledged'; exit 1
+                fi
+            fi
+            if ! kill -0 "$installer" 2>/dev/null; then echo 'Installer ended without verified completion'; exit 1; fi
+            sleep 1; i=$((i+1))
+        done
+        echo 'Installation completion not verified; retained package and logs'; exit 1
+    )SH";
+    // Fork only to establish a detached session; immediately exec in the child.
+    // All argument storage is prepared before fork in this multithreaded app.
+    const char* argv[]={"sh","-c",helper,"webzy-update",stage.dir.c_str(),json.c_str(),app_path.c_str(),version.c_str(),parent.c_str(),nullptr};
+    pid_t pid=fork();if(pid<0)return R::fail("Cannot start TV update helper");
+    if(pid==0){if(setsid()<0)_exit(125);pid_t child=fork();if(child<0)_exit(125);if(child>0)_exit(0);execv("/bin/sh",const_cast<char* const*>(argv));_exit(127);}
+    int status=0;pid_t reaped;do{reaped=waitpid(pid,&status,0);}while(reaped<0&&errno==EINTR);
     stage.retain=true;
-    std::string response;auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
-    while(response.size()<32768&&std::chrono::steady_clock::now()<deadline){
-        pollfd p{fd[0],POLLIN,0};auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
-        if(ms<=0)break;
-        int n=poll(&p,1,int(ms));if(n<0&&errno==EINTR)continue;if(n<=0)break;
-        char buf[2048];auto got=read(fd[0],buf,sizeof(buf));if(got<0&&errno==EINTR)continue;if(got<=0)break;response.append(buf,size_t(got));
-    }
-    close(fd[0]);int status=0;auto reaped=waitpid(pid,&status,WNOHANG);if(reaped==0){kill(pid,SIGTERM);for(int i=0;i<20&&reaped==0;++i){usleep(10000);reaped=waitpid(pid,&status,WNOHANG);}if(reaped==0){kill(pid,SIGKILL);while(waitpid(pid,&status,0)<0&&errno==EINTR){}}}
-    // luna-send -n 1 emits one JSON response; trim possible trailing whitespace via parser.
-    auto reply=util::parse_json(response);
-    if(reply&&reply->get("returnValue").is_bool()&&!reply->get("returnValue").as_bool()){
-        stage.retain=false;return R::fail("TV installer refused the request. Install the release IPK manually.");
-    }
-    if(reply&&reply->get("returnValue").as_bool()){
-        WLOG_I("Update handed to TV installer; staged package %s",stage.file.c_str());return R::ok(true);
-    }
-    WLOG_W("Installer response unknown; retained verified package at %s",stage.file.c_str());
-    return R::ok(false); // handoff status unknown: block further requests in this app process
+    if(reaped!=pid||!WIFEXITED(status)||WEXITSTATUS(status)!=0)return R::ok(false);
+    WLOG_I("TV update helper started; logs in %s",stage.dir.c_str());return R::ok(true);
 }
 }
 util::Result<bool> install_update(const app::UpdatePackage& package){
     // The core has already verified manifest identity and constructed the trusted release URL.
-    if(!package.url.starts_with("https://github.com/")||package.sha256.size()!=64)return R::fail("Invalid update package");
+    if(!package.url.starts_with("https://github.com/ComicoX/webzy/releases/download/")||package.sha256.size()!=64)return R::fail("Invalid update package");
     Stage stage;auto result=stage_package(package,stage);if(!result)return result;
-    return request_install(stage);
+    return request_install(stage,package.version);
 }
 }

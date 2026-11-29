@@ -1,6 +1,6 @@
 # Glasshouse integration — Webzy side, protocol 1
 
-Webzy remains standalone. No plugin, mandatory Glasshouse package, network service, or build/deployment change. This checkpoint provides the TV-side bridge for the optional Glasshouse overlay and manual shortcuts only. No power-on or global remote routing. Desktop does not enable the bridge.
+Webzy remains standalone. No plugin, mandatory Glasshouse package, network service, or build/deployment change. Webzy provides the TV-side bridge for the optional Glasshouse overlay and manual shortcuts only. No power-on or global remote routing. Desktop does not enable the bridge. Software update integration with Glasshouse is not implemented; use Webzy’s own Settings → Account controls.
 
 ## Private local interface
 
@@ -29,4 +29,4 @@ Results include `accepted`, `disabled`, `busy`, `notReady`, `scopeMismatch`, `no
 
 The Glasshouse adapter can write the mailbox before requesting normal SAM launch (`dev.webzy.app`); Webzy defers processing while its Boot screen is active. Do not override the normal sign-in flow. The Glasshouse fork owns overlay scrolling and compatibility fallback. The automatic Live TV startup setting has been removed. No firmware patches or privilege changes are required by Webzy itself.
 
-Hardware acceptance pending: actual process launch/foreground events, service file ownership and permissions, cached artwork rendering, real TV playback and volume. 
+Hardware acceptance pending: actual process launch/foreground events, service file ownership and permissions, cached artwork rendering, real TV playback and volume.

@@ -120,10 +120,11 @@ void test_glasshouse_bridge(){
 }
 
 void test_update_screen(){
-    Rig t;auto& c=t.app->context();int installs=0; c.identity.version="1.0.0";
+    Rig t;auto& c=t.app->context();int installs=0; c.identity.version="1.0.1"; c.build_id="1.0.1-g123456789abc-dirty";
     c.install_update=[&](const app::UpdatePackage& p){++installs;CHECK(p.version=="1.0.1"&&p.sha256==std::string(64,'a'),"installer receives validated release");return util::Result<bool>::ok(true);};
     t.sign_in();CHECK(t.http.count("api.github.com")==0,"empty TV update repository avoids startup network");
     c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,710);t.frame();
+    CHECK(t.shows("Webzy 1.0.1-g123456789abc-dirty"),"settings shows full installed build ID");
     CHECK(t.shows("Software update")&&t.shows("Not configured"),"TV settings exposes unconfigured updater");
     t.app->on_pointer_click(700,520);t.tick();t.tick();CHECK(t.shows("No update repository configured"),"disabled update screen is explicit");
     CHECK(t.http.count("api.github.com")==0&&installs==0,"disabled update screen does not request or install");t.key(Key::Back);
@@ -135,9 +136,28 @@ void test_update_screen(){
     t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows("Install now")&&installs==0,"update install needs a separate confirmation");
     t.key(Key::Back);CHECK(installs==0&&t.http.count(".manifest.json")==0,"Back cancels update confirmation");
     t.key(Key::Right);t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();
-    CHECK(installs==1&&t.shows_part("Installer accepted the request"),"confirmed update performs one verified handoff, not fake installed status");
+    CHECK(installs==1&&t.shows_part("Installer helper started"),"confirmed update performs one verified handoff, not fake installed status");
     t.key(Key::Back);t.frame();t.app->on_pointer_click(700,520);t.tick();t.tick();
     CHECK(t.shows_part("Update request already submitted")&&installs==1,"same process cannot submit another install");
+    Rig disabled;auto& off=disabled.app->context();off.update_repository="ComicoX/webzy";off.settings.auto_check_updates=false;off.save_settings();
+    disabled.sign_in();CHECK(!app::load_settings(disabled.storage).auto_check_updates&&disabled.http.count("api.github.com")==0,"startup update opt-out persists and skips network");
+    Rig prompt;auto& pc=prompt.app->context();pc.identity.version="1.0.1";pc.update_repository="ComicoX/webzy";pc.install_update=[](const app::UpdatePackage&){return util::Result<bool>::ok(true);};
+    prompt.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");
+    prompt.sign_in();prompt.tick();CHECK(prompt.shows("Yes")&&prompt.shows("No")&&prompt.http.count(".manifest.json")==0,"startup asks before downloading");
+    prompt.key(Key::Back);CHECK(prompt.http.count(".manifest.json")==0,"startup update can be declined");
+    Rig yes;auto& yc=yes.app->context();int desktop_installs=0;yc.identity.version="1.0.2";yc.build_id="1.0.2-g123456789abc-dirty";yc.update_repository="ComicoX/webzy";yc.update_platform="linux-x86_64";
+    yc.install_update=[&](const app::UpdatePackage& p){++desktop_installs;CHECK(p.url.ends_with("/webzy-linux-x86_64")&&p.version=="1.0.2","startup Yes uses correct desktop asset");return util::Result<bool>::ok(true);};
+    yes.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");
+    yes.http.on("GET",".linux-x86_64.manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"platform\":\"linux-x86_64\",\"file\":\"webzy-linux-x86_64\",\"sha256\":\""+std::string(64,'a')+"\"}");
+    yes.sign_in();CHECK(yes.shows("Yes")&&desktop_installs==0,"startup confirmation requires explicit Yes");
+    yes.key(Key::Right);yes.key(Key::Ok);CHECK(desktop_installs==1&&yc.restart_after_update&&yes.app->wants_quit(),"successful desktop installation requests normal shutdown and relaunch");
+    // A failed update must not restart, and a manual check must work with auto-check off.
+    disabled.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");
+    off.update_platform="linux-x86_64";off.install_update=[](const app::UpdatePackage&){return util::Result<bool>::fail("Synthetic install failure");};
+    disabled.http.on("GET",".linux-x86_64.manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"platform\":\"linux-x86_64\",\"file\":\"webzy-linux-x86_64\",\"sha256\":\""+std::string(64,'a')+"\"}");
+    off.nav.push(std::make_unique<screens::UpdateScreen>(off));disabled.tick();disabled.tick();
+    CHECK(disabled.shows("Webzy 1.0.2 is available")&&disabled.http.count("api.github.com")==1,"manual check remains enabled when startup is off");
+    disabled.key(Key::Right);disabled.key(Key::Ok);disabled.key(Key::Right);disabled.key(Key::Ok);CHECK(disabled.shows("Synthetic install failure")&&!off.restart_after_update&&!disabled.app->wants_quit(),"failed desktop installation leaves current application running");
     Rig desktop;auto& dc=desktop.app->context();dc.identity.version="1.0.0";dc.update_repository="ComicoX/webzy";dc.update_platform="linux-x86_64";
     desktop.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"Desktop release"})");
     desktop.sign_in();CHECK(dc.update_release&&dc.update_release->available&&desktop.http.count("api.github.com")==1,"desktop checks at startup without installer");

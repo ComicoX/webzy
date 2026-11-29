@@ -40,7 +40,7 @@ case "${WEBZY_SANITIZER:-none}" in
   *) die "WEBZY_SANITIZER must be none, address or thread";;
 esac
 # Full conformance is a required CTest gate. Core mode runs the unit suite only.
-cmake -S "$ROOT" -B "$B" -DCMAKE_BUILD_TYPE=Debug -DWEBZY_BUILD_TESTS=ON \
+cmake -S "$ROOT" -B "$B" -DCMAKE_BUILD_TYPE=Debug -DWEBZY_OFFICIAL_RELEASE=OFF -DWEBZY_BUILD_TESTS=ON \
   -DWEBZY_SANITIZE="$asan" -DWEBZY_TSAN="$tsan" -DWEBZY_STRICT_PARTY_TRACES=ON
 jobs="${WEBZY_JOBS:-$(nproc)}"
 case "$mode" in

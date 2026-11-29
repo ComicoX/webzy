@@ -29,6 +29,13 @@ void run_plex_tests() {
         CHECK(http.log.back().https_only&&!http.log.back().follow_redirects&&http.log.back().max_body_bytes>0,"release check uses bounded HTTPS with no redirects");
         auto same=app::check_update(http,"owner/webzy","0.0.40");auto older=app::check_update(http,"owner/webzy","0.1.0");
         CHECK(same&&!same->available&&older&&!older->available,"no same-version update or downgrade");
+        for(auto installed:{"0.0.40-local","0.0.40-g123456789abc","0.0.40-g123456789abc-dirty","0.0.39-g123456789abc-dirty"}){
+            auto local=app::check_update(http,"owner/webzy",installed);
+            CHECK(local&&local->available&&local->version=="0.0.40","official release supersedes matching or older local build");
+        }
+        auto newer_local=app::check_update(http,"owner/webzy","0.0.41-g123456789abc-dirty");
+        CHECK(newer_local&&!newer_local->available,"newer local base never downgraded");
+        CHECK(!app::check_update(http,"owner/webzy","0.0.40-unknown"),"invalid local suffix rejected");
         http.on("GET","/releases/latest",200,R"({"tag_name":"v0.0.42-beta","prerelease":true})");
         CHECK(!app::check_update(http,"owner/webzy","0.0.36"),"prerelease rejected");
         http.on("GET","/releases/latest",200,R"({"tag_name":"v0.0.42/path"})");

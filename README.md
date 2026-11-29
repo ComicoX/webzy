@@ -2,11 +2,11 @@
 <h1 align="center">Webzy</h1>
 <p align="center">A native Plex client for LG webOS and Linux, with Open Watch Party.</p>
 
-Webzy brings a remote-friendly Plex experience to LG televisions without a browser-based player. The Linux desktop build uses libmpv and provides the same browsing, playback and room interface for development and everyday testing.
+Webzy brings a remote-friendly Plex experience to LG televisions without a browser-based player. The Linux desktop build uses libmpv and shares the browsing, playback and room interface.
 
-**Official updates:** Both platforms check [GitHub Releases](https://github.com/ComicoX/webzy/releases). Installation requires platform-specific binary assets; source-only releases require manual rebuilding.
+**Official updates:** Both platforms can check [GitHub Releases](https://github.com/ComicoX/webzy/releases) at startup (enabled by default) or manually. Confirm an update to download, verify, install and relaunch on supported installations.
 
-**Version 1.0.0:** first public source release. Prebuilt packages are not provided; hardware and firmware compatibility remain subject to validation. LG webOS 25 on ARMv7 and Linux x86-64 are the current targets. Webzy is independent of and not endorsed by Plex or LG.
+**Version 1.0.1** targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64. Webzy is an independent project and is not endorsed by Plex or LG. Binary publication is conditional on the [release gates](docs/releases.md); the presence of a version number does not guarantee a published binary or compatibility with every device.
 
 ## Features
 
@@ -16,13 +16,24 @@ Webzy brings a remote-friendly Plex experience to LG televisions without a brows
 - Direct Play and HLS playback, with server-reported playback decisions where available.
 - Plex tuner Live TV, guide, favorites and time-shifting; DVR support is partial.
 - Open Watch Party rooms with compatible clients, including Android Plezy.
-- Local audio conversion to stereo PCM for unsupported native audio formats and optional native audio boost above 100%.
+- Configurable audio downmix, stereo PCM fallback for unsupported native audio formats and audio boost, subject to platform capabilities.
 
 Common text subtitles render locally; desktop libmpv also renders embedded bitmap subtitles such as PGS. On webOS, bitmap subtitles use Plex server rendering, subject to the server transcoding setting. Advanced audio output and hardware stability still need validation. Firmware support and playback capabilities vary. See [supported features and limitations](docs/features.md).
 
 ## Getting started
 
-### Linux desktop (Ubuntu / Pop!_OS)
+### Install a published release
+
+Open [GitHub Releases](https://github.com/ComicoX/webzy/releases) and select a stable release with the assets for your platform. A source ZIP alone is not installable by the updater.
+
+- **Linux x86-64:** download `webzy-linux-x86_64` and `SHA256SUMS`, verify the checksum, and follow the [binary installation instructions](docs/building.md#installing-a-published-linux-binary). The release build uses Ubuntu 24.04 system libraries; it is not a standalone AppImage.
+- **LG webOS:** download `webzy.ipk`, verify the checksum and install it using your compatible TV’s trusted IPK installer. Installation and self-update require appropriate developer installer permissions. See [building and deployment](docs/building.md#lg-webos-25-armv7).
+
+The current build version is shown at the bottom of Settings. Local builds include a Git commit and dirty-state suffix (or `-local` for a source archive); the matching official release can replace them.
+
+In Settings → Account, **Check for updates at startup** defaults to On. Software update can check manually even when it is Off. Installation always requires confirmation. Supported installations automatically install and attempt to relaunch; unsupported installations need a manual update. See [release and update behavior](docs/releases.md#update-behavior).
+
+### Build from source — Linux (Ubuntu / Pop!_OS)
 
 ```sh
 sudo apt install build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev \
@@ -32,9 +43,9 @@ sudo apt install build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev \
 
 Open Settings → Interface → Desktop display to switch between windowed and fullscreen mode. The preference is saved. Optionally install a desktop launcher with `./scripts/install-desktop-launcher.sh` after building.
 
-### LG webOS
+### Build from source — LG webOS
 
-For the supported rooted-TV development workflow, install the cross-toolchain with `./scripts/setup-ndk.sh`, then:
+For the rooted-TV development workflow, install the cross-toolchain with `./scripts/setup-ndk.sh`, then:
 
 ```sh
 TV=192.0.2.10 ./scripts/deploy-tv.sh  # same as all: build, install, test
@@ -50,17 +61,13 @@ Replace the example address with your TV's LAN address. This builds and installs
 - [Features and limitations](docs/features.md)
 - [Architecture](docs/architecture.md)
 - [Testing](docs/testing.md)
-- [Development bible](WEBZY-DEVELOPMENT-BIBLE.md)
 - [Release process](docs/releases.md)
 - [Dependency licensing](docs/dependency-licensing.md)
+- [Optional Glasshouse integration](docs/glasshouse-integration.md)
+- [Changelog](CHANGELOG.md)
+- [Security policy](SECURITY.md)
 
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). Please keep Plex credentials, personal media identifiers, private relay URLs and device addresses out of public issues and patches.
-
-## License
-
-Webzy is GPL-3.0-or-later; see [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md). Plex, LG and other marks belong to their respective owners.
+## Playback and catalog notes
 
 ### Desktop playback
 
@@ -70,6 +77,14 @@ Hardware decoding is enabled by default through libmpv's `auto-copy` mode, which
 
 Discover and Watchlist use the active Plex profile's cloud token, independently of the selected Plex Media Server. Search combines titles in the connected library with the Plex cloud catalog. Cloud titles are matched automatically by Plex and external identifiers, with local metadata verification; matches open local playback details. Focused catalog entries load additional metadata, and the Watchlist button reflects the available account state. Discover does not stream external providers. On desktop, type or paste in Search. Settings → Interface → On-screen keyboard hides the virtual keyboard.
 
-VOD settings include Direct Play, Direct Stream, subtitle size and audio boost. Desktop applies subtitle scale and audio gain locally for Direct Play; transcoded VOD sends these settings to the Plex server. Native gain above 100% uses a stereo PCM conversion and soft limiter for Direct Play and HLS; 100% preserves existing compressed-audio behavior when supported. Native Direct Play composites supported subtitle formats locally; Plex transcoded VOD can request server-burned subtitles. Watch Together requires Direct Play and ignores the server-transcoding preference.
+VOD settings include Direct Play, Direct Stream, subtitle size and audio boost. Desktop applies subtitle scale and audio gain locally for Direct Play; transcoded VOD sends these settings to the Plex server. Native gain above 100% uses stereo PCM conversion and a soft limiter when downmix is allowed; 100% prefers supported compressed audio. Turning off downmix disables native boost and refuses multichannel PCM fallback. Desktop downmix Off prefers the original layout, but the audio device or libmpv can still negotiate fewer channels. Native Direct Play composites supported subtitle formats locally; Plex transcoded VOD can request server-burned subtitles. Watch Together requires Direct Play and ignores the server-transcoding preference.
 
 Home recommendation shelves can be hidden using their `...` menu (Yellow on the remote); restore all shelves from the same menu.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please keep Plex credentials, personal media identifiers, private relay URLs and device addresses out of public issues and patches.
+
+## License
+
+Webzy is GPL-3.0-or-later; see [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md). Plex, LG and other marks belong to their respective owners.

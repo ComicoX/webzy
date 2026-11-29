@@ -11,6 +11,10 @@ Conformance runs the regression suite, the 145 upstream Open Watch Party room tr
 
 Run `WEBZY_SANITIZER=address ./scripts/dev-desktop.sh conformance` for ASan/UBSan, or `WEBZY_SANITIZER=thread` for TSan. Sanitizer configurations use separate build directories.
 
+## Update acceptance checklist
+
+On eligible Linux and TV installations, test startup checking On and Off, manual checks with startup disabled, decline/accept confirmation, rejection of missing or corrupted manifests/assets, and successful installation followed by relaunch into the new version. Confirm settings and profile data survive. Verify incompatible Linux binaries leave the existing executable intact; verify the TV installer reaches terminal success and the installed version matches before relaunch. Also check unsupported installs show manual guidance. Use controlled release artifacts and disposable test installations. A fake transport or a green CTest run is not proof of a real update.
+
 ## Hardware acceptance
 
 Use `./scripts/deploy-tv.sh matrix` to exercise codec combinations, and `native-suite` for software audio fallback followed by real Plex playback. These diagnostics generate synthetic local fixtures. An API PASS does not prove visible video or audible audio; verify both on the television. DTS hardware decoding may be rejected and requires PCM fallback.

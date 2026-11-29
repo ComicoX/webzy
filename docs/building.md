@@ -1,6 +1,18 @@
 # Building and deployment
 
-## Linux
+## Installing a published Linux binary
+
+Download `webzy-linux-x86_64` and `SHA256SUMS` from the same stable [release](https://github.com/ComicoX/webzy/releases). In the download directory, verify the executable and install it without root privileges:
+
+```sh
+grep -F "  webzy-linux-x86_64" SHA256SUMS | sha256sum -c - &&
+  install -D -m 755 webzy-linux-x86_64 "$HOME/.local/bin/webzy" &&
+  "$HOME/.local/bin/webzy"
+```
+
+Proceed only if checksum verification succeeds. Install the required runtime libraries for the Ubuntu 24.04 build; the release asset `linux-runtime-dependencies.txt` lists its resolved shared libraries. A portable executable with the exact release filename in a user-owned home directory is also eligible for self-update. Do not run it as root or install it into a system-managed location if you want in-app installation. See [update eligibility](releases.md#linux). The source-build launcher script is optional and requires a built checkout.
+
+## Linux source build
 
 Install the dependencies listed in the [README](../README.md). CMake 3.20+ and a C++20 compiler are required. The SDL2 UI uses SDL2_ttf and SDL2_image; libcurl and OpenSSL provide networking and libmpv provides playback. The graphical desktop application requires libmpv; headless conformance remains available without it.
 
@@ -17,7 +29,7 @@ Set `WEBZY_JOBS` to limit parallel builds. `WEBZY_FULLSCREEN=1` or `0` overrides
 
 A compatible rooted TV with SSH access is required for this deployment script. It does not root a television. Install the pinned webosbrew SDK with `./scripts/setup-ndk.sh` on Linux. The SDK is an AArch64 host toolchain; x86-64 developers use QEMU user emulation. The script downloads a checksum-verified SDK and installs prerequisites. Set `WEBOS_SDK` to use an existing SDK.
 
-The native build automatically downloads and checksum-verifies OpenSSL 3.5.9 and libcurl 8.23.0, and cross-compiles them into `build/tls-webos/install`. The SDK and firmware are not modified. Subsequent builds reuse the private TLS libraries when the build key matches. Install `perl` and `xz-utils` if using a pre-existing SDK. To build the TLS dependencies alone, run `./scripts/build-tls-webos.sh`. The package staging step rejects legacy OpenSSL 1.x SONAMEs. The new ARM build and actual TV HTTPS/WSS still require validation before public distribution.
+The native build automatically downloads and checksum-verifies OpenSSL 3.5.9 and libcurl 8.23.0, and cross-compiles them into `build/tls-webos/install`. The SDK and firmware are not modified. Subsequent builds reuse the private TLS libraries when the build key matches. Install `perl` and `xz-utils` if using a pre-existing SDK. To build the TLS dependencies alone, run `./scripts/build-tls-webos.sh`. The package staging step rejects legacy OpenSSL 1.x SONAMEs. The current ARM build and actual TV HTTPS/WSS must be validated before public distribution.
 
 Set `TV` to your device's LAN address, or store the address in `~/.config/webzy/tv-host`. SSH authentication is handled by your existing SSH configuration. The deploy script accepts new host keys on first contact and rejects changed keys; verify the TV fingerprint independently before connecting.
 
@@ -37,7 +49,7 @@ For packaging without connecting to a television:
 
 Output: `build/ipk/dev.webzy.app_<version>_arm.ipk`. Every TV build includes the pinned FFmpeg demuxer and audio decoder and native Starfish backend. Native builds also compile the private libass font stack for styled ASS/SSA subtitles. Set `WEBZY_ASS=0` to skip it (ASS falls back to plain text). First build downloads checksum-pinned dependency archives and requires git. Only target SDK libraries are staged, never host libraries or copies of firmware graphics libraries. The package includes a local DejaVu font and public CA trust bundle; custom paths can be supplied using `WEBZY_TV_FONT`, `WEBZY_TV_FONT_LICENSE` and `WEBZY_TV_CA_BUNDLE`.
 
-`./scripts/diag-ndk.sh` diagnoses toolchain issues. `./scripts/deploy-tv.sh native-suite` runs hardware audio fallback diagnostics before launching. See [testing](testing.md) for more diagnostics. Never publish a locally built package without completing the [release compliance checklist](releases.md).
+`./scripts/diag-ndk.sh` diagnoses toolchain issues. `./scripts/deploy-tv.sh native-suite` runs hardware audio fallback diagnostics before launching. See [testing](testing.md) for more diagnostics. For a published release, install `webzy.ipk` through a trusted compatible TV installer after verifying its SHA-256 against `SHA256SUMS`. A source ZIP is not an IPK. Never publish a locally built package without completing the [release compliance checklist](dependency-licensing.md#release-checklist).
 
 ## Common commands
 
@@ -57,3 +69,5 @@ TV-only commands: `info`, `package`, `deploy` (install alias), `install-tests` (
 Native playback is unconditional in the TV application. The headless executable verifies its compiled version and exercises the bundled FFmpeg demux and audio decoder; no runtime marker is needed.
 
 TV release builds automatically clean application objects when the package version changes (SDK and FFmpeg dependency caches are retained). The cross-build rejects an executable without the expected compiled version marker before packaging; the on-device headless version check remains mandatory.
+
+Local builds report a Git-derived build ID (or `-local` for extracted archives) in Settings and `webzy --version`. Use `./scripts/dev-desktop.sh install` to install a local build into the user-managed update location. See [local build identity](releases.md#local-build-identity).

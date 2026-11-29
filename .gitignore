@@ -30,3 +30,7 @@ core
 *.key
 *.p12
 .DS_Store
+
+# Local notes and test output
+/*-DEVELOPMENT-BIBLE.md
+/docs/*-conformance.txt
