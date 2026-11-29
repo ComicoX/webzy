@@ -1,0 +1,91 @@
+#include "app/settings.h"
+
+#include <algorithm>
+
+#include "util/json.h"
+
+namespace app {
+
+const std::vector<QualityOption>& quality_options() {
+    static const std::vector<QualityOption> q = {
+        {"Original (Direct Play)", 0, ""},
+        {"20 Mbps (1080p)", 20000, "1920x1080"},
+        {"12 Mbps (1080p)", 12000, "1920x1080"},
+        {"8 Mbps (1080p)", 8000, "1920x1080"},
+        {"4 Mbps (720p)", 4000, "1280x720"},
+        {"3 Mbps (720p)", 3000, "1280x720"},
+        {"2 Mbps (480p)", 2000, "854x480"},
+        {"1.5 Mbps (480p)", 1500, "854x480"},
+    };
+    return q;
+}
+
+const std::vector<LanguageOption>& language_options() {
+    static const std::vector<LanguageOption> l = {
+        {"", "Automatic"}, {"eng", "English"}, {"rum", "Romanian"}, {"spa", "Spanish"}, {"fre", "French"}, {"ger", "German"},
+        {"ita", "Italian"}, {"por", "Portuguese"}, {"hun", "Hungarian"}, {"pol", "Polish"}, {"rus", "Russian"},
+        {"jpn", "Japanese"}, {"kor", "Korean"}, {"chi", "Chinese"}, {"ara", "Arabic"}, {"tur", "Turkish"},
+    };
+    return l;
+}
+
+PlaybackSettings load_settings(Storage& st) {
+    PlaybackSettings s;
+    if (auto txt = st.read("settings.json"))
+        if (auto j = util::parse_json(*txt)) {
+            const int q = static_cast<int>(j->get("quality").as_int(0));
+            s.quality = (q >= 0 && q < static_cast<int>(quality_options().size())) ? q : 0;
+            s.audio_lang = j->get("audioLang").as_string();
+            s.subtitles_on = j->get("subtitlesOn").as_bool(false);
+            if (!j->get("subtitleLang").as_string().empty()) s.subtitle_lang = j->get("subtitleLang").as_string();
+            s.relay_configured = j->get("relayConfigured").as_bool(false);
+            s.relay_url = j->get("relayUrl").as_string();
+            s.desktop_onscreen_keyboard=j->get("desktopOnscreenKeyboard").as_bool(true);
+            s.transcode_software=j->get("transcodeSoftware").as_bool(false);
+            s.desktop_hwdec = j->get("desktopHwdec").as_bool(true);
+            for (const auto& v : j->get("hiddenHomeHubs").items()) s.hidden_home_hubs.push_back(v.as_string());
+            s.home_rows = int(std::clamp<int64_t>(j->get("homeRows").as_int(1),1,3));
+            for(const auto& v:j->get("hiddenProfiles").items()) s.hidden_profiles.push_back(v.as_string());
+            s.show_home_server = j->get("showHomeServer").as_bool(false);
+            s.desktop_fullscreen = j->get("desktopFullscreen").as_bool(false);
+            s.allow_direct_play = j->get("allowDirectPlay").as_bool(true);
+            s.allow_direct_stream = j->get("allowDirectStream").as_bool(true);
+            s.subtitle_size = static_cast<int>(std::clamp<int64_t>(j->get("subtitleSize").as_int(100),50,200));
+            s.allow_server_transcoding = j->get("allowServerTranscoding").as_bool(true);
+            s.allow_audio_downmix = j->get("allowAudioDownmix").as_bool(true);
+            s.audio_boost = static_cast<int>(std::clamp<int64_t>(j->get("audioBoost").as_int(100),100,400));
+            s.allow_hevc = j->get("allowHevc").is_null() ? true : j->get("allowHevc").as_bool(true);
+        }
+    return s;
+}
+
+void save_settings(Storage& st, const PlaybackSettings& s) {
+    util::Json j = util::Json::object();
+    j.set("quality", util::Json::integer(s.quality));
+    j.set("audioLang", util::Json::string(s.audio_lang));
+    j.set("subtitlesOn", util::Json::boolean(s.subtitles_on));
+    j.set("subtitleLang", util::Json::string(s.subtitle_lang));
+    j.set("relayConfigured", util::Json::boolean(s.relay_configured));
+    j.set("relayUrl", util::Json::string(s.relay_url));
+    j.set("desktopOnscreenKeyboard",util::Json::boolean(s.desktop_onscreen_keyboard));
+    j.set("transcodeSoftware",util::Json::boolean(s.transcode_software));
+    j.set("desktopHwdec", util::Json::boolean(s.desktop_hwdec));
+    auto hidden=util::Json::array();
+    for(const auto& v:s.hidden_home_hubs) hidden.push(util::Json::string(v));
+    j.set("hiddenHomeHubs", std::move(hidden));
+    j.set("homeRows",util::Json::integer(s.home_rows));
+    auto profiles=util::Json::array();for(const auto& v:s.hidden_profiles)profiles.push(util::Json::string(v));
+    j.set("hiddenProfiles",std::move(profiles));
+    j.set("showHomeServer", util::Json::boolean(s.show_home_server));
+    j.set("desktopFullscreen", util::Json::boolean(s.desktop_fullscreen));
+    j.set("allowDirectPlay", util::Json::boolean(s.allow_direct_play));
+    j.set("allowDirectStream", util::Json::boolean(s.allow_direct_stream));
+    j.set("subtitleSize", util::Json::integer(s.subtitle_size));
+    j.set("allowServerTranscoding", util::Json::boolean(s.allow_server_transcoding));
+    j.set("allowAudioDownmix", util::Json::boolean(s.allow_audio_downmix));
+    j.set("audioBoost", util::Json::integer(s.audio_boost));
+    j.set("allowHevc", util::Json::boolean(s.allow_hevc));
+    st.write("settings.json", j.dump());
+}
+
+}  // namespace app

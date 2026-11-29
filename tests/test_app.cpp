@@ -1,0 +1,1217 @@
+// End-to-end flows: the real App, real screens, real Plex client; fake network and renderer.
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <thread>
+
+#include "app/app.h"
+#include "plex/parse.h"
+#include "platform/desktop_instance.h"
+#include "screens/screens.h"
+#include "check.h"
+#include "fake_http.h"
+#include "fixtures.h"
+#include "null_renderer.h"
+#include "playback/mock_engine.h"
+#include "util/log.h"
+#include "util/strutil.h"
+
+using ui::Key;
+
+namespace {
+
+// Mock engine that can also hand out a (blank) video frame, like the desktop mpv engine.
+struct FrameEngine : webzy::MockPlaybackEngine {
+    using MockPlaybackEngine::MockPlaybackEngine;
+    bool frames = false;
+    bool pending_seek = false;
+    bool software_decode = false;
+    bool local_gain=false;int boost=100;
+    bool client_subtitles=true;
+    bool supports_client_subtitles() const override {return client_subtitles;}
+    std::vector<std::string> details;
+    std::vector<std::string> playback_details() override {return details;}
+    bool handles_transcoded_audio_gain() const override {return local_gain;}
+    void set_presentation_preferences(int,int value) override {boost=value;}
+    bool using_software_video_decode() const override {return software_decode;}
+    int seek_calls=0;
+    void seek_ms(int64_t p) override { ++seek_calls; MockPlaybackEngine::seek_ms(p); }
+    bool seek_pending() const override { return pending_seek; }
+    std::string last_url;
+    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; return webzy::MockPlaybackEngine::load(src); }
+    std::vector<uint8_t> px = std::vector<uint8_t>(16 * 9 * 4, 0);
+    bool video_frame(webzy::VideoFrame& f) override {
+        if (!frames) return false;
+        f = {px.data(), 16, 9, 16 * 4};
+        return true;
+    }
+};
+
+struct Rig {
+    FakeHttp http;
+    NullRenderer r;
+    app::MemoryStorage storage;
+    FrameEngine player{0};
+    util::Executor exec{0};  // inline work, results delivered on tick()
+    std::unique_ptr<app::App> app;
+
+    Rig() {
+        http.on("POST", "/api/v2/pins", 201, R"({"id":777,"code":"AB12"})");
+        http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":null})");
+        http.on("GET", "/resources", 200, kResources);
+        http.on("GET", "/identity", 200, "{}");
+        http.on("GET", "/library/sections", 200, kSections);
+        http.on("GET", "discover.provider.plex.tv/library/sections", 404, "not found");
+        http.on("GET", "/library/sections/1/all", 200, kMovies);
+        http.on("GET", "/hubs?", 200, kHubs);
+        http.on("GET", "/hubs/search", 200, kSearch);
+        http.on("GET", "/library/metadata/101", 200, kMetadata);
+        http.on("POST", "/:/timeline", 200, "");
+        http.on("GET", "/:/scrobble", 200, "");
+        http.on("GET", "/photo/:/transcode", 200, "IMG");
+        plex::ClientIdentity id;
+        app = std::make_unique<app::App>(exec, http, r, storage, player, id);
+    }
+    void tick(int ms = 0) { app->tick(ms); }
+    void key(Key k) { app->on_key(k); tick(0); }
+    void frame() { app->draw(); }
+    bool shows(const std::string& s) { frame(); return r.has(s); }
+    bool shows_part(const std::string& s) { frame(); return r.has_part(s); }
+    void sign_in() {
+        app->start(); tick();
+        http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"tok-xyz"})");
+        tick(2000); tick(); tick(); tick(); tick();
+    }
+};
+
+void test_glasshouse_bridge(){
+    Rig t;auto& c=t.app->context();c.glasshouse_bridge=true;c.glasshouse_pid=123;
+    c.now_epoch=[] {return int64_t(1700000000);};
+    t.http.on("GET","/livetv/dvrs",200,kDvrs);t.http.on("GET","/media/providers",200,kProviders);
+    t.http.on("GET","/lineups/plex/channels",200,kChannels);t.http.on("GET","/tv.plex.providers.epg.cloud:3/grid",200,kGrid);
+    t.http.on("POST","/tune",200,kTune);t.http.on("GET","/transcode/universal/decision",200,"{}");
+    t.http.on("GET","/:/timeline",200,"");t.http.on("GET","/media/subscriptions?",200,kRules);
+    t.http.on("GET","/media/subscriptions/scheduled",200,kGrabs);
+    t.sign_in();auto settle=[&]{for(int i=0;i<8;++i)t.tick(250);};settle();
+    auto status=[&]{return util::parse_json(t.storage.read("glasshouse-status.json").value_or("{}"));};
+    auto command=[&](const std::string& action,const std::string& req,const std::string& scope="",const std::string& id=""){
+        auto j=util::Json::object();j.set("version",util::Json::integer(1));j.set("expires",util::Json::integer(1700000060));j.set("action",util::Json::string(action));j.set("requestId",util::Json::string(req));j.set("scope",util::Json::string(scope));j.set("id",util::Json::string(id));t.storage.write("glasshouse-command.json",j.dump());settle();};
+    auto snapshot=t.storage.read("glasshouse-home.json");
+    CHECK(snapshot&&snapshot->find("continueWatching")!=std::string::npos&&snapshot->find("tok-xyz")==std::string::npos,"bridge publishes token-free local home");
+    CHECK(status()->get("ready").as_bool(),"bridge announces ready profile");
+    auto published=util::parse_json(snapshot.value_or("{}"));
+    CHECK(published&&published->get("continueReady").as_bool()&&published->get("continueWatching").size()>0,"bridge publishes real continue watching independently");
+    CHECK(published&&published->get("recentReady").as_bool(),"bridge reports recent row readiness");
+    app::publish_glasshouse_home(t.storage,c.auth,{}, {},1700000001,{},false,true);
+    auto partial=util::parse_json(t.storage.read("glasshouse-home.json").value_or("{}"));
+    CHECK(partial&&published&&partial->get("continueWatching").size()==published->get("continueWatching").size(),"partial update preserves successful profile row");
+    CHECK(!app::parse_glasshouse_command(R"({"version":2,"expires":1700000060,"action":"live","requestId":"x"})",1700000000),"bridge rejects incompatible versions");
+    CHECK(!app::parse_glasshouse_command(R"({"version":1,"expires":1699999999,"action":"live","requestId":"x"})",1700000000),"bridge rejects expired commands");
+    CHECK(!app::parse_glasshouse_command(R"({"version":1,"expires":1700000060,"action":"open","requestId":"x","scope":"s","id":"../101"})",1700000000),"bridge rejects nonlocal media keys");
+    command("liveManual","wrong","wrong");CHECK(status()->get("lastCommandResult").as_string()=="scopeMismatch","bridge rejects stale profile scope");
+    app::remember_live_channel(t.storage,c.auth,"10");
+    auto other=c.auth;other.profile_uuid="other";CHECK(app::last_live_channel(t.storage,other).empty(),"last channel scoped to profile");
+    command("liveManual","manual");CHECK(status()->get("liveActive").as_bool()&&status()->get("channel").as_string()=="10","bridge resumes saved live channel");
+    int tunes=t.http.count("/tune");
+    for(const auto* action:{"live","guide","channelUp","channelDown"}){command(action,action);CHECK(status()->get("lastCommandId").as_string()=="manual"&&t.http.count("/tune")==tunes,"legacy automatic and remote commands ignored");}
+    command("open","open",app::glasshouse_scope(c.auth),"101");CHECK(status()->get("lastCommandResult").as_string()=="accepted"&&!status()->get("liveActive").as_bool(),"bridge opens local detail and exits live");
+    CHECK(!t.storage.read("glasshouse-command.json"),"mailbox consumed");
+    Rig standalone;standalone.sign_in();standalone.tick(250);CHECK(!standalone.storage.read("glasshouse-status.json")&&!standalone.storage.read("glasshouse-home.json"),"standalone desktop has no bridge dependency");
+}
+
+void test_update_screen(){
+    Rig t;auto& c=t.app->context();int installs=0; c.identity.version="1.0.0";
+    c.install_update=[&](const app::UpdatePackage& p){++installs;CHECK(p.version=="1.0.1"&&p.sha256==std::string(64,'a'),"installer receives validated release");return util::Result<bool>::ok(true);};
+    t.sign_in();CHECK(t.http.count("api.github.com")==0,"empty TV update repository avoids startup network");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,710);t.frame();
+    CHECK(t.shows("Software update")&&t.shows("Not configured"),"TV settings exposes unconfigured updater");
+    t.app->on_pointer_click(700,520);t.tick();t.tick();CHECK(t.shows("No update repository configured"),"disabled update screen is explicit");
+    CHECK(t.http.count("api.github.com")==0&&installs==0,"disabled update screen does not request or install");t.key(Key::Back);
+    c.update_repository="owner/webzy";
+    t.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"Test release"})");
+    t.http.on("GET",".manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.1\",\"ipkUrl\":\"webzy.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
+    t.frame();t.app->on_pointer_click(700,520);t.tick();t.tick();
+    CHECK(t.shows("Webzy 1.0.1 is available")&&t.shows("Test release"),"update screen checks release and displays notes");
+    t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows("Install now")&&installs==0,"update install needs a separate confirmation");
+    t.key(Key::Back);CHECK(installs==0&&t.http.count(".manifest.json")==0,"Back cancels update confirmation");
+    t.key(Key::Right);t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();
+    CHECK(installs==1&&t.shows_part("Installer accepted the request"),"confirmed update performs one verified handoff, not fake installed status");
+    t.key(Key::Back);t.frame();t.app->on_pointer_click(700,520);t.tick();t.tick();
+    CHECK(t.shows_part("Update request already submitted")&&installs==1,"same process cannot submit another install");
+    Rig desktop;auto& dc=desktop.app->context();dc.identity.version="1.0.0";dc.update_repository="ComicoX/webzy";dc.update_platform="linux-x86_64";
+    desktop.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"Desktop release"})");
+    desktop.sign_in();CHECK(dc.update_release&&dc.update_release->available&&desktop.http.count("api.github.com")==1,"desktop checks at startup without installer");
+    dc.nav.push(std::make_unique<screens::UpdateScreen>(dc));desktop.tick();desktop.tick();
+    CHECK(desktop.shows("Webzy 1.0.1 is available")&&desktop.shows_part("Update using your package manager")&&!desktop.shows("Install update"),"unmanaged desktop offers manual update guidance");
+}
+
+void test_sign_in_and_home() {
+    Rig t;
+    t.app->start();
+    t.tick();
+    CHECK(t.shows("AB12"), "login screen shows the PIN code");
+    CHECK(t.shows("plex.tv/link"), "login screen says where to enter it");
+    CHECK(t.storage.read("auth.json").has_value(), "client id persisted on first run");
+    t.tick(2000); t.tick();
+    CHECK(t.shows("AB12"), "still waiting while the PIN is unclaimed");
+
+    t.http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"tok-xyz"})");
+    t.tick(2000); t.tick(); t.tick(); t.tick(); t.tick();
+    CHECK(t.shows("Continue Watching"), "home screen reached after the PIN is claimed");
+    CHECK(!t.shows("Home Server"), "home hides the server name by default");
+    CHECK(t.shows("Alpha") && t.shows("Show A") && t.shows("Show B"), "continue-watching titles");
+    CHECK(!t.shows("Sign out"), "home navigation is collapsed by default");
+    t.key(Key::Ok);
+    CHECK(t.shows("Movies") && t.shows("TV Shows") && t.shows("Search") && t.shows("Discover") && t.shows("Watchlist") && !t.shows("Sign out"), "drawer lists library and catalog destinations");
+    CHECK(!t.shows("Navigation"),"drawer heading removed");
+    t.key(Key::Back);
+    CHECK(!t.shows("Sign out"), "back closes the drawer without quitting");
+    CHECK(t.shows("S1E2  Second"), "in-progress episode preferred and labelled");
+    auto saved = util::parse_json(*t.storage.read("auth.json"));
+    CHECK(saved && saved->get("token").as_string() == "tok-xyz" && saved->get("serverId").as_string() == "srv-1", "token and server saved");
+    t.tick();  // deliver the image fetches started while drawing
+    CHECK(t.r.created > 0, "poster images were fetched and turned into textures");
+    CHECK(t.http.count("192-168-1-9.abc.plex.direct:32400/library/sections") >= 1, "local connection preferred");
+    t.key(Key::Back);CHECK(t.shows("Exit Webzy?")&&!t.app->wants_quit(),"root back opens exit confirmation");
+    t.key(Key::Ok);CHECK(!t.app->wants_quit()&&!t.shows("Exit Webzy?"),"exit defaults to cancel");
+    t.key(Key::Back);t.key(Key::Right);t.key(Key::Ok);CHECK(t.app->wants_quit(),"explicit exit confirms shutdown");
+}
+
+void test_home_discovery(){
+    Rig t;
+    t.http.on("GET","/hubs?count=12",200,R"({"MediaContainer":{"Hub":[{"title":"Recently Added Movies","hubIdentifier":"movie.recentlyadded","Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha"}]},{"title":"Recently Added TV","hubIdentifier":"tv.recentlyadded","Metadata":[{"ratingKey":"90","type":"show","title":"Show A"}]}]}})");
+    t.sign_in();
+    CHECK(t.shows("Continue Watching")&&!t.shows("Recently Added Movies"),"default Home displays only Continue Watching shelf");
+    t.key(Key::Down);t.key(Key::Down);
+    CHECK(t.shows("Recently Added Movies"),"down navigates to discovery");
+    t.key(Key::Ok);t.tick();CHECK(t.shows("A film."),"discovery card opens movie detail");
+    t.key(Key::Back);t.key(Key::Down);
+    CHECK(t.shows("Recently Added TV"),"next hub scrolls into view");
+    t.key(Key::Yellow);CHECK(!t.shows("Hide this shelf"),"home no longer opens shelf management");
+    auto& ctx=t.app->context();ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
+    t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
+    CHECK(t.shows("Home recommendations"),"home recommendations managed in interface settings");
+}
+
+void test_new_detail_shelves(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","/library/metadata/701?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"701","type":"movie","title":"Shelf Movie","summary":"Shelf synopsis","Role":[{"id":12,"tag":"A Person","role":"Lead"}],"Extras":{"Metadata":[{"ratingKey":"702","type":"clip","title":"Bonus clip"}]}}]}})");
+    t.http.on("GET","/library/metadata/701/related",200,R"({"MediaContainer":{"Hub":[{"Metadata":[{"ratingKey":"703","type":"show","title":"Related series"}]}]}})");
+    t.http.on("GET","/library/sections/1/all?actor=12",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"704","type":"movie","title":"Person movie"}]}})");
+    t.http.on("GET","/library/sections/2/all?actor=12",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"705","type":"show","title":"Person show"}]}})");
+    plex::MediaItem preview;preview.type="movie";preview.rating_key="701";preview.title="Shelf Movie";
+    ctx.nav.push(std::make_unique<screens::DetailScreen>(ctx,preview));t.tick();t.tick();t.tick();
+    CHECK(t.shows("Cast & Crew")&&t.shows("A Person")&&t.shows("Shelf synopsis"),"movie detail shows cast shelf with description");
+    t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.shows("Person movie")&&t.shows("Person show"),"selecting cast opens filtered movie and show grid");
+    t.key(Key::Back);t.tick();t.key(Key::Down);
+    CHECK(t.shows("Extras")&&t.shows("Bonus clip"),"Down scrolls from cast to extras");
+    t.key(Key::Down);CHECK(t.shows("Related Movies & TV Shows")&&t.shows("Related series"),"Down scrolls to related media shelf");
+    t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);CHECK(t.shows("Shelf synopsis"),"Up returns to movie overview");
+}
+
+void test_show_resume_selection(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","/library/metadata/800?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"800","type":"show","title":"Resume series","leafCount":4}]}})");
+    t.http.on("GET","/library/metadata/800/children",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"810","type":"season","title":"Season 1","index":1,"leafCount":2},{"ratingKey":"820","type":"season","title":"Season 2","index":2,"leafCount":2}]}})");
+    t.http.on("GET","/library/metadata/800/allLeaves",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"811","type":"episode","title":"Earlier unwatched","parentRatingKey":"810","parentIndex":1,"index":1},{"ratingKey":"822","type":"episode","title":"Started episode","parentRatingKey":"820","parentIndex":2,"index":2,"viewOffset":120000,"lastViewedAt":50}]}})");
+    t.http.on("GET","/library/metadata/820?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"820","type":"season","title":"Season 2","index":2}]}})");
+    t.http.on("GET","/library/metadata/820/children",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"821","type":"episode","title":"Other episode","parentIndex":2,"index":1},{"ratingKey":"822","type":"episode","title":"Started episode","parentIndex":2,"index":2,"viewOffset":120000,"lastViewedAt":50}]}})");
+    t.http.on("GET","/library/metadata/822?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"822","type":"episode","title":"Started episode","summary":"Resume target","duration":1200000,"viewOffset":120000}]}})");
+    plex::MediaItem preview;preview.type="show";preview.rating_key="800";preview.title="Resume series";
+    ctx.nav.push(std::make_unique<screens::DetailScreen>(ctx,preview));t.tick();t.tick();t.tick();
+    t.key(Key::Ok);t.tick();t.tick();CHECK(t.shows("Season 2")&&t.shows("E2  Started episode"),"show opens preselected most recently started season");
+    t.key(Key::Ok);t.tick();t.tick();CHECK(t.shows("Resume target")&&t.shows("Resume from 2:00"),"season opens preselected in-progress episode");
+}
+
+void test_home_recent_dedup_and_drawer(){
+    Rig t;
+    t.http.on("GET","/hubs?count=12",200,R"({"MediaContainer":{"Hub":[{"title":"Recently Added Movies","hubIdentifier":"movie.recentlyadded","Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha"},{"ratingKey":"101","type":"movie","title":"Duplicate movie"}]},{"title":"Recently Added TV","hubIdentifier":"tv.recentlyadded","Metadata":[{"ratingKey":"90","type":"show","title":"Show A"},{"ratingKey":"204","type":"episode","grandparentRatingKey":"90","title":"Duplicate episode"}]}]}})");
+    t.sign_in();t.key(Key::Down);t.key(Key::Down);
+    CHECK(!t.shows("Duplicate movie")&&!t.shows("View details  >"),"Home removes duplicate recent movies and big details button");
+    t.key(Key::Down);CHECK(!t.shows("Duplicate episode"),"Home deduplicates recent episodes against their show");
+    t.key(Key::Left);CHECK(t.shows("Settings")&&t.shows("Search"),"Left from first card opens drawer");
+    t.key(Key::Right);CHECK(!t.shows("Settings"),"Right closes drawer and returns to card navigation");
+}
+
+void test_home_layout_and_profiles(){
+    Rig t;
+    t.http.on("GET","/hubs?count=12",200,R"({"MediaContainer":{"Hub":[{"title":"Recommended","hubIdentifier":"recommend","Metadata":[{"ratingKey":"999","type":"movie","title":"Recommended title"}]},{"title":"Recently Added Movies","hubIdentifier":"movie.recentlyadded","Metadata":[{"ratingKey":"101","type":"movie","title":"Recent A"}]},{"title":"Recently Added Movies","hubIdentifier":"other.recent","Metadata":[{"ratingKey":"102","type":"movie","title":"Recent B"}]}]}})");
+    t.sign_in();auto& ctx=t.app->context();
+    CHECK(ctx.settings.home_rows==1&&t.shows("Continue Watching")&&!t.shows("Recently Added Movies"),"default one Home shelf");
+    ctx.settings.home_rows=2;ctx.save_settings();t.frame();
+    CHECK(t.r.has("Continue Watching")&&t.r.has("Recently Added Movies")&&!t.r.has("Recommended"),"recent shelf immediately follows continue watching");
+    ctx.settings.home_rows=3;ctx.save_settings();t.frame();
+    CHECK(t.r.has("Continue Watching")&&t.r.has("Recently Added Movies")&&t.r.has("Recommended")&&std::count(t.r.texts.begin(),t.r.texts.end(),"Recently Added Movies")==1,"three rows deduplicate shelves and preserve priority");
+    CHECK(!t.r.has("CONTINUE WATCHING")&&app::load_settings(t.storage).home_rows==3,"three rows hide preview and persist");
+    t.http.on("GET","/home/users",200,kHomeUsers);ctx.auth.profile_uuid="u-admin";
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.shows("Profiles on this device")&&t.shows("Visible   Kids"),"settings loads profile visibility choices");
+    t.key(Key::Down);t.key(Key::Ok);CHECK(app::load_settings(t.storage).hidden_profiles==std::vector<std::string>{"u-kid"},"profile hide persists by UUID");
+    t.key(Key::Back);t.key(Key::Back);ctx.nav.push(std::make_unique<screens::ProfileScreen>(ctx,false));t.tick();t.tick();
+    CHECK(t.shows("Cosmin")&&!t.shows("Kids"),"hidden profile excluded from picker");
+    t.key(Key::Back);
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(app::load_settings(t.storage).hidden_profiles.empty(),"restore all profiles persists");
+}
+void test_desktop_instance(){
+#ifndef WEBZY_WEBOS
+    auto dir=std::filesystem::temp_directory_path()/ ("webzy-instance-test-"+std::to_string(getpid()));
+    std::filesystem::remove_all(dir);
+    {platform::DesktopInstance first, second;CHECK(first.start(dir.string())==platform::DesktopInstance::Result::Owner,"first desktop instance owns lock");CHECK(second.start(dir.string())==platform::DesktopInstance::Result::Activated,"second launch notifies owner");CHECK(first.activation_requested()&&!first.activation_requested(),"activation delivered once");}
+    {platform::DesktopInstance third;CHECK(third.start(dir.string())==platform::DesktopInstance::Result::Owner,"desktop lock released on exit");}
+    std::filesystem::remove_all(dir);
+#endif
+}
+
+void test_audio_boost_dropdown(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("100%")&&t.shows("150%")&&t.shows("200%"),"Audio boost uses a dropdown with selectable levels");
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(app::load_settings(t.storage).audio_boost==150,"Audio boost dropdown saves chosen value");
+    t.key(Key::Ok);t.key(Key::Down);t.key(Key::Back);
+    CHECK(app::load_settings(t.storage).audio_boost==150,"Back cancels uncommitted boost selection");
+    t.key(Key::Down);CHECK(t.shows("Allow app audio downmix"),"audio settings expose downmix toggle");
+    CHECK(t.shows_part("On uses mpv")&&!t.shows_part("On allows stereo PCM"),"desktop audio settings describe desktop only");
+    ctx.identity.platform="webOS";
+    CHECK(t.shows_part("On allows stereo PCM")&&!t.shows_part("On uses mpv"),"TV audio settings describe TV only");
+    ctx.identity.platform="Linux";
+    t.key(Key::Ok);CHECK(!app::load_settings(t.storage).allow_audio_downmix,"downmix toggle persists off");
+    t.key(Key::Ok);CHECK(app::load_settings(t.storage).allow_audio_downmix,"downmix toggle persists on");
+}
+
+void test_cloud_home_shelves(){
+    Rig t;
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"Trending movies","hubIdentifier":"trending","Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud movie"}]},{"title":"Followers’ Favorites","hubIdentifier":"followersFavorites","Metadata":[{"ratingKey":"social-a","type":"movie","title":"Social movie"}]}]}})");
+    t.http.on("GET","discover.provider.plex.tv/library/sections/watchlist/all",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-b","type":"show","title":"Cloud show"}]}})");
+    t.http.on("GET","discover.provider.plex.tv/library/metadata/cloud-a",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud movie","summary":"Unowned movie synopsis","watchlisted":false}]}})");
+    t.sign_in();t.tick();
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Down);
+    CHECK(t.shows("Trending movies")&&t.shows("Cloud movie"),"Discover shelf visible after local recently added");
+    CHECK(std::none_of(t.app->context().home_shelves.begin(),t.app->context().home_shelves.end(),[](const auto& h){return h.first.find("followersFavorites")!=std::string::npos;}),"Followers Favorites excluded from Home shelves and visibility options");
+    t.key(Key::Ok);t.tick();
+    CHECK(t.shows("Unowned movie synopsis")&&t.shows("Add to Watchlist"),"home cloud title opens hydrated cloud detail");
+    CHECK(t.http.count("discover.provider.plex.tv/library/metadata/cloud-a")==1,"cloud home item uses provider metadata");
+    t.key(Key::Back);t.key(Key::Down);
+    CHECK(!t.shows("Your Watchlist")&&!t.shows("Cloud show"),"Watchlist excluded from home shelves");
+}
+
+void test_cloud_catalog_and_relay(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    ctx.party_transport=[](){return std::unique_ptr<net::ITransport>{};};
+    CHECK(!t.shows("Watch Together"),"no relay hides Watch Together");
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
+    t.key(Key::Left);for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Right);
+    t.key(Key::Ok);
+    CHECK(t.app->top()->wants_text_input(),"relay editor supports desktop text input");
+    t.app->top()->on_text("wss://relay.example/v1/ws");t.key(Key::Green);
+    CHECK(ctx.party_relay=="wss://relay.example/v1/ws"&&app::load_settings(t.storage).relay_configured,"relay editor persists valid address");
+    t.key(Key::Back);t.key(Key::Ok);CHECK(t.shows("Watch Together"),"configured relay enables navigation");t.key(Key::Back);
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Right);
+    t.key(Key::Ok);
+    t.app->top()->on_text(std::string(ctx.party_relay.size(),'\b'));t.app->top()->on_text("http://invalid");t.key(Key::Green);
+    CHECK(t.app->top()->wants_text_input()&&ctx.party_relay=="wss://relay.example/v1/ws","invalid relay rejected");
+    t.app->top()->on_text(std::string(14,'\b'));t.key(Key::Green);t.key(Key::Back);
+    t.key(Key::Ok);CHECK(ctx.party_relay.empty()&&!t.shows("Watch Together"),"clear relay disables room access");t.key(Key::Back);
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"Trending now","Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud title","Guid":[{"id":"imdb://tt123"}]}]}]}})");
+    t.http.on("GET","discover.provider.plex.tv/library/metadata/cloud-a",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud title","Summary":[{"tag":"Cloud description"}],"contentRating":"PG-13","year":2024,"duration":6000000,"Genre":[{"tag":"Drama"}],"watchlisted":false,"Guid":[{"id":"imdb://tt123"}]}]}})");
+    t.http.on("PUT","/actions/addToWatchlist",200,"");
+    t.http.on("PUT","/actions/removeFromWatchlist",204,"");
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();t.tick();
+    CHECK(t.shows("Discover")&&t.shows("Cloud title")&&t.shows("Trending now"),"Discover displays cloud recommendation");
+    t.tick(400);t.tick();CHECK(t.shows("Cloud description")&&t.shows_part("PG-13"),"focused cloud title hydrates preview metadata");
+    t.key(Key::Ok);t.tick();CHECK(t.shows("Add to Watchlist")&&!t.shows("Remove from Watchlist")&&t.shows("Cloud description")&&t.shows_part("100 min")&&t.shows_part("Drama"),"cloud detail shows full metadata and one Watchlist action");t.key(Key::Ok);
+    CHECK(t.http.count("/actions/addToWatchlist")==1&&t.shows("Added to Watchlist")&&t.shows("Remove from Watchlist")&&!t.shows("Add to Watchlist"),"cloud detail adds title and toggles action");
+    t.key(Key::Ok);CHECK(t.http.count("/actions/removeFromWatchlist")==1&&t.shows("Add to Watchlist"),"same action removes title");
+    t.key(Key::Back);t.key(Key::Back);
+    t.http.on("GET","discover.provider.plex.tv/library/sections/watchlist/all",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud title"}]}})");
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,true));t.tick();t.tick();
+    CHECK(t.shows("Watchlist")&&t.shows("Cloud title"),"Watchlist displays cloud title");
+    t.key(Key::Ok);t.tick();CHECK(t.shows("Remove from Watchlist")&&t.shows("Cloud description"),"Watchlist detail hydrates and shows removal action");
+    CHECK(std::none_of(t.http.log.begin(),t.http.log.end(),[](const auto& r){return r.url.find("/library/metadata/cloud-a")!=std::string::npos&&!r.url.starts_with("https://discover.provider.plex.tv/");}),"cloud keys never queried as local metadata");
+}
+
+void test_discover_filters(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"Recommended","Metadata":[{"ratingKey":"m1","type":"movie","title":"Movie Z","Genre":[{"tag":"Drama"}],"year":2020},{"ratingKey":"s1","type":"show","title":"Series A","Genre":[{"tag":"Comedy"}],"year":2024}]}]}})");
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();
+    CHECK(t.shows("Filters / Sort"),"Discover filters available before shelf results arrive");
+    t.key(Key::Yellow);CHECK(t.shows("Genre")&&t.shows_part("Comedy"),"initial genre choices independent of shelf hydration");t.key(Key::Back);t.tick();t.tick();
+    CHECK(t.shows("Movie Z")&&t.shows("Series A"),"unfiltered Discover displays both types");
+    t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows("Type")&&t.shows_part("TV shows")&&t.shows_part("Comedy"),"Discover filters accessible from keyboard");
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Results")&&t.shows("Series A")&&!t.shows("Movie Z")&&!t.shows("Recommended"),"Discover type filter replaces shelves with poster results");
+    t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
+    CHECK(t.shows("Movie Z")&&t.shows("Series A"),"reset restores original catalog");
+    t.key(Key::Ok);t.key(Key::Right);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Series A")&&!t.shows("Movie Z"),"Discover genre filter applies to returned metadata");
+}
+
+void test_discover_pagination(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"First shelf","hubIdentifier":"first","key":"/hubs/first","Metadata":[{"ratingKey":"m1","type":"movie","title":"First movie"}]},{"title":"Deferred shelf","hubIdentifier":"deferred","key":"/hubs/deferred"}]}})");
+    t.http.on("GET","/hubs/first?X-Plex-Container-Start=1",200,R"({"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"m2","type":"movie","title":"Second movie"}]}})");
+    t.http.on("GET","/hubs/deferred?X-Plex-Container-Start=0",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"m2","type":"movie","title":"Second movie"}]}})");
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();t.tick();
+    t.key(Key::Yellow);t.key(Key::Down);t.key(Key::Ok);for(int i=0;i<8;++i)t.tick();
+    CHECK(t.shows("Results")&&t.shows("First movie")&&t.shows("Second movie"),"filtered Discover appends provider pages in poster grid");
+    CHECK(std::count(t.r.texts.begin(),t.r.texts.end(),"Second movie")==1,"filtered Discover deduplicates repeated titles across shelves");
+    CHECK(t.http.count("/hubs/first?X-Plex-Container-Start=1")==1,"filtered Discover stops requesting exhausted pages");
+}
+
+void test_discover_catalog_genre_pages(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[]}})");
+    t.http.on("GET","discover.provider.plex.tv/library/sections",200,R"({"MediaContainer":{"Directory":[{"key":"movies","type":"movie","title":"Movies"}]}})");
+    t.http.on("GET","/library/sections/movies/genre",200,R"({"MediaContainer":{"Directory":[{"key":"42","title":"Crime"}]}})");
+    auto page=[](int start,int end){auto root=util::Json::object(),mc=util::Json::object(),items=util::Json::array();
+        for(int i=start;i<end;++i){auto item=util::Json::object(),genres=util::Json::array(),genre=util::Json::object();genre.set("tag",util::Json::string("Crime"));genres.push(std::move(genre));item.set("Genre",std::move(genres));item.set("ratingKey",util::Json::string("crime-"+std::to_string(i)));item.set("title",util::Json::string("Crime film "+std::to_string(i)));item.set("type",util::Json::string("movie"));items.push(std::move(item));}mc.set("Metadata",std::move(items));mc.set("totalSize",util::Json::integer(40));root.set("MediaContainer",std::move(mc));return root.dump();};
+    t.http.on("GET","/library/sections/movies/all?X-Plex-Container-Start=0&",200,page(0,25));
+    t.http.on("GET","/library/sections/movies/all?X-Plex-Container-Start=25&",200,page(25,40));
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();t.tick();
+    t.key(Key::Yellow);t.key(Key::Right);for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Ok);
+    for(int i=0;i<6;++i)t.tick();
+    CHECK(t.shows("Crime film 0"),"genre browse finds catalog titles outside recommendation shelves");
+    CHECK(t.http.count("genre=42")==1,"Crime filter uses provider-advertised genre ID");
+    for(int i=0;i<5;++i){t.key(Key::Down);t.tick();t.tick();}
+    CHECK(t.shows("Crime film 35"),"scrolling reaches second catalog page");
+    CHECK(t.http.count("/library/sections/movies/all?X-Plex-Container-Start=25&")==1,"genre catalog prefetches next page once");
+    for(int i=0;i<5;++i)t.tick();
+    CHECK(t.http.count("/library/sections/movies/all?X-Plex-Container-Start=40&")==0,"catalog stops at advertised total");
+}
+
+void test_catalog_local_match(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","discover.provider.plex.tv/library/metadata/cloud-match",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-match","title":"Alpha","type":"movie","Guid":[{"id":"imdb://tt999"}],"watchlisted":true}]}})");
+    t.http.on("GET","/library/all?guid=",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"101","title":"Alpha","type":"movie","Guid":[{"id":"imdb://tt999"}]}]}})");
+    plex::MediaItem cloud;cloud.rating_key="cloud-match";cloud.type="movie";cloud.title="Alpha";
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,cloud));t.tick();t.tick();t.tick();
+    CHECK(t.shows("Resume from 2:00")&&t.shows("A film."),"matching cloud title automatically opens playable library details");
+    t.key(Key::Right);CHECK(t.shows("Start over"),"start over icon exposes its focused label");
+    t.key(Key::Back);CHECK(t.shows("Continue Watching"),"back from auto-matched search detail returns directly to prior screen");
+}
+
+void test_catalog_guid_fallback(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","discover.provider.plex.tv/library/metadata/5d776b00ad5437001f79c901",200,R"({"MediaContainer":{"Metadata":{"ratingKey":"5d776b00ad5437001f79c901","title":"Alpha","type":"movie","Guid":{"id":"imdb://tt999"},"watchlisted":false}}})");
+    t.http.on("GET","/library/all?guid=",200,R"({"MediaContainer":{"Metadata":[]}})");
+    t.http.on("GET","/library/metadata/101",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"101","title":"Alpha","type":"movie","guid":"plex://movie/5d776b00ad5437001f79c901","summary":"Verified library copy","duration":6000000,"Media":[{"Part":[{"key":"/library/parts/55/file.mkv"}]}]}]}})");
+    plex::MediaItem cloud;cloud.rating_key="5d776b00ad5437001f79c901";cloud.type="movie";cloud.title="Alpha";
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,cloud));t.tick();t.tick();t.tick();
+    CHECK(t.shows("Play")&&t.shows("Verified library copy"),"title search fetches local metadata and verifies primary Plex GUID");
+    CHECK(t.http.count("/library/metadata/101")>=2,"local candidate hydrated before choosing it");
+    t.key(Key::Back);
+    t.http.on("GET","/library/metadata/101",200,kMetadata); // Same title but no identity match.
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,cloud));t.tick();t.tick();
+    CHECK(t.shows("Add to Watchlist")&&!t.shows("Play"),"title alone does not falsely match a different library movie");
+}
+
+void test_detail_and_playback() {
+    Rig t;
+    t.sign_in();
+    t.key(Key::Down);    // focus continue-watching row
+    t.key(Key::Right);   // movie "Alpha" (second card)
+    t.key(Key::Ok);      // open detail
+    t.tick();
+    CHECK(t.shows("Alpha") && t.shows("A film."), "detail shows title and summary");
+    CHECK(t.shows("Resume from 2:00"), "resume button for a partly watched movie");
+    t.key(Key::Right);CHECK(t.shows("Start over"),"restart icon label on focus");t.key(Key::Left);
+
+    t.key(Key::Ok);      // Resume
+    CHECK(t.player.position_ms() == 120000, "playback starts at the resume point");
+    CHECK(t.player.state() == webzy::PlaybackState::Playing, "player is playing");
+    t.tick(1000);
+    CHECK(t.player.position_ms() == 121000, "mock clock advances with ticks");
+    CHECK(t.shows("PLAYING"), "overlay visible on start");
+    CHECK(t.http.count("/:/timeline") >= 1, "progress reported");
+    bool saw_playing = false;
+    for (auto& rq : t.http.log) if (rq.url.find("/:/timeline") != std::string::npos && rq.url.find("state=playing") != std::string::npos && rq.url.find("ratingKey=101") != std::string::npos) saw_playing = true;
+    CHECK(saw_playing, "timeline playing report for ratingKey 101");
+
+    t.key(Key::Right);
+    CHECK(t.player.position_ms() == 151000, "Right seeks forward 30 s");
+    for(int i=0;i<40;++i) t.app->on_key(Key::Right,true);
+    CHECK(t.player.position_ms()==151000,"held remote seek does not repeat");
+    t.player.pending_seek=true;
+    t.key(Key::Right);
+    CHECK(t.player.position_ms()==151000,"new seek ignored while previous seek pending");
+    t.player.pending_seek=false;
+    t.key(Key::Left);
+    CHECK(t.player.position_ms() == 141000, "Left seeks back 10 s");
+    t.key(Key::Ok);
+    CHECK(t.player.state() == webzy::PlaybackState::Paused && t.shows("PAUSED"), "OK pauses");
+
+    const int before = t.http.count("state=stopped");
+    t.key(Key::Back);
+    CHECK(t.http.count("state=stopped") == before + 1, "stopped reported on exit");
+    CHECK(t.http.count("/:/scrobble") == 0, "not marked watched when stopped early");
+    CHECK(t.shows("Alpha"), "back on the detail screen");
+    t.key(Key::Back);
+    CHECK(t.shows("Continue Watching"), "back on home");
+
+    // Playing to the end marks the item watched.
+    t.key(Key::Ok); t.tick();            // focus is still on "Alpha" in the continue-watching row
+    t.key(Key::Right); t.key(Key::Ok);   // "Start over"
+    CHECK(t.player.position_ms() == 0, "start over begins at 0");
+    t.tick(1000);
+    t.player.seek_ms(t.player.duration_ms() - 200);
+    t.tick(500);
+    CHECK(t.http.count("/:/scrobble") >= 1, "finishing playback marks the item watched");
+    CHECK(t.shows("Alpha") && !t.shows("PLAYING"), "returned to detail after the end");
+}
+
+void test_library_paging() {
+    Rig t;
+    t.sign_in();
+    t.key(Key::Ok); for(int i=0;i<3;++i)t.key(Key::Down);   // Movies in drawer
+    t.key(Key::Ok);
+    t.tick(); t.tick();
+    CHECK(t.shows("Movies") && t.shows("57 items"), "library header with total");
+    CHECK(t.shows("Alpha") && t.shows("Beta"), "library items drawn");
+    CHECK(t.http.count("X-Plex-Container-Start=2") >= 1, "next page requested when focus is near the end");
+    t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows("Sort")&&t.shows("Watch status"),"library filter button reachable with navigation keys");
+    t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.http.count("unwatched=1")>=1,"keyboard filter selection changes server request");
+    t.key(Key::Back);
+    CHECK(t.shows("Continue Watching"), "Back returns to home");
+}
+
+void test_search() {
+    Rig t;
+    t.sign_in();
+    t.key(Key::Ok); t.key(Key::Ok);     // Open drawer, select Search
+    CHECK(t.shows("Search") && t.shows("Type to search"), "search screen opens");
+    t.key(Key::Ok);                    // 'a'
+    t.key(Key::Down); t.key(Key::Right); t.key(Key::Ok);   // row 1, col 1 = 'l'
+    for (int i = 0; i < 4; ++i) t.key(Key::Right);
+    t.key(Key::Ok);                    // 'p'
+    CHECK(t.shows("alp"), "typed query shown");
+    t.tick(300);
+    CHECK(t.http.count("/hubs/search") == 0, "search waits for typing to pause");
+    t.tick(400); t.tick();
+    CHECK(t.http.count("/hubs/search?query=alp") == 1 && t.http.count("discover.provider.plex.tv/library/search?")==1, "one debounced search per source");
+    CHECK(t.shows("Alpha"), "result drawn");
+    t.key(Key::Back);
+    CHECK(t.shows("Continue Watching"), "Back returns to home");
+}
+
+void test_unified_keyboard_search(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    ctx.set_desktop_fullscreen=[](bool){return true;};ctx.settings.desktop_onscreen_keyboard=false;
+    t.http.on("GET","discover.provider.plex.tv/library/search",200,R"({"MediaContainer":{"SearchResults":[{"SearchResult":[{"Metadata":{"ratingKey":"cloud-only","type":"movie","title":"Unowned film","Guid":[{"id":"imdb://tt4321"}],"watchlisted":false}}]}]}})");
+    t.http.on("GET","discover.provider.plex.tv/library/metadata/cloud-only",200,R"({"MediaContainer":{"Metadata":{"ratingKey":"cloud-only","type":"movie","title":"Unowned film","summary":"Full cloud synopsis","contentRating":"R","watchlisted":false,"Guid":[{"id":"imdb://tt4321"}]}}})");
+    ctx.nav.push(std::make_unique<screens::SearchScreen>(ctx));t.tick();
+    CHECK(t.app->top()->wants_text_input()&&!t.shows("SPC"),"physical keyboard enabled with virtual keyboard hidden");
+    t.app->top()->on_text("alpx");t.app->top()->on_text("\b");t.tick(700);t.tick();
+    CHECK(t.shows("alp")&&t.shows("Alpha")&&t.shows("Unowned film"),"typed and pasted search combines local and cloud");
+    t.key(Key::Green); // focus results
+    // Select unowned result by pointer on its row, rather than assuming fixture local count.
+    t.frame();
+    for(int i=0;i<6&&!t.shows("Full cloud synopsis");++i){
+        if(t.shows("Title details"))break;
+        t.key(Key::Down);
+    }
+    t.key(Key::Ok);t.tick();CHECK(t.shows("Full cloud synopsis")&&t.shows_part("R")&&t.shows("Add to Watchlist"),"unowned search result opens cloud details");
+}
+
+void test_expired_token_and_signout() {
+    {
+        Rig t;
+        t.storage.write("auth.json", R"({"clientId":"c1","token":"old","serverId":"srv-1"})");
+        t.app = std::make_unique<app::App>(t.exec, t.http, t.r, t.storage, t.player, plex::ClientIdentity{});
+        t.http.on("GET", "/resources", 401, "");
+        t.app->start(); t.tick(); t.tick();
+        CHECK(t.shows("Sign in to Plex"), "401 sends the user back to sign-in");
+        auto a = util::parse_json(*t.storage.read("auth.json"));
+        CHECK(a && a->get("token").as_string().empty() && a->get("clientId").as_string() == "c1", "stale token cleared, client id kept");
+    }
+    {
+        Rig t;
+        t.storage.write("auth.json", R"({"clientId":"c1","token":"good","serverId":"srv-1"})");
+        t.app = std::make_unique<app::App>(t.exec, t.http, t.r, t.storage, t.player, plex::ClientIdentity{});
+        t.app->start(); t.tick(); t.tick(); t.tick();
+        CHECK(t.shows("Continue Watching"), "saved token reconnects straight to home");
+        CHECK(t.http.count("/pins") == 0, "no PIN requested when already signed in");
+        t.key(Key::Ok); for (int i = 0; i < 6; ++i) t.key(Key::Down);
+        t.key(Key::Ok);t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);
+        CHECK(t.shows("Sign out of Plex?"),"sign out requires confirmation");t.key(Key::Ok);CHECK(t.shows("Settings"),"cancel sign out");t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);
+        CHECK(t.shows("Sign in to Plex"), "Sign out returns to the login screen");
+        auto a = util::parse_json(*t.storage.read("auth.json"));
+        CHECK(a && a->get("token").as_string().empty(), "sign out clears the token");
+    }
+    {
+        Rig t;
+        t.storage.write("auth.json", R"({"clientId":"c1","token":"good"})");
+        t.app = std::make_unique<app::App>(t.exec, t.http, t.r, t.storage, t.player, plex::ClientIdentity{});
+        t.http.fail("plex.direct");
+        t.app->start(); t.tick(); t.tick();
+        CHECK(t.shows("Could not connect"), "unreachable server shows an error");
+        t.http.rules.pop_back();   // network back
+        t.key(Key::Ok); t.tick(); t.tick();
+        CHECK(t.shows("Continue Watching"), "OK retries the connection");
+    }
+}
+
+void test_profiles() {
+    Rig t;
+    t.http.on("GET", "/home/users", 200, kHomeUsers);
+    t.http.on("POST", "/switch", 401, "");
+    t.http.on("POST", "/home/users/u-kid/switch?pin=1234", 200, R"({"authToken":"kid-token"})");
+    t.http.on("POST", "/home/users/u-admin/switch", 200, R"({"authToken":"admin-token"})");
+    t.app->start(); t.tick();
+    t.http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"acct-token"})");
+    t.tick(2000); t.tick(); t.tick();
+    CHECK(t.shows("Who's watching?"), "profile picker shown when the account has several profiles");
+    CHECK(t.shows("Cosmin") && t.shows("Kids") && t.shows("PIN"), "profiles listed, protected one marked");
+    t.key(Key::Right);
+    t.key(Key::Ok);
+    CHECK(t.shows("Enter PIN for Kids"), "protected profile asks for a PIN");
+    for (int i = 0; i < 4; ++i) t.key(Key::Ok);      // 1111
+    t.tick(); t.tick();
+    CHECK(t.shows("Incorrect PIN"), "wrong PIN is rejected with a message");
+    t.key(Key::Ok);                                  // 1
+    t.key(Key::Right); t.key(Key::Ok);               // 2
+    t.key(Key::Right); t.key(Key::Ok);               // 3
+    t.key(Key::Down); t.key(Key::Left); t.key(Key::Left); t.key(Key::Ok);   // 4
+    t.tick(); t.tick(); t.tick(); t.tick();
+    CHECK(t.shows("Continue Watching"), "home reached after the right PIN");
+    CHECK(t.shows_part("Kids"), "active profile named in the header");
+    auto a = util::parse_json(*t.storage.read("auth.json"));
+    CHECK(a && a->get("token").as_string() == "kid-token" && a->get("accountToken").as_string() == "acct-token" &&
+          a->get("profileName").as_string() == "Kids", "profile token saved, account token kept for switching");
+    bool used_profile_token = false;
+    for (auto& rq : t.http.log) if (rq.url.find("/library/sections") != std::string::npos && FakeHttp::header(rq, "X-Plex-Token") == "srvtok") used_profile_token = true;
+    CHECK(used_profile_token, "server calls use the server access token");
+    bool resources_with_kid = false;
+    for (auto& rq : t.http.log) if (rq.url.find("/resources") != std::string::npos && FakeHttp::header(rq, "X-Plex-Token") == "kid-token") resources_with_kid = true;
+    CHECK(resources_with_kid, "server discovery uses the profile token");
+
+    // Switch back from Home: Search, Movies, TV Shows, Switch profile
+    t.key(Key::Ok); for (int i = 0; i < 5; ++i) t.key(Key::Down);
+    t.key(Key::Ok);
+    CHECK(t.shows("Who's watching?"), "Switch profile reopens the picker");
+    t.key(Key::Left); t.key(Key::Ok);                // Cosmin (unprotected)
+    t.tick(); t.tick(); t.tick(); t.tick();
+    CHECK(t.shows("Continue Watching"), "switched profile loads home again");
+    auto b = util::parse_json(*t.storage.read("auth.json"));
+    CHECK(b && b->get("token").as_string() == "admin-token", "token replaced by the new profile's");
+}
+
+void test_profile_skipped_for_single_user() {
+    Rig t;
+    t.http.on("GET", "/home/users", 200, R"({"id":1,"users":[{"uuid":"u1","title":"Solo","admin":true}]})");
+    t.sign_in();
+    t.tick();
+    CHECK(t.shows("Continue Watching"), "no picker for a one-profile account");
+    CHECK(t.http.count("/switch") == 0, "no profile switch attempted");
+}
+
+void test_pointer() {
+    Rig t;
+    t.sign_in();
+    t.frame(); t.tick(); t.frame();
+    t.app->on_pointer_click(100, 65);                 // hamburger
+    t.frame();
+    t.app->on_pointer_click(120, 190);                // Search in drawer
+    t.tick();
+    CHECK(t.shows("Type to search"), "clicking a tile opens it");
+    t.app->on_pointer_click(1900, 1000);              // empty area: ignored
+    t.key(Key::Back);
+    CHECK(t.shows("Continue Watching"), "back on home");
+    t.frame();
+    t.app->on_pointer_move(500, 900);                 // hover the second continue-watching card
+    t.app->on_pointer_click(500, 900);
+    t.tick(); t.tick();
+    CHECK(t.shows("Alpha") && t.shows("Resume from 2:00"), "clicking a card opens its detail");
+    t.frame();
+    t.app->on_pointer_click(520, 650);                // the Resume button
+    t.tick();
+    CHECK(t.player.position_ms() >= 120000 && t.player.state() == webzy::PlaybackState::Playing, "clicking Resume plays from the resume point");
+    t.tick(100);
+    t.frame();
+    t.app->on_pointer_click(960, 915);                // middle of the progress bar
+    CHECK(t.player.position_ms() == 3000000, "clicking the progress bar seeks");
+    t.app->on_pointer_click(960, 400);                // elsewhere: pause
+    CHECK(t.player.state() == webzy::PlaybackState::Paused, "clicking the video toggles pause");
+    t.key(Key::Back);
+    t.key(Key::Back);
+    t.frame();
+    t.app->on_pointer_move(100, 65);                  // hover hamburger: focus on navigation
+    t.app->on_scroll(-1);                             // wheel down: continue-watching row
+    t.key(Key::Ok);
+    CHECK(t.shows("Resume from 2:00") && !t.shows("Type to search"), "wheel down moves focus down a row");
+}
+
+void test_video_frames_and_resume_guard() {
+    Rig t;
+    t.http.on("GET", "/library/metadata/101", 200, kMetadataNoDurationAnywhere);
+    t.sign_in();
+    t.key(Key::Down); t.key(Key::Right); t.key(Key::Ok); t.tick();
+    CHECK(t.shows("Resume from 2:00:00"), "resume offset beyond one hour shown");
+    t.key(Key::Ok);
+    CHECK(t.player.state() == webzy::PlaybackState::Playing, "resume beyond one hour starts playing");
+    t.tick(1000); t.tick(1000);
+    CHECK(t.player.state() == webzy::PlaybackState::Playing && t.shows("PLAYING"), "unknown duration never ends playback by itself");
+    CHECK(t.http.count("/:/scrobble") == 0, "an unknown duration is never marked watched");
+    t.player.frames = true;
+    t.frame();
+    CHECK(t.r.videos > 0, "engine video frames are drawn");
+    t.key(Key::Back);
+    CHECK(t.http.count("/:/scrobble") == 0, "leaving does not mark it watched");
+    CHECK(t.shows("Alpha"), "back on detail");
+
+    // Duration only present on Media is picked up.
+    Rig u;
+    u.http.on("GET", "/library/metadata/101", 200, kMetadataNoDuration);
+    u.sign_in();
+    u.key(Key::Down); u.key(Key::Right); u.key(Key::Ok); u.tick();
+    u.key(Key::Ok);
+    CHECK(u.player.duration_ms() == 9000000 && u.player.position_ms() == 7200000, "Media duration used when the item has none");
+}
+
+void test_watched_flow() {
+    Rig t;
+    t.http.on("GET", "/library/sections/1/all", 200, kWatchedMix);
+    t.http.on("GET", "/library/metadata/501", 200, kSeenMovie);
+    t.http.on("GET", "/:/unscrobble", 200, "");
+    t.sign_in();
+    t.key(Key::Ok); for(int i=0;i<3;++i)t.key(Key::Down); t.key(Key::Ok); t.tick(); t.tick();    // Movies library
+    CHECK(t.shows("Seen") && t.shows("Half") && t.shows("Series"), "library with mixed watched states");
+    CHECK(t.shows("\xE2\x9C\x93"), "watched item shows a check mark");
+    CHECK(t.shows("6"), "show shows its unwatched episode count");
+
+    t.key(Key::Ok); t.tick();                                  // open "Seen" (ratingKey 501)
+    CHECK(t.shows("Play"), "watched movie offers Play");
+    t.key(Key::Right); CHECK(t.shows("Mark unwatched"), "watched icon exposes its action on focus"); t.key(Key::Ok); t.tick(); t.tick();
+    CHECK(t.http.count("/:/unscrobble") == 1, "toggling a watched item sends unscrobble");
+    CHECK(t.http.count("key=501") >= 1, "for that item");
+    t.key(Key::Back);
+    t.tick(); t.tick();
+    CHECK(t.shows("Seen"), "library shown again (and refreshed)");
+    CHECK(t.http.count("X-Plex-Container-Start=0") >= 2, "library reloaded when returning to it");
+}
+
+void test_live_tv_flow() {
+    setenv("TZ", "UTC", 1);
+    tzset();
+    Rig t;
+    t.http.on("GET", "/livetv/dvrs", 200, kDvrs);
+    t.http.on("GET", "/media/providers", 200, kProviders);
+    t.http.on("GET", "/lineups/plex/channels", 200, kChannels);
+    t.http.on("GET", "/tv.plex.providers.epg.cloud:3/grid", 200, kGrid);
+    t.http.on("POST", "/tune", 200, kTune);
+    t.http.on("GET", "/transcode/universal/decision", 200, R"({"MediaContainer":{"transcodeDecisionText":"Requested quality limit","Metadata":[{"Media":[{"videoCodec":"h264","audioCodec":"aac","Part":[{"decision":"transcode","videoDecision":"transcode","audioDecision":"copy"}]}]}]}})");
+    t.http.on("GET", "/:/timeline", 200, "");
+    t.http.on("GET", "/media/subscriptions?", 200, kRules);
+    t.http.on("GET", "/media/subscriptions/scheduled", 200, kGrabs);
+    t.http.on("GET", "/media/subscriptions/template", 200, kTemplates);
+    t.http.on("POST", "/media/subscriptions?", 200, "{}");
+    t.http.on("DELETE", "/media/grabbers/operations/op1", 200, "");
+    t.sign_in();
+    t.app->context().now_epoch = [] { return static_cast<int64_t>(1700000000); };
+    t.app->context().settings.audio_boost=350;t.player.local_gain=true;
+    t.tick(); t.tick();
+    t.key(Key::Ok);
+    CHECK(t.shows("Live TV"), "Home drawer offers Live TV when the server has a DVR");
+    for(int i=0;i<5;++i)t.key(Key::Down); // Live TV after Search, Discover, Watchlist and libraries
+    t.key(Key::Ok); t.tick(); t.tick();
+    CHECK(t.shows("What's On") && t.shows("Guide") && t.shows("Recordings"), "Live TV tabs");
+    CHECK(t.shows("Show X") && t.shows("Late Film"), "What's On lists what is airing");
+    t.app->on_pointer_move(490, 150);    // hover the Guide tab chip
+    t.app->on_pointer_move(500, 155);
+    CHECK(t.shows("Late Film") && !t.shows_part("Program options"), "hovering a tab does not switch it");
+    t.app->on_pointer_move(300, 350);    // back onto the first card
+    CHECK(t.shows("Late Film"), "still on What's On");
+    CHECK(t.shows("2.1  TWO") && t.shows("10  Ten"), "channel labels, sorted by number");
+    CHECK(!t.shows("THREE") && !t.shows("3.1  THREE"), "channels disabled in the DVR lineup are hidden");
+
+    // --- watch from start
+    t.key(Key::Ok);
+    CHECK(t.shows("Watch live") && t.shows("Remove recording"), "sheet for an airing program already scheduled to record");
+    t.key(Key::Right); t.key(Key::Right); t.key(Key::Ok);
+    CHECK(t.shows("Unfavorite") && t.storage.read("channel-favorites.json").has_value(), "favorite saved from program options");
+    t.key(Key::Ok);
+    CHECK(t.shows("Favorite"), "favorite can be removed");
+    t.key(Key::Left); t.key(Key::Left);
+    t.key(Key::Ok);                    // Watch live -> tune
+    t.tick(); t.tick();
+    CHECK(t.shows("Watch from start (16 min ago)"), "buffered history offers watch-from-start");
+    t.key(Key::Ok);                    // from start
+    t.tick(); t.tick();
+    CHECK(t.player.state() == webzy::PlaybackState::Playing, "live stream playing");
+    CHECK(t.player.boost==350&&t.player.last_url.find("audioBoost=100")!=std::string::npos,"native live gain applied once locally, no double server boost");
+    CHECK(t.player.last_url.find("start.m3u8") != std::string::npos && t.player.last_url.find("offset=1000") != std::string::npos, "stream started at the program start offset");
+    t.tick(10000); t.tick();
+    bool beat = false;
+    for (auto& rq : t.http.log) if (rq.url.find("/:/timeline") != std::string::npos && rq.url.find("state=playing") != std::string::npos && rq.url.find("livetv%2Fsessions%2Fabc") != std::string::npos) beat = true;
+    CHECK(beat, "heartbeat keeps the tuner session alive");
+    CHECK(!t.shows_part("-16:"), "overlay hides itself after a few seconds");
+    t.app->on_pointer_move(500, 500);    // moving the pointer reveals the controls
+    CHECK(t.shows_part("-16:"), "overlay shows how far behind live");
+    // --- live quality from the in-player menu: keeps the time-shifted position, persists as the default
+    t.key(Key::Up);
+    CHECK(!t.shows_part("-16:"), "live Up hides visible timeline controls");
+    t.key(Key::Up); CHECK(t.shows_part("-16:"), "live Up reveals hidden controls");
+    t.key(Key::Yellow);
+    CHECK(t.shows("Quality") && t.shows_part("* Original (Direct Play)"), "live player has the options menu");
+    for (int i = 0; i < 4; ++i) t.key(Key::Down);
+    t.key(Key::Ok); t.tick(); t.tick();
+    CHECK(t.player.last_url.find("maxVideoBitrate=4000") != std::string::npos && t.player.last_url.find("videoResolution=1280x720") != std::string::npos, "live stream restarted at the chosen quality");
+    CHECK(t.player.last_url.find("offset=1010") != std::string::npos, "restart keeps the time-shifted position (10 s further on)");
+    auto saved_q = util::parse_json(*t.storage.read("settings.json"));
+    CHECK(saved_q && saved_q->get("quality").as_int() == 4, "live quality choice saved as the default");
+    const int switch_stopped=t.http.count("state=stopped"), transcoder_stopped=t.http.count("/video/:/transcode/universal/stop");
+    t.app->on_key(Key::Blue);
+    CHECK(t.shows("Starting Ten...")&&!t.shows("Starting TWO..."),"loading label shows destination channel before tune completes");
+    t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.shows("10  Ten"),"next channel starts within live player");
+    CHECK(t.http.count("state=stopped")==switch_stopped+1,"channel switch releases previous tuner");
+    CHECK(t.http.count("/video/:/transcode/universal/stop")==transcoder_stopped,"channel switch does not explicitly stop Plex tuner transcoder");
+    t.key(Key::Red);t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.shows("2.1  TWO"),"previous channel starts within live player");
+    t.player.frames=true;const int guide_tunes=t.http.count("/tune"),guide_stopped=t.http.count("state=stopped");
+    t.key(Key::Guide);t.tick();t.tick();
+    CHECK(t.shows("Guide")&&t.shows("Now playing")&&t.shows("2.1  TWO")&&t.shows("Show X"),"in-player EPG opens with active channel");
+    CHECK(t.r.last_video.x==1392&&t.r.last_video.y==24&&t.r.last_video.w==448&&t.r.last_video.h==252,"actual desktop frame draws into top-right preview");
+    CHECK(t.http.count("/tune")==guide_tunes&&t.http.count("state=stopped")==guide_stopped,"guide preview reuses the existing tuner");
+    t.key(Key::Back);CHECK(t.player.state()==webzy::PlaybackState::Playing&&!t.shows("Now playing")&&t.r.last_video.w==1920,"Back closes guide and restores fullscreen without stopping");
+    t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);CHECK(t.shows("Guide"),"guide action available in remote player controls");
+    t.key(Key::Ok);t.tick();t.tick();t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.shows("10  Ten"),"selecting another airing in guide changes active channel");
+    t.key(Key::Red);t.tick();t.tick();t.player.frames=false;
+    CHECK(t.shows("2.1  TWO"),"channel selection still works after guide");
+    const int stopped0 = t.http.count("state=stopped");
+    t.key(Key::Back);
+    CHECK(t.http.count("state=stopped") == stopped0 + 1, "leaving releases the tuner");
+    CHECK(t.shows("What's On"), "back on the Live TV screen");
+
+    // --- watch live (second channel), then back out of the choice
+    t.key(Key::Right); t.key(Key::Ok);
+    t.key(Key::Ok); t.tick(); t.tick();
+    CHECK(t.shows("Watch live"), "choice shown for the second channel too");
+    t.key(Key::Right); t.key(Key::Ok);   // Watch live
+    t.tick(); t.tick();
+    CHECK(t.player.last_url.find("offset=") == std::string::npos, "live edge has no offset");
+    CHECK(t.player.last_url.find("maxVideoBitrate=4000") != std::string::npos, "the saved quality applies to the next channel");
+    t.key(Key::Back);
+    t.key(Key::Left); t.key(Key::Ok); t.key(Key::Ok); t.tick(); t.tick();
+    const int stopped1 = t.http.count("state=stopped");
+    t.key(Key::Back);                    // decline the choice
+    CHECK(t.http.count("state=stopped") == stopped1 + 1, "declining the choice releases the tuner");
+    t.key(Key::Back);                    // close the sheet
+
+    // --- guide + record
+    t.key(Key::Up);                      // tab bar
+    t.key(Key::Right);                   // Guide
+    t.key(Key::Down);
+    CHECK(t.shows("2.1") && t.shows("Show X"), "guide grid shows channels and programs");
+    t.key(Key::Down);                    // second channel, airing now
+    t.key(Key::Ok);
+    CHECK(t.shows("Record") && t.shows("Watch live"), "sheet for a program that is not scheduled");
+    t.key(Key::Right);                   // Record
+    t.key(Key::Ok); t.tick(); t.tick();
+    CHECK(t.shows("Record this episode") && t.shows("Record all new episodes"), "recording options come from the server template");
+    t.key(Key::Ok); t.tick(); t.tick(); t.tick();
+    CHECK(t.shows("Recording destination"), "recording destination picker");
+    t.key(Key::Ok); t.tick(); t.tick(); t.tick();
+    CHECK(t.shows("Recording scheduled"), "confirmation shown");
+    bool posted = false;
+    for (auto& rq : t.http.log) if (rq.method == "POST" && rq.url.find("/media/subscriptions?") != std::string::npos && rq.url.find("type=4") != std::string::npos) posted = true;
+    CHECK(posted, "recording rule created on the server");
+
+    // --- recordings manager
+    t.key(Key::Up); t.key(Key::Up);      // to the tab bar
+    t.key(Key::Right);                   // Recordings
+    t.key(Key::Down);                    // into the sub-tabs
+    CHECK(t.shows("Upcoming (2)") && t.shows("Rules (2)"), "recordings sub-tabs with counts");
+    t.key(Key::Down);                    // first upcoming recording
+    CHECK(t.shows("Today") && t.shows("Show X") && t.shows_part("RECORDING 12%"), "upcoming recordings grouped by day, in-progress one marked");
+    CHECK(t.shows_part("Recording now"), "detail panel for the selected recording");
+    t.key(Key::Right);                   // focus the panel button
+    t.key(Key::Ok);
+    CHECK(t.shows_part("Stop and delete the recording of Show X"), "confirmation before cancelling");
+    t.key(Key::Left); t.key(Key::Ok); t.tick(); t.tick();
+    CHECK(t.http.count("/media/grabbers/operations/op1") == 1, "recording cancelled on the server");
+
+    t.key(Key::Left); t.key(Key::Up);    // back to the list, then the sub-tabs
+    t.key(Key::Right);                   // Rules
+    t.key(Key::Down);
+    CHECK(t.shows("Records new episodes only") && t.shows_part("2 upcoming"), "rules show what they record and how many are upcoming");
+    CHECK(t.shows_part("Saved to: DVR TV") && t.shows_part("Storage used: 2.0 GB"), "rule detail panel");
+    t.key(Key::Right); t.key(Key::Ok);
+    CHECK(t.shows_part("Delete the recording rule for Show X"), "confirmation before deleting a rule");
+    t.key(Key::Left); t.key(Key::Ok); t.tick(); t.tick();
+    bool deleted = false;
+    for (auto& rq : t.http.log) if (rq.method == "DELETE" && rq.url.find("/media/subscriptions/12") != std::string::npos) deleted = true;
+    CHECK(deleted, "rule deleted on the server");
+    t.key(Key::Back); t.key(Key::Back);
+    CHECK(t.shows("Continue Watching"), "Back returns home");
+
+    // --- hovering never switches tabs; clicking does
+    t.key(Key::Ok); t.key(Key::Ok); t.tick(); t.tick();  // reopen drawer, select Live TV
+    t.frame();
+    t.app->on_pointer_click(490, 150);   // click the Guide tab
+    t.tick();
+    CHECK(t.shows("Tue 14 Nov") && t.shows("Show X"), "clicking a tab switches to it (guide shows the day and details)");
+    // Cancel a tune before its result is delivered, then leave the screen entirely.
+    t.key(Key::Down);t.app->on_key(Key::Ok);t.app->on_key(Key::Ok);
+    const int pending_stop=t.http.count("state=stopped");
+    t.app->on_key(Key::Back);t.app->on_key(Key::Back);t.tick();t.tick();
+    CHECK(t.shows("Continue Watching"),"Back exits Live TV while a tune is pending");
+    CHECK(t.http.count("state=stopped")==pending_stop+1,"late tuner result released even after screen destruction");
+}
+
+void open_alpha_player(Rig& t) {
+    t.http.on("GET", "/library/metadata/101", 200, kMetaStreams);
+    t.http.on("GET", "/transcode/universal/decision", 200, R"({"MediaContainer":{"transcodeDecisionText":"Requested quality limit","Metadata":[{"Media":[{"videoCodec":"h264","audioCodec":"aac","Part":[{"decision":"transcode","videoDecision":"transcode","audioDecision":"copy"}]}]}]}})");
+    t.key(Key::Down); t.key(Key::Right); t.key(Key::Ok); t.tick();   // Alpha detail
+    t.key(Key::Ok);                                                // Resume from 2:00
+}
+
+void test_software_transcode(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    ctx.set_desktop_hwdec=[](bool){};ctx.set_desktop_fullscreen=[](bool){return true;};
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
+    CHECK(!t.shows("Experimental")&&t.shows("Transcode when software decoding"),"desktop hides experimental PGS and offers conversion policy");
+    for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);
+    CHECK(ctx.settings.transcode_software&&app::load_settings(t.storage).transcode_software,"software conversion setting saved");
+    t.key(Key::Back);
+    open_alpha_player(t);t.tick();
+    t.tick(2000);CHECK(t.player.last_url.find("file.mkv")!=std::string::npos,"hardware decoding preserves direct play");
+    t.player.software_decode=true;t.tick(750);CHECK(t.player.last_url.find("file.mkv")!=std::string::npos,"brief software indication does not restart");
+    t.tick(800);t.tick();t.tick();
+    CHECK(t.player.last_url.find("start.m3u8")!=std::string::npos&&t.player.last_url.find("directPlay=0")!=std::string::npos&&t.player.last_url.find("directStream=0")!=std::string::npos,"software fallback requests forced video conversion");
+    CHECK(t.player.last_url.find("hevc")==std::string::npos,"HEVC source fallback avoids unsupported HEVC output");
+    int n=t.http.count("/transcode/universal/decision");t.tick(3000);t.tick();CHECK(t.http.count("/transcode/universal/decision")==n,"software fallback attempted only once per playback");
+}
+
+void test_settings_and_quality() {
+    Rig t;
+    t.sign_in();
+    t.key(Key::Ok); for (int i = 0; i < 6; ++i) t.key(Key::Down);    // Settings
+    t.key(Key::Ok);
+    CHECK(t.shows("Settings") && t.shows("Video quality") && t.shows_part("Original (Direct Play)"), "settings screen");
+    t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok); // quality dropdown -> 20 Mbps
+    CHECK(t.shows_part("20 Mbps (1080p)"), "quality changes");
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok); // HEVC off
+    CHECK(t.shows_part("Not allowed"),"HEVC changes within Playback group");
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok); // Audio language opens menu
+    CHECK(t.shows("English")&&t.shows("Romanian"),"language opens a selection list");
+    t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("English"),"language choice committed");
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok); // subtitles on
+    auto j = util::parse_json(*t.storage.read("settings.json"));
+    CHECK(j && j->get("quality").as_int() == 1 && j->get("audioLang").as_string() == "eng" && j->get("subtitlesOn").as_bool() && !j->get("allowHevc").as_bool(), "settings saved immediately");
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);
+    CHECK(!t.shows("Desktop display"), "fullscreen unavailable without desktop window callback");
+    int toggles=0;t.app->context().set_desktop_fullscreen=[&](bool){++toggles;return true;};
+    t.key(Key::Left);t.key(Key::Up);t.key(Key::Down);t.key(Key::Right); // reselect Interface after installing callback
+    t.key(Key::Ok);
+    CHECK(t.shows_part("Fullscreen") && toggles == 1 && app::load_settings(t.storage).desktop_fullscreen, "fullscreen toggle applied and persisted");
+    t.key(Key::Ok);
+    CHECK(t.shows_part("Windowed") && toggles == 2 && !app::load_settings(t.storage).desktop_fullscreen, "windowed toggle applied and persisted");
+    t.app->context().set_desktop_fullscreen=[](bool){return false;};t.key(Key::Ok);
+    CHECK(!app::load_settings(t.storage).desktop_fullscreen, "failed window transition not persisted");
+    t.key(Key::Down);t.key(Key::Ok);CHECK(!app::load_settings(t.storage).desktop_onscreen_keyboard,"desktop keyboard toggle persists");
+    t.key(Key::Back);
+    CHECK(t.shows("Continue Watching"), "Back returns home");
+
+    // The saved quality, audio and subtitle choices drive playback.
+    open_alpha_player(t);
+    CHECK(t.player.last_url.find("start.m3u8") != std::string::npos, "lower quality plays through the transcoder");
+    CHECK(t.player.last_url.find("maxVideoBitrate=20000") != std::string::npos && t.player.last_url.find("videoResolution=1920x1080") != std::string::npos, "bitrate and resolution from settings");
+    CHECK(t.player.last_url.find("audioStreamID=2") != std::string::npos, "preferred audio language picks the English stream");
+    CHECK(t.player.last_url.find("subtitleStreamID=4") != std::string::npos && t.player.last_url.find("subtitles=burn") != std::string::npos, "subtitles on picks the English subtitle");
+    CHECK(t.player.last_url.find("hevc") == std::string::npos, "HEVC excluded when not allowed");
+    CHECK(t.player.last_url.find("offset=120") != std::string::npos, "resume point passed to the transcoder");
+    CHECK(t.shows_part("Transcoding  20 Mbps (1080p)") && t.shows("2:00"), "overlay shows the mode and the position within the whole item");
+    t.key(Key::Green);CHECK(t.shows("Plex server")&&t.shows("Transcoding")&&t.shows_part("Requested quality limit")&&t.shows("Server video")&&t.shows_part("transcode | audio: copy"),"info distinguishes server video/audio decision and reason");
+    CHECK(!t.shows_part("Live server session"),"Info hides session polling status");t.key(Key::Green);
+
+    // Seeking a transcoded stream restarts it at the new position.
+    t.key(Key::Right);
+    CHECK(t.player.last_url.find("offset=150") != std::string::npos, "seek +30 s restarts the stream at 2:30");
+}
+
+void test_seek_preview() {
+    Rig t; t.sign_in(); open_alpha_player(t);
+    auto before=t.player.seek_calls;
+    const auto start=t.player.position_ms();
+    t.app->on_key_down(Key::Right,false);
+    CHECK(t.player.seek_calls==before && t.shows("SEEK PREVIEW"),"physical press previews without seeking");
+    for(int i=0;i<10;++i){ t.tick(100); t.app->on_key_down(Key::Right,true); }
+    CHECK(t.player.seek_calls==before,"hold produces no engine seeks");
+    CHECK(t.shows(util::format_clock(start+330000)),"preview accumulates from target, not decoder position");
+    t.app->on_key_up(Key::Right);
+    CHECK(t.player.seek_calls==before+1 && t.player.position_ms()==start+330000,"release commits one accumulated seek");
+    t.app->on_key_up(Key::Right); t.tick(1000);
+    CHECK(t.player.seek_calls==before+1,"duplicate release cannot seek twice");
+    t.app->on_key_down(Key::Left,false); t.app->cancel_input(); t.app->on_key_up(Key::Left); t.tick(1000);
+    CHECK(t.player.seek_calls==before+1,"focus loss cancels preview");
+    t.app->on_key_down(Key::Left,false); t.tick(2000);
+    CHECK(t.player.seek_calls==before+1,"long initial repeat delay never commits");
+    t.app->on_key_down(Key::Left,false); t.tick(2000); CHECK(t.player.seek_calls==before+1,"unflagged LG repeat never commits"); t.app->on_key_up(Key::Left);
+    CHECK(t.player.seek_calls==before+2,"only actual release commits once");
+    t.app->on_key_down(Key::Right,false); t.app->on_key_down(Key::Back,false); t.app->on_key_up(Key::Right);
+    CHECK(t.player.seek_calls==before+2,"Back cancels preview without seeking");
+}
+
+void test_subtitle_search_flow(){
+    Rig t;t.sign_in();open_alpha_player(t);
+    t.http.on("GET","/library/metadata/101/subtitles",200,R"({"MediaContainer":{"Stream":[{"key":"online123","codec":"srt","languageCode":"eng","displayTitle":"Alpha subtitle","providerTitle":"OpenSubtitles"}]}})");
+    t.http.on("PUT","/library/metadata/101/subtitles",204,"");
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);
+    CHECK(t.shows_part("Search subtitles online"),"subtitle menu offers server search");
+    t.key(Key::Up);t.key(Key::Ok);
+    CHECK(t.shows_part("English")&&t.shows_part("Romanian"),"subtitle search language selection");
+    t.key(Key::Ok);t.tick();CHECK(t.shows_part("Alpha subtitle"),"subtitle result visible");
+    std::string updated=kMetaStreams;auto pos=updated.find("]}]}]}]}}");CHECK(pos!=std::string::npos,"metadata fixture supports extra subtitle");
+    updated.insert(pos,R"(,{"id":6,"streamType":3,"codec":"srt","languageCode":"eng","key":"/library/streams/6"})");
+    t.http.on("GET","/library/metadata/101?",200,updated);
+    t.http.on("GET","/library/streams/6",200,"1\n00:02:00,000 --> 00:02:10,000\nExternal subtitle test\n\n");
+    auto old_url=t.player.last_url; t.key(Key::Ok);t.tick();t.tick();t.tick();
+    CHECK(t.player.last_url==old_url,"downloaded subtitle does not restart video");
+    CHECK(t.shows_part("External subtitle test"),"downloaded subtitle renders locally");
+}
+
+void test_saved_tracks_and_subtitle_timing(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    auto meta=std::string(R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":6000000,"Media":[{"Part":[{"id":55,"key":"/library/parts/55/1/file.mkv","Stream":[{"id":20,"streamType":2,"index":1,"codec":"ac3"},{"id":21,"streamType":2,"index":2,"codec":"ac3","selected":true},{"id":30,"streamType":3,"index":3,"codec":"srt","selected":true}]}]}]})");
+    auto item=plex::parse_item(*util::parse_json(meta));
+    t.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
+    t.http.on("PUT","/library/parts/55?",200,"");
+    t.player.track_list={{7,"audio","English","eng","ac3",6,true,false,false,"",1},{8,"audio","Romanian","rum","ac3",6,false,false,false,"",2},{9,"sub","English","eng","srt",0,false,false,false,"",3}};
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,120000));t.tick();t.tick();
+    CHECK(t.player.track_list[1].selected&&t.player.track_list[2].selected,"restore exact Plex stream indexes, not engine ids");
+    CHECK(t.http.count("/library/parts/55?")==0,"restoring preferences does not rewrite server selection");
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Up);t.key(Key::Ok);
+    CHECK(t.player.track_list[0].selected&&t.http.count("audioStreamID=20")==1,"audio switch persists matching Plex stream ID");
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
+    CHECK(!t.player.track_list[2].selected&&t.http.count("subtitleStreamID=0")==1,"subtitles off persists across clients");
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Subtitle timing"),"timing submenu opens with remote navigation");
+    t.key(Key::Right);CHECK(t.player.last_subtitle_delay==0,"directional navigation does not change timing");
+    t.key(Key::Ok);CHECK(t.player.last_subtitle_delay==250,"activate Later applies +250 ms");
+    t.key(Key::Ok);CHECK(t.player.last_subtitle_delay==500,"repeated activation retains focus");
+    t.key(Key::Left);CHECK(t.player.last_subtitle_delay==500,"moving to Earlier does not change timing");
+    t.key(Key::Ok);CHECK(t.player.last_subtitle_delay==250,"activate Earlier subtracts 250 ms");
+    t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);CHECK(t.player.last_subtitle_delay==0,"activate Reset restores original timing");
+    t.key(Key::Right);t.key(Key::Ok);CHECK(!t.shows("Subtitle timing"),"activate Done closes overlay");
+    t.key(Key::Back);
+    // Fresh metadata can override the stale item passed from the previous detail screen.
+    std::string fresh=R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":6000000,"Media":[{"Part":[{"id":55,"key":"/library/parts/55/1/file.mkv","Stream":[{"id":20,"streamType":2,"index":1,"codec":"ac3","selected":true},{"id":21,"streamType":2,"index":2,"codec":"ac3"},{"id":30,"streamType":3,"index":3,"codec":"srt"}]}]}]})";
+    t.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+fresh+"]}}");
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,125000));t.tick();t.tick();
+    CHECK(t.player.track_list[0].selected&&!t.player.track_list[2].selected,"reopening honors fresh server selection and subtitles off");
+}
+void test_bitmap_platform_policy(){
+    for(bool desktop : {true,false}){
+        Rig t;t.player.client_subtitles=desktop;t.sign_in();auto& c=t.app->context();
+        const std::string meta=R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":6000000,"Media":[{"Part":[{"id":55,"key":"/library/parts/55/1/file.mkv","Stream":[{"id":20,"streamType":2,"index":1,"codec":"ac3","selected":true},{"id":30,"streamType":3,"index":2,"codec":"pgs","selected":true}]}]}]})";
+        auto item=plex::parse_item(*util::parse_json(meta));
+        t.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
+        t.http.on("GET","/transcode/universal/decision",200,"{}");
+        t.player.track_list={{7,"audio","English","eng","ac3",6,true,false,false,"",1},{9,"sub","English","eng","hdmv_pgs_subtitle",0,false,false,false,"",2}};
+        if(desktop)c.settings.allow_server_transcoding=false;
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,120000));t.tick();t.tick();t.tick();
+        if(desktop){
+            CHECK(t.player.last_url.find("start.m3u8")==std::string::npos&&t.player.track_list[1].selected,"desktop restores PGS locally even with server transcoding disabled");
+            CHECK(t.http.count("/transcode/universal/decision")==0,"desktop PGS does not contact transcoder");
+        }else{
+            CHECK(t.player.last_url.find("start.m3u8")!=std::string::npos&&t.player.last_url.find("subtitleStreamID=30")!=std::string::npos&&t.player.last_url.find("subtitles=burn")!=std::string::npos,"TV requests server-rendered PGS with selected stream");
+        }
+    }
+}
+void test_player_menu() {
+    {   // Direct Play: audio/subtitle switching happens inside the file, quality change restarts as transcode.
+        Rig t;
+        t.player.track_list = {{1, "audio", "", "eng", "eac3", 6, true, false, true}, {2, "audio", "", "rum", "ac3", 6, false, false, false},
+                               {1, "sub", "", "eng", "srt", 0, false, false, false}};
+        t.sign_in();
+        open_alpha_player(t);
+        CHECK(t.player.last_url.find("start.m3u8") == std::string::npos && t.player.state() == webzy::PlaybackState::Playing, "default settings: Direct Play");
+        CHECK(t.shows_part("Direct Play"), "overlay says Direct Play");
+        t.tick(1000);
+        t.key(Key::Up);
+        CHECK(!t.shows("PLAYING"), "Up hides visible timeline controls");
+        t.key(Key::Up); CHECK(t.shows("PLAYING") && !t.shows_part("* Original"), "Up reveals hidden controls without opening settings");
+        t.player.details={"Audio path: App decoded PCM","Audio volume: 100%"};
+        t.key(Key::Green); CHECK(t.shows("Playback information"), "Green opens playback information");
+        CHECK(t.shows("Audio path")&&!t.shows("Audio volume"),"Info preserves audio path but hides volume");
+        t.key(Key::Up);CHECK(t.shows("Playback information")&&!t.shows("PLAYING"),"Up hides timeline independently of info");
+        t.key(Key::Up);CHECK(t.shows("Playback information")&&t.shows("PLAYING"),"Up restores controls while retaining info");
+        t.key(Key::Green); CHECK(!t.shows("Playback information"), "Green closes playback information");
+        auto seek_count=t.player.seek_calls;
+        t.key(Key::Down); t.app->on_key_down(Key::Right,false); t.app->on_key_up(Key::Right);
+        CHECK(t.player.seek_calls==seek_count,"M11 moving between controls never seeks");
+        t.key(Key::Ok);
+        CHECK(t.shows_part("* Off") && !t.shows_part("* Original"), "Subtitle button opens only subtitle choices");
+        CHECK(t.shows_part("Subtitle timing: 0 ms"),"Timing entry is visible in dedicated subtitle menu");
+        t.key(Key::Back); t.key(Key::Up);
+        t.key(Key::Yellow);
+        CHECK(t.shows("Quality") && t.shows("Audio") && t.shows("Subtitles"), "Yellow opens the settings menu");
+        CHECK(t.shows_part("* Original (Direct Play)"), "current quality marked");
+        CHECK(t.shows_part("* eng") && t.shows_part("rum"), "audio list comes from the engine's tracks");
+        t.key(Key::Right); t.key(Key::Down); t.key(Key::Ok);   // audio: second track
+        bool second = false;
+        for (auto& tr : t.player.track_list) if (tr.type == "audio" && tr.id == 2 && tr.selected) second = true;
+        CHECK(second, "audio track switched inside the file");
+        CHECK(t.player.last_url.find("start.m3u8") == std::string::npos, "no restart for an in-file track switch");
+        t.key(Key::Yellow);
+        t.key(Key::Right); t.key(Key::Right); t.key(Key::Down); t.key(Key::Down); t.key(Key::Ok);   // subtitles: first track
+        bool sub_on = false;
+        for (auto& tr : t.player.track_list) if (tr.type == "sub" && tr.selected) sub_on = true;
+        CHECK(sub_on, "subtitle track enabled");
+        t.key(Key::Yellow);
+        for (int i = 0; i < 4; ++i) t.key(Key::Down);                          // quality column: 4 Mbps
+        CHECK(t.shows_part("4 Mbps (720p)"), "quality choices listed");
+        t.key(Key::Ok);
+        CHECK(t.player.last_url.find("maxVideoBitrate=4000") != std::string::npos && t.player.last_url.find("offset=121") != std::string::npos, "quality change restarts at the current position");
+        CHECK(t.shows_part("Transcoding  4 Mbps (720p)"), "mode shown after switching");
+        auto q = util::parse_json(*t.storage.read("settings.json"));
+        CHECK(q && q->get("quality").as_int() == 4, "in-video quality choice is saved like the Settings screen");
+        CHECK(t.http.count("state=stopped") >= 1, "the previous stream's session is closed on restart");
+        t.key(Key::Yellow);                                                         // open the menu (cursor on the current 4 Mbps)
+        for (int i = 0; i < 4; ++i) t.key(Key::Up);                             // move up to Original
+        t.key(Key::Ok);
+        CHECK(t.player.last_url.find("start.m3u8") == std::string::npos, "choosing Original returns to Direct Play");
+    }
+    {   // No engine tracks: choices come from the server's streams and restart through the transcoder.
+        Rig t;
+        t.sign_in();
+        open_alpha_player(t);
+        t.tick(1000);
+        t.key(Key::Yellow);
+        CHECK(t.shows_part("English (EAC3 5.1)") && t.shows_part("Romanian (AC3 5.1)") && t.shows_part("Romanian (PGS)"), "audio and subtitle lists from the server's streams");
+        t.key(Key::Right); t.key(Key::Down); t.key(Key::Ok);                   // Romanian audio
+        CHECK(t.player.last_url.find("audioStreamID=3") != std::string::npos && t.player.last_url.find("start.m3u8") != std::string::npos, "audio choice restarts through the transcoder");
+        t.key(Key::Yellow);
+        t.key(Key::Right); t.key(Key::Right); t.key(Key::Down); t.key(Key::Down); t.key(Key::Down); t.key(Key::Ok);   // subtitles: Romanian
+        CHECK(t.player.last_url.find("subtitleStreamID=5") != std::string::npos && t.player.last_url.find("audioStreamID=3") != std::string::npos, "subtitle choice keeps the audio choice");
+        t.key(Key::Yellow); t.key(Key::Right); t.key(Key::Right);
+        t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);  // Off above timing and both tracks
+        CHECK(t.player.last_url.find("subtitleStreamID=0")!=std::string::npos||t.player.last_url.find("subtitles=none")!=std::string::npos,"server subtitle Off remains accessible");
+        t.key(Key::Back);
+        CHECK(t.shows("Alpha"), "Back leaves the player");
+        t.key(Key::Ok);
+        t.frame();
+        t.app->on_pointer_click(1046, 1010); // dedicated quality icon
+        CHECK(t.shows_part("Original (Direct Play)"), "pointer opens quality panel");
+    }
+}
+
+void test_redaction() {
+    const std::string s = util::redact_secrets("GET https://x/y?pin=1234&X-Plex-Token=SECRET&a=1 {\"authToken\":\"TOK\"}");
+    CHECK(s.find("1234") == std::string::npos && s.find("SECRET") == std::string::npos && s.find("TOK") == std::string::npos, "secrets redacted");
+    CHECK(s.find("a=1") != std::string::npos, "other parameters kept");
+}
+
+void test_image_cache_eviction() {
+    FakeHttp http;
+    NullRenderer r;
+    util::Executor exec(0);
+    ui::ImageCache cache(exec, http, r, 2);
+    http.on("GET", "img", 200, "DATA");
+    for (int i = 0; i < 4; ++i) { CHECK(cache.get("http://x/img" + std::to_string(i)) == 0, "first get starts a fetch"); exec.drain_main(); }
+    CHECK(cache.texture_count() == 2 && r.destroyed == 2, "least recently used textures destroyed past the limit");
+    CHECK(cache.get("http://x/img3") != 0, "recent texture still cached");
+    const int fetches = http.count("img");
+    cache.get("http://x/img3");
+    CHECK(http.count("img") == fetches, "cached image not refetched");
+    http.on("GET", "bad", 404, "");
+    cache.get("http://x/bad"); exec.drain_main();
+    cache.get("http://x/bad");
+    CHECK(http.count("bad") == 1, "failed image is not retried every frame");
+    auto disk=std::filesystem::temp_directory_path()/("webzy-cache-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    {ui::ImageCache first(exec,http,r);first.configure_disk(disk.string());first.get("http://x/img-disk");exec.drain_main();}
+    auto disk_fetches=http.count("img-disk");
+    {ui::ImageCache second(exec,http,r);second.configure_disk(disk.string());second.get("http://x/img-disk");exec.drain_main();CHECK(second.get("http://x/img-disk")!=0&&http.count("img-disk")==disk_fetches,"disk artwork survives cache restart");}
+    std::filesystem::remove_all(disk);
+    struct SizedRenderer:NullRenderer{size_t texture_bytes(int)const override{return 64;}} sized;
+    ui::ImageCache bounded(exec,http,sized,160,100);
+    bounded.get("http://x/imgA");exec.drain_main();bounded.get("http://x/imgB");exec.drain_main();
+    CHECK(bounded.texture_count()==1&&sized.destroyed==1,"byte budget evicts even below texture count limit");
+    struct PreparedRenderer:NullRenderer{
+        int prepared=0,uploaded=0,last_size=0;
+        ImageDecoder image_decoder()const override {return [](const uint8_t*,size_t,int side)->PreparedImage{return std::make_shared<int>(side);};}
+        int upload_image(const PreparedImage& p)override{++uploaded;last_size=*static_cast<int*>(p.get());return next_id++;}
+    } prepared;
+    ui::ImageCache catalog(exec,http,prepared);
+    int img3_before=http.count("img3");catalog.get("http://x/img1",512);catalog.get("http://x/img2",512);catalog.get("http://x/img3",512);
+    CHECK(http.count("img3")==img3_before,"artwork concurrency reserves a worker for metadata");
+    exec.drain_main();CHECK(prepared.uploaded==2&&prepared.last_size==512,"worker prepared catalog-sized images for upload");
+    catalog.get("http://x/img1",800);exec.drain_main();CHECK(prepared.last_size==800&&catalog.texture_count()==3,"different image sizes have independent cache entries");
+}
+
+// Same app, but with real worker threads (run under ThreadSanitizer to catch data races).
+void test_threaded_home() {
+    FakeHttp http;
+    NullRenderer r;
+    app::MemoryStorage storage;
+    webzy::MockPlaybackEngine player{1000};
+    http.on("GET", "/resources", 200, kResources);
+    http.on("GET", "/identity", 200, "{}");
+    http.on("GET", "/library/sections", 200, kSections);
+        http.on("GET", "discover.provider.plex.tv/library/sections", 404, "not found");
+    http.on("GET", "/hubs?", 200, kHubs);
+    http.on("GET", "/photo/:/transcode", 200, "IMG");
+    storage.write("auth.json", R"({"clientId":"c1","token":"good","serverId":"srv-1"})");
+    {
+        util::Executor exec(3);
+        app::App app(exec, http, r, storage, player, plex::ClientIdentity{});
+        app.start();
+        bool ok = false;
+        for (int i = 0; i < 2000 && !ok; ++i) {
+            app.tick(16);
+            app.draw();
+            ok = r.has("Continue Watching") && r.has("webzy") && r.created >= 2;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        CHECK(ok, "threaded: home loads with images using worker threads");
+        exec.stop();  // quiesce workers before the app is destroyed
+    }
+}
+
+}  // namespace
+
+void run_app_tests() {
+    test_threaded_home();
+    test_sign_in_and_home();
+    test_update_screen();
+    test_glasshouse_bridge();
+    test_home_discovery();
+    test_home_recent_dedup_and_drawer();
+    test_home_layout_and_profiles();
+    test_desktop_instance();
+    test_new_detail_shelves();
+    test_show_resume_selection();
+    test_audio_boost_dropdown();
+    test_cloud_home_shelves();
+    test_cloud_catalog_and_relay();
+    test_discover_filters();
+    test_discover_pagination();
+    test_discover_catalog_genre_pages();
+    test_catalog_local_match();
+    test_catalog_guid_fallback();
+    test_detail_and_playback();
+    test_library_paging();
+    test_search();
+    test_unified_keyboard_search();
+    test_profiles();
+    test_profile_skipped_for_single_user();
+    test_pointer();
+    test_video_frames_and_resume_guard();
+    test_redaction();
+    test_settings_and_quality();
+    test_software_transcode();
+    test_player_menu();
+    test_bitmap_platform_policy();
+    test_saved_tracks_and_subtitle_timing();
+    test_subtitle_search_flow();
+    test_seek_preview();
+    test_live_tv_flow();
+    test_watched_flow();
+    test_expired_token_and_signout();
+    test_image_cache_eviction();
+    std::printf("app flow tests done\n");
+}

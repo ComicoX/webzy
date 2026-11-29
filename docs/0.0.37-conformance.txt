@@ -1,0 +1,871 @@
+CMake Warning at CMakeLists.txt:222 (message):
+  Desktop app not built.  Usable: SDL2= SDL2_ttf= SDL2_image= libcurl=1.
+
+    sudo apt install --reinstall libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libcurl4-openssl-dev fonts-dejavu-core
+
+
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/w36/webzy/build/desktop
+[  1%] Building CXX object CMakeFiles/plezy_core.dir/src/app/app.cpp.o
+In file included from /tmp/w36/webzy/src/app/app.cpp:6:
+/tmp/w36/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w36/webzy/src/screens/screens.h:121:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  121 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[  3%] Linking CXX static library libplezy_core.a
+[ 78%] Built target plezy_core
+[ 80%] Building CXX object CMakeFiles/plezy_tests.dir/tests/test_app.cpp.o
+[ 82%] Linking CXX executable plezy_tests
+[100%] Built target plezy_tests
+[ 95%] Built target plezy_core
+[ 97%] Linking CXX executable webzy_party_traces
+[100%] Built target webzy_party_traces
+[  4%] Built target webzy_fake_starfish
+[ 89%] Built target plezy_core
+[ 91%] Linking CXX executable webzy_native_engine_tests
+[100%] Built target webzy_native_engine_tests
+Internal ctest changing into directory: /tmp/w36/webzy/build/desktop
+UpdateCTestConfiguration  from :/tmp/w36/webzy/build/desktop/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/tmp/w36/webzy/build/desktop/DartConfiguration.tcl
+Test project /tmp/w36/webzy/build/desktop
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: plezy_tests
+
+1: Test command: /tmp/w36/webzy/build/desktop/plezy_tests "/tmp/w36/webzy/tests/vectors"
+1: Working Directory: /tmp/w36/webzy/build/desktop
+1: Test timeout computed to be: 10000000
+1: 13:36:52.186 W desktop fallback: server did not confirm fMP4; requesting H.264 MPEG-TS
+1: 13:36:52.187 W transcode decision failed:  503
+1: 13:36:52.192 W tune: connection failed (Couldn't connect to server), retrying once
+1: 13:36:52.198 I screen reset: N7screens15PartyRoomScreenE
+1: 13:36:52.205 I screen push: N7screens12_GLOBAL__N_118PartyLibraryPickerE
+1: 13:36:52.205 I screen push: N7screens13LibraryScreenE
+1: 13:36:52.205 I screen pop -> N7screens12_GLOBAL__N_118PartyLibraryPickerE
+1: 13:36:52.205 I screen pop -> N7screens15PartyRoomScreenE
+1: 13:36:52.205 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.206 I player: direct play from 0ms
+1: 13:36:52.206 I player: loading media source
+1: 13:36:52.211 I watch together: session ended (reason 1)
+1: 13:36:52.211 I player: stopping at 2ms of 6000000ms
+1: 13:36:52.211 I screen pop -> N7screens15PartyRoomScreenE
+1: 13:36:52.211 I watch together: connection 1 closed (1000)
+1: 13:36:52.219 I watch together: session ended (reason 2)
+1: 13:36:52.220 I screen reset: N7screens15PartyRoomScreenE
+1: 13:36:52.229 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.229 I player: direct play from 0ms
+1: 13:36:52.229 I player: loading media source
+1: 13:36:52.236 I watch together: connection 1 closed (1001)
+1: 13:36:52.245 I player: stopping at 20000ms of 6000000ms
+1: 13:36:52.245 I screen pop -> N7screens15PartyRoomScreenE
+1: 13:36:52.249 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.249 I player: direct play from 0ms
+1: 13:36:52.249 I player: loading media source
+1: 13:36:52.254 I watch together: session ended (reason 2)
+1: 13:36:52.254 I player: stopping at 0ms of 6000000ms
+1: 13:36:52.254 I screen pop -> N7screens15PartyRoomScreenE
+1: 13:36:52.254 I watch together: connection 2 closed (1000)
+1: 13:36:52.263 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.263 I player: direct play from 0ms
+1: 13:36:52.263 I player: loading media source
+1: 13:36:52.263 I watch together: session ended (reason 1)
+1: 13:36:52.263 I player: stopping at 0ms of 6000000ms
+1: 13:36:52.263 I screen pop -> N7screens15PartyRoomScreenE
+1: 13:36:52.263 I watch together: connection 3 closed (1000)
+1: 13:36:52.303 I screen reset: N7screens10BootScreenE
+1: 13:36:52.305 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.312 I screen reset: N7screens10BootScreenE
+1: 13:36:52.312 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.313 I PIN claimed; choosing profile
+1: 13:36:52.313 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.313 W home users: HTTP 404
+1: 13:36:52.313 I home users: 0
+1: 13:36:52.313 I screen reset: N7screens10BootScreenE
+1: 13:36:52.313 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.314 I screen reset: N7screens10BootScreenE
+1: 13:36:52.314 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.314 I PIN claimed; choosing profile
+1: 13:36:52.314 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.314 W home users: HTTP 404
+1: 13:36:52.314 I home users: 0
+1: 13:36:52.314 I screen reset: N7screens10BootScreenE
+1: 13:36:52.314 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.315 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.315 I screen push: N7screens12UpdateScreenE
+1: 13:36:52.315 I screen pop -> N7screens14SettingsScreenE
+1: 13:36:52.315 I screen push: N7screens12UpdateScreenE
+1: 13:36:52.315 I screen pop -> N7screens14SettingsScreenE
+1: 13:36:52.315 I screen push: N7screens12UpdateScreenE
+1: 13:36:52.315 I screen reset: N7screens10BootScreenE
+1: 13:36:52.315 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.316 I PIN claimed; choosing profile
+1: 13:36:52.316 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.316 W home users: HTTP 404
+1: 13:36:52.316 I home users: 0
+1: 13:36:52.316 I screen reset: N7screens10BootScreenE
+1: 13:36:52.316 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.317 I screen push: N7screens12LiveTvScreenE
+1: 13:36:52.318 I live tv: 2 channels with guide data
+1: 13:36:52.318 I live tv: tuning ch-10 on dvr 1
+1: 13:36:52.318 I screen push: N7screens16LivePlayerScreenE
+1: 13:36:52.318 I live player: starting Ten at Original (Direct Play) (live edge)
+1: 13:36:52.319 I live tv: 2 channels with guide data
+1: 13:36:52.319 I live player: starting TWO at Original (Direct Play) (live edge)
+1: 13:36:52.320 I live player: starting Ten at Original (Direct Play) (live edge)
+1: 13:36:52.321 I screen push: N7screens12DetailScreenE
+1: 13:36:52.322 I screen reset: N7screens10BootScreenE
+1: 13:36:52.322 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.322 I PIN claimed; choosing profile
+1: 13:36:52.322 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.322 W home users: HTTP 404
+1: 13:36:52.322 I home users: 0
+1: 13:36:52.322 I screen reset: N7screens10BootScreenE
+1: 13:36:52.322 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.323 I screen reset: N7screens10BootScreenE
+1: 13:36:52.323 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.323 I PIN claimed; choosing profile
+1: 13:36:52.323 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.323 W home users: HTTP 404
+1: 13:36:52.323 I home users: 0
+1: 13:36:52.323 I screen reset: N7screens10BootScreenE
+1: 13:36:52.323 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.324 I screen push: N7screens12DetailScreenE
+1: 13:36:52.324 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.325 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.325 I screen reset: N7screens10BootScreenE
+1: 13:36:52.325 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.325 I PIN claimed; choosing profile
+1: 13:36:52.325 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.325 W home users: HTTP 404
+1: 13:36:52.325 I home users: 0
+1: 13:36:52.325 I screen reset: N7screens10BootScreenE
+1: 13:36:52.325 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.326 I screen reset: N7screens10BootScreenE
+1: 13:36:52.326 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.326 I PIN claimed; choosing profile
+1: 13:36:52.326 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.326 W home users: HTTP 404
+1: 13:36:52.326 I home users: 0
+1: 13:36:52.326 I screen reset: N7screens10BootScreenE
+1: 13:36:52.326 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.327 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.327 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.327 I screen push: N7screens13ProfileScreenE
+1: 13:36:52.327 I home users: 2
+1: 13:36:52.327 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.328 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.328 I screen reset: N7screens10BootScreenE
+1: 13:36:52.329 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.329 I PIN claimed; choosing profile
+1: 13:36:52.329 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.329 W home users: HTTP 404
+1: 13:36:52.329 I home users: 0
+1: 13:36:52.329 I screen reset: N7screens10BootScreenE
+1: 13:36:52.329 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.330 I screen push: N7screens12DetailScreenE
+1: 13:36:52.330 I screen push: N7screens12DetailScreenE
+1: 13:36:52.330 I screen pop -> N7screens12DetailScreenE
+1: 13:36:52.330 I screen reset: N7screens10BootScreenE
+1: 13:36:52.330 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.330 I PIN claimed; choosing profile
+1: 13:36:52.330 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.330 W home users: HTTP 404
+1: 13:36:52.330 I home users: 0
+1: 13:36:52.330 I screen reset: N7screens10BootScreenE
+1: 13:36:52.330 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.331 I screen push: N7screens12DetailScreenE
+1: 13:36:52.331 I screen push: N7screens12DetailScreenE
+1: 13:36:52.332 I screen push: N7screens12DetailScreenE
+1: 13:36:52.332 I screen reset: N7screens10BootScreenE
+1: 13:36:52.332 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.332 I PIN claimed; choosing profile
+1: 13:36:52.332 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.332 W home users: HTTP 404
+1: 13:36:52.332 I home users: 0
+1: 13:36:52.332 I screen reset: N7screens10BootScreenE
+1: 13:36:52.332 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.333 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.333 I screen reset: N7screens10BootScreenE
+1: 13:36:52.333 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.333 I PIN claimed; choosing profile
+1: 13:36:52.333 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.333 W home users: HTTP 404
+1: 13:36:52.333 I home users: 0
+1: 13:36:52.333 I screen reset: N7screens10BootScreenE
+1: 13:36:52.333 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.334 I screen push: N7screens13CatalogScreenE
+1: 13:36:52.334 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.335 I screen reset: N7screens10BootScreenE
+1: 13:36:52.335 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.335 I PIN claimed; choosing profile
+1: 13:36:52.335 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.335 W home users: HTTP 404
+1: 13:36:52.335 I home users: 0
+1: 13:36:52.335 I screen reset: N7screens10BootScreenE
+1: 13:36:52.335 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.336 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.336 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.336 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.336 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.338 I screen push: N7screens13CatalogScreenE
+1: 13:36:52.339 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.339 I screen push: N7screens13CatalogScreenE
+1: 13:36:52.340 I screen reset: N7screens10BootScreenE
+1: 13:36:52.340 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.340 I PIN claimed; choosing profile
+1: 13:36:52.340 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.340 W home users: HTTP 404
+1: 13:36:52.340 I home users: 0
+1: 13:36:52.340 I screen reset: N7screens10BootScreenE
+1: 13:36:52.340 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.341 I screen push: N7screens13CatalogScreenE
+1: 13:36:52.341 I screen reset: N7screens10BootScreenE
+1: 13:36:52.341 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.341 I PIN claimed; choosing profile
+1: 13:36:52.341 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.341 W home users: HTTP 404
+1: 13:36:52.341 I home users: 0
+1: 13:36:52.341 I screen reset: N7screens10BootScreenE
+1: 13:36:52.341 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.342 I screen push: N7screens13CatalogScreenE
+1: 13:36:52.342 I screen push: N7screens12DetailScreenE
+1: 13:36:52.342 I screen pop -> N7screens13CatalogScreenE
+1: 13:36:52.342 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.343 I screen reset: N7screens10BootScreenE
+1: 13:36:52.343 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.343 I PIN claimed; choosing profile
+1: 13:36:52.343 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.343 W home users: HTTP 404
+1: 13:36:52.343 I home users: 0
+1: 13:36:52.343 I screen reset: N7screens10BootScreenE
+1: 13:36:52.343 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.344 I screen push: N7screens13CatalogScreenE
+1: 13:36:52.344 I screen push: N7screens12DetailScreenE
+1: 13:36:52.344 I screen pop -> N7screens13CatalogScreenE
+1: 13:36:52.344 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.345 I screen push: N7screens13CatalogScreenE
+1: 13:36:52.345 I screen reset: N7screens10BootScreenE
+1: 13:36:52.345 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.345 I PIN claimed; choosing profile
+1: 13:36:52.345 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.345 W home users: HTTP 404
+1: 13:36:52.345 I home users: 0
+1: 13:36:52.345 I screen reset: N7screens10BootScreenE
+1: 13:36:52.346 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.346 I screen push: N7screens12DetailScreenE
+1: 13:36:52.347 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:52.347 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.347 I player: direct play from 120000ms
+1: 13:36:52.347 I player: loading media source
+1: 13:36:52.347 I player: stopping at 141000ms of 6000000ms
+1: 13:36:52.347 I screen pop -> N7screens12DetailScreenE
+1: 13:36:52.347 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.348 I screen push: N7screens12DetailScreenE
+1: 13:36:52.348 I play ratingKey=101 start=0ms duration=6000000ms
+1: 13:36:52.348 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.348 I player: direct play from 0ms
+1: 13:36:52.348 I player: loading media source
+1: 13:36:52.348 I player: stopping at 6000000ms of 6000000ms
+1: 13:36:52.348 I screen pop -> N7screens12DetailScreenE
+1: 13:36:52.348 I screen reset: N7screens10BootScreenE
+1: 13:36:52.348 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.348 I PIN claimed; choosing profile
+1: 13:36:52.348 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.348 W home users: HTTP 404
+1: 13:36:52.348 I home users: 0
+1: 13:36:52.348 I screen reset: N7screens10BootScreenE
+1: 13:36:52.349 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.349 I screen push: N7screens13LibraryScreenE
+1: 13:36:52.350 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.351 I screen reset: N7screens10BootScreenE
+1: 13:36:52.351 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.351 I PIN claimed; choosing profile
+1: 13:36:52.351 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.352 W home users: HTTP 404
+1: 13:36:52.352 I home users: 0
+1: 13:36:52.352 I screen reset: N7screens10BootScreenE
+1: 13:36:52.352 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.352 I screen push: N7screens12SearchScreenE
+1: 13:36:52.353 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.354 I screen reset: N7screens10BootScreenE
+1: 13:36:52.354 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.354 I PIN claimed; choosing profile
+1: 13:36:52.354 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.354 W home users: HTTP 404
+1: 13:36:52.354 I home users: 0
+1: 13:36:52.354 I screen reset: N7screens10BootScreenE
+1: 13:36:52.354 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.354 I screen push: N7screens12SearchScreenE
+1: 13:36:52.355 I screen push: N7screens13CatalogScreenE
+1: 13:36:52.355 I screen reset: N7screens10BootScreenE
+1: 13:36:52.355 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.355 I PIN claimed; choosing profile
+1: 13:36:52.355 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.355 I home users: 2
+1: 13:36:52.355 I switched to profile 'Kids'
+1: 13:36:52.355 I screen reset: N7screens10BootScreenE
+1: 13:36:52.355 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.356 I screen push: N7screens13ProfileScreenE
+1: 13:36:52.356 I home users: 2
+1: 13:36:52.356 I switched to profile 'Cosmin'
+1: 13:36:52.356 I screen reset: N7screens10BootScreenE
+1: 13:36:52.356 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.357 I screen reset: N7screens10BootScreenE
+1: 13:36:52.357 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.357 I PIN claimed; choosing profile
+1: 13:36:52.357 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.357 I home users: 1
+1: 13:36:52.357 I screen reset: N7screens10BootScreenE
+1: 13:36:52.357 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.358 I screen reset: N7screens10BootScreenE
+1: 13:36:52.358 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.358 I PIN claimed; choosing profile
+1: 13:36:52.358 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.358 W home users: HTTP 404
+1: 13:36:52.358 I home users: 0
+1: 13:36:52.358 I screen reset: N7screens10BootScreenE
+1: 13:36:52.359 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.360 I screen push: N7screens12SearchScreenE
+1: 13:36:52.360 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.361 I screen push: N7screens12DetailScreenE
+1: 13:36:52.361 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:52.361 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.361 I player: direct play from 120000ms
+1: 13:36:52.361 I player: loading media source
+1: 13:36:52.361 I player: stopping at 3000000ms of 6000000ms
+1: 13:36:52.361 I screen pop -> N7screens12DetailScreenE
+1: 13:36:52.361 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.362 I screen push: N7screens12DetailScreenE
+1: 13:36:52.362 I screen reset: N7screens10BootScreenE
+1: 13:36:52.362 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.362 I PIN claimed; choosing profile
+1: 13:36:52.362 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.362 W home users: HTTP 404
+1: 13:36:52.362 I home users: 0
+1: 13:36:52.362 I screen reset: N7screens10BootScreenE
+1: 13:36:52.362 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.363 I screen push: N7screens12DetailScreenE
+1: 13:36:52.363 I play ratingKey=101 start=7200000ms duration=0ms
+1: 13:36:52.363 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.363 I player: direct play from 7200000ms
+1: 13:36:52.363 I player: loading media source
+1: 13:36:52.363 I player: stopping at 7202000ms of 0ms
+1: 13:36:52.363 I screen pop -> N7screens12DetailScreenE
+1: 13:36:52.364 I screen reset: N7screens10BootScreenE
+1: 13:36:52.364 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.364 I PIN claimed; choosing profile
+1: 13:36:52.364 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.364 W home users: HTTP 404
+1: 13:36:52.364 I home users: 0
+1: 13:36:52.364 I screen reset: N7screens10BootScreenE
+1: 13:36:52.364 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.365 I screen push: N7screens12DetailScreenE
+1: 13:36:52.365 I play ratingKey=101 start=7200000ms duration=9000000ms
+1: 13:36:52.365 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.365 I player: direct play from 7200000ms
+1: 13:36:52.365 I player: loading media source
+1: 13:36:52.365 I screen reset: N7screens10BootScreenE
+1: 13:36:52.365 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.365 I PIN claimed; choosing profile
+1: 13:36:52.365 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.365 W home users: HTTP 404
+1: 13:36:52.365 I home users: 0
+1: 13:36:52.365 I screen reset: N7screens10BootScreenE
+1: 13:36:52.365 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.366 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.367 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.367 I screen push: N7screens12DetailScreenE
+1: 13:36:52.368 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:52.368 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.368 I player: transcoding at 20 Mbps (1080p) from 120000ms (audio 2, subtitle 4)
+1: 13:36:52.368 I player: loading media source
+1: 13:36:52.369 I player: transcoding at 20 Mbps (1080p) from 150000ms (audio 2, subtitle 4)
+1: 13:36:52.369 I player: loading media source
+1: 13:36:52.369 I screen reset: N7screens10BootScreenE
+1: 13:36:52.369 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.369 I PIN claimed; choosing profile
+1: 13:36:52.369 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.369 W home users: HTTP 404
+1: 13:36:52.369 I home users: 0
+1: 13:36:52.369 I screen reset: N7screens10BootScreenE
+1: 13:36:52.369 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.370 I screen push: N7screens14SettingsScreenE
+1: 13:36:52.370 I screen pop -> N7screens10HomeScreenE
+1: 13:36:52.371 I screen push: N7screens12DetailScreenE
+1: 13:36:52.371 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:52.371 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.371 I player: direct play from 120000ms
+1: 13:36:52.371 I player: loading media source
+1: 13:36:52.371 I player: transcoding at Original (Direct Play) from 123550ms (audio 0, subtitle 0)
+1: 13:36:52.371 I player: loading media source
+1: 13:36:52.372 I screen reset: N7screens10BootScreenE
+1: 13:36:52.372 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.372 I PIN claimed; choosing profile
+1: 13:36:52.372 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.372 W home users: HTTP 404
+1: 13:36:52.372 I home users: 0
+1: 13:36:52.372 I screen reset: N7screens10BootScreenE
+1: 13:36:52.372 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.373 I screen push: N7screens12DetailScreenE
+1: 13:36:52.373 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:52.373 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.373 I player: direct play from 120000ms
+1: 13:36:52.373 I player: loading media source
+1: 13:36:52.374 I player: quality -> 4 Mbps (720p) (restart at 121000ms)
+1: 13:36:52.374 I player: transcoding at 4 Mbps (720p) from 121000ms (audio 0, subtitle 0)
+1: 13:36:52.374 I player: loading media source
+1: 13:36:52.374 I player: quality -> Original (Direct Play) (restart at 121000ms)
+1: 13:36:52.374 I player: direct play from 121000ms
+1: 13:36:52.374 I player: loading media source
+1: 13:36:52.374 I screen reset: N7screens10BootScreenE
+1: 13:36:52.374 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.374 I PIN claimed; choosing profile
+1: 13:36:52.374 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.374 W home users: HTTP 404
+1: 13:36:52.374 I home users: 0
+1: 13:36:52.374 I screen reset: N7screens10BootScreenE
+1: 13:36:52.374 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.375 I screen push: N7screens12DetailScreenE
+1: 13:36:52.376 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:52.376 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.376 I player: direct play from 120000ms
+1: 13:36:52.376 I player: loading media source
+1: 13:36:52.376 I player: audio stream -> 3 (restart at 121000ms)
+1: 13:36:52.376 I player: transcoding at Original (Direct Play) from 121000ms (audio 3, subtitle 0)
+1: 13:36:52.376 I player: loading media source
+1: 13:36:52.376 I player: subtitle stream -> 5 (restart at 121000ms)
+1: 13:36:52.376 I player: transcoding at Original (Direct Play) from 121000ms (audio 3, subtitle 5)
+1: 13:36:52.377 I player: loading media source
+1: 13:36:52.377 I player: subtitle stream -> 5 (restart at 121000ms)
+1: 13:36:52.377 I player: transcoding at Original (Direct Play) from 121000ms (audio 3, subtitle 5)
+1: 13:36:52.377 I player: loading media source
+1: 13:36:52.377 I player: stopping at 121000ms of 6000000ms
+1: 13:36:52.377 I screen pop -> N7screens12DetailScreenE
+1: 13:36:52.377 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:52.377 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.377 I player: direct play from 120000ms
+1: 13:36:52.377 I player: loading media source
+1: 13:36:52.377 I screen reset: N7screens10BootScreenE
+1: 13:36:52.377 I screen replace: N7screens11LoginScreenE
+1: 13:36:52.377 I PIN claimed; choosing profile
+1: 13:36:52.377 I screen replace: N7screens13ProfileScreenE
+1: 13:36:52.377 W home users: HTTP 404
+1: 13:36:52.377 I home users: 0
+1: 13:36:52.377 I screen reset: N7screens10BootScreenE
+1: 13:36:52.378 I screen replace: N7screens10HomeScreenE
+1: 13:36:52.378 I screen push: N7screens12DetailScreenE
+1: 13:36:52.379 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:52.379 I screen push: N7screens12PlayerScreenE
+1: 13:36:52.379 I player: direct play from 120000ms
+1: 13:36:52.379 I player: loading media source
+1: 13:36:53.130 I screen reset: N7screens10BootScreenE
+1: 13:36:53.130 I screen replace: N7screens11LoginScreenE
+1: 13:36:53.130 I PIN claimed; choosing profile
+1: 13:36:53.130 I screen replace: N7screens13ProfileScreenE
+1: 13:36:53.130 W home users: HTTP 404
+1: 13:36:53.130 I home users: 0
+1: 13:36:53.130 I screen reset: N7screens10BootScreenE
+1: 13:36:53.130 I screen replace: N7screens10HomeScreenE
+1: 13:36:53.131 I screen push: N7screens12DetailScreenE
+1: 13:36:53.131 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 13:36:53.131 I screen push: N7screens12PlayerScreenE
+1: 13:36:53.131 I player: direct play from 120000ms
+1: 13:36:53.131 I player: loading media source
+1: 13:36:53.132 I screen reset: N7screens10BootScreenE
+1: 13:36:53.132 I screen replace: N7screens11LoginScreenE
+1: 13:36:53.132 I PIN claimed; choosing profile
+1: 13:36:53.132 I screen replace: N7screens13ProfileScreenE
+1: 13:36:53.132 W home users: HTTP 404
+1: 13:36:53.132 I home users: 0
+1: 13:36:53.132 I screen reset: N7screens10BootScreenE
+1: 13:36:53.132 I screen replace: N7screens10HomeScreenE
+1: 13:36:53.133 I screen push: N7screens12LiveTvScreenE
+1: 13:36:53.133 I live tv: 2 channels with guide data
+1: 13:36:53.134 I live tv: tuning ch-2 on dvr 1
+1: 13:36:53.134 I screen push: N7screens16LivePlayerScreenE
+1: 13:36:53.134 I live player: starting TWO at Original (Direct Play) (time-shifted)
+1: 13:36:53.134 I live player: starting TWO at 4 Mbps (720p) (time-shifted)
+1: 13:36:53.135 I live player: starting Ten at 4 Mbps (720p) (live edge)
+1: 13:36:53.135 I live player: starting TWO at 4 Mbps (720p) (live edge)
+1: 13:36:53.136 I live tv: 2 channels with guide data
+1: 13:36:53.136 I live tv: 2 channels with guide data
+1: 13:36:53.136 I live player: starting Ten at 4 Mbps (720p) (live edge)
+1: 13:36:53.137 I live player: starting TWO at 4 Mbps (720p) (live edge)
+1: 13:36:53.137 I live player: stopped
+1: 13:36:53.137 I screen pop -> N7screens12LiveTvScreenE
+1: 13:36:53.137 I live tv: tuning ch-10 on dvr 1
+1: 13:36:53.137 I screen push: N7screens16LivePlayerScreenE
+1: 13:36:53.137 I live player: starting Ten at 4 Mbps (720p) (live edge)
+1: 13:36:53.137 I live player: stopped
+1: 13:36:53.137 I screen pop -> N7screens12LiveTvScreenE
+1: 13:36:53.138 I live tv: tuning ch-2 on dvr 1
+1: 13:36:53.139 I live tv: 2 channels with guide data
+1: 13:36:53.140 I live tv: 2 channels with guide data
+1: 13:36:53.140 I screen pop -> N7screens10HomeScreenE
+1: 13:36:53.140 I screen push: N7screens12LiveTvScreenE
+1: 13:36:53.141 I live tv: 2 channels with guide data
+1: 13:36:53.141 I live tv: tuning ch-2 on dvr 1
+1: 13:36:53.141 I screen pop -> N7screens10HomeScreenE
+1: 13:36:53.142 I screen reset: N7screens10BootScreenE
+1: 13:36:53.142 I screen replace: N7screens11LoginScreenE
+1: 13:36:53.142 I PIN claimed; choosing profile
+1: 13:36:53.142 I screen replace: N7screens13ProfileScreenE
+1: 13:36:53.142 W home users: HTTP 404
+1: 13:36:53.142 I home users: 0
+1: 13:36:53.142 I screen reset: N7screens10BootScreenE
+1: 13:36:53.142 I screen replace: N7screens10HomeScreenE
+1: 13:36:53.143 I screen push: N7screens13LibraryScreenE
+1: 13:36:53.143 I screen push: N7screens12DetailScreenE
+1: 13:36:53.143 I mark unwatched: 501
+1: 13:36:53.144 I screen pop -> N7screens13LibraryScreenE
+1: 13:36:53.144 I screen reset: N7screens10BootScreenE
+1: 13:36:53.144 W saved token rejected; signing out
+1: 13:36:53.144 I screen replace: N7screens11LoginScreenE
+1: 13:36:53.144 I screen reset: N7screens10BootScreenE
+1: 13:36:53.144 I screen replace: N7screens10HomeScreenE
+1: 13:36:53.145 I screen push: N7screens14SettingsScreenE
+1: 13:36:53.145 I screen reset: N7screens11LoginScreenE
+1: 13:36:53.145 I screen reset: N7screens10BootScreenE
+1: 13:36:53.145 W connect failed: Home Server: could not reach server (network: connection refused)
+1: 13:36:53.146 I screen replace: N7screens10HomeScreenE
+1: [ass] libass API version: 0x1703000
+1: [ass] libass source: tarball: 0.17.3
+1: [ass] Shaper: FriBidi 1.0.15 (SIMPLE) HarfBuzz-ng 10.2.0 (COMPLEX)
+1: [ass] Added subtitle file: <memory> (2 styles, 1 events)
+1: [ass] Using font provider fontconfig
+1: [ass] fontselect: (DejaVu Sans, 400, 0) -> /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf, 0, DejaVuSans
+1: [ass] libass API version: 0x1703000
+1: [ass] libass source: tarball: 0.17.3
+1: [ass] Shaper: FriBidi 1.0.15 (SIMPLE) HarfBuzz-ng 10.2.0 (COMPLEX)
+1: [ass] Using font provider fontconfig
+1: [ass] fontselect: (DejaVu Sans, 400, 0) -> /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf, 0, DejaVuSans
+1: plex tests done
+1: live tv tests done
+1: websocket tests done
+1: party tests done
+1: names: 50 cases
+1: room-check: 95 cases
+1: media-check: 183 cases
+1: protocol tests done
+1: app flow tests done
+1: Actual host libass rendering exercised
+1: code-routing: 39 cases
+1: timeline: 26 cases
+1: clock-sync: 23 cases
+1: reconcile: 79 cases
+1: 1539 passed, 0 failed
+1/3 Test #1: plezy_tests ......................   Passed    1.01 sec
+test 2
+    Start 2: webzy_party_traces
+
+2: Test command: /tmp/w36/webzy/build/desktop/webzy_party_traces "/tmp/w36/webzy/tests/vectors/party.json"
+2: Working Directory: /tmp/w36/webzy/build/desktop
+2: Test timeout computed to be: 10000000
+2: PASS create on Relays.at's one relay without a GET, status after joined, heartbeat 15000 ms later
+2: PASS join sends the normalized code; command checks; participant and host events in order
+2: PASS host: own media binds without the resolver, status per epoch, play at the scheduled start
+2: PASS guest: binds on the match, seeks with the lead and plays, nudges at 0.96 until under 150 ms
+2: PASS a controller's pause pauses the player and holds steps until a room carrying an action
+2: PASS a refused play reports loading and emits PlayBlocked once; reading not paused makes it ready
+2: PASS a step requested while a command runs happens when it finishes, not at the next tick
+2: PASS detachPlayer drops queued commands, restores the rate once after the running one, then settles
+2: PASS a setMedia lost on a drop is sent again after the same-epoch resume's status and binds on its media
+2: PASS the walk ranks counting durations first, skips a failed probe and matches the next
+2: PASS a resolver slower than 30000 ms is cancelled, emits ResolveFailed and leaves the match unavailable
+2: PASS closed ended ends the party, closes with 1000 and stops every timer
+2: PASS a failed reconnect attempt is retried after the doubled backoff times the random factor
+2: PASS one relay: create goes at once; relay_full fails it with the relay's error
+2: PASS several relays: create goes to the first relay with an accepted pong; the others close with 1000 then
+2: PASS several relays: a refused connection and a pong failing its check don't win the race
+2: PASS several relays: no accepted pong within 10000 ms fails create unreachable; a 1001 ms round trip is no sample
+2: PASS several relays: every connection failing fails create unreachable at once
+2: PASS relay_full tries each untried relay in list order without a pong wait, then fails with the last relay's error
+2: PASS relay_full moves create to the next relay, which joins; status there has no round trip yet
+2: PASS a refusal other than relay_full ends create with no more tries
+2: PASS after relay_full, a lost connection or no answer within 10000 ms fails create unreachable with no more tries
+2: PASS leave() after create was sent cancels it; a late relay_full only closes that connection
+2: PASS leave() before any relay answered a ping cancels create and closes every connection with 1000
+2: PASS own media is chosen with id "" and its setMedia ref; resolveAgain leaves it alone; null media pauses once
+2: PASS another participant's media clears the own choice; the same descriptor from the new host is own again
+2: PASS own media survives a refused setMedia and resets at the party's end
+2: PASS after transferHost and detachPlayer a former host's choice is still its own file; attachPlayer binds it
+2: PASS new media cancels the resolver call and the probe under way, then searches again
+2: PASS new media unbinds and queues one pause behind the commands already queued
+2: PASS resolveAgain without a choice searches again and keeps the offset and the attached player
+2: PASS resolveAgain with a choice replaces only the candidates, ranked and unprobed; a throw leaves none
+2: PASS a throwing resolver emits ResolveFailed and leaves the match unavailable; resolveAgain searches again
+2: PASS a resolver still running at the default 30000 ms is cancelled with ResolveFailed and unavailable
+2: PASS without a resolver another participant's media is unavailable, without ResolveFailed
+2: PASS a probe answering exactly when the budget left has passed is in time
+2: PASS a probe still running 1 ms after the budget left is cancelled and no probe starts after it
+2: PASS choose takes a durationMs only from 1 to 604800000 ms, else probes; a probe answer that isn't one chooses nothing
+2: PASS choose without media is false and changes nothing; resolveAgain without media does nothing
+2: PASS a later choose cancels an earlier one still probing, which returns false
+2: PASS resolveAgain, a new epoch and the party's end cancel a manual probe; its choose returns false
+2: PASS choosing another file unbinds without a command until attached with its ref; the same ref again changes only the match
+2: PASS choose with the current choice's id replaces the choice and its ref; the adapter follows only the new ref
+2: PASS a mismatch offers the closest; decline and accept it; both are no-ops without one; accept binds the offered ref
+2: PASS choose cancels the walk under way and the mismatch prompt, and keeps the offset
+2: PASS setMedia refuses a descriptor over 4096 bytes or an ext over 1024 with invalid_message and sends nothing
+2: PASS the offset ±604800000 works anywhere; joined and new epochs reset it; resolveAgain and a same-epoch resume keep it
+2: PASS a drop reconnects: commands throw not_in_room, no status meanwhile, an offset set meanwhile is kept, joined resets the rev baseline
+2: PASS a reconnect attempt waits the backoff times 0.5 + 0.5u rounded down to a whole millisecond
+2: PASS a reconnect's joined emits participant events against the snapshot before the drop and no Action
+2: PASS close statuses 1001, 1007 and 1009 are drops, each followed by a resume
+2: PASS 15 s without a message from the relay closes the connection with 1000 and resumes
+2: PASS close status 4000 ends the party as replaced and never resumes
+2: PASS resume_failed or client_blocked answering a reconnect attempt ends the party lost with that error, with no further attempt
+2: PASS any other error answering a reconnect attempt fails it and the next one follows; errors for other requests are ignored
+2: PASS a malformed joined answering a reconnect attempt fails it, closed with 1000 without leave, and the next one resumes
+2: PASS a reconnect attempt whose joined gets no clock sample within 10 s of sending resume fails, closed with 1000 without leave
+2: PASS a reconnect attempt whose connection closes before the switch, before or after its joined, fails
+2: PASS rooms that arrive after a reconnect attempt's joined but before its clock sample are handled in order after the switch
+2: PASS failed reconnect attempts back off to at most 8000 ms apart; 300000 ms after the drop the party ends lost unreachable
+2: PASS reconnect attempts whose connection never opens fail at the connect timeout without a close; the window ends lost at 300000 ms
+2: PASS leave() during a reconnect attempt ends left at once; the connection that sent resume answers a late joined with leave at once
+2: PASS close() during a reconnect attempt settles at once; the connection that sent resume waits for the answer, and an error just closes it
+2: PASS after the end, a reconnect attempt without an answer is closed with 1000 at its connect timeout, without leave
+2: PASS the end after a reconnect attempt got joined but no clock sample sends leave on it and closes it at once
+2: PASS a setMedia lost on a drop stops being pending when the same-epoch joined lists another host: it rebinds and reports ready
+2: PASS a reconnect's joined with another epoch runs a new epoch: offset 0, choice cleared, the player paused once, a new search
+2: PASS while reconnecting the party keeps stepping on the old snapshot and clock, and switches to the new ones once the attempt has joined and a clock sample
+2: PASS status: a change inside the 250 ms spacing goes out with the latest values; one undone meanwhile sends nothing
+2: PASS status leaves rttMs out before the first clock sample; a round trip alone sends no status
+2: PASS the first status of a new epoch skips the 250 ms spacing; the next change waits for it
+2: PASS a bound player is loading while the room plays and relay time is unknown, and nothing steps
+2: PASS a player whose first frame isn't shown is loading; the tick reads it
+2: PASS a buffering player is buffering while the room runs and loading while the room holds
+2: PASS a snapshot whose step seeks sends loading at once; ready follows once the seek has landed
+2: PASS a step's seek queued behind a running setRate counts as in flight: loading until it has run
+2: PASS a seek dropped by a release never ran: the next adapter is ready
+2: PASS a room pause ends blocked; a play refused after the room plays again emits PlayBlocked again
+2: PASS unbinding ends blocked: another adapter that refuses to play is reported again
+2: PASS away is false from the start of every attempt: a detachPlayer after the end doesn't carry into the next room
+2: PASS an adapter attached with the ref of a superseded choice stays unbound and gets no command
+2: PASS a setMedia refused by the relay stops being pending: the adapter binds, status goes out and the step runs at once
+2: PASS an adapter attached while idle outlives a refused and a cancelled join and is followed in the session
+2: PASS the end releases the adapter: the next session follows it only once attached again, loading until then
+2: PASS an adapter attached again after the end is followed in the session the next join starts
+2: PASS the bound adapter follows a room pause with pause and seek, and a room play with play
+2: PASS attachPlayer with another adapter drops the old one's queued commands; its hung command holds up only the release completion
+2: PASS the end while nudging drops queued commands and restores the room rate once, also after close()
+2: PASS with nothing running the release completions of detachPlayer and close settle at once
+2: PASS detachPlayer naming an adapter that isn't attached changes nothing
+2: PASS re-attaching the same adapter keeps its seek cooldown; another adapter starts without one
+2: PASS seekAccuracyMs raises the seek and held-loading thresholds; the held seek waits for the cooldown
+2: PASS a negative offset delays the local start: the play timer plays when the room reaches it
+2: PASS setOffset runs a step at once; the end then restores the room rate on the nudged adapter
+2: PASS commands check membership, then control, then the value; host commands the host first; a failed check sends nothing
+2: PASS host commands send their messages and hold nothing; the participant check takes a disconnected entry and the party itself
+2: PASS pause() pauses the adapter and sends positionMs only while it is bound
+2: PASS a pause the relay never confirms holds the steps for 2000 ms
+2: PASS an error about the held command ends the hold and steps; an error about another command doesn't
+2: PASS a new command replaces the hold: a setRate after a pause holds until 2000 ms after the setRate
+2: PASS a local seek counts as an SDK seek: loading until it lands, and the step's seek cooldown starts at the call
+2: PASS with an offset, the step targets room + offset; pause and seek send the local position − offset
+2: PASS a failed connection to the one relay fails create and join with unreachable
+2: PASS joined refreshes the public list in the background until a refresh succeeds; a hanging one delays no join and a joined starts no second
+2: PASS join refuses an invalid code with invalid_code before any network use, also while in a room
+2: PASS join normalizes the code and asks the relay that owns its first symbol
+2: PASS refresh() is false on a failed GET or an invalid list; a code no relay owns forces one refresh, then fails room_not_found
+2: PASS room_not_found refreshes from the public source, not the relay, and joins once where the code moved
+2: PASS room_not_found is final when the refreshed list gives the code the same URL under another id
+2: PASS Relays.at joins any code on its one relay and its room_not_found is final, with no GET
+2: PASS join with create keeps create where room_not_found moves the code, and relay_full is final
+2: PASS join without create sends no create member; with it, Relays.at joins the room it makes as host
+2: PASS a join without an answer in 10000 ms fails unreachable and closes its connection with 1000
+2: PASS a connection that doesn't open within the connect timeout fails join unreachable
+2: PASS create and join fail already_in_room while connecting, connected or reconnecting
+2: PASS leave() after join was sent cancels at once; a late joined gets leave and a close, no Ended
+2: PASS a cancelled join's connection closes with 1000 at its answer timeout
+2: PASS leave() while the connection is still opening cancels join and sends nothing
+2: PASS close() during join rejects it with cancelled; a late refusal only closes
+2: PASS while waiting for joined, errors for other requests are ignored; a close before joined is unreachable
+2: PASS leave() in a room sends leave, closes with 1000 and ends left; leave() idle or ended does nothing
+2: PASS close() in a room leaves and ends left; a second close() only completes
+2: PASS closed ends the party with its reason, unknown ones as ended, never resumes; the next join starts over
+2: PASS unknown message types and members and messages that aren't objects are ignored
+2: PASS client_blocked answering a reconnect attempt ends the party lost with that error
+2: PASS a malformed room is dropped and the last good snapshot and its rev stay
+2: PASS media on a room of the party's epoch is ignored; a new epoch without valid media ends the party lost with invalid_message
+2: PASS a malformed joined fails join and create with invalid_message after leave, with no fallback
+2: PASS relay errors on the member connection are Error events with code and re; a malformed error or closed is ignored
+2: PASS roomPositionMs is the reference timeline, without the offset
+2: PASS a reconnect waits for a valid pong; a room that came before the switch is handled after it
+2: PASS a reconnect's joined reports who joined and left since the drop and emits no Action
+2: PASS a room starting new media pauses the player once; bound again it waits out the seek cooldown, then seeks to the hold point
+2: PASS rooms apply by rev; a room's action fires Action once with its peer, never joined; a malformed action drops the room
+2: PASS one snapshot's events: joins in new order, then leaves in old order, then the action
+2: PASS a matching outcome binds an adapter attached with the chosen candidate's ref, which differs from its id
+2: PASS close() while nudging at room rate 1.5 drops a queued local setRate and restores 1.5 once; its completion waits for the restore
+2: PASS close() during a reconnect attempt: a late joined on the connection that sent resume gets leave and a close with 1000
+2: PASS the end after a reconnect attempt's joined got leave: no further attempt and no window end
+2: PASS choosing another id with the bound file's ref keeps the adapter bound; an unbound adapter gets no command when it drifts
+2: PASS choose without a counting duration or probe, or with a probe answering 0 or -1, is false and keeps the earlier choice; a probe answer of 604800000 counts
+2: PASS resolveAgain keeps the choice and its ref when the answer has the chosen id under another ref
+2: PASS detachPlayer while nudging restores the room rate of the release after the running command, also past a new rate and the end; its completion waits for the restore
+2: PASS detachPlayer naming a released adapter changes nothing and settles once its running command and restore have run
+2: PASS a setMedia lost on a drop goes again with its positionMs; while pending, the old file's adapter stays unbound
+2: party: 145 passed, 0 failed, 0 blocked
+2/3 Test #2: webzy_party_traces ...............   Passed    0.25 sec
+test 3
+    Start 3: webzy_native_engine_tests
+
+3: Test command: /tmp/w36/webzy/build/desktop/webzy_native_engine_tests
+3: Working Directory: /tmp/w36/webzy/build/desktop
+3: Environment variables: 
+3:  LD_LIBRARY_PATH=/tmp/w36/webzy/build/desktop/fake-starfish
+3: Test timeout computed to be: 90
+3: 13:36:53.450 I Native playback experimental Direct Play available=1
+3: 13:36:53.451 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:53.487 I Native playback seek requested=2500ms
+3: 13:36:53.494 I Native playback seek landed=2540ms
+3: 13:36:53.614 I Native playback unloading
+3: 13:36:53.614 I Native lifecycle destroyed; intercepted=19
+3: 13:36:53.618 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:53.634 I Native playback seek requested=3060ms
+3: 13:36:53.640 I Native playback seek landed=3100ms
+3: 13:36:53.660 I Native playback unloading
+3: 13:36:53.660 I Native lifecycle destroyed; intercepted=6
+3: 13:36:53.664 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:53.680 I Native playback seek requested=6000ms
+3: 13:36:53.686 I Native playback seek landed=6040ms
+3: 13:36:53.706 I Native playback unloading
+3: 13:36:53.706 I Native lifecycle destroyed; intercepted=6
+3: 13:36:53.709 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:53.726 I Native playback seek requested=10000ms
+3: 13:36:53.732 I Native playback seek landed=10040ms
+3: 13:36:53.880 I Native playback unloading
+3: 13:36:53.880 I Native lifecycle destroyed; intercepted=55
+3: 13:36:53.882 E Native playback demux open: synthetic open error
+3: 13:36:53.887 I Native playback opening MPEG-TS HLS (complete segments)
+3: 13:36:53.887 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:53.910 I Native playback unloading
+3: 13:36:53.910 I Native lifecycle destroyed; intercepted=6
+3: 13:36:53.918 I Native subtitle track index=3 codec=subrip language=eng
+3: 13:36:53.918 I Native subtitle track index=4 codec=hdmv_pgs_subtitle language=eng
+3: 13:36:53.918 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:53.957 I Native playback unloading
+3: 13:36:53.957 I Native lifecycle destroyed; intercepted=4
+3: 13:36:53.958 I Native subtitle track index=3 codec=subrip language=eng
+3: 13:36:53.958 I Native subtitle track index=4 codec=hdmv_pgs_subtitle language=eng
+3: 13:36:53.958 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:53.998 I Native playback seek requested=40ms
+3: 13:36:54.007 I Native playback seek landed=80ms
+3: 13:36:54.010 I Native playback unloading
+3: 13:36:54.010 I Native lifecycle destroyed; intercepted=7
+3: 13:36:54.019 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.056 I Native playback unloading
+3: 13:36:54.056 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.060 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.096 I Native playback unloading
+3: 13:36:54.096 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.100 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.137 I Native playback unloading
+3: 13:36:54.137 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.141 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.178 I Native playback unloading
+3: 13:36:54.178 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.182 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.218 I Native playback unloading
+3: 13:36:54.218 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.222 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.259 I Native playback unloading
+3: 13:36:54.259 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.263 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.299 I Native playback unloading
+3: 13:36:54.299 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.304 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.340 I Native playback unloading
+3: 13:36:54.340 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.344 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.381 I Native playback unloading
+3: 13:36:54.381 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.385 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.421 I Native playback unloading
+3: 13:36:54.421 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.425 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.462 I Native playback unloading
+3: 13:36:54.462 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.466 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.503 I Native playback unloading
+3: 13:36:54.503 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.507 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.543 I Native playback unloading
+3: 13:36:54.543 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.547 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.584 I Native playback unloading
+3: 13:36:54.584 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.588 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.624 I Native playback unloading
+3: 13:36:54.624 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.629 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.665 I Native playback unloading
+3: 13:36:54.665 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.669 I Native playback opening MPEG-TS HLS (complete segments)
+3: 13:36:54.669 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.692 I Native playback unloading
+3: 13:36:54.692 I Native lifecycle destroyed; intercepted=6
+3: 13:36:54.700 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.736 I Native playback unloading
+3: 13:36:54.736 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.740 I Native playback opening MPEG-TS HLS (complete segments)
+3: 13:36:54.740 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.740 I Native playback unloading
+3: 13:36:54.740 I Native lifecycle destroyed; intercepted=2
+3: 13:36:54.750 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.787 I Native playback unloading
+3: 13:36:54.787 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.791 I Native playback opening MPEG-TS HLS (complete segments)
+3: 13:36:54.791 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.814 I Native playback unloading
+3: 13:36:54.814 I Native lifecycle destroyed; intercepted=6
+3: 13:36:54.821 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.858 I Native playback unloading
+3: 13:36:54.858 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.862 I Native playback opening MPEG-TS HLS (complete segments)
+3: 13:36:54.862 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.862 I Native playback unloading
+3: 13:36:54.862 I Native lifecycle destroyed; intercepted=2
+3: 13:36:54.872 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.909 I Native playback unloading
+3: 13:36:54.909 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.913 I Native playback opening MPEG-TS HLS (complete segments)
+3: 13:36:54.913 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.935 I Native playback unloading
+3: 13:36:54.935 I Native lifecycle destroyed; intercepted=6
+3: 13:36:54.943 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.980 I Native playback unloading
+3: 13:36:54.980 I Native lifecycle destroyed; intercepted=4
+3: 13:36:54.984 I Native playback opening MPEG-TS HLS (complete segments)
+3: 13:36:54.984 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:54.984 I Native playback unloading
+3: 13:36:54.984 I Native lifecycle destroyed; intercepted=2
+3: 13:36:54.994 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:55.030 I Native playback unloading
+3: 13:36:55.030 I Native lifecycle destroyed; intercepted=4
+3: 13:36:55.035 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:55.051 I Native playback seek requested=2500ms
+3: 13:36:55.058 I Native playback seek landed=2540ms
+3: 13:36:55.104 I Native playback seek requested=7000ms
+3: 13:36:55.110 I Native playback seek landed=7040ms
+3: 13:36:55.130 I Native playback unloading
+3: 13:36:55.130 I Native lifecycle destroyed; intercepted=10
+3: 13:36:55.132 I Native playback source H264/PCM 1280x720 duration=12000ms
+3: 13:36:55.148 I Native playback seek requested=4000ms
+3: 13:36:55.155 I Native playback seek landed=4040ms
+3: 13:36:55.175 I Native playback unloading
+3: 13:36:55.175 I Native lifecycle destroyed; intercepted=6
+3: M7 scripted relay + real native controller (fake firmware and demux): passed
+3: Native controller fake-ABI tests passed (no real hardware or FFmpeg)
+3/3 Test #3: webzy_native_engine_tests ........   Passed    1.74 sec
+
+100% tests passed, 0 tests failed out of 3
+
+Total Test time (real) =   3.00 sec

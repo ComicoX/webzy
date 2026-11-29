@@ -1,0 +1,106 @@
+#pragma once
+#include <cstdint>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace plex {
+
+struct ClientIdentity {
+    std::string client_id;  // persistent random id
+    std::string product = "Webzy";
+    std::string version = "1.0.0";
+    std::string platform = "Linux";
+    std::string device_name = "Webzy";
+};
+
+struct Pin { int64_t id = 0; std::string code; };
+
+// A Plex Home member ("profile"). `protected_` = needs a 4-digit PIN to switch to.
+struct HomeUser {
+    std::string uuid, name, thumb;
+    bool admin = false, guest = false, restricted = false, protected_ = false;
+};
+
+struct Connection { std::string uri; bool local = false, relay = false; };
+struct ServerInfo {
+    std::string name, client_identifier, access_token;
+    bool owned = false;
+    std::vector<Connection> connections;
+};
+
+struct Library { std::string id, title, type; };
+
+// One stream inside a media file: video (type 1), audio (2) or subtitle (3).
+struct MediaStream {
+    int id = 0, type = 0, index = -1, channels = 0;
+    std::string codec, language, language_code, display_title, title, key;  // key: external subtitle file
+    bool selected = false, is_default = false, forced = false;
+    // "English (AC3 5.1)" style label for menus.
+    std::string label() const {
+        if (!display_title.empty()) return display_title;
+        std::string s = language.empty() ? "Unknown" : language;
+        if (!codec.empty()) s += " (" + codec + (channels > 0 ? " " + std::to_string(channels) + "ch" : "") + ")";
+        return s;
+    }
+};
+
+struct MediaPart { std::string key, container; int64_t size = 0; std::vector<MediaStream> streams; std::string file; int64_t duration_ms = 0; bool size_known = false; int id = 0; };
+struct MediaVersion {
+    std::string id;
+    int64_t duration_ms = 0;
+    std::vector<MediaPart> parts;
+    std::string video_resolution, video_codec, audio_codec, container;
+    int bitrate_kbps = 0, width = 0, height = 0;
+};
+
+struct Person { std::string id, name, role, thumb, filter; };
+struct MediaItem {
+    std::string rating_key, type, title, summary, content_rating;
+    std::string thumb, art;
+    std::string parent_rating_key, parent_title, grandparent_rating_key, grandparent_title, grandparent_thumb;
+    int year = 0, index = 0, parent_index = 0, leaf_count = 0, viewed_leaf_count = 0, view_count = 0;
+    int64_t duration_ms = 0, view_offset_ms = 0;
+    std::vector<MediaPart> parts;
+    bool watchlisted = false, watchlist_known = false;
+    std::vector<std::string> genres;
+    std::vector<Person> people;
+    std::vector<MediaItem> extras;
+    int64_t last_viewed_at=0, added_at=0;
+    std::string guid;
+    std::vector<std::string> guids;
+    std::vector<MediaVersion> versions;
+    bool episode_numbers_known = false;
+    bool index_known = false, parent_index_known = false;
+    size_t media_index = 0;  // selected Plex Media array index for transcoding
+    std::string video_resolution, video_codec, audio_codec, container;  // from the first Media entry
+    int bitrate_kbps = 0, width = 0, height = 0;
+
+    std::string rating_image,audience_rating_image,hdr;
+    double rating=-1,audience_rating=-1,user_rating=-1;
+
+    std::vector<const MediaStream*> streams_of(int type) const {
+        std::vector<const MediaStream*> out;
+        if (!parts.empty()) for (const auto& st : parts.front().streams) if (st.type == type) out.push_back(&st);
+        return out;
+    }
+    std::vector<const MediaStream*> audio_streams() const { return streams_of(2); }
+    std::vector<const MediaStream*> subtitle_streams() const { return streams_of(3); }
+    bool playable() const { return type == "movie" || type == "episode" || type == "clip"; }
+    bool has_children() const { return type == "show" || type == "season" || type == "collection"; }
+    // Fully watched: a played movie/episode, or a show/season whose episodes are all played.
+    bool watched() const {
+        if (has_children()) return leaf_count > 0 && viewed_leaf_count >= leaf_count;
+        return view_count > 0 && view_offset_ms == 0;
+    }
+    int unwatched_count() const { return has_children() && leaf_count > viewed_leaf_count ? leaf_count - viewed_leaf_count : 0; }
+    // 16:9 image for wide cards: an episode's still, a movie's backdrop.
+    const std::string& landscape_image() const { return (type == "episode" || art.empty()) ? thumb : art; }
+    // Poster to show for an episode is the show's; otherwise the item's own.
+    const std::string& card_image() const { return (type == "episode" && !grandparent_thumb.empty()) ? grandparent_thumb : thumb; }
+};
+
+struct Hub { std::string title, identifier; std::vector<MediaItem> items; std::string page_path; int page_offset=0; bool page_more=false; std::vector<std::pair<std::string,std::string>> page_params; };
+struct Page { std::vector<MediaItem> items; int total = 0; };
+
+}  // namespace plex

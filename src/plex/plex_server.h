@@ -1,0 +1,120 @@
+// A connected Plex Media Server. All calls are synchronous: run them via util::Executor.
+// Reference: Plezy lib/services/plex_client.dart (endpoint paths and parameters).
+#pragma once
+#include <string>
+#include <vector>
+
+#include <optional>
+#include <mutex>
+#include <chrono>
+#include <map>
+
+#include "net/http.h"
+#include "plex/livetv.h"
+#include "plex/models.h"
+#include "util/json.h"
+#include "util/result.h"
+#include "util/strutil.h"
+
+namespace plex {
+
+class PlexServer {
+public:
+    PlexServer(net::IHttpClient& http, ClientIdentity id, std::string base_url, std::string token, std::string name = {})
+        : http_(http), id_(std::move(id)), base_(std::move(base_url)), token_(std::move(token)), name_(std::move(name)) {}
+
+    const std::string& name() const { return name_; }
+    const std::string& base_url() const { return base_; }
+
+    util::Result<bool> identity(net::Cancelled cancelled = {});  // GET /identity, used to probe a connection
+    util::Result<std::vector<Library>> libraries();
+    util::Result<std::vector<std::pair<std::string,std::string>>> library_genres(const std::string& section_id);
+    std::optional<Page> cached_library_page(const std::string& section_id, int size, const util::Params& filters = {}) const;
+    util::Result<Page> library_items(const std::string& section_id, int start, int size, const util::Params& filters = {});
+    util::Result<std::vector<Hub>> home_hubs(int count = 12);
+    util::Result<std::vector<MediaItem>> continue_watching(int count = 20);
+    util::Result<MediaItem> metadata(const std::string& rating_key, net::Cancelled cancelled = {}, bool include_extras=false);
+    util::Result<std::vector<MediaItem>> extras(const std::string& rating_key);
+    util::Result<std::vector<MediaItem>> episodes(const std::string& rating_key);
+    util::Result<std::vector<MediaItem>> related(const std::string& rating_key);
+    util::Result<std::vector<MediaItem>> person_items(const Person& person);
+    util::Result<std::vector<MediaItem>> children(const std::string& rating_key, net::Cancelled cancelled = {});
+    util::Result<std::vector<MediaItem>> lookup_guids(const std::string& guids, bool show, net::Cancelled cancelled = {});
+    util::Result<std::vector<Hub>> search(const std::string& query, int limit = 20, net::Cancelled cancelled = {});
+
+    util::Result<bool> select_stream(int part_id, bool audio, int stream_id);
+    bool queue_stream_selection(int part_id,bool audio,int stream_id);
+    void flush_stream_selections();
+    // state: "playing" | "paused" | "stopped" | "buffering"
+    util::Result<bool> report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
+                                       int64_t duration_ms, const std::string& session = {});
+    util::Result<bool> mark_watched(const std::string& rating_key);
+    util::Result<bool> mark_unwatched(const std::string& rating_key);
+
+    // ---- Live TV / DVR (the tuner is attached to the server; the server records and schedules)
+    util::Result<std::vector<Dvr>> dvrs();                       // GET /livetv/dvrs
+    util::Result<std::vector<EpgProvider>> epg_providers();      // GET /media/providers
+    util::Result<std::vector<Channel>> channels(const std::vector<EpgProvider>& providers);
+    util::Result<std::vector<Program>> guide(const std::vector<EpgProvider>& providers, int64_t from_epoch, int64_t to_epoch);
+    util::Result<TuneResult> tune(const std::string& dvr_key, const std::string& channel_identifier);
+    struct PlaybackDecision { std::string url, mode, video, audio, reason, output, transcode_session, container; };
+    util::Result<PlaybackDecision> active_playback(const std::string& rating_key, const std::string& session);
+    static PlaybackDecision parse_playback_decision(const std::string& body);
+    util::Result<PlaybackDecision> live_stream_decision(const TuneResult& tune, std::optional<int> offset_seconds, bool allow_hevc = true,
+                                              int max_kbps = 0, const std::string& resolution = {}, bool native_ts = false, int audio_boost = 100);
+    // HLS URL for a tuned session. offset_seconds time-shifts into the capture buffer.
+    // max_kbps > 0 caps the video bitrate (the transcoder re-encodes if the broadcast is higher).
+    util::Result<std::string> live_stream_url(const TuneResult& tune, std::optional<int> offset_seconds, bool allow_hevc = true,
+                                              int max_kbps = 0, const std::string& resolution = {}, bool native_ts = false, int audio_boost = 100);
+    // Keeps the tuner session alive (heartbeat) and releases it on state "stopped".
+    util::Result<bool> stop_transcode(const std::string& session);
+    util::Result<bool> live_timeline(const TuneResult& tune, const std::string& state, int64_t time_ms, int64_t playback_ms);
+    util::Result<std::vector<RuleTemplate>> recording_templates(const std::string& program_guid);
+    util::Result<bool> create_recording(const RuleTemplate& tpl);
+    util::Result<std::vector<RecordingRule>> recording_rules();
+    util::Result<std::vector<Grab>> scheduled_recordings();
+    util::Result<std::vector<MediaItem>> completed_recordings(const std::vector<RecordingRule>& rules,const std::vector<Grab>& grabs);
+    util::Result<bool> delete_recording_rule(const std::string& key);
+    util::Result<bool> cancel_grab(const std::string& id);
+
+    struct SubtitleResult { std::string key, codec, language, label, provider; bool forced=false, hearing_impaired=false; };
+    util::Result<std::vector<SubtitleResult>> search_subtitles(const std::string& rating_key,const std::string& language);
+    util::Result<std::string> subtitle_file(const std::string& path,size_t max_bytes=4*1024*1024);
+    util::Result<bool> download_subtitle(const std::string& rating_key,const SubtitleResult& result);
+    // ---- Transcoded playback (any quality below Original, or server-side audio/subtitle choice)
+    struct TranscodeOptions {
+        int max_kbps = 0;                 // 0 = no cap
+        std::string resolution;           // e.g. "1280x720", empty = source
+        int64_t start_ms = 0;
+        int audio_stream_id = 0, subtitle_stream_id = 0;  // 0 = server default / off
+        bool allow_hevc = true;
+        bool allow_direct_stream = true;
+        bool prefer_hevc_fmp4 = false;  // desktop hardware fallback; never for native TS input
+        int subtitle_size=100, audio_boost=100;
+        std::string session;              // X-Plex-Session-Identifier (same id as timeline reports)
+    };
+    // Asks the server's transcoder to prepare the stream (decision call), then returns the HLS URL.
+    util::Result<PlaybackDecision> transcode_decision(const MediaItem& item, const TranscodeOptions& opts);
+    util::Result<std::string> transcode_url(const MediaItem& item, const TranscodeOptions& opts);
+
+    // URLs handed to the image loader / player. They embed the token.
+    std::string image_url(const std::string& path, int width, int height) const;
+    std::string direct_play_url(const MediaItem& item) const;  // empty when the item has no part
+
+private:
+    util::Result<util::Json> get_json(const std::string& path, const util::Params& q = {}, net::Cancelled cancelled = {});
+    struct CachedPage { Page page; std::chrono::steady_clock::time_point fetched; };
+    std::mutex stream_queue_mutex_, stream_send_mutex_;
+    std::map<std::pair<int,bool>,int> pending_stream_selections_;
+    mutable std::mutex library_cache_mutex_;
+    std::map<std::string,CachedPage> library_cache_;
+    net::IHttpClient& http_;
+    ClientIdentity id_;
+    std::string base_, token_, name_;
+};
+
+// Pick the first reachable connection: local direct, then remote direct, then relay.
+// Each candidate is probed with GET /identity.
+util::Result<std::string> pick_connection(net::IHttpClient& http, const ClientIdentity& id, const ServerInfo& server, net::Cancelled cancelled = {});
+
+}  // namespace plex

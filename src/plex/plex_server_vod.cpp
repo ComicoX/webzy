@@ -1,0 +1,156 @@
+// Transcoded VOD playback. Same endpoint and client-profile as the live-TV stream (which follows
+// Plezy); the VOD-specific parameters (path, bitrate/resolution caps, stream ids, subtitle burn-in)
+// are standard Plex transcoder parameters but have not been exercised against a server yet.
+#include <random>
+
+#include "plex/plex_server.h"
+#include "plex/plex_tv.h"
+#include "util/log.h"
+#include "util/strutil.h"
+
+namespace plex {
+using util::Result;
+
+static std::string rnd_hex(int n) {
+    std::random_device rd;
+    std::string s;
+    for (int i = 0; i < n; ++i) s.push_back("0123456789abcdef"[rd() & 15]);
+    return s;
+}
+
+Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaItem& item, const TranscodeOptions& o) {
+    flush_stream_selections();
+    if (item.rating_key.empty() || item.parts.empty()) return Result<PlaybackDecision>::fail("nothing to play");
+    const bool fmp4=o.prefer_hevc_fmp4&&o.allow_hevc;
+    const std::string video_target =
+        std::string("add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=") +
+        (fmp4 ? "mp4&videoCodec=hevc%2Ch264" : o.allow_hevc ? "mpegts&videoCodec=h264%2Chevc" : "mpegts&videoCodec=h264") +
+        "&audioCodec=aac%2Cac3%2Ceac3%2Cmp3)";
+    auto fallback=[&](){auto ts=o;ts.prefer_hevc_fmp4=false;ts.allow_hevc=false;return transcode_decision(item,ts);};
+    const std::string profile_extra = "add-settings(DirectPlayStreamSelection=true)+" + video_target +
+        "+add-transcode-target(type=subtitleProfile&context=streaming&protocol=hls&container=webvtt&subtitleCodec=webvtt)";
+    const std::string session = o.session.empty() ? rnd_hex(16) : o.session;
+    util::Params q = {
+        {"hasMDE", "1"}, {"path", "/library/metadata/" + item.rating_key}, {"mediaIndex", std::to_string(item.media_index)}, {"partIndex", "0"},
+        {"protocol", "hls"}, {"fastSeek", "1"}, {"directPlay", "0"}, {"directStream", o.allow_direct_stream?"1":"0"}, {"directStreamAudio", o.allow_direct_stream&&o.audio_boost<=100?"1":"0"},
+        {"subtitleSize", std::to_string(o.subtitle_size)}, {"audioBoost", std::to_string(o.audio_boost)}, {"location", "lan"}, {"addDebugOverlay", "0"},
+        {"autoAdjustQuality", "0"}, {"mediaBufferSize", "157286"}, {"session", rnd_hex(16)},
+        {"copyts", "0"}, {"Accept-Language", "en"},
+        {"offset", std::to_string(o.start_ms / 1000)},
+        {"X-Plex-Session-Identifier", session},
+        {"X-Plex-Client-Profile-Extra", profile_extra},
+        {"X-Plex-Incomplete-Segments", "0"},
+        {"X-Plex-Product", id_.product}, {"X-Plex-Version", id_.version}, {"X-Plex-Client-Identifier", id_.client_id},
+        {"X-Plex-Platform", "Generic"}, {"X-Plex-Client-Profile-Name", "Generic"},
+    };
+    if (o.max_kbps > 0) { q.emplace_back("maxVideoBitrate", std::to_string(o.max_kbps)); q.emplace_back("videoQuality", "100"); }
+    if (!o.resolution.empty()) q.emplace_back("videoResolution", o.resolution);
+    if (o.audio_stream_id > 0) q.emplace_back("audioStreamID", std::to_string(o.audio_stream_id));
+    if (o.subtitle_stream_id > 0) { q.emplace_back("subtitleStreamID", std::to_string(o.subtitle_stream_id)); q.emplace_back("subtitles", "burn"); }
+    else q.emplace_back("subtitles", "none");
+
+    util::Params with_token = q;
+    with_token.emplace_back("X-Plex-Token", token_);
+    net::HttpRequest rq;
+    rq.url = util::with_query(base_ + "/video/:/transcode/universal/decision", with_token);
+    rq.headers = {{"Accept-Language", "en"},{"Accept","application/json"}};
+    rq.timeout_ms = 30000;
+    auto r = http_.send(rq);
+    if (!r.ok()) {
+        if(fmp4&&r.status!=401&&r.status!=403&&r.status>=400&&r.status<500)return fallback();
+        WLOG_W("transcode decision failed: %s %d", r.error.c_str(), r.status);
+        if (!r.error.empty()) return Result<PlaybackDecision>::fail("network: " + r.error);
+        return Result<PlaybackDecision>::fail("HTTP " + std::to_string(r.status), r.status);
+    }
+    auto decision=parse_playback_decision(r.body);
+    if(fmp4&&decision.container!="mp4"){
+        WLOG_W("desktop fallback: server did not confirm fMP4; requesting H.264 MPEG-TS");
+        return fallback();
+    }
+    decision.url=util::with_query(base_ + "/video/:/transcode/universal/start.m3u8", with_token);
+    return Result<PlaybackDecision>::ok(std::move(decision));
+}
+
+PlexServer::PlaybackDecision PlexServer::parse_playback_decision(const std::string& body) {
+    PlaybackDecision d; d.mode="Server decision unavailable";
+    auto j=util::parse_json(body); if(!j) return d;
+    const auto& root=j->get("MediaContainer");
+    auto str=[](const util::Json& obj,const char* k){return obj.get(k).as_string();};
+    d.reason=str(root,"transcodeDecisionText");
+    const auto general=str(root,"generalDecisionText"), direct=str(root,"directPlayDecisionText");
+    if(!general.empty() && general!=d.reason){if(!d.reason.empty())d.reason+=" | ";d.reason+=general;}
+    if(!direct.empty() && direct!=general && direct!=d.reason){if(!d.reason.empty())d.reason+=" | ";d.reason+=direct;}
+    const auto& metadata=root.get("Metadata"); if(!metadata.size())return d;
+    const auto& media=metadata[0].get("Media"); if(!media.size())return d;
+    const util::Json* selected=&media[0];
+    for(const auto& candidate:media.items())if(candidate.get("selected").as_bool()||candidate.get("selected").as_int()==1){selected=&candidate;break;}
+    const auto& m=*selected; const auto& parts=m.get("Part");
+    d.video=str(m,"videoDecision"); d.audio=str(m,"audioDecision");
+    std::string part;
+    if(parts.size()){
+        const auto& p=parts[0]; part=str(p,"decision");
+        if(d.video.empty())d.video=str(p,"videoDecision");
+        if(d.audio.empty())d.audio=str(p,"audioDecision");
+        for(const auto& stream:p.get("Stream").items()){
+            const auto type=stream.get("streamType").as_int(); const auto dec=str(stream,"decision");
+            if(dec.empty())continue;
+            if(type==1&&d.video.empty())d.video=dec;
+            if(type==2&&d.audio.empty()&&(stream.get("selected").as_bool()||stream.get("selected").as_int()==1||p.get("Stream").size()==2))d.audio=dec;
+            auto why=str(stream,"decisionText");if(!why.empty()&&d.reason.find(why)==std::string::npos){if(!d.reason.empty())d.reason+=" | ";d.reason+=why;}
+        }
+    }
+    if(d.video=="transcode"||d.audio=="transcode") d.mode="Transcoding";
+    else if(part=="transcode"&&d.video=="copy"&&d.audio=="copy")d.mode="Direct Stream";
+    else if(part=="transcode")d.mode="Transcoding";
+    else if(part=="directplay"||part=="directPlay")d.mode="Direct Play";
+    else if(part=="copy"||part=="directstream"||part=="directStream"||(d.video=="copy"&&d.audio=="copy"))d.mode="Direct Stream";
+    const auto v=str(m,"videoCodec"),a=str(m,"audioCodec"),container=str(m,"container");
+    d.container=container;
+    if(!v.empty())d.output+=v;
+    if(!a.empty())d.output+=(d.output.empty()?"":" / ")+a;
+    if(!container.empty())d.output+=(d.output.empty()?"":" / ")+container;
+    if(m.get("width").as_int()>0&&m.get("height").as_int()>0)d.output+=" / "+std::to_string(m.get("width").as_int())+"x"+std::to_string(m.get("height").as_int());
+    if(m.get("bitrate").as_int()>0)d.output+=" / "+std::to_string(m.get("bitrate").as_int())+" kbps";
+    return d;
+}
+Result<PlexServer::PlaybackDecision> PlexServer::active_playback(const std::string& key,const std::string& session) {
+    auto j=get_json("/status/sessions");
+    if(!j)return Result<PlaybackDecision>::fail(j.error,j.http_status);
+    const auto& items=j->get("MediaContainer").get("Metadata");
+    const util::Json* match=nullptr;
+    bool ambiguous=false;
+    for(const auto& m:items.items()) {
+        const auto& p=m.get("Player"); const auto& s=m.get("Session");
+        const auto& k=m.get("ratingKey");
+        if((k.is_number()?std::to_string(k.as_int()):k.as_string())!=key || p.get("machineIdentifier").as_string()!=id_.client_id)continue;
+        if(!session.empty()&&s.get("id").as_string()==session){match=&m;ambiguous=false;break;}
+        // Session IDs are not always the client-provided identifier. Only accept an unambiguous client/item match.
+        if(match)ambiguous=true;
+        match=&m;
+    }
+    if(ambiguous)return Result<PlaybackDecision>::fail("multiple matching sessions");
+    if(!match)return Result<PlaybackDecision>::fail("session not reported by server");
+    auto root=util::Json::object(), mc=util::Json::object(), arr=util::Json::array();
+    arr.push(*match);mc.set("Metadata",std::move(arr));root.set("MediaContainer",std::move(mc));
+    auto d=parse_playback_decision(root.dump());
+    const auto& ts=match->get("TranscodeSession");
+    if(ts.is_object()) {
+        const auto v=ts.get("videoDecision").as_string(),a=ts.get("audioDecision").as_string();
+        if(!v.empty())d.video=v;
+        if(!a.empty())d.audio=a;
+        if(d.video=="transcode"||d.audio=="transcode")d.mode="Transcoding";
+        else if(d.video=="copy"&&d.audio=="copy")d.mode="Direct Stream";
+        const auto vc=ts.get("videoCodec").as_string(), ac=ts.get("audioCodec").as_string();
+        if(!vc.empty()||!ac.empty())d.output=vc+" / "+ac;
+        const auto w=ts.get("width").as_int(),h=ts.get("height").as_int();
+        if(w>0&&h>0)d.output+=" / "+std::to_string(w)+"x"+std::to_string(h);
+    }
+    if(d.mode=="Server decision unavailable")return Result<PlaybackDecision>::fail("session decision not reported");
+    return Result<PlaybackDecision>::ok(std::move(d));
+}
+Result<std::string> PlexServer::transcode_url(const MediaItem& item,const TranscodeOptions& opts){
+    auto r=transcode_decision(item,opts);
+    if(!r)return Result<std::string>::fail(r.error,r.http_status);
+    return Result<std::string>::ok(std::move(r->url));
+}
+}  // namespace plex

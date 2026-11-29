@@ -1,0 +1,347 @@
+#include "check.h"
+#include "fake_http.h"
+#include "fixtures.h"
+#include "plex/parse.h"
+#include "plex/resume_selection.h"
+#include "media/pcm_gain.h"
+#include "ui/plex_link_qr.h"
+#include "app/settings.h"
+#include "app/update.h"
+#include "app/storage.h"
+#include "plex/plex_server.h"
+#include "plex/plex_tv.h"
+
+void run_plex_tests() {
+    plex::ClientIdentity id;
+    id.client_id = "test-client";
+
+    { auto qr=ui::plex_link_qr("AB12"); uint32_t h=2166136261u; for(const auto& row:qr)for(char c:row)h=(h^uint32_t(c))*16777619u; CHECK(h==254310685u,"QR matches independent version-2-L encoder for pairing URL"); CHECK(qr!=ui::plex_link_qr("CD34"),"QR updates with PIN"); }
+    // GitHub updater contract: empty context disabled, strict stable versions, trusted repo,
+    // explicit manifest identity and HTTPS-only downloads. No real network or installation.
+    {
+        FakeHttp http;
+        CHECK(app::kUpdateRepository=="ComicoX/webzy"&&!app::check_update(http,"","0.0.36")&&http.log.empty(),"unconfigured updater makes no network request");
+        CHECK(!app::check_update(http,"https://evil.test/repo","0.0.36")&&http.log.empty(),"invalid update repository rejected before network");
+        CHECK(!app::valid_update_repository("owner/../repo")&&!app::valid_update_repository("owner/repo?x"),"repository traversal and query rejected");
+        http.on("GET","/releases/latest",200,R"({"tag_name":"v0.0.40","draft":false,"prerelease":false,"body":"Release notes"})");
+        auto newer=app::check_update(http,"owner/webzy","0.0.36");
+        CHECK(newer&&newer->available&&newer->version=="0.0.40"&&newer->notes=="Release notes","new stable release parsed");
+        CHECK(http.log.back().https_only&&!http.log.back().follow_redirects&&http.log.back().max_body_bytes>0,"release check uses bounded HTTPS with no redirects");
+        auto same=app::check_update(http,"owner/webzy","0.0.40");auto older=app::check_update(http,"owner/webzy","0.1.0");
+        CHECK(same&&!same->available&&older&&!older->available,"no same-version update or downgrade");
+        http.on("GET","/releases/latest",200,R"({"tag_name":"v0.0.42-beta","prerelease":true})");
+        CHECK(!app::check_update(http,"owner/webzy","0.0.36"),"prerelease rejected");
+        http.on("GET","/releases/latest",200,R"({"tag_name":"v0.0.42/path"})");
+        CHECK(!app::check_update(http,"owner/webzy","0.0.36"),"invalid release version rejected");
+        const std::string sha(64,'a');
+        auto manifest=[&](std::string id,std::string version,std::string file,std::string hash){http.on("GET",".manifest.json",200,"{\"id\":\""+id+"\",\"version\":\""+version+"\",\"ipkUrl\":\""+file+"\",\"ipkHash\":{\"sha256\":\""+hash+"\"}}");};
+        manifest("dev.webzy.app","0.0.40","webzy.ipk",sha);
+        auto pkg=app::update_package(http,"owner/webzy","0.0.40");
+        CHECK(pkg&&pkg->url=="https://github.com/owner/webzy/releases/download/v0.0.40/webzy.ipk"&&pkg->sha256==sha,"manifest constructs only configured repository package URL");
+        CHECK(http.log.back().https_only&&http.log.back().follow_redirects,"manifest allows HTTPS release asset redirects only");
+        manifest("other.app","0.0.40","webzy.ipk",sha);CHECK(!app::update_package(http,"owner/webzy","0.0.40"),"wrong package identity refused");
+        manifest("dev.webzy.app","0.0.39","webzy.ipk",sha);CHECK(!app::update_package(http,"owner/webzy","0.0.40"),"wrong package version refused");
+        manifest("dev.webzy.app","0.0.40","../webzy.ipk",sha);CHECK(!app::update_package(http,"owner/webzy","0.0.40"),"package path traversal refused");
+        manifest("dev.webzy.app","0.0.40","webzy.ipk","invalid");CHECK(!app::update_package(http,"owner/webzy","0.0.40"),"package without valid SHA-256 refused");
+        auto dm=[&](std::string platform,std::string file){auto j=util::Json::object();j.set("id",util::Json::string("dev.webzy.app"));j.set("version",util::Json::string("1.0.1"));j.set("platform",util::Json::string(platform));j.set("file",util::Json::string(file));j.set("sha256",util::Json::string(sha));http.on("GET",".linux-x86_64.manifest.json",200,j.dump());};
+        dm("linux-x86_64","webzy-linux-x86_64");auto dp=app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64");CHECK(dp&&dp->url=="https://github.com/ComicoX/webzy/releases/download/v1.0.1/webzy-linux-x86_64"&&dp->sha256==sha,"desktop manifest selects correct asset");
+        dm("webos","webzy-linux-x86_64");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"wrong desktop platform rejected");
+        dm("linux-x86_64","../webzy-linux-x86_64");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"desktop traversal rejected");
+
+    }
+    {
+        auto j=util::parse_json(R"({"ratingKey":"7","type":"movie","Media":[{"Part":[{"id":"55","key":"/library/parts/55/file.mkv","Stream":[{"id":20,"streamType":2,"index":"1","selected":1},{"id":21,"streamType":2,"index":2},{"id":30,"streamType":3,"key":"/library/streams/30","selected":"true"}]}]}]})");
+        auto item=plex::parse_item(*j);
+        CHECK(item.parts.size()==1&&item.parts[0].id==55,"Plex part id retained");
+        CHECK(item.audio_streams().size()==2&&item.audio_streams()[0]->selected&&item.audio_streams()[0]->index==1,"Plex numeric selection and stream index parsed");
+        CHECK(item.subtitle_streams().size()==1&&item.subtitle_streams()[0]->selected&&item.subtitle_streams()[0]->index==-1,"external selected subtitle does not invent a container index");
+        FakeHttp http;plex::PlexServer srv(http,id,"https://server","profile-token");
+        http.on("PUT","/library/parts/55?",200,"");
+        CHECK(!srv.select_stream(0,true,20)&&!srv.select_stream(55,true,0)&&http.log.empty(),"invalid Plex stream writes rejected");
+        CHECK(srv.queue_stream_selection(55,true,20)&&srv.queue_stream_selection(55,true,21)&&srv.queue_stream_selection(55,false,0),"queue coalesces selections per part and kind");
+        srv.flush_stream_selections();
+        CHECK(http.count("audioStreamID=20")==0&&http.count("audioStreamID=21")==1&&http.count("subtitleStreamID=0")==1,"latest audio choice and subtitles off persisted");
+        CHECK(http.log.size()==2&&FakeHttp::header(http.log[0],"X-Plex-Token")=="profile-token"&&http.log[0].url.find("allParts=1")!=std::string::npos&&!http.log[0].follow_redirects,"selection writes use current Plex profile and part endpoint");
+    }
+    // Native PCM gain is exercised as a pure helper, without claiming FFmpeg/TV playback.
+    {
+        std::vector<unsigned char> pcm={0x10,0x27,0xf0,0xd8,0xff,0x7f,0x00,0x80,0x00,0x00};
+        CHECK(media::native_audio_gain(100)==400&&media::native_audio_gain(250)==600&&media::native_audio_gain(400)==800,"TV gain is louder at 100% and increases to the existing cap");
+        auto original=pcm;media::apply_pcm_gain(pcm,100);CHECK(pcm==original,"unity PCM gain preserves samples exactly");
+        media::apply_pcm_gain(pcm,150);
+        auto sample=[&](int i){int n=int(pcm[2*i])|(int(pcm[2*i+1])<<8);return n>=32768?n-65536:n;};
+        CHECK(sample(0)==15000&&sample(1)==-15000,"PCM boost raises quiet positive and negative samples");
+        CHECK(sample(2)>24576&&sample(2)<32767&&sample(3)<-24576&&sample(3)>-32768,"soft knee retains peak headroom without hard clipping");
+        CHECK(sample(4)==0,"PCM boost preserves silence");
+        pcm={0xe8,0x03};media::apply_pcm_gain(pcm,400);CHECK(sample(0)==4000,"400% boosts quiet PCM fourfold");
+        pcm={0xe8,0x03};media::apply_pcm_gain(pcm,media::native_audio_gain(400));CHECK(sample(0)==8000,"maximum native setting boosts quiet samples eightfold");
+        CHECK(media::native_audio_gain(-1)==400&&media::native_audio_gain(999)==800,"native gain clamps out-of-range settings");
+    }
+    {
+        auto metadata=util::parse_json(R"({"ratingKey":"7","type":"movie","lastViewedAt":44,"Role":[{"id":12,"tag":"A Person","role":"Lead","thumb":"/photo/12"}],"Director":{"id":"13","tag":"A Director"},"Extras":{"Metadata":{"ratingKey":"8","type":"clip","title":"Trailer"}}})");
+        auto movie=plex::parse_item(*metadata);
+        CHECK(movie.people.size()==2&&movie.people[0].id=="12"&&movie.people[0].role=="Lead"&&movie.people[1].filter=="Director","cast and crew metadata supports arrays and singleton objects");
+        CHECK(movie.extras.size()==1&&movie.extras[0].playable()&&movie.last_viewed_at==44,"extra clip and last-viewed timestamp parsed");
+        FakeHttp http;plex::PlexServer srv(http,id,"http://server","token");
+        http.on("GET","/library/sections",200,kSections);
+        http.on("GET","/library/sections/1/all?actor=12",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"7","type":"movie"},{"ratingKey":"7","type":"movie"}]}})");
+        http.on("GET","/library/sections/2/all?actor=12",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"9","type":"show"}]}})");
+        auto results=srv.person_items(movie.people[0]);CHECK(results&&results->size()==2&&results->at(1).type=="show","person filter queries movie and TV sections and deduplicates rating keys");
+        http.on("GET","/library/metadata/7/related",404,"");
+        http.on("GET","/hubs/metadata/7/related",200,R"({"MediaContainer":{"Hub":[{"Metadata":[{"ratingKey":"7","type":"movie"},{"ratingKey":"9","type":"show"},{"ratingKey":"9","type":"show"},{"ratingKey":"cloud-a","type":"movie"}]}]}})");
+        auto related=srv.related("7");CHECK(related&&related->size()==1&&related->front().rating_key=="9","related fallback filters self, duplicates and cloud-only IDs");
+        http.on("GET","/library/metadata/7/extras",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"7","type":"movie"},{"ratingKey":"8","type":"clip","title":"Trailer"}]}})");
+        auto extras=srv.extras("7");CHECK(extras&&extras->size()==1&&extras->front().rating_key=="8","local extra endpoint excludes original title");
+    }
+    {
+        auto data=util::parse_json(R"({"MediaContainer":{"Metadata":[{"ratingKey":"31","type":"episode","parentIndex":3,"index":1,"viewOffset":100,"lastViewedAt":10},{"ratingKey":"21","type":"episode","parentIndex":2,"index":1,"viewOffset":100,"lastViewedAt":20},{"ratingKey":"12","type":"episode","parentIndex":1,"index":2},{"ratingKey":"1","type":"episode","parentIndex":0,"index":1},{"ratingKey":"11","type":"episode","parentIndex":1,"index":1,"viewCount":1}]}})");
+        auto episodes=plex::parse_page(*data).items;
+        CHECK(plex::preferred_episode_index(episodes)==1,"most recently started episode wins across seasons");
+        episodes[0].view_count=episodes[1].view_count=1;episodes[0].view_offset_ms=episodes[1].view_offset_ms=0;
+        CHECK(plex::preferred_episode_index(episodes)==2,"first regular unwatched episode wins over specials and watched episodes");
+        episodes[2].view_count=1;CHECK(plex::preferred_episode_index(episodes)==3,"specials fallback when regular episodes are all watched");
+    }
+
+
+    { FakeHttp http; plex::PlexServer srv(http,id,"http://server","token");
+      http.on("GET","/status/sessions",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"7","Player":{"machineIdentifier":"other"},"TranscodeSession":{"videoDecision":"copy","audioDecision":"copy"}},{"ratingKey":"7","Player":{"machineIdentifier":"test-client"},"Session":{"id":"ours"},"TranscodeSession":{"videoDecision":"copy","audioDecision":"transcode","videoCodec":"h264","audioCodec":"aac","width":1920,"height":1080}}]}})");
+      auto d=srv.active_playback("7","ours");CHECK(d&&d->mode=="Transcoding"&&d->audio=="transcode"&&d->output.find("1920x1080")!=std::string::npos,"active session matches client and item");
+      CHECK(!srv.active_playback("8","ours"),"unrelated session rejected");
+      http.on("GET","/status/sessions",403,"");CHECK(srv.active_playback("7","ours").unauthorized(),"session permissions surfaced");
+    }
+    { FakeHttp http; plex::PlexServer srv(http,id,"http://server","token");
+      http.on("GET","/library/metadata/101/subtitles",200,R"({"MediaContainer":{"Stream":[{"key":"provider/a?b","codec":"srt","languageCode":"eng","providerTitle":"OpenSubtitles","displayTitle":"English subtitle","fileName":"Movie.2026.en.srt","forced":1},{"codec":"srt"}]}})");
+      auto subs=srv.search_subtitles("101","en");CHECK(subs&&subs->size()==1&&subs->front().forced&&subs->front().label=="Movie.2026.en.srt","subtitle search prefers filename, filters invalid result and parses flags");
+      CHECK(http.log.back().url.find("language=en")!=std::string::npos,"subtitle search sends two-letter language");
+      http.on("PUT","/library/metadata/101/subtitles",204,"");
+      CHECK(subs&&srv.download_subtitle("101",subs->front()),"Plex downloads subtitle");
+      CHECK(http.log.back().url.find("key=provider%2Fa%3Fb")!=std::string::npos&&!http.log.back().follow_redirects,"subtitle provider key encoded and redirect disabled");
+      http.on("GET","/library/metadata/101?",200,kMetadata);
+      plex::Grab g;g.rating_key="101";g.status="completed";plex::Grab pending=g;pending.status="recording";plex::RecordingRule rule;rule.upcoming={g};
+      auto done=srv.completed_recordings({rule},{pending,g});CHECK(done&&done->size()==1&&done->front().rating_key=="101","completed recordings resolve playable library item and deduplicate");
+      auto no=srv.completed_recordings({},{pending});CHECK(no&&no->empty(),"in-progress recordings excluded");
+    }
+    // ---- Plex cloud catalog (cloud identifiers must never be used as local rating keys)
+    {
+        FakeHttp http;plex::PlexTv tv(http,id);
+        http.on("GET","/library/sections/watchlist/all",200,R"({"MediaContainer":{"totalSize":30,"Metadata":[{"ratingKey":"cloud-1","title":"Cloud movie","type":"movie","Guid":[{"id":"imdb://tt123"}]}]}})");
+        auto p=tv.watchlist("profile-token",25);
+        CHECK(p&&p->items.size()==1&&p->total==30&&p->items[0].rating_key=="cloud-1","cloud watchlist page parses");
+        CHECK(http.log.back().url.starts_with("https://discover.provider.plex.tv/")&&http.log.back().url.find("X-Plex-Container-Start=25")!=std::string::npos&&!http.log.back().follow_redirects,"watchlist uses fixed provider and page offset");
+        CHECK(FakeHttp::header(http.log.back(),"X-Plex-Token")=="profile-token","cloud uses active profile token");
+        http.on("GET","/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"Trending","key":"/hubs/trending","type":"movie"},{"title":"Unsafe","key":"https://other.example/steal","type":"movie"}]}})");
+        http.on("GET","/hubs/trending",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-1","title":"Cloud movie","type":"movie"}]}})");
+        auto h=tv.discover("profile-token");CHECK(h&&h->size()==1&&h->front().title=="Trending","discover hydrates placeholder hub");
+        CHECK(http.count("other.example")==0,"absolute cloud hub URLs rejected");
+        http.on("GET","/library/metadata/matches",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-1","type":"movie","Guid":[{"id":"imdb://tt123"}]}]}})");
+        plex::MediaItem local;local.rating_key="101";local.type="movie";local.guids={"imdb://tt123"};
+        auto match=tv.discover_match("profile-token",local);CHECK(match&&match->rating_key=="cloud-1","local title resolved by external id");
+        http.on("PUT","/actions/addToWatchlist",200,"");http.on("PUT","/actions/removeFromWatchlist",204,"");
+        CHECK(tv.set_watchlist("profile-token","cloud-1",true)&&tv.set_watchlist("profile-token","cloud-1",false),"watchlist add/remove empty success bodies");
+        CHECK(http.log.back().url.find("ratingKey=cloud-1")!=std::string::npos,"mutation uses cloud key");
+        http.on("GET","/library/metadata/matches",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"wrong","type":"movie","Guid":[{"id":"imdb://tt999"}]}]}})");
+        CHECK(!tv.discover_match("profile-token",local),"wrong external id rejected");
+        app::MemoryStorage storage;app::PlaybackSettings st;st.relay_configured=true;st.relay_url="wss://relay.example/v1/ws";st.desktop_hwdec=false;st.hidden_home_hubs={"movie.recentlyadded"};st.allow_direct_play=false;st.subtitle_size=150;
+        app::save_settings(storage,st);auto saved=app::load_settings(storage);
+        CHECK(saved.relay_configured&&saved.relay_url==st.relay_url&&!saved.desktop_hwdec&&saved.hidden_home_hubs==st.hidden_home_hubs&&!saved.allow_direct_play&&saved.subtitle_size==150,"new preferences roundtrip");
+        saved.relay_url.clear();app::save_settings(storage,saved);CHECK(app::load_settings(storage).relay_configured&&app::load_settings(storage).relay_url.empty(),"explicit disabled relay persists");
+    }
+
+    // ---- plex.tv: PIN flow
+    {
+        FakeHttp http;
+        http.on("POST", "/api/v2/pins", 201, R"({"id":4242,"code":"AB12"})");
+        plex::PlexTv tv(http, id);
+        auto pin = tv.create_pin();
+        CHECK(pin && pin->id == 4242 && pin->code == "AB12", "create_pin parses id+code");
+        CHECK(FakeHttp::header(http.log[0], "X-Plex-Client-Identifier") == "test-client", "client id header sent");
+        CHECK(FakeHttp::header(http.log[0], "Accept") == "application/json", "json accept header");
+        CHECK(http.log[0].url.find("strong") == std::string::npos, "short (non-strong) PIN requested");
+
+        http.on("GET", "/pins/4242", 200, R"({"id":4242,"code":"AB12","authToken":null})");
+        auto st = tv.check_pin(4242);
+        CHECK(st && st->state == plex::PinState::Pending, "unclaimed pin is pending");
+        http.on("GET", "/pins/4242", 200, R"({"id":4242,"authToken":"tok-xyz"})");
+        st = tv.check_pin(4242);
+        CHECK(st && st->state == plex::PinState::Claimed && st->token == "tok-xyz", "claimed pin yields token");
+        http.on("GET", "/pins/4242", 404, "");
+        st = tv.check_pin(4242);
+        CHECK(st && st->state == plex::PinState::Expired, "404 pin is expired");
+        http.fail("/pins/4242");
+        st = tv.check_pin(4242);
+        CHECK(!st && st.error.find("network") == 0, "transport failure is an error, not expiry");
+    }
+
+    // ---- plex.tv: servers
+    {
+        FakeHttp http;
+        http.on("GET", "/resources", 200, kResources);
+        plex::PlexTv tv(http, id);
+        auto s = tv.servers("acct-token");
+        CHECK(s && s->size() == 1, "only server resources returned");
+        CHECK(s && (*s)[0].name == "Home Server" && (*s)[0].access_token == "srvtok" && (*s)[0].connections.size() == 3, "server fields");
+        CHECK(FakeHttp::header(http.log[0], "X-Plex-Token") == "acct-token", "account token sent");
+        http.on("GET", "/resources", 401, "");
+        auto bad = tv.servers("old");
+        CHECK(!bad && bad.unauthorized(), "401 flagged unauthorized");
+    }
+
+    // ---- connection selection order and fallback
+    {
+        FakeHttp http;
+        http.fail("192-168-1-9");                        // local down
+        http.on("GET", "1-2-3-4.abc.plex.direct", 200, "{}");  // remote ok
+        plex::PlexTv tv(http, id);
+        http.on("GET", "/resources", 200, kResources);
+        auto servers = tv.servers("t");
+        auto uri = plex::pick_connection(http, id, (*servers)[0]);
+        CHECK(uri && *uri == "https://1-2-3-4.abc.plex.direct:32400", "falls back to remote when local fails");
+        CHECK(http.log[1].url.find("192-168-1-9") == 0 || http.log[1].url.find("192-168-1-9") != std::string::npos, "local tried first");
+        FakeHttp http2;
+        http2.fail("plex.direct");
+        auto none = plex::pick_connection(http2, id, (*servers)[0]);
+        CHECK(!none && none.error.find("could not reach") == 0, "all connections down -> error");
+        CHECK(http2.log.size() == 3 && http2.log[2].url.find("relay") != std::string::npos, "relay tried last");
+    }
+
+    // ---- server client
+    {
+        FakeHttp http;
+        plex::PlexServer srv(http, id, "http://pms:32400", "srvtok", "Home");
+        http.on("GET", "/library/sections", 200, kSections);          // general rule first,
+        http.on("GET", "/library/sections/1/all", 200, kMovies);      // specific rule later wins
+        auto libs = srv.libraries();
+        CHECK(libs && libs->size() == 2 && (*libs)[1].title == "TV Shows" && (*libs)[1].id == "2", "libraries");
+        CHECK(FakeHttp::header(http.log[0], "X-Plex-Token") == "srvtok", "server token header");
+
+        auto page = srv.library_items("1", 0, 50);
+        CHECK(page && page->total == 57 && page->items.size() == 2, "page total from totalSize");
+        CHECK(page && page->items.size() == 2 && page->items[0].rating_key == "101" && page->items[1].rating_key == "102", "numeric ratingKey tolerated");
+        CHECK(page && page->items.size() == 2 && page->items[1].view_offset_ms == 30000 && page->items[1].duration_ms == 7200000, "string numbers tolerated");
+        CHECK(http.log.back().url.find("X-Plex-Container-Start=0") != std::string::npos &&
+              http.log.back().url.find("X-Plex-Container-Size=50") != std::string::npos, "paging params");
+
+        http.on("GET","/library/sections/1/genre",200,R"({"MediaContainer":{"Directory":[{"key":42,"title":"Drama"},{"key":"57","title":"Comedy"}]}})");
+        auto genres=srv.library_genres("1");CHECK(genres&&genres->size()==2&&genres->front().first=="42","server genre categories accept numeric and string identifiers");
+        auto cached=srv.cached_library_page("1",50);CHECK(cached&&cached->items.size()==2,"first-page metadata snapshot available");
+        CHECK(!srv.cached_library_page("1",50,{{"genre","42"}}),"metadata cache isolated by filters");
+        auto filtered=srv.library_items("1",60,60,{{"genre","42"},{"sort","year:desc"},{"unwatched","1"}});
+        CHECK(filtered && http.log.back().url.find("genre=42")!=std::string::npos && http.log.back().url.find("unwatched=1")!=std::string::npos && http.log.back().url.find("X-Plex-Container-Start=60")!=std::string::npos,"filters carried into next page");
+        http.on("GET", "/hubs?", 200, kHubs);
+        auto cw = srv.continue_watching();
+        CHECK(cw && cw->size() == 3, "continue watching dedupes episodes per show");
+        if (cw && cw->size() == 3) {
+            CHECK((*cw)[0].rating_key == "202", "in-progress episode preferred over unstarted one");
+            CHECK((*cw)[1].rating_key == "101" && (*cw)[2].rating_key == "301", "other items kept in order");
+        }
+
+        http.on("GET", "/library/metadata/101", 200, kMetadata);
+        auto md = srv.metadata("101");
+        CHECK(md && md->summary == "A film." && md->year == 1999 && md->content_rating == "PG", "metadata fields");
+        CHECK(md && srv.direct_play_url(*md) == "http://pms:32400/library/parts/55/1/file.mkv?X-Plex-Token=srvtok", "direct play url");
+        http.on("GET", "/library/metadata/404", 200, R"({"MediaContainer":{"size":0}})");
+        CHECK(!srv.metadata("404"), "missing item is an error");
+
+        const std::string img = srv.image_url("/library/metadata/101/thumb/1", 240, 360);
+        CHECK(img.find("http://pms:32400/photo/:/transcode?") == 0 && img.find("width=240") != std::string::npos &&
+              img.find("url=%2Flibrary%2Fmetadata%2F101%2Fthumb%2F1") != std::string::npos &&
+              img.find("X-Plex-Token=srvtok") != std::string::npos, "image url encodes path and token");
+        CHECK(srv.image_url("", 1, 1).empty(), "no image path -> empty url");
+
+        http.on("GET", "/children", 200, kShowChildren);
+        auto kids = srv.children("90");
+        CHECK(kids && kids->size() == 2 && (*kids)[0].has_children() && (*kids)[0].leaf_count == 10, "children");
+
+        http.on("GET", "/hubs/search", 200, kSearch);
+        auto hits = srv.search("alp & beta");
+        CHECK(hits && hits->size() == 1 && (*hits)[0].items[0].title == "Alpha", "search hubs");
+        CHECK(http.log.back().url.find("query=alp%20%26%20beta") != std::string::npos, "search query encoded");
+
+        http.on("POST", "/:/timeline", 200, "");
+        auto tl = srv.report_timeline("101", 65000, "playing", 6000000, "sess-1");
+        CHECK(tl, "timeline ok");
+        const auto& rq = http.log.back();
+        CHECK(rq.method == "POST" && rq.url.find("state=playing") != std::string::npos &&
+              rq.url.find("time=65000") != std::string::npos && rq.url.find("ratingKey=101") != std::string::npos &&
+              rq.url.find("duration=6000000") != std::string::npos, "timeline request shape");
+        CHECK(FakeHttp::header(rq, "X-Plex-Session-Identifier") == "sess-1", "session header");
+
+        http.on("GET", "/:/scrobble", 200, "");
+        CHECK(srv.mark_watched("101"), "scrobble with empty body succeeds");
+        http.on("GET", "/library/sections", 401, "");
+        auto unauth = srv.libraries();
+        CHECK(!unauth && unauth.unauthorized(), "expired token surfaces as unauthorized");
+    }
+    // ---- watched state
+    {
+        FakeHttp http;
+        plex::PlexServer srv(http, id, "http://pms:32400", "t");
+        http.on("GET", "/library/sections/1/all", 200, kWatchedMix);
+        auto p = srv.library_items("1", 0, 10);
+        CHECK(p && p->items.size() == 3, "mixed library parsed");
+        if (p && p->items.size() == 3) {
+            CHECK(p->items[0].watched() && p->items[0].unwatched_count() == 0, "played movie is watched");
+            CHECK(!p->items[1].watched(), "partly watched movie is not watched");
+            CHECK(!p->items[2].watched() && p->items[2].unwatched_count() == 6, "show shows unwatched count");
+        }
+        http.on("GET", "/:/unscrobble", 200, "");
+        CHECK(srv.mark_unwatched("501"), "unscrobble ok");
+        CHECK(http.log.back().url.find("/:/unscrobble") != std::string::npos && http.log.back().url.find("key=501") != std::string::npos, "unscrobble request");
+    }
+    // ---- streams, transcoding and settings
+    {
+        FakeHttp http;
+        plex::PlexServer srv(http, id, "http://pms:32400", "tok");
+        http.on("GET", "/library/metadata/101", 200, kMetaStreams);
+        auto md = srv.metadata("101");
+        CHECK(md && md->audio_streams().size() == 2 && md->subtitle_streams().size() == 2, "audio and subtitle streams parsed");
+        CHECK(md && md->audio_streams()[0]->label() == "English (EAC3 5.1)" && md->audio_streams()[0]->selected, "stream label and selected flag");
+        CHECK(md && md->audio_streams()[1]->language_code == "rum" && md->subtitle_streams()[1]->id == 5, "stream ids and language codes");
+        CHECK(md && md->video_resolution == "1080" && md->video_codec == "hevc" && md->bitrate_kbps == 12000 && md->container == "mkv", "media info");
+
+        http.on("GET", "/transcode/universal/decision", 200, "<MediaContainer/>");
+        plex::PlexServer::TranscodeOptions o;
+        o.max_kbps = 4000; o.resolution = "1280x720"; o.start_ms = 121500; o.audio_stream_id = 3; o.subtitle_stream_id = 4; o.session = "sess9";
+        auto url = srv.transcode_url(*md, o);
+        CHECK(url && url->find("http://pms:32400/video/:/transcode/universal/start.m3u8?") == 0, "transcode HLS URL");
+        const std::string u = url ? *url : "";
+        CHECK(u.find("path=%2Flibrary%2Fmetadata%2F101") != std::string::npos && u.find("maxVideoBitrate=4000") != std::string::npos &&
+              u.find("videoResolution=1280x720") != std::string::npos, "item path, bitrate and resolution caps");
+        CHECK(u.find("audioStreamID=3") != std::string::npos && u.find("subtitleStreamID=4") != std::string::npos && u.find("subtitles=burn") != std::string::npos, "server-side audio and subtitle choice");
+        CHECK(u.find("offset=121") != std::string::npos && u.find("X-Plex-Session-Identifier=sess9") != std::string::npos && u.find("X-Plex-Token=tok") != std::string::npos, "start offset, session id, token");
+        CHECK(u.find("hevc") != std::string::npos, "hevc allowed by default");
+        CHECK(http.count("/transcode/universal/decision") == 1, "decision requested first");
+        auto decision=plex::PlexServer::parse_playback_decision(R"({"MediaContainer":{"directPlayDecisionText":"Bitrate exceeds limit","Metadata":[{"Media":[{"videoCodec":"h264","audioCodec":"aac","width":1280,"height":720,"Part":[{"decision":"transcode","Stream":[{"streamType":1,"decision":"transcode"},{"streamType":2,"selected":true,"decision":"copy"}]}]}]}]}})");
+        CHECK(decision.mode=="Transcoding" && decision.video=="transcode" && decision.audio=="copy", "server stream decisions parsed");
+        CHECK(decision.reason=="Bitrate exceeds limit" && decision.output.find("1280x720")!=std::string::npos,"server reason and output retained");
+        auto copy=plex::PlexServer::parse_playback_decision(R"({"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"decision":"copy"}]}]}]}})");
+        CHECK(copy.mode=="Direct Stream","server remux not labeled transcode");
+        CHECK(plex::PlexServer::parse_playback_decision("<MediaContainer/>").mode=="Server decision unavailable","missing decision not invented");
+        plex::PlexServer::TranscodeOptions o2;
+        o2.allow_hevc = false;
+        auto url2 = srv.transcode_url(*md, o2);
+        CHECK(url2 && url2->find("hevc") == std::string::npos && url2->find("maxVideoBitrate") == std::string::npos && url2->find("subtitles=none") != std::string::npos,
+              "no cap and no subtitles by default; hevc can be excluded");
+        plex::PlexServer::TranscodeOptions hardware;hardware.prefer_hevc_fmp4=true;hardware.allow_direct_stream=false;
+        http.on("GET","/transcode/universal/decision",200,R"({"MediaContainer":{"Metadata":[{"Media":[{"container":"mp4","videoCodec":"hevc","Part":[{"decision":"transcode","videoDecision":"transcode"}]}]}]}})");
+        auto preferred=srv.transcode_decision(*md,hardware);
+        CHECK(preferred&&preferred->container=="mp4"&&preferred->url.find("container%3Dmp4")!=std::string::npos&&preferred->url.find("videoCodec%3Dhevc")!=std::string::npos,"desktop conversion requests HEVC-first fMP4");
+        http.on("GET","/transcode/universal/decision",200,R"({"MediaContainer":{"Metadata":[{"Media":[{"container":"mpegts","videoCodec":"h264","Part":[{"decision":"transcode","videoDecision":"transcode"}]}]}]}})");
+        auto fallback=srv.transcode_decision(*md,hardware);
+        CHECK(fallback&&fallback->url.find("container%3Dmpegts")!=std::string::npos&&fallback->url.find("hevc")==std::string::npos,"desktop fallback retries H264 when fMP4 is not confirmed");
+        http.on("GET", "/transcode/universal/decision", 503, "");
+        CHECK(!srv.transcode_url(*md, o2), "failed decision is an error");
+
+        app::MemoryStorage st;
+        auto d = app::load_settings(st);
+        CHECK(d.quality == 0 && d.audio_lang.empty() && !d.subtitles_on && d.allow_hevc && d.subtitle_lang == "eng", "default settings: original quality");
+        d.quality = 4; d.audio_lang = "rum"; d.subtitles_on = true; d.subtitle_lang = "eng"; d.allow_hevc = false;
+        app::save_settings(st, d);
+        auto e = app::load_settings(st);
+        CHECK(e.quality == 4 && e.audio_lang == "rum" && e.subtitles_on && !e.allow_hevc, "settings round trip");
+        st.write("settings.json", R"({"quality":99})");
+        CHECK(app::load_settings(st).quality == 0, "out-of-range quality falls back to original");
+        CHECK(app::quality_options().size() == 8 && app::quality_options()[0].max_kbps == 0 && app::quality_options()[4].max_kbps == 4000, "quality table");
+    }
+    std::printf("plex tests done\n");
+}

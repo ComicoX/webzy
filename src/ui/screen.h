@@ -1,0 +1,138 @@
+// Screen stack and the shared services every screen needs.
+#pragma once
+#include <ctime>
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include "app/auth_state.h"
+#include "app/settings.h"
+#include "app/update.h"
+#include "app/storage.h"
+#include "net/http.h"
+#include "playback/playback_engine.h"
+#include "plex/plex_server.h"
+#include "plex/plex_tv.h"
+#include "ui/image_cache.h"
+#include "ui/input.h"
+#include "ui/renderer.h"
+#include "util/executor.h"
+#include "watch_together/controller.h"
+
+namespace ui {
+
+class Screen;
+
+// Navigation requests are queued and applied between frames, so a screen can ask to be
+// replaced from inside its own callback without being destroyed under itself.
+class Navigator {
+public:
+    enum class Op { Push, Pop, Replace, Reset };
+    struct Request { Op op; std::unique_ptr<Screen> screen; };
+    void push(std::unique_ptr<Screen> s) { q_.push_back({Op::Push, std::move(s)}); }
+    void pop() { q_.push_back({Op::Pop, nullptr}); }
+    void replace(std::unique_ptr<Screen> s) { q_.push_back({Op::Replace, std::move(s)}); }
+    void reset(std::unique_ptr<Screen> s) { q_.push_back({Op::Reset, std::move(s)}); }
+    std::vector<Request>& queue() { return q_; }
+private:
+    std::vector<Request> q_;
+};
+
+// Everything screens share. Screens hold a reference; App owns the instance.
+struct AppContext {
+    AppContext(util::Executor& e, net::IHttpClient& h, IRenderer& r, app::Storage& st, ImageCache& im,
+               webzy::IPlaybackEngine& pl, plex::ClientIdentity id, app::AuthState a)
+        : exec(e), http(h), renderer(r), storage(st), images(im), player(pl),
+          identity(std::move(id)), tv(h, identity), auth(std::move(a)) {}
+
+    util::Executor& exec;
+    net::IHttpClient& http;
+    IRenderer& renderer;
+    app::Storage& storage;
+    ImageCache& images;
+    webzy::IPlaybackEngine& player;
+    plex::ClientIdentity identity;
+    plex::PlexTv tv;
+    app::AuthState auth;
+    app::PlaybackSettings settings;
+    std::vector<std::pair<std::string,std::string>> home_shelves;
+    std::function<bool(bool)> set_desktop_fullscreen; // empty on TV; returns whether window change succeeded
+    std::function<void(bool)> set_desktop_hwdec;
+    bool desktop_fullscreen_active = false;
+    // Platform entry point configures repository; installer optional for managed builds.
+    std::string update_repository;
+    std::string update_platform="webos";
+    bool has_updater() const { return !update_repository.empty() || bool(install_update); }
+    std::function<util::Result<bool>(const app::UpdatePackage&)> install_update;
+    std::optional<app::UpdateRelease> update_release;
+    int glasshouse_pid=0;
+    bool glasshouse_bridge=false; // webOS only; private local file protocol
+    bool update_check_started=false,update_install_submitted=false;
+    std::shared_ptr<plex::PlexServer> server;  // set once a connection has been verified
+    net::WebSocketClient::TransportFactory party_transport;
+    std::string party_relay;
+    std::unique_ptr<watch_together::Controller> watch;
+    Navigator nav;
+    bool quit = false;
+    std::function<int64_t()> now_epoch = [] { return static_cast<int64_t>(std::time(nullptr)); };  // tests replace it
+
+    void save_auth() { app::save_auth(storage, auth); }
+    void save_settings() { app::save_settings(storage, settings); }
+    // Forget the account entirely (keeps only the client id) and persist.
+    void sign_out() {
+        watch.reset();
+        images.prefetch_disk({});
+        storage.remove("glasshouse-home.json");
+        storage.remove("last-live-channel.json");
+        auth.token.clear(); auth.account_token.clear(); auth.server_id.clear();
+        auth.profile_uuid.clear(); auth.profile_name.clear();
+        server.reset();
+        save_auth();
+    }
+};
+
+class Screen {
+public:
+    explicit Screen(AppContext& ctx) : ctx_(ctx) {}
+    virtual ~Screen() = default;
+    virtual void on_enter() {}
+    virtual void on_resume() {}  // became the top screen again after a pop
+    virtual void on_key(Key k) = 0;
+    virtual bool wants_text_input() const { return false; }
+    virtual void on_text(const std::string&) {}
+    virtual void on_key_down(Key k, bool repeat) { if(!repeat || accepts_repeat(k)) on_key(k); }
+    virtual void on_key_up(Key) {}
+    virtual void cancel_input() {}
+    virtual bool accepts_repeat(Key k) const { return k == Key::Left || k == Key::Right || k == Key::Up || k == Key::Down || k == Key::Forward || k == Key::Rewind; }
+    virtual void update(int /*dt_ms*/) {}
+    virtual void draw(IRenderer& r) = 0;
+
+    // Pointer (TV Magic Remote / mouse). Screens record clickable regions while drawing
+    // (add_hit) and map a hit id to focus in focus_hit(); a click is "focus it, then OK".
+    void begin_frame() { hits_.clear(); }
+    virtual void focus_hit(int /*id*/) {}
+    virtual void on_pointer_move(int x, int y) { const int id = hit_at(x, y); if (id >= 0) focus_hit(id); }
+    virtual bool on_pointer_click(int x, int y) {
+        const int id = hit_at(x, y);
+        if (id < 0) return false;
+        focus_hit(id);
+        on_key(Key::Ok);
+        return true;
+    }
+    virtual void on_scroll(int dy) { on_key(dy > 0 ? Key::Up : Key::Down); }  // wheel up = move up
+protected:
+    void add_hit(Rect r, int id) { hits_.push_back({r, id}); }
+    int hit_at(int x, int y) const {  // topmost (last drawn) region under the pointer, or -1
+        for (size_t i = hits_.size(); i-- > 0;) {
+            const Rect& r = hits_[i].r;
+            if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return hits_[i].id;
+        }
+        return -1;
+    }
+    struct Hit { Rect r; int id; };
+    std::vector<Hit> hits_;
+    AppContext& ctx_;
+    util::Lifetime life_;  // async callbacks are dropped when the screen is destroyed
+};
+
+}  // namespace ui

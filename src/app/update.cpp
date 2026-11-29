@@ -1,0 +1,47 @@
+#include "app/update.h"
+#include "util/json.h"
+#include <array>
+#include <algorithm>
+#include <charconv>
+#include <cctype>
+namespace app {
+namespace {
+using Version=std::array<unsigned,3>;
+std::optional<Version> version_parts(std::string_view v){
+    Version out{};
+    for(size_t i=0;i<out.size();++i){auto at=v.find('.');if((i<2&&at==v.npos)||(i==2&&at!=v.npos))return {};auto part=v.substr(0,at);if(part.empty()||part.size()>9||(part.size()>1&&part.front()=='0'))return {};auto [p,e]=std::from_chars(part.data(),part.data()+part.size(),out[i]);if(e!=std::errc{}||p!=part.data()+part.size())return {};if(i<2)v.remove_prefix(at+1);}
+    return out;
+}
+bool safe_component(std::string_view v){return !v.empty()&&v.size()<=100&&v!="."&&v!=".."&&std::all_of(v.begin(),v.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.';});}
+net::HttpRequest request(std::string url,bool redirect){net::HttpRequest q;q.url=std::move(url);q.headers={{"Accept","application/json"}};q.timeout_ms=15000;q.max_body_bytes=1024*1024;q.follow_redirects=redirect;q.https_only=true;return q;}
+std::string download_base(std::string_view repo,std::string_view v){return "https://github.com/"+std::string(repo)+"/releases/download/v"+std::string(v)+"/";}
+}
+bool valid_update_repository(std::string_view repo){auto pos=repo.find('/');return pos!=repo.npos&&safe_component(repo.substr(0,pos))&&safe_component(repo.substr(pos+1));}
+util::Result<UpdateRelease> check_update(net::IHttpClient& http,std::string_view repo,std::string_view installed){
+    using R=util::Result<UpdateRelease>;
+    if(repo.empty())return R::fail("Update repository not configured");
+    if(!valid_update_repository(repo)||!version_parts(installed))return R::fail("Invalid update configuration");
+    auto res=http.send(request("https://api.github.com/repos/"+std::string(repo)+"/releases/latest",false));
+    if(!res.ok())return R::fail("Could not check releases",res.status);
+    auto j=util::parse_json(res.body);if(!j||!j->is_object()||j->get("draft").as_bool()||j->get("prerelease").as_bool())return R::fail("No stable release found");
+    auto tag=j->get("tag_name").as_string();if(!tag.starts_with('v'))return R::fail("Release tag must be vMAJOR.MINOR.PATCH");
+    auto v=tag.substr(1);auto parsed=version_parts(v);if(!parsed)return R::fail("Invalid release version");
+    auto notes=j->get("body").as_string();if(notes.size()>2000)notes.resize(2000);
+    return R::ok({v,std::move(notes),*parsed>*version_parts(installed)});
+}
+util::Result<UpdatePackage> update_package(net::IHttpClient& http,std::string_view repo,std::string_view version,std::string_view platform){
+    using R=util::Result<UpdatePackage>;
+    if(!valid_update_repository(repo)||!version_parts(version))return R::fail("Invalid package release");
+    if(platform!="webos"&&platform!="linux-x86_64")return R::fail("Unsupported update platform");
+    const bool tv=platform=="webos";
+    auto base=download_base(repo,version);
+    auto res=http.send(request(base+std::string(kUpdateAppId)+(tv?".manifest.json":".linux-x86_64.manifest.json"),true));
+    if(!res.ok())return R::fail("Release package manifest unavailable",res.status);
+    auto j=util::parse_json(res.body);if(!j||j->get("id").as_string()!=kUpdateAppId||j->get("version").as_string()!=version)return R::fail("Package manifest identity/version mismatch");
+    if(!tv&&j->get("platform").as_string()!=platform)return R::fail("Package platform mismatch");
+    auto file=j->get(tv?"ipkUrl":"file").as_string(),sha=tv?j->get("ipkHash").get("sha256").as_string():j->get("sha256").as_string();
+    if(!safe_component(file)||!(tv?file.ends_with(".ipk"):file=="webzy-linux-x86_64")||sha.size()!=64||!std::all_of(sha.begin(),sha.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F');}))return R::fail("Invalid package filename or SHA-256");
+    for(auto& c:sha)c=char(std::tolower(static_cast<unsigned char>(c)));
+    return R::ok({std::string(version),base+file,sha});
+}
+}

@@ -1,0 +1,46 @@
+#include "check.h"
+#include "platform/webos_input.h"
+#include "playback/unavailable_engine.h"
+#include <array>
+#include <cstring>
+
+void run_webos_input_tests(){
+    using platform::KeyLayout; using ui::Key;
+    std::array<unsigned char,56> ev{};
+    auto set=[&](size_t off,uint32_t n){std::memcpy(ev.data()+off,&n,4);};
+    auto key=[&](KeyLayout layout,uint32_t scan,uint32_t sym,bool repeat=false){
+        ev.fill(0);set(0,0x300);set(layout==KeyLayout::Lg?16:12,repeat?0x101:1);
+        set(layout==KeyLayout::Lg?20:16,scan);set(layout==KeyLayout::Lg?24:20,sym);
+        return platform::decode_remote_key(ev.data(),ev.size(),layout);
+    };
+    for(auto layout:{KeyLayout::Stock,KeyLayout::Lg}){
+        CHECK(key(layout,80,80|(1u<<30)).key==Key::Left,"remote left");
+        CHECK(key(layout,79,79|(1u<<30)).key==Key::Right,"remote right");
+        CHECK(key(layout,81,81|(1u<<30)).key==Key::Down,"remote down");
+        CHECK(key(layout,82,82|(1u<<30)).key==Key::Up,"remote up");
+        CHECK(key(layout,40,13).key==Key::Ok,"remote OK");
+        CHECK(key(layout,40,13,true).key==Key::None,"no repeated OK");
+        CHECK(key(layout,80,80|(1u<<30),true).key==Key::Left,"direction repeat");
+    }
+    CHECK(key(KeyLayout::Lg,482,0).key==Key::Back,"LG back");
+    CHECK(key(KeyLayout::Lg,486,0).key==Key::Red,"LG red");
+    CHECK(key(KeyLayout::Lg,487,0).key==Key::Green,"LG green");
+    CHECK(key(KeyLayout::Lg,488,0).key==Key::Yellow,"LG yellow");
+    CHECK(key(KeyLayout::Lg,489,0).key==Key::Blue,"LG blue");
+    CHECK(key(KeyLayout::Lg,505,0).exit,"LG exit");
+    CHECK(!key(KeyLayout::Lg,505,0,true).exit,"LG repeated exit ignored");
+    CHECK(key(KeyLayout::Lg,451,0).key==Key::Forward,"LG forward");
+    CHECK(key(KeyLayout::Lg,452,0).key==Key::Rewind,"LG rewind");
+    CHECK(key(KeyLayout::Lg,261,0).key==Key::PlayPause,"LG play/pause");
+    CHECK(key(KeyLayout::Lg,450,0).key==Key::None,"separate play not toggle");
+    CHECK(key(KeyLayout::Lg,72,0).key==Key::None,"separate pause not toggle");
+    key(KeyLayout::Lg,79,79|(1u<<30));set(0,0x301);set(16,0);
+    auto released=platform::decode_remote_key(ev.data(),ev.size(),KeyLayout::Lg);
+    CHECK(released.released && released.key==Key::Right && !released.repeat,"LG key-up reaches scrubber");
+    key(KeyLayout::Lg,72,0);set(0,0x301);CHECK(platform::decode_remote_key(ev.data(),ev.size(),KeyLayout::Lg).key==Key::None,"release ignored");
+    CHECK(platform::decode_remote_key(ev.data(),12,KeyLayout::Lg).key==Key::None,"truncated event ignored");
+    webzy::UnavailablePlaybackEngine player;
+    CHECK(!player.available()&&!player.load({"https://example.org/movie"}),"TV cannot simulate real playback");
+    CHECK(!player.try_play()&&!player.try_seek_ms(123)&&!player.first_frame_shown(),"no false playback readiness");
+    player.stop();CHECK(player.state()==webzy::PlaybackState::Idle,"unavailable engine resets");
+}

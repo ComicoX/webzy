@@ -1,0 +1,27 @@
+name: Bug report
+description: Report reproducible unexpected behavior
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Webzy version and platform
+      placeholder: 0.0.21, LG webOS 25 or Linux distribution
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs (optional)
+      description: Remove tokens, private URLs, device addresses and identifying media metadata.

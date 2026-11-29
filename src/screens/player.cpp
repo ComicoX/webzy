@@ -1,0 +1,785 @@
+#include <algorithm>
+#include <random>
+#include <thread>
+#include <chrono>
+#include <set>
+#include <tuple>
+
+#include "screens/screens.h"
+#include "ui/widgets.h"
+#include "util/log.h"
+#include "util/strutil.h"
+
+namespace screens {
+using namespace ui;
+
+namespace {
+constexpr int kBarX = kMargin, kBarW = kScreenW - 2 * kMargin, kBarY = kScreenH - 165;
+constexpr int kPartyHit = 901, kPartyActionHit = 2000;
+}  // namespace
+
+// ------------------------------------------------------------------ start / restart
+bool PlayerScreen::server_bitmap(const std::string& codec, bool external) const {
+    // Desktop libmpv already handles embedded bitmap subtitles. External bitmap
+    // files still require server rendering because the external loader is text-only.
+    return webzy::native_bitmap_codec(codec) && (external || !ctx_.player.supports_client_subtitles());
+}
+bool PlayerScreen::server_bitmap_selected() const {
+    for(auto* s:item_.subtitle_streams())if(s->id==sub_id_&&server_bitmap(s->codec,!s->key.empty()))return true;
+    return false;
+}
+std::string PlayerScreen::playback_error(std::string reason) const {
+    if(reason.empty())reason="Playback backend did not provide a reason";
+    std::string audio=item_.audio_codec;
+    for(auto* a:item_.audio_streams())if(a->id==audio_id_||(!audio_id_&&a->selected)){audio=a->codec+(a->channels>0?" / "+std::to_string(a->channels)+"ch":"");break;}
+    return util::redact_secrets(reason)+" (Video: "+(item_.video_codec.empty()?"unknown":item_.video_codec)+", audio: "+(audio.empty()?"unknown":audio)+")";
+}
+bool PlayerScreen::select_server_bitmap(int id,int64_t at){
+    const auto streams=item_.subtitle_streams();
+    const auto it=std::find_if(streams.begin(),streams.end(),[&](auto* s){return s->id==id&&server_bitmap(s->codec,!s->key.empty());});
+    if(it==streams.end())return false;
+    if(party_playback_){subtitle_notice_="Bitmap subtitles require server rendering, unavailable in direct-only Watch Together";return true;}
+    if(!ctx_.settings.allow_server_transcoding||!ctx_.player.supports_hls()){
+        subtitle_notice_="Bitmap subtitles require Plex server rendering; enable server side transcoding";return true;
+    }
+    persist_stream(false,id);sub_id_=id;initial_external_sub_=0;external_sub_id_=0;preferred_subtitle_index_=-2;
+    external_cues_.clear();external_ass_.reset();external_styled_=false;subtitle_notice_.clear();
+    new_session();ctx_.player.stop();stream_started_=false;mode_=Mode::Transcode;start(at);return true;
+}
+void PlayerScreen::apply_initial_choices() {
+    const auto& st = ctx_.settings;
+    quality_ = std::clamp(st.quality, 0, static_cast<int>(app::quality_options().size()) - 1);
+    if(!ctx_.player.supports_hls()||!st.allow_server_transcoding)quality_=0;
+    mode_ = (ctx_.player.supports_hls() && st.allow_server_transcoding && (quality_>0||!st.allow_direct_play)) ? Mode::Transcode : Mode::Direct;
+    // Embedded native formats are chosen by the demuxer. External text/ASS is loaded
+    // separately, not a reason to change the server's video decision.
+    if(st.subtitles_on){
+        for(const auto* sbt:item_.subtitle_streams())if(sbt->language_code==st.subtitle_lang&&!sbt->key.empty()&&(sbt->codec=="srt"||sbt->codec=="subrip"||sbt->codec=="webvtt"||sbt->codec=="vtt"||sbt->codec=="ass"||sbt->codec=="ssa"||sbt->codec=="text")){initial_external_sub_=sbt->id;break;}
+    }
+    ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
+    ctx_.player.set_presentation_preferences(st.subtitle_size,(mode_==Mode::Direct||ctx_.player.handles_transcoded_audio_gain())?st.audio_boost:100);
+
+    ctx_.player.set_preferences(st.audio_lang, st.subtitles_on, st.subtitle_lang);  // used when the engine picks tracks itself
+    if (mode_ == Mode::Transcode) {  // the server picks streams, so choose by language here
+        if (!st.audio_lang.empty())
+            for (const auto* a : item_.audio_streams()) if (a->language_code == st.audio_lang) { audio_id_ = a->id; break; }
+        if (st.subtitles_on) {
+            const plex::MediaStream* pick = nullptr;
+            for (const auto* sbt : item_.subtitle_streams())
+                if (sbt->language_code == st.subtitle_lang && (!pick || (pick->forced && !sbt->forced))) pick = sbt;
+            if (pick && !initial_external_sub_) sub_id_ = pick->id;
+        }
+    }
+    if(st.subtitles_on&&!initial_external_sub_&&!sub_id_)for(auto* sb:item_.subtitle_streams())if(server_bitmap(sb->codec,!sb->key.empty())&&sb->language_code==st.subtitle_lang){sub_id_=sb->id;break;}
+    ctx_.player.set_subtitle_delay_ms(0);
+}
+
+void PlayerScreen::apply_server_track_preferences(){
+    if(item_.parts.empty()||item_.parts.front().id<=0)return;
+    const auto& st=ctx_.settings;
+    // A selected Plex audio stream signals server track preferences are available.
+    bool selected_audio=false;
+    for(const auto* a:item_.audio_streams())if(a->selected){audio_id_=a->id;preferred_audio_index_=a->index;selected_audio=true;break;}
+    if(selected_audio||!item_.subtitle_streams().empty()){sub_id_=0;initial_external_sub_=0;preferred_subtitle_index_=-2;}
+    for(const auto* sb:item_.subtitle_streams())if(sb->selected){
+        if(server_bitmap(sb->codec,!sb->key.empty())){sub_id_=sb->id;preferred_subtitle_index_=-2;break;}
+        if(!sb->key.empty()){initial_external_sub_=sb->id;preferred_subtitle_index_=-2;}
+        else {sub_id_=sb->id;preferred_subtitle_index_=webzy::valid_stream_index(sb->index)?sb->index:-2;}
+        break;
+    }
+}
+
+void PlayerScreen::on_enter() {
+    if (!ctx_.player.available()) { error_ = "Playback backend unavailable. Check device compatibility and restart Webzy."; return; }
+    std::random_device rd;
+    for (int i = 0; i < 16; ++i) session_.push_back("0123456789abcdef"[rd() & 15]);
+    // Refresh the exact selected media part on open. Retain the caller's resume position.
+    if(!item_.parts.empty()&&item_.parts.front().id>0&&(!ctx_.watch||!ctx_.watch->active())){
+        starting_=true;auto srv=server_;auto key=item_.rating_key;const int part_id=item_.parts.front().id;
+        ctx_.exec.async<util::Result<plex::MediaItem>>([srv,key]{return srv->metadata(key);},[this,part_id](auto result){
+            starting_=false;if(finished_)return;
+            if(result){
+                bool matched=false;
+                for(size_t i=0;i<result->versions.size()&&!matched;++i)for(const auto& part:result->versions[i].parts)if(part.id==part_id){
+                    item_.parts.front().streams=part.streams;item_.media_index=i;
+                    for(auto& v:item_.versions)for(auto& p:v.parts)if(p.id==part_id)p.streams=part.streams;
+                    matched=true;break;
+                }
+            }
+            start_initial_playback();
+        },life_);return;
+    }
+    start_initial_playback();
+}
+void PlayerScreen::start_initial_playback(){
+    apply_initial_choices();apply_server_track_preferences();
+    if(ctx_.watch && ctx_.watch->active()) { if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;} start_party(); return; }
+    if(server_bitmap_selected())mode_=Mode::Transcode;
+    start(start_ms_);
+}
+PlayerScreen::~PlayerScreen(){*publish_cancel_=true;detach_party();if(party_playback_&&!finished_)ctx_.player.stop();}
+void PlayerScreen::detach_party(){
+    if(attached_&&ctx_.watch){auto& p=ctx_.watch->party();p.detach_player();adapter_.abort(p);attached_=false;}
+}
+void PlayerScreen::start_party(){
+    auto& p=ctx_.watch->party();party_playback_=true;mode_=Mode::Direct;quality_=0;
+    if(p.connection()!=owp::ConnState::Connected){error_="Room is not connected";return;}
+    if(!party_ref_.empty()){
+        party_epoch_=p.epoch();
+        if(!p.choice()||p.choice()->ref!=party_ref_){error_="Room media changed";return;}
+        start(start_ms_);return;
+    }
+    if(!p.is_host()){error_="Only the host can select media; return to Watch Together";return;}
+    publishing_=starting_=true;
+    auto srv=server_;auto resolver=ctx_.watch->resolver();auto key=item_.rating_key;auto sid=ctx_.auth.server_id;auto at=start_ms_;auto cancel=publish_cancel_;auto room=p.code();auto peer=p.peer_id();
+    using Result=std::optional<std::pair<watch_together::Copy,owp::Media>>;
+    ctx_.exec.async<Result>([srv,resolver,key,sid,cancel]()->Result{
+        auto cancelled=[cancel]{return cancel->load();};
+        auto item=srv->metadata(key,cancelled);if(!item)return {};
+        watch_together::Copy c{sid,*item,item->versions.empty()?std::nullopt:std::optional<size_t>(0)};
+        auto playable=c.playback_item();if(!playable||playable->parts.size()!=1)return {};
+        auto media=resolver->describe_copy(c,{},cancelled);if(!media)return {};return std::make_pair(std::move(c),std::move(*media));
+    },[this,at,room,peer](Result result){
+        starting_=false;
+        if(finished_)return;
+        if(!ctx_.watch||!result){publishing_=false;error_="Could not describe a supported single-part media file";return;}
+        auto& p=ctx_.watch->party();if(!p.is_host()||p.connection()!=owp::ConnState::Connected||p.code()!=room||p.peer_id()!=peer){publishing_=false;error_="Room changed during media selection";return;}
+        auto item=result->first.playback_item();party_ref_=result->first.ref();item_=std::move(*item);party_epoch_=p.epoch();apply_server_track_preferences();if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;}
+        auto e=p.set_media(result->second,party_ref_,at);if(!e.empty()){publishing_=false;error_=e;return;}
+        ctx_.watch->remember_copy(std::move(result->first));
+        start(at);
+    },life_);
+}
+
+void PlayerScreen::start(int64_t start_ms) {
+    offset_ms_ = 0;
+    if(mode_==Mode::Transcode&&!ctx_.settings.allow_server_transcoding){error_=playback_error("Server side transcoding is disabled in Settings");return;}
+    ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
+    ctx_.player.set_presentation_preferences(ctx_.settings.subtitle_size,(mode_==Mode::Direct||ctx_.player.handles_transcoded_audio_gain())?ctx_.settings.audio_boost:100);
+    server_decision_={}; playback_request_.clear(); session_poll_ms_=0;
+    if (mode_ == Mode::Direct) {
+        const std::string url = server_->direct_play_url(item_);
+        if (url.empty()) { error_ = "This item has no playable file"; WLOG_W("player: no url for %s", item_.rating_key.c_str()); return; }
+        WLOG_I("player: direct play from %lldms", (long long)start_ms);
+        server_decision_.mode="Direct Play";
+        playback_request_="Original file requested; no server transcoder";
+        begin_stream(url, start_ms);
+        return;
+    }
+    starting_ = true;
+    auto srv = server_;
+    const plex::MediaItem item = item_;
+    plex::PlexServer::TranscodeOptions o;
+    const auto& q = app::quality_options()[quality_];
+    o.max_kbps = q.max_kbps;
+    o.resolution = q.resolution;
+    o.start_ms = start_ms;
+    o.audio_stream_id = audio_id_;
+    o.subtitle_stream_id = (external_sub_id_||initial_external_sub_)?0:sub_id_;
+    o.allow_hevc = ctx_.settings.allow_hevc;
+    if(software_fallback_&&(item_.video_codec=="hevc"||item_.video_codec=="h265"))o.allow_hevc=false;
+    o.prefer_hevc_fmp4=software_fallback_&&o.allow_hevc;
+    o.allow_direct_stream=ctx_.settings.allow_direct_stream&&!software_fallback_&&!server_bitmap_selected();
+    o.subtitle_size=ctx_.settings.subtitle_size;
+    o.audio_boost=ctx_.player.handles_transcoded_audio_gain()?100:ctx_.settings.audio_boost;
+    o.session = session_;
+    WLOG_I("player: transcoding at %s from %lldms (audio %d, subtitle %d)", q.label, (long long)start_ms, audio_id_, sub_id_);
+    playback_request_=std::string("HLS requested: ")+q.label;
+    if(software_fallback_)playback_request_+="; hardware decoder unavailable (server conversion requested)";
+    if(audio_id_>0)playback_request_+="; server audio selection";
+    if(sub_id_>0)playback_request_+="; subtitle burn-in requested";
+    ctx_.exec.async<util::Result<plex::PlexServer::PlaybackDecision>>(
+        [srv, item, o] { return srv->transcode_decision(item, o); },
+        [this, start_ms](util::Result<plex::PlexServer::PlaybackDecision> r) {
+            starting_ = false;
+            if (finished_) return;
+            if (!r) { error_ = playback_error("Could not start the stream: " + r.error); WLOG_E("player: %s", error_.c_str()); return; }
+            offset_ms_ = start_ms / 1000 * 1000;  // the server starts on a whole second
+            server_decision_=std::move(*r);
+            begin_stream(server_decision_.url, 0);
+            server_decision_.url.clear();
+        },
+        life_);
+}
+
+void PlayerScreen::begin_stream(const std::string& url, int64_t engine_start_ms) {
+    WLOG_I("player: loading media source");
+    const int64_t dur_hint = std::max<int64_t>(0, item_.duration_ms - offset_ms_);
+    webzy::PlaybackSource src{url, engine_start_ms, dur_hint, mode_==Mode::Transcode};
+    if(mode_==Mode::Direct){src.preferred_audio_index=preferred_audio_index_;src.preferred_subtitle_index=preferred_subtitle_index_;if(server_bitmap_selected())src.preferred_subtitle_index=-2;}
+    ctx_.player.set_subtitle_delay_ms(subtitle_delay_ms_);
+    if (!ctx_.player.load(src)) { error_ = playback_error(ctx_.player.error_message()); WLOG_E("player: load failed"); return; }
+    stream_started_=true;
+    if(party_playback_ && ctx_.watch){ctx_.player.pause();ctx_.watch->party().attach_player(&adapter_,party_ref_);attached_=true;}
+    else ctx_.player.play();
+    if(initial_external_sub_){auto id=initial_external_sub_;initial_external_sub_=0;activate_external_subtitle(id,false);}
+    report_ms_ = 10000;  // report immediately on the first update
+}
+
+int64_t PlayerScreen::pos() const { return ctx_.player.position_ms() + offset_ms_; }
+int64_t PlayerScreen::duration() const {
+    return item_.duration_ms > 0 ? item_.duration_ms : ctx_.player.duration_ms() + offset_ms_;
+}
+
+void PlayerScreen::seek_to(int64_t abs) {
+    abs = std::max<int64_t>(0, abs);
+    if (duration() > 0) abs = std::min(abs, duration());
+    // A held remote key must not enqueue stale seeks while an asynchronous seek lands.
+    if (ctx_.player.seek_pending() || adapter_.command_pending()) return;
+    if(party_playback_&&ctx_.watch){ctx_.watch->error=ctx_.watch->party().seek(abs);if(!ctx_.watch->error.empty())return;}
+    else if (mode_ == Mode::Direct) {if(!ctx_.player.try_seek_ms(abs))return;}
+    else if(!starting_){new_session();ctx_.player.stop();start(abs);}
+    else return;
+    committed_seek_=abs;committed_seek_ms_=0;overlay_ms_=4000;  // a transcoded stream is restarted at the new position
+}
+
+// ------------------------------------------------------------------ reporting / lifecycle
+void PlayerScreen::report(const char* state) {
+    if(!ctx_.player.progress_valid())return;
+    auto srv = server_;
+    const std::string key = item_.rating_key, sess = session_, st = state;
+    const int64_t p = pos(), dur = duration();
+    ctx_.exec.submit([srv, key, sess, st, p, dur] { srv->report_timeline(key, p, st, dur, sess); });
+}
+
+void PlayerScreen::update(int dt_ms) {
+    if (finished_) return;
+    // A room can end during metadata lookup, loading, or a playback error.
+    if (party_playback_ && (!ctx_.watch || !ctx_.watch->active())) { finish(); return; }
+    if (!error_.empty() || starting_) return;
+    ctx_.player.update(dt_ms);
+    if(!party_playback_&&!software_fallback_&&mode_==Mode::Direct&&ctx_.settings.allow_server_transcoding&&ctx_.settings.transcode_software&&ctx_.settings.desktop_hwdec&&ctx_.player.supports_hls()&&stream_started_&&ctx_.player.state()==webzy::PlaybackState::Playing&&ctx_.player.first_frame_shown()&&ctx_.player.using_software_video_decode()){
+        software_probe_ms_+=std::max(0,dt_ms);if(software_probe_ms_>=1500){auto at=pos();software_fallback_=true;new_session();ctx_.player.stop();stream_started_=false;mode_=Mode::Transcode;start(at);return;}
+    }else software_probe_ms_=0;
+    if(auto target=preview_.tick(dt_ms)) seek_to(*target);
+    if(party_playback_&&ctx_.watch&&attached_){
+        auto& p=ctx_.watch->party();adapter_.pump(p,dt_ms);
+        if(p.connection()==owp::ConnState::Ended||p.connection()==owp::ConnState::Idle){finish();return;}
+        if(p.bound()){publishing_=false;party_epoch_=p.epoch();}
+        else if(p.epoch()!=party_epoch_){finish();return;}
+        if(publishing_&&p.connection()==owp::ConnState::Connected){
+            publish_wait_ms_+=dt_ms;
+            if(publish_wait_ms_>=10000){detach_party();report("stopped");stream_started_=false;ctx_.player.stop();error_="Room did not accept the media selection";return;}
+        }
+        p.player_changed();
+        party_diag_ms_+=std::max(0,dt_ms);
+        if(party_diag_ms_>=5000){
+            party_diag_ms_=0;
+            if(auto room_pos=p.room_position_ms();p.bound()&&p.room()&&room_pos){
+                const auto local=ctx_.player.position_ms();
+                WLOG_I("Watch Together sync rev=%lld phase=%d readiness=%d local=%lldms target=%lldms drift=%lldms seeking=%d buffering=%d connection=%d rate_control=%d",
+                    (long long)p.room()->rev,(int)p.room()->phase,(int)p.player_state(),(long long)local,(long long)(*room_pos+p.offset_ms()),(long long)(local-*room_pos-p.offset_ms()),ctx_.player.seek_pending(),ctx_.player.buffering(),(int)p.connection(),ctx_.player.can_set_rate());
+            }
+        }
+    }
+    if(committed_seek_){
+        committed_seek_ms_+=std::max(0,dt_ms);
+        if((!ctx_.player.seek_pending()&&!ctx_.player.buffering()&&!adapter_.command_pending()&&std::llabs(pos()-*committed_seek_)<=1000)||committed_seek_ms_>=15000)committed_seek_.reset();
+        else overlay_ms_=4000;
+    }
+    diagnostic_ms_=std::max(0,diagnostic_ms_-std::max(0,dt_ms));
+    session_poll_ms_=std::max(0,session_poll_ms_-dt_ms);
+    if(controls_.info && !session_poll_pending_ && session_poll_ms_==0 && stream_started_) {
+        session_poll_pending_=true; session_poll_ms_=5000;
+        auto srv=server_; auto key=item_.rating_key, sid=session_;
+        ctx_.exec.async<util::Result<plex::PlexServer::PlaybackDecision>>([srv,key,sid]{return srv->active_playback(key,sid);},
+            [this,sid](auto result){session_poll_pending_=false;if(sid!=session_||finished_)return;
+                if(!result)return;
+                server_decision_.mode=result->mode;
+                if(!result->video.empty())server_decision_.video=result->video;
+                if(!result->audio.empty())server_decision_.audio=result->audio;
+                if(!result->output.empty())server_decision_.output=result->output;
+                if(!result->reason.empty())server_decision_.reason=result->reason;
+            },life_);
+    }
+    if (overlay_ms_ > 0 && !menu_.is_open() && controls_.focus<0) overlay_ms_ -= dt_ms;
+    report_ms_ += dt_ms;
+    if (report_ms_ >= 10000) {
+        report_ms_ = 0;
+        report(ctx_.player.buffering()?"buffering":ctx_.player.state() == webzy::PlaybackState::Paused ? "paused" : "playing");
+    }
+    if (ctx_.player.state() == webzy::PlaybackState::Error) {
+        error_ = playback_error(ctx_.player.error_message());
+        WLOG_E("player: engine reported an error");
+        detach_party();
+        if(stream_started_){report("stopped");stream_started_=false;}
+        ctx_.player.stop();
+    } else if (ctx_.player.state() == webzy::PlaybackState::Ended) {
+        finish();
+    }
+}
+
+void PlayerScreen::finish() {
+    if (finished_) return;
+    finished_ = true;
+    *publish_cancel_=true;
+    if(party_playback_&&ctx_.watch){
+        auto& p=ctx_.watch->party();
+        if(p.is_host()&&p.bound()&&p.connection()==owp::ConnState::Connected)p.clear_media();
+        detach_party();
+    }
+    if (stream_started_ && !starting_ && ctx_.player.progress_valid()) {
+        auto srv = server_;
+        const std::string key = item_.rating_key, sess = session_;
+        const int64_t p = pos(), dur = duration();
+        WLOG_I("player: stopping at %lldms of %lldms", (long long)p, (long long)dur);
+        ctx_.exec.submit([srv, key, sess, p, dur] {
+            srv->report_timeline(key, p, "stopped", dur, sess);
+            if (dur > 0 && p >= dur * 9 / 10) srv->mark_watched(key);  // watched to the end
+        });
+    }
+    if(stream_started_||party_playback_)ctx_.player.stop();
+    ctx_.nav.pop();
+}
+
+// ------------------------------------------------------------------ options menu
+void PlayerScreen::new_session() {
+    // The old session (a Direct Play timeline, or the previous transcode) is closed, and the new
+    // stream gets its own id: the server tracks one stream per session identifier.
+    report("stopped");
+    std::random_device rd;
+    session_.clear();
+    for (int i = 0; i < 16; ++i) session_.push_back("0123456789abcdef"[rd() & 15]);
+}
+
+void PlayerScreen::open_menu(int column) {
+    subtitle_timing_open_=false;menu_.set_titles({"Quality","Audio","Subtitles"});
+    ui::OptionsMenu::Columns cols;
+    const auto& qs = app::quality_options();
+    for (size_t i = 0; i < ((party_playback_||!ctx_.player.supports_hls()||!ctx_.settings.allow_server_transcoding)?size_t(1):qs.size()); ++i) cols[0].push_back({qs[i].label, static_cast<int>(i), static_cast<int>(i) == quality_});
+    if(!ctx_.player.supports_hls()){
+        cols[1].push_back({"Default audio",0,true});cols[2].push_back({"Subtitles unavailable",0,true});
+        engine_tracks_[1]=engine_tracks_[2]=false;menu_.open(cols,column);return;
+    }
+    // Audio and subtitles: the engine's own tracks while direct-playing, else the server's streams.
+    std::vector<webzy::Track> et;
+    if (mode_ == Mode::Direct) et = ctx_.player.tracks();
+    auto show_sub = [this](const std::string& codec){return ctx_.player.supports_client_subtitles()||server_bitmap(codec)||webzy::native_text_codec(codec);};
+    auto engine_label = [](const webzy::Track& t) {
+        std::string s = !t.title.empty() ? t.title : (t.lang.empty() ? "Track " + std::to_string(t.id) : t.lang);
+        if (!t.title.empty() && !t.lang.empty()) s += " (" + t.lang + ")";
+        if (!t.codec.empty()) s += "  " + (webzy::pgs_codec(t.codec)?std::string("PGS"):t.codec);
+        if (t.channels > 0) s += " " + std::to_string(t.channels) + "ch";
+        if (t.forced) s += "  forced";
+        return s;
+    };
+    bool have_a = false, have_s = false;
+    for (const auto& t : et) { if (t.type == "audio") have_a = true; if (t.type == "sub") have_s = true; }
+    engine_tracks_[1] = have_a;
+    engine_tracks_[2] = have_s;
+    if (have_a) { for (const auto& t : et) if (t.type == "audio") cols[1].push_back({engine_label(t), t.id, t.selected}); }
+    else for (const auto* a : item_.audio_streams()) cols[1].push_back({a->label(), a->id, audio_id_ == a->id || (audio_id_ == 0 && a->selected)});
+    bool any_sub = false;
+    cols[2].push_back({"Off", 0, false});
+    if (have_s) { for (const auto& t : et) if (t.type == "sub" && show_sub(t.codec)&&!server_bitmap(t.codec)) { cols[2].push_back({engine_label(t), t.id, t.selected}); any_sub |= t.selected; } }
+    else for (const auto* sbt : item_.subtitle_streams()) if(sbt->key.empty()&&show_sub(sbt->codec)&&!server_bitmap(sbt->codec,!sbt->key.empty())) {
+        const bool absent=mode_==Mode::Direct&&!ctx_.player.supports_client_subtitles()&&have_a;
+        cols[2].push_back({sbt->label()+(absent?" (not in active stream)":""), absent?-102:sbt->id, !absent&&sub_id_ == sbt->id});
+        any_sub |= !absent&&sub_id_ == sbt->id;
+    }
+    for(const auto* sbt:item_.subtitle_streams())if(sbt->id>0&&server_bitmap(sbt->codec,!sbt->key.empty())){
+        cols[2].push_back({sbt->label()+" (ServerRender)",-1000000-sbt->id,sub_id_==sbt->id&&mode_==Mode::Transcode});
+        any_sub|=sub_id_==sbt->id&&mode_==Mode::Transcode;
+    }
+    for(const auto* sbt:item_.subtitle_streams())if(!sbt->key.empty()&&sbt->id>0&&show_sub(sbt->codec)&&!server_bitmap(sbt->codec,!sbt->key.empty())){cols[2].push_back({sbt->label()+" (external "+sbt->codec+")",-1000-sbt->id,external_sub_id_==sbt->id});any_sub|=external_sub_id_==sbt->id;}
+    cols[2][0].current = !any_sub;
+    subtitle_search_stage_=0;
+    cols[2].insert(cols[2].begin()+1,{mode_==Mode::Direct||external_sub_id_?"Subtitle timing: "+std::to_string(subtitle_delay_ms_)+" ms":"Subtitle timing (server-rendered unavailable)",-110,false});
+    if(!party_playback_ && ctx_.player.supports_hls() && !subtitle_busy_)cols[2].insert(cols[2].begin(),{"Search subtitles online",-100,false});
+    if(subtitle_busy_)cols[2].insert(cols[2].begin(),{"Subtitle request in progress",-101,false});
+    menu_.open(cols,column);
+}
+
+void PlayerScreen::subtitle_search_menu(){
+    subtitle_search_stage_=1;
+    OptionsMenu::Columns c;
+    static const char* names[]={"English","Romanian","Spanish","French","German","Italian","Portuguese","Hungarian","Polish","Russian","Japanese","Korean","Chinese","Arabic","Turkish"};
+    for(int i=0;i<15;++i)c[2].push_back({names[i],i,false});
+    menu_.open(c,2);
+}
+void PlayerScreen::subtitle_search_select(int value){
+    if(subtitle_busy_||finished_||party_playback_)return;
+    auto srv=server_; auto key=item_.rating_key;
+    if(subtitle_search_stage_==1){
+        static const char* codes[]={"en","ro","es","fr","de","it","pt","hu","pl","ru","ja","ko","zh","ar","tr"};
+        if(value<0||value>=15)return;
+        std::string lang=codes[value];subtitle_busy_=true;subtitle_notice_="Searching Plex for subtitles...";
+        ctx_.exec.async<util::Result<std::vector<plex::PlexServer::SubtitleResult>>>([srv,key,lang]{return srv->search_subtitles(key,lang);},[this](auto r){
+            subtitle_busy_=false;if(finished_)return;
+            if(!r||r->empty()){subtitle_search_stage_=0;subtitle_notice_=r?"No subtitles found":"Subtitle search failed: "+r.error;return;}
+            subtitle_results_=std::move(*r);
+            if(subtitle_results_.empty()){subtitle_search_stage_=0;subtitle_notice_="No supported subtitles found";return;}
+            subtitle_search_stage_=2;subtitle_notice_.clear();OptionsMenu::Columns c;
+            for(size_t i=0;i<subtitle_results_.size();++i){const auto& s=subtitle_results_[i];c[2].push_back({s.label+(s.codec.empty()?"":"  ["+s.codec+"]"),static_cast<int>(i),false});}menu_.open(c,2);
+        },life_);
+    }else if(subtitle_search_stage_==2&&value>=0&&static_cast<size_t>(value)<subtitle_results_.size()){
+        auto selected=subtitle_results_[value];subtitle_busy_=true;subtitle_notice_="Downloading subtitle on Plex...";
+        std::set<int> known;for(const auto& v:item_.versions)for(const auto& p:v.parts)for(const auto& s:p.streams)if(s.type==3)known.insert(s.id);for(auto s:item_.subtitle_streams())known.insert(s->id);
+        const auto part=item_.parts.empty()?std::string():item_.parts.front().key;
+        using Download=util::Result<std::pair<plex::MediaItem,int>>;
+        ctx_.exec.async<Download>([srv,key,selected,known,part]{
+            auto r=srv->download_subtitle(key,selected);if(!r)return Download::fail(r.error,r.http_status);
+            for(int i=0;i<8;++i){std::this_thread::sleep_for(std::chrono::milliseconds(750));auto m=srv->metadata(key);if(!m)continue;
+                if(m->parts.empty()||m->parts.front().key!=part)continue;
+                std::vector<int> candidates;for(auto s:m->subtitle_streams())if(s->id>0&&!known.count(s->id)&&s->codec==selected.codec)candidates.push_back(s->id);
+                if(candidates.size()==1)return Download::ok({*m,candidates.front()});}
+            return Download::fail("Downloaded; new stream not yet identified. Reopen the title to refresh tracks.");
+        },[this](Download r){subtitle_busy_=false;subtitle_search_stage_=0;if(finished_)return;
+            if(!r){subtitle_notice_=r.error;return;}const auto at=pos();
+            // Keep the selected media version intact; only refresh its subtitle metadata when the part matches.
+            if(!item_.parts.empty()&&!r->first.parts.empty()&&item_.parts.front().key==r->first.parts.front().key)item_.parts.front().streams=r->first.parts.front().streams;
+            else {subtitle_notice_="Subtitle downloaded; reopen this media version to activate it";return;}
+            (void)at;activate_external_subtitle(r->second);
+        },life_);
+    }
+}
+void PlayerScreen::activate_external_subtitle(int id,bool persist){
+    if(select_server_bitmap(id,pos()))return;
+    for(auto* s:item_.subtitle_streams())if(s->id==id && !s->key.empty()){
+        const auto codec=s->codec;
+        const bool styled=webzy::native_ass_codec(codec);
+        
+        if(!styled&&codec!="srt"&&codec!="subrip"&&codec!="webvtt"&&codec!="vtt"&&codec!="text"){subtitle_notice_="External subtitle format not supported locally: "+codec;return;}
+        auto srv=server_;auto path=s->key;subtitle_busy_=true;subtitle_notice_="Loading subtitle...";
+        struct Download {std::string script;std::vector<media::SrtCue> text;};
+        ctx_.exec.async<util::Result<Download>>([srv,path,styled]{auto r=srv->subtitle_file(path,4*1024*1024);if(!r)return util::Result<Download>::fail(r.error);
+            Download out;
+            {out.text=styled?media::parse_ass_text(*r):media::parse_srt(*r);if(!styled&&out.text.empty())return util::Result<Download>::fail("No valid subtitle cues");if(styled)out.script=std::move(*r);}
+            return util::Result<Download>::ok(std::move(out));
+        },[this,id,styled,persist](auto r){subtitle_busy_=false;if(finished_)return;if(!r){subtitle_notice_=r.error;return;}
+            if(styled){if(!external_ass_.load(r->script,true)&&r->text.empty()){subtitle_notice_="No valid ASS subtitle cues";return;}}
+            else external_ass_.reset();
+            const bool restart=mode_==Mode::Transcode&&sub_id_>0;
+            ctx_.player.select_track("sub",0);preferred_subtitle_index_=-2;if(persist)persist_stream(false,id);sub_id_=0;external_cues_=std::move(r->text);external_sub_id_=id;external_styled_=styled;
+            subtitle_notice_.clear();
+            if(restart){auto at=pos();new_session();ctx_.player.stop();start(at);}
+        },life_);return;
+    }
+    subtitle_notice_="Downloaded subtitle has no external file path";
+}
+void PlayerScreen::persist_stream(bool audio,int id){
+    if(item_.parts.empty()||item_.parts.front().id<=0)return;
+    auto& part=item_.parts.front();
+    if(id!=0&&!std::any_of(part.streams.begin(),part.streams.end(),[&](const auto& s){return s.id==id&&s.type==(audio?2:3);}))return;
+    if(!server_->queue_stream_selection(part.id,audio,id))return;
+    for(auto& s:part.streams)if(s.type==(audio?2:3))s.selected=s.id==id;
+    for(auto& v:item_.versions)for(auto& p:v.parts)if(p.id==part.id)p.streams=part.streams;
+    if(audio){audio_id_=id;for(const auto& s:part.streams)if(s.type==2&&s.id==id)preferred_audio_index_=s.index;}
+    else {sub_id_=0;preferred_subtitle_index_=-2;for(const auto& s:part.streams)if(s.type==3&&s.id==id&&s.key.empty()){sub_id_=id;preferred_subtitle_index_=webzy::valid_stream_index(s.index)?s.index:-2;}}
+    auto srv=server_;ctx_.exec.submit([srv]{srv->flush_stream_selections();});
+}
+void PlayerScreen::persist_engine_stream(bool audio,int id){
+    if(mode_!=Mode::Direct)return;
+    if(!audio&&id==0){preferred_subtitle_index_=-2;persist_stream(false,0);return;}
+    for(const auto& t:ctx_.player.tracks())if(t.type==(audio?"audio":"sub")&&t.id==id&&t.stream_index>=0){
+        for(const auto* s:item_.streams_of(audio?2:3))if(s->key.empty()&&s->index==t.stream_index){
+            (audio?preferred_audio_index_:preferred_subtitle_index_)=t.stream_index;
+            persist_stream(audio,s->id);return;
+        }
+    }
+}
+void PlayerScreen::timing_menu(int focus){
+    menu_.close();subtitle_timing_open_=true;subtitle_timing_focus_=mode_==Mode::Transcode&&!external_sub_id_?3:std::clamp(focus,0,3);preview_.cancel();controls_.info=false;
+}
+void PlayerScreen::menu_select(int col, int value) {
+    if(col==2&&!subtitle_search_stage_&&value==-110){timing_menu();return;}
+    if(col==2&&value==-100){subtitle_search_menu();return;}
+    if(value==-101)return;
+    if(value==-102){subtitle_notice_="Subtitle is listed by Plex but absent from the active container";return;}
+    if(col==2&&subtitle_search_stage_){subtitle_search_select(value);return;}
+    const int64_t at = pos();
+    if (col == 0) {
+        if(party_playback_||!ctx_.player.supports_hls()||!ctx_.settings.allow_server_transcoding)return;
+        if (value == quality_) return;
+        quality_ = value;
+        mode_ = (ctx_.settings.allow_direct_play && quality_ == 0 && !server_track_override_ && !server_bitmap_selected()) ? Mode::Direct : Mode::Transcode;
+        ctx_.settings.quality = quality_;  // the in-video choice is also the new default, like the Settings screen
+        ctx_.save_settings();
+        WLOG_I("player: quality -> %s (restart at %lldms)", app::quality_options()[quality_].label, (long long)at);
+        new_session();
+        ctx_.player.stop();
+        start(at);
+        return;
+    }
+    const bool audio = col == 1;
+    if(col==2&&subtitle_busy_)return;
+    if(col==2&&value<=-1000000){select_server_bitmap(-value-1000000,at);return;}
+    if(col==2&&value==0&&mode_==Mode::Transcode&&server_bitmap_selected()&&quality_==0&&ctx_.settings.allow_direct_play&&!server_track_override_){
+        persist_stream(false,0);sub_id_=0;preferred_subtitle_index_=-2;new_session();ctx_.player.stop();stream_started_=false;mode_=Mode::Direct;start(at);return;
+    }
+    if(col==2&&value<=-1000){activate_external_subtitle(-value-1000);return;}
+    if(col==2){subtitle_notice_.clear();external_cues_.clear();external_sub_id_=0;external_ass_.reset();external_styled_=false;}
+    if(col==2&&value==0&&mode_==Mode::Direct){ctx_.player.select_track("sub",0);persist_engine_stream(false,0);return;}
+    if(col==2&&mode_==Mode::Direct&&!ctx_.player.supports_client_subtitles())for(const auto& t:ctx_.player.tracks())if(t.type=="sub"&&t.id==value&&!webzy::native_text_codec(t.codec)){subtitle_notice_="Native rendering not supported: "+t.codec;return;}
+    if (engine_tracks_[col]) {
+        persist_engine_stream(audio,value);
+        // Retire the old command lane before the native audio change reloads its source.
+        // Rebind the same media identity so the current room snapshot drives the new session.
+        if(audio && party_playback_ && ctx_.watch && attached_ && !ctx_.player.supports_client_subtitles()) {
+            auto& party=ctx_.watch->party();
+            party.detach_player();adapter_.abort(party);
+            ctx_.player.select_track("audio",value);
+            party.attach_player(&adapter_,party_ref_);
+        } else ctx_.player.select_track(audio ? "audio" : "sub", value);
+        return;
+    }  // switched inside the file
+    if(col==2&&mode_==Mode::Direct&&!ctx_.player.supports_client_subtitles()){subtitle_notice_="Wait for native subtitle tracks to load";return;}
+    if(party_playback_||!ctx_.player.supports_hls())return;
+    if(!ctx_.settings.allow_server_transcoding){subtitle_notice_="Server side transcoding is disabled in Settings";return;}
+    persist_stream(audio,value);
+    (audio ? audio_id_ : sub_id_) = value;                                                          // server-side choice: restart
+    server_track_override_=true;
+    mode_ = Mode::Transcode;
+    WLOG_I("player: %s stream -> %d (restart at %lldms)", audio ? "audio" : "subtitle", value, (long long)at);
+    new_session();
+    ctx_.player.stop();
+    start(at);
+}
+
+// Room controls are an overlay, not a new screen: the player and Party keep ticking.
+std::vector<PlayerScreen::PartyAction> PlayerScreen::party_actions() {
+    std::vector<PartyAction> a;
+    a.push_back({"Close panel",[this]{party_panel_=false;}});
+    if(!ctx_.watch)return a;
+    auto* w=ctx_.watch.get();auto* p=&w->party();
+    a.push_back({"Leave room",[this,w]{w->leave();finish();}});
+    if(!p->room()||!p->is_host()||p->connection()!=owp::ConnState::Connected)return a;
+    auto cmd=[w](std::string e){w->error=std::move(e);};
+    a.push_back({p->room()->locked?"Unlock room":"Lock room",[p,cmd]{cmd(p->lock(!p->room()->locked));}});
+    a.push_back({p->room()->everyone_controls?"Host controls":"Shared controls",[p,cmd]{cmd(p->set_control(!p->room()->everyone_controls));}});
+    for(const auto& peer:p->room()->participants)if(peer.peer_id!=p->peer_id()){
+        a.push_back({"Transfer host: "+peer.name,[p,cmd,id=peer.peer_id]{cmd(p->transfer_host(id));}});
+        a.push_back({"Remove: "+peer.name,[p,cmd,id=peer.peer_id]{cmd(p->kick(id));}});
+    }
+    a.push_back({"End room",[p,cmd]{cmd(p->end());}});
+    return a;
+}
+void PlayerScreen::draw_party_panel(IRenderer& r){
+    r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,165});
+    r.fill_round_rect({160,100,1600,880},24,theme::kPanel);
+    auto& p=ctx_.watch->party();
+    r.draw_text("Watch Together - "+p.code(),200,145,42,theme::kAccent);
+    if(p.room()){
+        int y=240;
+        for(auto& peer:p.room()->participants){
+            if(y>870)break;
+            std::string state=peer.player==owp::PlayerState::Ready?"Ready":peer.player==owp::PlayerState::Loading?"Loading":peer.player==owp::PlayerState::Buffering?"Buffering":"Idle";
+            r.draw_text(peer.name+(peer.host?" [Host]":"")+" - "+(peer.connected?state:"Disconnected"),200,y,30,theme::kText,Align::Left,710);y+=55;
+        }
+    }
+    auto a=party_actions();party_focus_=std::clamp(party_focus_,0,static_cast<int>(a.size())-1);
+    int first=std::max(0,party_focus_-7);
+    for(int i=first;i<static_cast<int>(a.size())&&i<first+8;++i){Rect rc{945,220+(i-first)*84,760,74};draw_button(r,rc,a[i].label,party_focus_==i);add_hit(rc,kPartyActionHit+i);}
+    r.draw_text("Blue / Back: close panel",200,920,26,theme::kTextDim);
+}
+
+// ------------------------------------------------------------------ input
+void PlayerScreen::on_key_down(Key k, bool repeat) {
+    if(subtitle_timing_open_){if(!repeat||k==Key::Left||k==Key::Right)on_key(k);return;}
+    if(!menu_.is_open()&&!party_panel_&&ui::SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)) {
+        if(finished_||starting_||!error_.empty()||!stream_started_)return;
+        if(party_playback_&&ctx_.watch&&(!ctx_.watch->party().bound()||!ctx_.watch->party().room()||(!ctx_.watch->party().is_host()&&!ctx_.watch->party().room()->everyone_controls)))return;
+        if(repeat&&!preview_.target())return;
+        controls_.hidden=false;preview_.press(k,committed_seek_.value_or(pos()),0,duration());overlay_ms_=4000;return;
+    }
+    if(k==Key::Up&&repeat&&!menu_.is_open())return;
+    if(k==Key::Back&&preview_.target()){preview_.cancel();return;}
+    if(!repeat)preview_.cancel();
+    Screen::on_key_down(k,repeat);
+}
+void PlayerScreen::on_key_up(Key k) { if(auto target=preview_.release(k))seek_to(*target); }
+void PlayerScreen::on_key(Key k) {
+    if(subtitle_timing_open_){
+        const bool unavailable=mode_==Mode::Transcode&&!external_sub_id_;
+        if(k==Key::Back){subtitle_timing_open_=false;overlay_ms_=0;return;}
+        if(unavailable)subtitle_timing_focus_=3;
+        if(k==Key::Left&&!unavailable){subtitle_timing_focus_=std::max(0,subtitle_timing_focus_-1);return;}
+        if(k==Key::Right&&!unavailable){subtitle_timing_focus_=std::min(3,subtitle_timing_focus_+1);return;}
+        if(k!=Key::Ok)return;
+        if(subtitle_timing_focus_==3){subtitle_timing_open_=false;overlay_ms_=0;return;}
+        if(subtitle_timing_focus_==0)subtitle_delay_ms_=std::max(-10000,subtitle_delay_ms_-250);
+        else if(subtitle_timing_focus_==1)subtitle_delay_ms_=std::min(10000,subtitle_delay_ms_+250);
+        else if(subtitle_timing_focus_==2)subtitle_delay_ms_=0;
+        else return;
+        ctx_.player.set_subtitle_delay_ms(subtitle_delay_ms_);return;
+    }
+    if(party_panel_){
+        if(k==Key::Back||k==Key::Blue){party_panel_=false;return;}
+        auto a=party_actions();party_focus_=std::clamp(party_focus_,0,static_cast<int>(a.size())-1);
+        if(k==Key::Up)party_focus_=std::max(0,party_focus_-1);
+        else if(k==Key::Down)party_focus_=std::min(static_cast<int>(a.size())-1,party_focus_+1);
+        else if(k==Key::Ok)a[party_focus_].run();
+        return;
+    }
+    if(k==Key::Blue&&party_playback_&&ctx_.watch&&!starting_&&error_.empty()&&!menu_.is_open()){party_panel_=true;party_focus_=0;return;}
+    if (menu_.is_open()) {
+        int col = 0, value = 0;
+        if (menu_.on_key(k, &col, &value)) menu_select(col, value);
+        return;
+    }
+    if (k == Key::Back) { if(controls_.info){controls_.info=false;return;} if(controls_.focus>=0){controls_.timeline();overlay_ms_=0;return;} finish(); return; }
+    if (!error_.empty() || starting_) return;
+    const bool was_visible = !controls_.hidden && (overlay_ms_>0 || controls_.focus>=0 || ctx_.player.state()==webzy::PlaybackState::Paused);
+    if(k==Key::Up && was_visible && controls_.focus<0){controls_.hidden=true;overlay_ms_=0;return;}
+    controls_.hidden=false;
+    overlay_ms_ = 4000;
+    switch (k) {
+        case Key::Ok: if(controls_.focus>=0){activate_control();break;} [[fallthrough]];
+        case Key::PlayPause:
+            if(party_playback_&&ctx_.watch){auto& p=ctx_.watch->party();ctx_.watch->error=!ctx_.player.paused_for_sync()?p.pause():p.play();break;}
+            if (ctx_.player.state() == webzy::PlaybackState::Playing) { ctx_.player.pause(); report("paused"); }
+            else { ctx_.player.play(); report("playing"); }
+            break;
+        case Key::Left: if(controls_.focus>=0){controls_.move(-1,party_playback_);break;} [[fallthrough]];
+        case Key::Rewind: seek_to(pos() - 10000); break;
+        case Key::Right: if(controls_.focus>=0){controls_.move(1,party_playback_);break;} [[fallthrough]];
+        case Key::Forward: seek_to(pos() + 30000); break;
+        case Key::Up: controls_.timeline(); break;
+        case Key::Down: controls_.down(); break;
+        case Key::Green: controls_.info=!controls_.info; diagnostic_ms_=0; break;
+        case Key::Yellow: open_menu(); break;
+        default: break;
+    }
+}
+
+void PlayerScreen::activate_control() {
+    switch(controls_.focus){
+        case PlayerControls::Play: on_key(Key::PlayPause);break;
+        case PlayerControls::Subtitles: open_menu(2);break;
+        case PlayerControls::Audio: open_menu(1);break;
+        case PlayerControls::Quality: open_menu(0);break;
+        case PlayerControls::Info: controls_.info=!controls_.info;diagnostic_ms_=0;break;
+        case PlayerControls::Room: on_key(Key::Blue);break;
+        default:break;
+    }
+}
+
+void PlayerScreen::focus_hit(int id) {
+    if(subtitle_timing_open_){if(id>=2110&&id<=2113)subtitle_timing_focus_=id-2110;return;}
+    if(party_panel_){if(id>=kPartyActionHit)party_focus_=id-kPartyActionHit;return;}
+    if (menu_.is_open()) { menu_.hover(id); return; }
+    controls_.hidden=false;controls_.hit(id,party_playback_); overlay_ms_ = 4000;  // pointer movement reveals the controls
+}
+
+bool PlayerScreen::on_pointer_click(int x, int y) {
+    preview_.cancel();
+    const int id = hit_at(x, y);
+    if(subtitle_timing_open_){if(id>=2110&&id<=2113){subtitle_timing_focus_=id-2110;on_key(Key::Ok);}return true;}
+    if(party_panel_){if(id>=kPartyActionHit){party_focus_=id-kPartyActionHit;on_key(Key::Ok);}return true;}
+    if(id==kPartyHit){on_key(Key::Blue);return true;}
+    if (menu_.is_open()) {
+        int col = 0, value = 0;
+        if (menu_.choose_hit(id, &col, &value)) menu_select(col, value);
+        else if (!menu_.inside(x, y)) menu_.close();  // click outside closes
+        return true;
+    }
+    if (!error_.empty() || starting_) return false;
+    if (controls_.hit(id,party_playback_)) { activate_control(); return true; }
+    const int64_t dur = duration();
+    if (overlay_ms_ > 0 && dur > 0 && y >= kBarY - 24 && y <= kBarY + 40 && x >= kBarX && x <= kBarX + kBarW) {
+        controls_.timeline();
+        seek_to(dur * (x - kBarX) / kBarW);  // click on the progress bar seeks
+        overlay_ms_ = 4000;
+        return true;
+    }
+    on_key(Key::PlayPause);  // anywhere else toggles play/pause
+    return true;
+}
+
+// ------------------------------------------------------------------ drawing
+void PlayerScreen::draw(IRenderer& r) {
+    r.clear({0, 0, 0, static_cast<uint8_t>(ctx_.player.hardware_video_plane()?0:255)});
+    if(!menu_.is_open()) add_hit({0, 0, kScreenW, kScreenH}, 999);
+    if (!error_.empty()) {
+        r.draw_text("Playback failed", kScreenW / 2, 370, 46, theme::kText, Align::Center);
+        int y=450;for(const auto& line:wrap_text(r,error_,32,1400,4)){r.draw_text(line,kScreenW/2,y,32,theme::kText,Align::Center);y+=45;}
+        r.draw_text("Back: return", kScreenW / 2, 680, 30, theme::kTextDim, Align::Center);
+        return;
+    }
+    if (starting_) { r.draw_text("Starting playback...", kScreenW / 2, 500, 40, theme::kText, Align::Center); return; }
+    webzy::VideoFrame frame;
+    if (ctx_.player.video_frame(frame)) r.draw_video(frame.rgba, frame.w, frame.h, frame.stride, {0, 0, kScreenW, kScreenH});
+    std::shared_ptr<const webzy::SubtitleBitmap> bitmap;
+    if(!external_sub_id_)bitmap=ctx_.player.subtitle_bitmap();
+    else if(ctx_.player.progress_valid()&&!ctx_.player.seek_pending()){
+        if(external_ass_.loaded())bitmap=external_ass_.render(pos()-subtitle_delay_ms_,item_.width>0?item_.width:1920,item_.height>0?item_.height:1080);
+    }
+    if(bitmap&&bitmap->canvas_w>0&&bitmap->canvas_h>0){
+        Rect fit{0,0,kScreenW,kScreenH};
+        int vw=item_.width>0?item_.width:bitmap->canvas_w,vh=item_.height>0?item_.height:bitmap->canvas_h;
+        if(int64_t(vw)*kScreenH>int64_t(vh)*kScreenW){fit.h=int64_t(kScreenW)*vh/vw;fit.y=(kScreenH-fit.h)/2;}else{fit.w=int64_t(kScreenH)*vw/vh;fit.x=(kScreenW-fit.w)/2;}
+        for(const auto& rect:bitmap->rects)r.draw_bitmap_overlay(rect.rgba.data(),rect.w,rect.h,{fit.x+int(int64_t(rect.x)*fit.w/bitmap->canvas_w),fit.y+int(int64_t(rect.y)*fit.h/bitmap->canvas_h),int(int64_t(rect.w)*fit.w/bitmap->canvas_w),int(int64_t(rect.h)*fit.h/bitmap->canvas_h)});
+    }
+    auto subtitle_text=ctx_.player.subtitle_text();
+    if(external_sub_id_){subtitle_text.clear();if(!external_ass_.loaded()&&ctx_.player.progress_valid()&&!ctx_.player.seek_pending()){auto now=pos()-subtitle_delay_ms_;for(const auto& cue:external_cues_)if(cue.start<=now&&now<cue.end){if(!subtitle_text.empty())subtitle_text+='\n';subtitle_text+=cue.text;}}}
+    if(auto text=subtitle_text;!text.empty()){
+        std::vector<std::string> lines;size_t a=0;while(a<text.size()&&lines.size()<5){auto b=text.find('\n',a);lines.push_back(text.substr(a,b-a));if(b==std::string::npos)break;a=b+1;}
+        int px=std::clamp(ctx_.settings.subtitle_size*42/100,24,84),y=(overlay_ms_>0?730:980)-static_cast<int>(lines.size())*(px+8);
+        for(const auto& line:lines){int w=std::min(1700,r.text_width(line,px)+32);r.fill_round_rect({(kScreenW-w)/2,y-3,w,px+12},6,{0,0,0,190});r.draw_text(line,kScreenW/2,y,px,{255,255,255,255},Align::Center,1668);y+=px+8;}
+    }
+    if(!subtitle_notice_.empty()){r.fill_round_rect({160,65,1600,72},18,{13,15,19,235});r.draw_text(subtitle_notice_,kScreenW/2,82,30,theme::kText,Align::Center,1540);}
+    if(party_playback_&&ctx_.watch){
+        auto& p=ctx_.watch->party();
+        r.fill_rect({0,0,kScreenW,100},{0,0,0,155});
+        r.draw_text("Watch Together "+p.code()+(p.is_host()?"  Host":"  Guest")+(p.connection()==owp::ConnState::Reconnecting?"  Reconnecting":"")+(!ctx_.watch->error.empty()?"  "+ctx_.watch->error:""),kMargin,35,30,theme::kText,Align::Left,1380);
+        Rect button{1550,20,285,65};draw_button(r,button,"Room (Blue)",false);add_hit(button,kPartyHit);
+        if(party_panel_){draw_party_panel(r);return;}
+    }
+    const bool paused = ctx_.player.state() == webzy::PlaybackState::Paused;
+    if (menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
+        r.fill_gradient({0, kScreenH - 440, kScreenW, 440}, {0, 0, 0, 0}, {0, 0, 0, 215});
+        r.draw_text(item_title(item_), kMargin, kScreenH - 310, 46, theme::kText, Align::Left, 1250);
+        const std::string sub = item_subtitle(item_);
+        if (!sub.empty()) r.draw_text(sub, kMargin, kScreenH - 255, 30, theme::kTextDim, Align::Left, 1250);
+        r.draw_text(preview_.target()?"SEEK PREVIEW":(committed_seek_||ctx_.player.buffering())?"BUFFERING":paused ? "PAUSED" : "PLAYING", kScreenW - kMargin, kScreenH - 310, 34, theme::kAccent, Align::Right);
+        const std::string mode = mode_ == Mode::Direct ? "Direct Play" : (server_decision_.mode.empty()||server_decision_.mode=="Server decision unavailable"?std::string("HLS  "):server_decision_.mode+"  ") + app::quality_options()[quality_].label;
+        r.draw_text(mode, kScreenW - kMargin, kScreenH - 260, 26, theme::kTextDim, Align::Right);
+
+        const int64_t p = preview_.target().value_or(committed_seek_.value_or(pos())), dur = std::max<int64_t>(duration(), 1);
+        r.fill_rect({kBarX, kBarY, kBarW, 10}, theme::kBar);
+        r.fill_rect({kBarX, kBarY, static_cast<int>(static_cast<int64_t>(kBarW) * std::min(p, dur) / dur), 10}, theme::kAccent);
+        if(controls_.focus<0)r.fill_round_rect({kBarX+static_cast<int>(static_cast<int64_t>(kBarW)*std::clamp<int64_t>(p,0,dur)/dur)-10,kBarY-6,22,22},11,theme::kText);
+        r.draw_text(util::format_clock(p), kBarX, kBarY + 24, 30, theme::kText);
+        r.draw_text(util::format_clock(dur), kBarX + kBarW, kBarY + 24, 30, theme::kTextDim, Align::Right);
+    }
+    if(!subtitle_timing_open_&&(menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0)))) controls_.draw(r,paused,party_playback_,[this](Rect rc,int id){add_hit(rc,id);});
+    if(controls_.info&&!menu_.is_open()) {
+        if(diagnostic_ms_<=0){diagnostic_lines_=ctx_.player.playback_details();diagnostic_ms_=1000;}
+        std::vector<std::string> lines{"Plex server: "+(server_decision_.mode.empty()?std::string("Awaiting decision"):server_decision_.mode),
+            "Request: "+playback_request_,
+            std::string("Engine: ")+ctx_.player.backend_name(),
+            std::string("State: ")+(ctx_.player.buffering()?"Buffering":paused?"Paused":"Playing"),
+            "Position: "+util::format_clock(pos())+" / "+util::format_clock(duration()),
+            std::string("Seeking: ")+(ctx_.player.seek_pending()?"Yes":"No")};
+        lines.push_back("Source video: "+item_.video_codec+" "+item_.video_resolution); lines.push_back("Source audio: "+item_.audio_codec+" | "+item_.container); if(item_.bitrate_kbps>0)lines.push_back("Source bitrate: "+std::to_string(item_.bitrate_kbps)+" kbps");
+        if(party_playback_&&ctx_.watch){auto& party=ctx_.watch->party();if(auto target=party.room_position_ms())lines.push_back("Room drift: "+std::to_string(pos()-*target-party.offset_ms())+" ms");}
+        if(!server_decision_.video.empty()||!server_decision_.audio.empty())lines.insert(lines.begin()+2,"Server video: "+server_decision_.video+" | audio: "+server_decision_.audio);
+        if(!server_decision_.output.empty())lines.insert(lines.begin()+2,"Server output: "+server_decision_.output);
+        if(!server_decision_.reason.empty())lines.insert(lines.begin()+2,"Plex reason: "+server_decision_.reason);
+        else if(mode_==Mode::Transcode)lines.insert(lines.begin()+2,"Plex reason: not supplied by server");
+        std::string sub="Off";
+        if(external_sub_id_){for(auto* s:item_.subtitle_streams())if(s->id==external_sub_id_)sub=s->codec+" / "+s->language_code+" / external, "+(external_ass_.loaded()?"local styled libass":external_styled_?"local plain-text fallback":"local text");}
+        else if(mode_==Mode::Transcode&&sub_id_){for(auto* s:item_.subtitle_streams())if(s->id==sub_id_)sub=s->codec+" / "+s->language_code+" / ServerRender (burn-in requested)";}
+        else for(const auto& t:ctx_.player.tracks())if(t.type=="sub"&&t.selected){sub=t.codec+" / "+t.lang+" / embedded";auto method=ctx_.player.subtitle_rendering_method();if(!method.empty())sub+=" / "+method;}
+        lines.insert(lines.begin()+1,"Subtitle: "+sub);
+        lines.insert(lines.begin()+2,"Subtitle timing: "+(mode_==Mode::Transcode&&!external_sub_id_?std::string("Server-rendered / unavailable"):std::string(subtitle_delay_ms_>0?"+":"")+std::to_string(subtitle_delay_ms_)+" ms"));
+        auto insert_at=lines.begin()+1;
+        for(const auto& line:diagnostic_lines_)if(line.starts_with("Audio path:")||line.starts_with("Audio source:")||line.starts_with("Audio channels reduced")||line.starts_with("Effective audio gain:"))insert_at=lines.insert(insert_at,line)+1;
+        for(const auto& line:diagnostic_lines_)if(!line.starts_with("Audio path:")&&!line.starts_with("Audio source:")&&!line.starts_with("Audio channels reduced")&&!line.starts_with("Effective audio gain:")&&!line.starts_with("Audio volume:"))lines.push_back(line);
+        draw_playback_info(r,lines);
+    }
+    if(subtitle_timing_open_){
+        r.fill_round_rect({480,70,960,260},22,{13,15,19,235});
+        r.draw_text("Subtitle timing",960,92,36,theme::kText,Align::Center);
+        if(mode_==Mode::Transcode&&!external_sub_id_){r.draw_text("Server-rendered subtitles cannot be adjusted locally",960,158,28,theme::kTextDim,Align::Center,900);}
+        else {
+            r.draw_text(std::string(subtitle_delay_ms_>0?"+":"")+std::to_string(subtitle_delay_ms_)+" ms",960,148,42,theme::kAccent,Align::Center);
+            r.draw_text(subtitle_delay_ms_==0?"Original timing":subtitle_delay_ms_>0?"Subtitles appear later":"Subtitles appear earlier",960,200,25,theme::kTextDim,Align::Center);
+            for(auto [rc,id,label]:std::initializer_list<std::tuple<Rect,int,const char*>>{{{510,240,210,64},2110,"Earlier"},{{730,240,210,64},2111,"Later"},{{950,240,210,64},2112,"Reset"}}){draw_button(r,rc,label,subtitle_timing_focus_==id-2110);add_hit(rc,id);}
+        }
+        Rect close{1170,240,240,64};draw_button(r,close,"Done",subtitle_timing_focus_==3|| (mode_==Mode::Transcode&&!external_sub_id_));add_hit(close,2113);return;
+    }
+    menu_.draw(r, [this](Rect rc, int id) { add_hit(rc, id); });
+}
+
+}  // namespace screens

@@ -1,0 +1,138 @@
+#include <algorithm>
+
+#include "screens/screens.h"
+#include "ui/widgets.h"
+
+namespace screens {
+using namespace ui;
+
+namespace {
+constexpr int kCardW = 220, kCardH = 330, kGapX = 24, kRowH = 420, kTop = 180;
+constexpr int kLeft = (kScreenW - (7 * kCardW + 6 * kGapX)) / 2;
+}  // namespace
+
+util::Params LibraryScreen::filters() const {
+    util::Params q;const char* sorts[]={"titleSort:asc","addedAt:desc","year:desc","titleSort:desc"};
+    if(sort_)q.emplace_back("sort",sorts[sort_]);
+    if(watch_filter_==1)q.emplace_back("unwatched","1");
+    if(watch_filter_==2)q.emplace_back("unwatched","0");
+    if(genre_>0&&genre_<=int(genres_.size()))q.emplace_back("genre",genres_[genre_-1].first);
+    return q;
+}
+void LibraryScreen::open_filters(){ui::OptionsMenu::Columns c;const char* sorts[]={"Title A-Z","Recently added","Release year","Title Z-A"};for(int i=0;i<4;++i)c[0].push_back({sorts[i],i,i==sort_});const char* watch[]={"All","Unwatched","Watched"};for(int i=0;i<3;++i)c[1].push_back({watch[i],i,i==watch_filter_});c[2].push_back({"All genres",0,genre_==0});for(int i=0;i<int(genres_.size())&&i<99;++i)c[2].push_back({genres_[i].second,i+1,genre_==i+1});filters_menu_.set_titles({"Sort","Watch status","Genre"});filters_menu_.open(c);}
+void LibraryScreen::apply_filter(int col,int value){if(col==0)sort_=value;else if(col==1)watch_filter_=value;else if(col==2)genre_=value;else return;++request_generation_;loading_=false;items_.clear();total_=-1;first_row_=0;grid_.set_count(0);error_.clear();on_enter();}
+void LibraryScreen::on_enter(){
+    auto srv=ctx_.server;const auto id=lib_.id;
+    if(!genres_loaded_){genres_loaded_=true;ctx_.exec.async<util::Result<std::vector<std::pair<std::string,std::string>>>>([srv,id]{return srv->library_genres(id);},[this](auto r){if(r)genres_=std::move(*r);},life_);}
+    if(auto page=ctx_.server->cached_library_page(lib_.id,kPage,filters());page&&!page->items.empty()){items_=std::move(page->items);total_=page->total;grid_.set_count(static_cast<int>(items_.size()));refresh();}
+    else load_more();
+}
+void LibraryScreen::load_more() {
+    if (loading_ || (total_ >= 0 && static_cast<int>(items_.size()) >= total_)) return;
+    loading_ = true;
+    auto srv = ctx_.server;
+    const std::string id = lib_.id;
+    const int start = static_cast<int>(items_.size());
+    ctx_.exec.async<util::Result<plex::Page>>(
+        [srv, id, start,q=filters()] { return srv->library_items(id, start, kPage,q); },
+        [this,generation=request_generation_](util::Result<plex::Page> r) {
+            if(generation!=request_generation_)return;
+            loading_ = false;
+            if (!r) {
+                if (r.unauthorized()) { ctx_.sign_out(); ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_)); }
+                else error_ = r.error;
+                return;
+            }
+            items_.insert(items_.end(), r->items.begin(), r->items.end());
+            total_ = r->items.empty() ? static_cast<int>(items_.size()) : r->total;  // empty page: stop paging
+            grid_.set_count(static_cast<int>(items_.size()));
+            ensure_visible();
+        },
+        life_);
+}
+
+void LibraryScreen::refresh() {
+    if (loading_ || items_.empty()) return;
+    loading_ = true;
+    auto srv = ctx_.server;
+    const std::string id = lib_.id;
+    const int n = std::max(static_cast<int>(items_.size()), kPage);
+    ctx_.exec.async<util::Result<plex::Page>>(
+        [srv, id, n,q=filters()] { return srv->library_items(id, 0, n,q); },
+        [this,generation=request_generation_](util::Result<plex::Page> r) {
+            if(generation!=request_generation_)return;
+            loading_ = false;
+            if (!r) { if(r.unauthorized()){ctx_.sign_out();ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));}return; }  // keep what is shown for transient errors
+            items_ = r->items;
+            total_ = r->total;
+            grid_.set_count(static_cast<int>(items_.size()));
+            ensure_visible();
+        },
+        life_);
+}
+
+void LibraryScreen::update(int) {
+    // Fetch the next page once the focus is within six rows of the end of what is loaded.
+    const int loaded_rows = (static_cast<int>(items_.size()) + kCols - 1) / kCols;
+    if (!filters_menu_.is_open() && !items_.empty() && grid_.row() >= loaded_rows - 6 && error_.empty()) load_more();
+}
+
+void LibraryScreen::on_key(Key k) {
+    if(filters_menu_.is_open()){int c=0,v=0;if(filters_menu_.on_key(k,&c,&v))apply_filter(c,v);return;}
+    if(k==Key::Yellow){open_filters();return;}
+    if(filter_focus_){if(k==Key::Ok)open_filters();else if(k==Key::Down)filter_focus_=false;else if(k==Key::Back)ctx_.nav.pop();return;}
+    if(k==Key::Up&&grid_.row()==0){filter_focus_=true;return;}
+    switch (k) {
+        case Key::Left: grid_.move(Dir::Left); break;
+        case Key::Right: grid_.move(Dir::Right); break;
+        case Key::Up: grid_.move(Dir::Up); break;
+        case Key::Down: grid_.move(Dir::Down); break;
+        case Key::Back: ctx_.nav.pop(); break;
+        case Key::Ok:
+            if (grid_.index() < static_cast<int>(items_.size()))
+                ctx_.nav.push(std::make_unique<DetailScreen>(ctx_, items_[grid_.index()]));
+            break;
+        default: break;
+    }
+    ensure_visible();
+}
+
+void LibraryScreen::ensure_visible() {
+    const int row = grid_.row();
+    if (row < first_row_) first_row_ = row;
+    if (row >= first_row_ + kVisibleRows) first_row_ = row - kVisibleRows + 1;
+}
+
+bool LibraryScreen::on_pointer_click(int x,int y){if(filters_menu_.is_open()){int c=0,v=0;if(filters_menu_.choose_hit(hit_at(x,y)-100000,&c,&v))apply_filter(c,v);else if(!filters_menu_.inside(x,y))filters_menu_.close();return true;}if(hit_at(x,y)==99999){open_filters();return true;}return Screen::on_pointer_click(x,y);}
+
+void LibraryScreen::focus_hit(int id) {
+    if(filters_menu_.is_open()){filters_menu_.hover(id-100000);return;}
+    if(id==99999){filter_focus_=true;return;}
+    if (id >= 0 && id < static_cast<int>(items_.size())) {filter_focus_=false;grid_.set_index(id);}
+}
+
+void LibraryScreen::draw(IRenderer& r) {
+    draw_background(r);
+    draw_header(r, lib_.title, total_ >= 0 ? std::to_string(total_) + " items" : std::string());
+    draw_button(r,{1470,100,370,60},"Filters / sort",filter_focus_);add_hit({1470,100,370,60},99999);
+    if (items_.empty()) {
+        r.draw_text(!error_.empty() ? error_ : (loading_ ? "Loading..." : "This library is empty"), kScreenW / 2, 480, 36, theme::kTextDim, Align::Center, 1500);
+        if(filters_menu_.is_open())filters_menu_.draw(r,[this](Rect rc,int id){add_hit(rc,id+100000);});
+        return;
+    }
+    for (int row = first_row_; row < first_row_ + kVisibleRows; ++row)
+        for (int c = 0; c < kCols; ++c) {
+            const int i = row * kCols + c;
+            if (i >= static_cast<int>(items_.size())) break;
+            const auto& it = items_[i];
+            const Rect rc{kLeft + c * (kCardW + kGapX), kTop + (row - first_row_) * kRowH, kCardW, kCardH};
+            const int tex = ctx_.images.get(ctx_.server->image_url(it.card_image(), kCardW*2, kCardH*2),512);
+            draw_card(r, rc, tex, item_title(it), item_subtitle(it), !filter_focus_ && i == grid_.index(), item_progress(it), {it.watched(), it.unwatched_count()});
+            add_hit({rc.x, rc.y, rc.w, rc.h + 70}, i);
+        }
+    // Visible cards get priority; warm the following two rows when slots are available.
+    for(int i=(first_row_+kVisibleRows)*kCols;i<std::min<int>(items_.size(),(first_row_+kVisibleRows+2)*kCols);++i)ctx_.images.get(ctx_.server->image_url(items_[i].card_image(),kCardW*2,kCardH*2),512);
+    if(filters_menu_.is_open())filters_menu_.draw(r,[this](Rect rc,int id){add_hit(rc,id+100000);});
+}
+
+}  // namespace screens

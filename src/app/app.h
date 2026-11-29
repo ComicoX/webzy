@@ -1,0 +1,48 @@
+// The application: owns the screen stack and shared context. The platform layer feeds it
+// keys and time, and asks it to draw. No SDL or network types appear here.
+#pragma once
+#include <memory>
+#include <vector>
+
+#include "ui/screen.h"
+#include "app/glasshouse.h"
+
+namespace app {
+
+class App {
+public:
+    App(util::Executor& exec, net::IHttpClient& http, ui::IRenderer& renderer, Storage& storage,
+        webzy::IPlaybackEngine& player, plex::ClientIdentity identity, size_t max_textures = 160);
+
+    ~App();
+    void start();                 // shows the first screen (sign-in or reconnect)
+    void on_key(ui::Key k, bool repeat = false);
+    void on_key_down(ui::Key k, bool repeat);
+    void on_key_up(ui::Key k);
+    void cancel_input();
+    void on_pointer_move(int x, int y);   // logical 1920x1080 coordinates
+    void on_pointer_click(int x, int y);  // left click
+    void on_scroll(int dy);               // wheel: >0 up, <0 down
+    void tick(int dt_ms);         // delivers finished background work, updates the top screen
+    void draw();
+    bool wants_quit() const { return ctx_.quit; }
+    ui::Screen* top() { return stack_.empty() ? nullptr : stack_.back().get(); }
+    ui::AppContext& context() { return ctx_; }
+
+private:
+    void apply_nav();
+    void intercept_quit();
+    bool exit_key(ui::Key k);
+    bool exit_confirm_=false,exit_yes_=false;
+    void poll_glasshouse();
+    void publish_glasshouse_status();
+    std::optional<GlasshouseCommand> glasshouse_pending_;
+    std::string glasshouse_last_id_,glasshouse_last_result_,glasshouse_status_;
+    int glasshouse_poll_ms_=0;
+    ui::ImageCache images_;
+    ui::AppContext ctx_;
+    std::vector<std::unique_ptr<ui::Screen>> stack_;
+    util::Lifetime life_;
+};
+
+}  // namespace app

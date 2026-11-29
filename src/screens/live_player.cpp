@@ -1,0 +1,355 @@
+#include <algorithm>
+
+#include "screens/screens.h"
+#include "app/glasshouse.h"
+#include "ui/widgets.h"
+#include "util/log.h"
+#include "util/strutil.h"
+
+namespace screens {
+using namespace ui;
+
+namespace {
+constexpr int kBarX = kMargin, kBarW = kScreenW - 2 * kMargin, kBarY = kScreenH - 165;
+
+}
+
+LivePlayerScreen::~LivePlayerScreen(){close_guide();if(!finished_){release_tuner();ctx_.player.stop();}}
+
+void LivePlayerScreen::on_enter() {
+    quality_ = std::clamp(ctx_.settings.quality, 0, static_cast<int>(app::quality_options().size()) - 1);
+    ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
+    ctx_.player.set_presentation_preferences(ctx_.settings.subtitle_size,ctx_.player.handles_transcoded_audio_gain()?ctx_.settings.audio_boost:100);
+    ctx_.player.set_preferences(ctx_.settings.audio_lang, ctx_.settings.subtitles_on, ctx_.settings.subtitle_lang);
+    request_stream(offset_);
+}
+
+// Where the stream's own clock starts, so the overlay can show the wall-clock time being watched.
+void LivePlayerScreen::request_stream(std::optional<int> off) {
+    offset_ = off;
+    error_.clear();
+    if(!ctx_.settings.allow_server_transcoding){error_="Live TV requires server streaming; enable server side transcoding";release_tuner();return;}
+    const int64_t now = ctx_.now_epoch();
+    if (off && tune_.buffer) stream_start_epoch_ = tune_.buffer->started_at + *off;
+    else if (tune_.buffer) stream_start_epoch_ = tune_.buffer->started_at + tune_.buffer->seek_end_s;
+    else stream_start_epoch_ = static_cast<double>(now);
+    started_ = false;
+    server_decision_={};
+    auto srv = ctx_.server;
+    const plex::TuneResult t = tune_;
+    const auto& q = app::quality_options()[quality_];
+    const int kbps = q.max_kbps;
+    const std::string res = q.resolution;
+    const bool hevc = ctx_.settings.allow_hevc;
+    const bool native_ts = !ctx_.player.supports_hls_seek();
+    const int server_boost=ctx_.player.handles_transcoded_audio_gain()?100:ctx_.settings.audio_boost;
+    WLOG_I("live player: starting %s at %s%s", chan_.title.c_str(), q.label, off ? " (time-shifted)" : " (live edge)");
+    ctx_.exec.async<util::Result<plex::PlexServer::PlaybackDecision>>(
+        [srv, t, off, hevc, kbps, res, native_ts,server_boost] { return srv->live_stream_decision(t, off, hevc, kbps, res, native_ts,server_boost); },
+        [this](util::Result<plex::PlexServer::PlaybackDecision> r) {
+            if (finished_) return;
+            if (!r) { error_ = "Could not start the stream: " + r.error; WLOG_E("live player: %s", error_.c_str()); release_tuner(); return; }
+            server_decision_=std::move(*r);
+            webzy::PlaybackSource src{std::move(server_decision_.url), 0, 0, true};
+            if (!ctx_.player.load(src)) { error_ = ctx_.player.error_message();if(error_.empty())error_="Playback failed (backend supplied no reason)"; release_tuner(); return; }
+            ctx_.player.play();
+            started_ = true;
+            beat_ms_ = 10000;  // first heartbeat right away
+        },
+        life_);
+}
+
+void LivePlayerScreen::open_menu(int column) {
+    OptionsMenu::Columns cols;
+    const auto& qs = app::quality_options();
+    for (size_t i = 0; i < qs.size(); ++i) cols[0].push_back({qs[i].label, static_cast<int>(i), static_cast<int>(i) == quality_});
+    // A broadcast usually carries a single audio track; when the stream has several (or subtitles) the engine lists them.
+    cols[2].push_back({"Off", 0, true});
+    for (const auto& t : ctx_.player.tracks()) {
+        std::string label = !t.title.empty() ? t.title : (t.lang.empty() ? "Track " + std::to_string(t.id) : t.lang);
+        if (t.type == "audio") cols[1].push_back({label, t.id, t.selected});
+        else if (t.type == "sub") { cols[2].push_back({label, t.id, t.selected}); if (t.selected) cols[2][0].current = false; }
+    }
+    menu_.open(cols,column);
+}
+
+void LivePlayerScreen::menu_select(int col, int value) {
+    if (col == 0) {
+        if (value == quality_) return;
+        quality_ = value;
+        ctx_.settings.quality = quality_;  // also the new default, like the Settings screen
+        ctx_.save_settings();
+        // Keep the viewing position: stay time-shifted if we are behind live, else rejoin the live edge.
+        std::optional<int> off;
+        if (tune_.buffer) {
+            const int64_t watching = watching_epoch(), lag = ctx_.now_epoch() - watching;
+            if (lag >= 15) off = std::max(0, static_cast<int>(watching - static_cast<int64_t>(tune_.buffer->started_at)));
+        }
+        ctx_.player.stop();
+        request_stream(off);
+        return;
+    }
+    ctx_.player.select_track(col == 1 ? "audio" : "sub", value);
+}
+
+void LivePlayerScreen::heartbeat(const char* state) {
+    auto srv = ctx_.server;
+    const plex::TuneResult t = tune_;
+    const int64_t pos = ctx_.player.position_ms();
+    const std::string st = state;
+    auto gate=tuner_gate_;
+    ctx_.exec.submit([srv, t, st, pos, gate] { std::lock_guard<std::mutex> lock(gate->mutex); if(!gate->stopped)srv->live_timeline(t, st, pos, pos); });
+}
+
+void LivePlayerScreen::update(int dt_ms) {
+    if (finished_ || switching_ || !error_.empty()) return;
+    if(started_)ctx_.player.update(dt_ms);
+    if(started_&&!remembered_channel_&&ctx_.player.first_frame_shown()){app::remember_live_channel(ctx_.storage,ctx_.auth,chan_.key);remembered_channel_=true;}
+    if(guide_){
+        if(!guide_plane_attempted_&&ctx_.player.hardware_video_plane()){
+            guide_plane_attempted_=true;const auto v=LiveTvScreen::preview_rect;guide_plane_=ctx_.player.set_video_viewport(v.x,v.y,v.w,v.h);
+        }
+        guide_->update(dt_ms);
+    }
+    if(auto target=preview_.tick(dt_ms)) { if(started_)seek_relative(*target-watching_epoch()*1000); }
+    if(committed_seek_){committed_seek_ms_+=std::max(0,dt_ms);if((started_&&!ctx_.player.buffering()&&!ctx_.player.seek_pending()&&std::llabs(watching_epoch()*1000-*committed_seek_)<=2000)||committed_seek_ms_>=15000)committed_seek_.reset();else overlay_ms_=5000;}
+    diagnostic_ms_=std::max(0,diagnostic_ms_-std::max(0,dt_ms));
+    if (overlay_ms_ > 0 && !menu_.is_open() && controls_.focus<0) overlay_ms_ -= dt_ms;
+    beat_ms_ += dt_ms;
+    if (beat_ms_ >= 10000) {  // keeps the tuner session alive on the server
+        beat_ms_ = 0;
+        heartbeat(!started_||ctx_.player.buffering()?"buffering":ctx_.player.state() == webzy::PlaybackState::Paused ? "paused" : "playing");
+    }
+    if(!started_)return;
+    if (ctx_.player.state() == webzy::PlaybackState::Error) { error_ = ctx_.player.error_message();if(error_.empty())error_="Playback failed (backend supplied no reason)"; close_guide(); release_tuner(); ctx_.player.stop(); }
+    else if (ctx_.player.state() == webzy::PlaybackState::Ended) finish();
+}
+
+void LivePlayerScreen::release_tuner() {
+    if(tuner_released_)return;
+    tuner_released_=true;
+    auto srv = ctx_.server;
+    const plex::TuneResult t = tune_;
+    const int64_t pos = ctx_.player.position_ms();
+    auto gate=tuner_gate_;
+    ctx_.exec.submit([srv, t, pos, gate] { std::lock_guard<std::mutex> lock(gate->mutex);gate->stopped=true;srv->live_timeline(t, "stopped", pos, pos); });  // releases the tuner
+}
+
+void LivePlayerScreen::finish() {
+    if (finished_) return;
+    finished_ = true;
+    close_guide();
+    release_tuner();
+    ctx_.player.stop();
+    WLOG_I("live player: stopped");
+    ctx_.nav.pop();
+}
+
+void LivePlayerScreen::seek_relative(int64_t delta_ms){
+    if(ctx_.player.supports_hls_seek()){if(ctx_.player.try_seek_ms(std::max<int64_t>(0,ctx_.player.position_ms()+delta_ms))){committed_seek_=watching_epoch()*1000+delta_ms;committed_seek_ms_=0;}return;}
+    if(!tune_.buffer)return;
+    const auto& b=*tune_.buffer;
+    const auto now=ctx_.now_epoch();
+    const auto earliest=b.seekable_start_epoch();
+    const auto target=std::clamp(watching_epoch()+delta_ms/1000,earliest,std::max(earliest,now));
+    std::optional<int> off;
+    if(now-target>=5)off=static_cast<int>(std::max(0.0,target-b.started_at));
+    committed_seek_=target*1000;committed_seek_ms_=0;ctx_.player.stop();request_stream(off);
+}
+
+void LivePlayerScreen::on_key_down(Key k, bool repeat) {
+    if(guide_){if(!repeat||guide_->accepts_repeat(k))on_key(k);return;}
+    if(!menu_.is_open()&&ui::SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)) {
+        if(!started_||finished_||!error_.empty()||(!tune_.buffer&&!ctx_.player.supports_hls_seek()))return;
+        const auto lower=tune_.buffer?tune_.buffer->seekable_start_epoch()*1000:static_cast<int64_t>(stream_start_epoch_*1000);
+        if(repeat&&!preview_.target())return;
+        controls_.hidden=false;preview_.press(k,watching_epoch()*1000,lower,ctx_.now_epoch()*1000);overlay_ms_=5000;return;
+    }
+    if(k==Key::Up&&repeat&&!menu_.is_open())return;
+    if(k==Key::Back&&preview_.target()){preview_.cancel();return;}
+    if(!repeat)preview_.cancel();
+    Screen::on_key_down(k,repeat);
+}
+void LivePlayerScreen::on_key_up(Key k) { if(auto target=preview_.release(k)) { if(started_)seek_relative(*target-watching_epoch()*1000); } }
+void LivePlayerScreen::switch_channel(int direction){
+    if(switching_||!started_||dvr_.empty()||channels_.size()<2)return;
+    auto it=std::find_if(channels_.begin(),channels_.end(),[this](const auto& c){return c.first.key==chan_.key;});
+    if(it==channels_.end())return;
+    auto next=(static_cast<int>(it-channels_.begin())+direction+static_cast<int>(channels_.size()))%static_cast<int>(channels_.size());
+    switch_to(channels_[next]);
+}
+void LivePlayerScreen::switch_to(std::pair<plex::Channel,plex::Program> target){
+    if(switching_||!started_||!error_.empty()||dvr_.empty()||target.first.key==chan_.key)return;
+    auto srv=ctx_.server;auto dvr=dvr_;auto old=tune_;auto pos=ctx_.player.position_ms();
+    switching_title_=target.first.title;switching_=true;started_=false;tuner_released_=true;preview_.cancel();committed_seek_.reset();ctx_.player.stop();
+    auto token=life_.token();auto* exec=&ctx_.exec;auto gate=tuner_gate_;server_decision_={};
+    exec->submit([this,exec,token,srv,dvr,old,pos,target,gate]{
+        {std::lock_guard<std::mutex> lock(gate->mutex);gate->stopped=true;srv->live_timeline(old,"stopped",pos,pos); }
+        auto result=srv->tune(dvr,target.first.identifier.empty()?target.second.channel_id:target.first.identifier);
+        exec->post_main([this,exec,token,srv,target,result=std::move(result)]() mutable {
+            if(!*token){if(result){auto t=*result;exec->submit([srv,t]{srv->live_timeline(t,"stopped",0,0);});}return;}
+            switching_=false;remembered_channel_=false;if(!result){error_="Could not switch channel: "+result.error;return;}
+            tune_=std::move(*result);chan_=target.first;prog_=target.second;tuner_released_=false;tuner_gate_=std::make_shared<TunerGate>();overlay_ms_=5000;request_stream(std::nullopt);
+        });
+    });
+}
+void LivePlayerScreen::open_guide(){
+    if(!started_||finished_||switching_||!error_.empty()||guide_)return;
+    preview_.cancel();menu_.close();controls_.info=false;
+    guide_=std::make_unique<LiveTvScreen>(ctx_);
+    guide_->set_preview(chan_.key,chan_.number+"  "+chan_.title,[this](const plex::Channel& c,const plex::Program& p){guide_selection_=std::make_pair(c,p);});
+    const auto v=LiveTvScreen::preview_rect;
+    guide_plane_attempted_=ctx_.player.hardware_video_plane();
+    guide_plane_=guide_plane_attempted_&&ctx_.player.set_video_viewport(v.x,v.y,v.w,v.h);
+    guide_->on_enter();
+}
+void LivePlayerScreen::close_guide(){
+    if(!guide_)return;
+    guide_.reset();
+    if(guide_plane_&&!ctx_.player.set_video_viewport(0,0,kScreenW,kScreenH)){
+        error_="Could not restore full-screen playback. Press Back to return.";
+        release_tuner();ctx_.player.stop();started_=false;
+    }
+    guide_plane_=guide_plane_attempted_=false;controls_.timeline();overlay_ms_=5000;
+}
+void LivePlayerScreen::apply_guide_selection(){
+    if(!guide_selection_)return;
+    auto target=std::move(*guide_selection_);guide_selection_.reset();close_guide();switch_to(std::move(target));
+}
+void LivePlayerScreen::on_key(Key k) {
+    if(guide_){if(k==Key::Back||k==Key::Guide){close_guide();return;}guide_->on_key(k);apply_guide_selection();return;}
+    if(k==Key::Guide){open_guide();return;}
+    if (menu_.is_open()) {
+        int col = 0, value = 0;
+        if (menu_.on_key(k, &col, &value)) menu_select(col, value);
+        return;
+    }
+    if (k == Key::Back) { if(!started_||!error_.empty()||switching_){finish();return;} if(controls_.info){controls_.info=false;return;} if(controls_.focus>=0){controls_.timeline();overlay_ms_=0;return;} finish(); return; }
+    if (!error_.empty() || !started_) return;
+    const bool was_visible = !controls_.hidden && (overlay_ms_>0 || controls_.focus>=0 || ctx_.player.state()==webzy::PlaybackState::Paused);
+    if(k==Key::Up && was_visible && controls_.focus<0){controls_.hidden=true;overlay_ms_=0;return;}
+    controls_.hidden=false;
+    overlay_ms_ = 5000;
+    switch (k) {
+        case Key::Ok: if(controls_.focus>=0){activate_control();break;} [[fallthrough]];
+        case Key::PlayPause:
+            if (ctx_.player.state() == webzy::PlaybackState::Playing) { ctx_.player.pause(); heartbeat("paused"); }
+            else { ctx_.player.play(); heartbeat("playing"); }
+            break;
+        case Key::Left: if(controls_.focus>=0){controls_.move(-1,false,true);break;} [[fallthrough]];
+        case Key::Rewind: seek_relative(-10000); break;
+        case Key::Right: if(controls_.focus>=0){controls_.move(1,false,true);break;} [[fallthrough]];
+        case Key::Forward: seek_relative(30000); break;
+        case Key::Up: controls_.timeline(); break;
+        case Key::Down: controls_.down(); break;
+        case Key::Green: controls_.info=!controls_.info; diagnostic_ms_=0; break;
+        case Key::Yellow: open_menu(); break;
+        case Key::Red: switch_channel(-1); break;
+        case Key::Blue: switch_channel(1); break;
+        default: break;
+    }
+}
+
+void LivePlayerScreen::activate_control() {
+    switch(controls_.selected_action(true)){
+        case PlayerControls::Play: on_key(Key::PlayPause);break;
+        case PlayerControls::Subtitles: open_menu(2);break;
+        case PlayerControls::Audio: open_menu(1);break;
+        case PlayerControls::Quality: open_menu(0);break;
+        case PlayerControls::Guide: open_guide();break;
+        case PlayerControls::Info: controls_.info=!controls_.info;diagnostic_ms_=0;break;
+        default:break;
+    }
+}
+
+void LivePlayerScreen::focus_hit(int id) {
+    if (menu_.is_open()) { menu_.hover(id); return; }
+    controls_.hidden=false;controls_.hit(id,false,true); overlay_ms_ = 5000;
+}
+
+bool LivePlayerScreen::on_pointer_click(int x, int y) {
+    if(guide_){guide_->on_pointer_click(x,y);apply_guide_selection();return true;}
+    preview_.cancel();
+    const int id = hit_at(x, y);
+    if (menu_.is_open()) {
+        int col = 0, value = 0;
+        if (menu_.choose_hit(id, &col, &value)) menu_select(col, value);
+        else if (!menu_.inside(x, y)) menu_.close();
+        return true;
+    }
+    if (!error_.empty() || !started_) return false;
+    if (controls_.hit(id,false,true)) { activate_control(); return true; }
+    on_key(Key::PlayPause);
+    return true;
+}
+
+int64_t LivePlayerScreen::watching_epoch() const {
+    return static_cast<int64_t>(stream_start_epoch_ + static_cast<double>(ctx_.player.position_ms()) / 1000.0);
+}
+
+void LivePlayerScreen::draw(IRenderer& r) {
+    if(guide_){
+        webzy::VideoFrame frame;const bool software=ctx_.player.video_frame(frame);
+        const bool visible=guide_plane_&&ctx_.player.hardware_video_plane();
+        guide_->set_preview_visible(visible||software,visible);guide_->begin_frame();guide_->draw(r);
+        if(software&&frame.w>0&&frame.h>0){auto dst=LiveTvScreen::preview_rect;const auto v=dst;if(int64_t(frame.w)*v.h>int64_t(frame.h)*v.w){dst.h=int(int64_t(v.w)*frame.h/frame.w);dst.y+=(v.h-dst.h)/2;}else{dst.w=int(int64_t(v.h)*frame.w/frame.h);dst.x+=(v.w-dst.w)/2;}r.draw_video(frame.rgba,frame.w,frame.h,frame.stride,dst);}
+        return;
+    }
+    r.clear({0, 0, 0, static_cast<uint8_t>(error_.empty()&&ctx_.player.hardware_video_plane()?0:255)});
+    if(!menu_.is_open()) add_hit({0, 0, kScreenW, kScreenH}, 999);
+    if (!error_.empty()) {
+        r.draw_text(error_, kScreenW / 2, 480, 38, theme::kText, Align::Center, 1600);
+        r.draw_text("Back: return", kScreenW / 2, 560, 30, theme::kTextDim, Align::Center);
+        return;
+    }
+    if (!started_) { r.draw_text("Starting " + (switching_ ? switching_title_ : chan_.title) + "...", kScreenW / 2, 500, 40, theme::kText, Align::Center, 1600); return; }
+    webzy::VideoFrame frame;
+    if (ctx_.player.video_frame(frame)) r.draw_video(frame.rgba, frame.w, frame.h, frame.stride, {0, 0, kScreenW, kScreenH});
+    const bool paused = ctx_.player.state() == webzy::PlaybackState::Paused;
+    if (menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
+        r.fill_gradient({0, kScreenH - 440, kScreenW, 440}, {0, 0, 0, 0}, {0, 0, 0, 220});
+        r.draw_text(chan_.number + "  " + chan_.title, kMargin, kScreenH - 360, 30, theme::kAccent);
+        r.draw_text(prog_.display_title(), kMargin, kScreenH - 310, 50, theme::kText, Align::Left, 1300);
+        const std::string sub = prog_.display_subtitle();
+        if (!sub.empty()) r.draw_text(sub, kMargin, kScreenH - 250, 30, theme::kTextDim, Align::Left, 1300);
+
+        const int64_t now = ctx_.now_epoch(), watching = preview_.target().value_or(committed_seek_.value_or(watching_epoch()*1000))/1000, lag = std::max<int64_t>(0, now - watching);
+        const bool live = lag < 15;
+        const std::string badge = preview_.target()?"SEEK":paused ? "PAUSED" : (live ? "LIVE" : "-" + util::format_clock(lag * 1000));
+        r.fill_round_rect({kScreenW - kMargin - 170, kScreenH - 360, 170, 48}, 24, Color{34,40,48,238});
+        if(live&&!paused&&!preview_.target())r.fill_round_rect({kScreenW-kMargin-150,kScreenH-342,12,12},6,theme::kAccent);
+        r.draw_text(badge, kScreenW - kMargin - 80, kScreenH - 350, 25, theme::kText, Align::Center);
+        r.draw_text(quality_ == 0 ? "Original" : app::quality_options()[quality_].label, kScreenW - kMargin, kScreenH - 310, 26, theme::kTextDim, Align::Right);
+
+
+        double p = 0;
+        if (prog_.ends_at > prog_.begins_at) p = std::clamp(static_cast<double>(watching - prog_.begins_at) / static_cast<double>(prog_.ends_at - prog_.begins_at), 0.0, 1.0);
+        r.fill_rect({kBarX, kBarY, kBarW, 10}, theme::kBar);
+        r.fill_rect({kBarX, kBarY, static_cast<int>(kBarW * p), 10}, theme::kAccent);
+        if(controls_.focus<0)r.fill_round_rect({kBarX+static_cast<int>(kBarW*p)-10,kBarY-6,22,22},11,theme::kText);
+        r.draw_text(util::format_hhmm(prog_.begins_at), kBarX, kBarY + 24, 28, theme::kTextDim);
+        r.draw_text(util::format_hhmm(watching), kBarX + kBarW / 2, kBarY + 24, 28, theme::kText, Align::Center);
+        r.draw_text(util::format_hhmm(prog_.ends_at), kBarX + kBarW, kBarY + 24, 28, theme::kTextDim, Align::Right);
+    }
+    if(menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0))) controls_.draw(r,paused,false,[this](Rect rc,int id){add_hit(rc,id);},true);
+    if(controls_.info&&!menu_.is_open()) {
+        if(diagnostic_ms_<=0){diagnostic_lines_=ctx_.player.playback_details();diagnostic_ms_=1000;}
+        std::vector<std::string> lines{"Live TV / HLS: "+(server_decision_.mode.empty()?std::string("Awaiting decision"):server_decision_.mode),
+            std::string("Engine: ")+ctx_.player.backend_name(),
+            std::string("State: ")+(ctx_.player.buffering()?"Buffering":paused?"Paused":"Playing"),
+            "Position: "+util::format_clock(ctx_.player.position_ms()),
+            std::string("Seeking: ")+(ctx_.player.seek_pending()?"Yes":"No")};
+        lines.push_back("Channel: "+chan_.title); lines.push_back("Quality: "+std::string(app::quality_options()[quality_].label));
+        if(!server_decision_.reason.empty())lines.insert(lines.begin()+1,"Plex reason: "+server_decision_.reason);
+        else lines.insert(lines.begin()+1,"Plex reason: not supplied by server");
+        if(!server_decision_.output.empty())lines.insert(lines.begin()+1,"Server output: "+server_decision_.output);
+        if(!server_decision_.video.empty()||!server_decision_.audio.empty())lines.insert(lines.begin()+1,"Server video: "+server_decision_.video+" | audio: "+server_decision_.audio);
+        auto insert_at=lines.begin()+1;
+        for(const auto& line:diagnostic_lines_)if(line.starts_with("Audio path:")||line.starts_with("Audio source:")||line.starts_with("Audio channels reduced")||line.starts_with("Effective audio gain:"))insert_at=lines.insert(insert_at,line)+1;
+        for(const auto& line:diagnostic_lines_)if(!line.starts_with("Audio path:")&&!line.starts_with("Audio source:")&&!line.starts_with("Audio channels reduced")&&!line.starts_with("Effective audio gain:")&&!line.starts_with("Audio volume:"))lines.push_back(line);
+        draw_playback_info(r,lines);
+    }
+    menu_.draw(r, [this](Rect rc, int id) { add_hit(rc, id); });
+}
+
+}  // namespace screens

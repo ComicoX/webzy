@@ -1,0 +1,957 @@
+CMake Warning at CMakeLists.txt:215 (message):
+  Desktop app not built.  Usable: SDL2= SDL2_ttf= SDL2_image= libcurl=1.
+
+    sudo apt install --reinstall libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libcurl4-openssl-dev fonts-dejavu-core
+
+
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/w34/webzy/build/desktop
+[  2%] Building CXX object CMakeFiles/plezy_core.dir/src/media/ass_overlay.cpp.o
+[  4%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/party_room.cpp.o
+[  6%] Building CXX object CMakeFiles/plezy_core.dir/src/watch_together/plex_resolver.cpp.o
+[  8%] Building CXX object CMakeFiles/plezy_core.dir/src/watch_together/controller.cpp.o
+[ 10%] Building CXX object CMakeFiles/plezy_core.dir/src/plex/parse.cpp.o
+In file included from /tmp/w34/webzy/src/screens/party_room.cpp:2:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 12%] Building CXX object CMakeFiles/plezy_core.dir/src/plex/plex_server.cpp.o
+/tmp/w34/webzy/src/plex/plex_server.cpp: In member function 'util::Result<std::vector<plex::MediaItem> > plex::PlexServer::completed_recordings(const std::vector<plex::RecordingRule>&, const std::vector<plex::Grab>&)':
+/tmp/w34/webzy/src/plex/plex_server.cpp:73:5: warning: this 'for' clause does not guard... [-Wmisleading-indentation]
+   73 |     for(auto& g:grabs)add(g);for(auto& r:rules)for(auto& g:r.upcoming)add(g);
+      |     ^~~
+/tmp/w34/webzy/src/plex/plex_server.cpp:73:30: note: ...this statement, but the latter is misleadingly indented as if it were guarded by the 'for'
+   73 |     for(auto& g:grabs)add(g);for(auto& r:rules)for(auto& g:r.upcoming)add(g);
+      |                              ^~~
+[ 14%] Building CXX object CMakeFiles/plezy_core.dir/src/plex/plex_server_livetv.cpp.o
+[ 16%] Building CXX object CMakeFiles/plezy_core.dir/src/plex/plex_server_vod.cpp.o
+[ 18%] Building CXX object CMakeFiles/plezy_core.dir/src/app/app.cpp.o
+[ 20%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/common.cpp.o
+/tmp/w34/webzy/src/plex/plex_server_livetv.cpp: In member function 'util::Result<bool> plex::PlexServer::stop_transcode(const std::string&)':
+/tmp/w34/webzy/src/plex/plex_server_livetv.cpp:157:5: warning: this 'if' clause does not guard... [-Wmisleading-indentation]
+  157 |     if(!r.ok())return fail_of<bool>(r);return Result<bool>::ok(true);
+      |     ^~
+/tmp/w34/webzy/src/plex/plex_server_livetv.cpp:157:40: note: ...this statement, but the latter is misleadingly indented as if it were guarded by the 'if'
+  157 |     if(!r.ok())return fail_of<bool>(r);return Result<bool>::ok(true);
+      |                                        ^~~~~~
+In file included from /tmp/w34/webzy/src/app/app.cpp:5:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /tmp/w34/webzy/src/screens/common.cpp:1:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 22%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/boot_login.cpp.o
+[ 24%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/profile.cpp.o
+[ 26%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/home.cpp.o
+[ 28%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/library.cpp.o
+In file included from /tmp/w34/webzy/src/screens/boot_login.cpp:3:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /tmp/w34/webzy/src/screens/profile.cpp:3:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /tmp/w34/webzy/src/screens/home.cpp:4:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /tmp/w34/webzy/src/screens/library.cpp:3:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/tmp/w34/webzy/src/screens/home.cpp: In lambda function:
+/tmp/w34/webzy/src/screens/home.cpp:114:61: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  114 |                 if(page&&!page->items.empty())hubs.push_back({ "Recently Added · "+lib.title,"recent:"+lib.id,std::move(page->items)});
+      |                                               ~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/tmp/w34/webzy/src/screens/home.cpp: In instantiation of 'screens::CatalogScreen::load(int)::<lambda(auto:57)> [with auto:57 = util::Result<plex::Page>]':
+/usr/include/c++/14/type_traits:2655:26:   required by substitution of 'template<class _Fn, class ... _Args> static std::__result_of_success<decltype (declval<_Fn>()((declval<_Args>)()...)), std::__invoke_other> std::__result_of_other_impl::_S_test(int) [with _Fn = screens::CatalogScreen::load(int)::<lambda(auto:57)>&; _Args = {util::Result<plex::Page>}]'
+ 2655 |       std::declval<_Fn>()(std::declval<_Args>()...)
+      |       ~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/include/c++/14/type_traits:2666:60:   required from 'struct std::__result_of_impl<false, false, screens::CatalogScreen::load(int)::<lambda(auto:57)>&, util::Result<plex::Page> >'
+ 2666 |       using type = decltype(_S_test<_Functor, _ArgTypes...>(0));
+      |                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~
+/usr/include/c++/14/bits/std_function.h:348:9:   recursively required by substitution of 'template<class _Result, class _Ret> struct std::__is_invocable_impl<_Result, _Ret, true, std::__void_t<typename _CTp::type> > [with _Result = std::__invoke_result<screens::CatalogScreen::load(int)::<lambda(auto:57)>&, util::Result<plex::Page> >; _Ret = void]'
+  348 |         struct _Callable
+      |                ^~~~~~~~~
+/usr/include/c++/14/bits/std_function.h:348:9:   required from 'struct std::function<void(util::Result<plex::Page>)>::_Callable<screens::CatalogScreen::load(int)::<lambda(auto:57)>, screens::CatalogScreen::load(int)::<lambda(auto:57)>, std::__invoke_result<screens::CatalogScreen::load(int)::<lambda(auto:57)>&, util::Result<plex::Page> > >'
+/usr/include/c++/14/bits/std_function.h:353:41:   required by substitution of 'template<class _Res, class ... _ArgTypes> template<class _Cond, class _Tp> using std::function<_Res(_ArgTypes ...)>::_Requires = std::__enable_if_t<((bool)_Cond::value), _Tp> [with _Cond = std::function<void(util::Result<plex::Page>)>::_Callable<screens::CatalogScreen::load(int)::<lambda(auto:57)>, screens::CatalogScreen::load(int)::<lambda(auto:57)>, std::__invoke_result<screens::CatalogScreen::load(int)::<lambda(auto:57)>&, util::Result<plex::Page> > >; _Tp = void; _Res = void; _ArgTypes = {util::Result<plex::Page>}]'
+  353 |         using _Requires = __enable_if_t<_Cond::value, _Tp>;
+      |                                                ^~~~~
+/usr/include/c++/14/bits/std_function.h:434:9:   required by substitution of 'template<class _Functor, class _Constraints> std::function<void(util::Result<plex::Page>)>::function(_Functor&&) [with _Functor = screens::CatalogScreen::load(int)::<lambda(auto:57)>; _Constraints = <missing>]'
+  434 |                typename _Constraints = _Requires<_Callable<_Functor>>>
+      |                ^~~~~~~~
+/tmp/w34/webzy/src/screens/home.cpp:325:60:   required from here
+  325 |     if(watchlist_)ctx_.exec.async<util::Result<plex::Page>>([tv,token,offset]()mutable{return tv.watchlist(token,offset);},[this,offset](auto p){
+      |                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  326 |         busy_=false;if(!p){status_=p.error;return;}offset_=offset;more_=int(p->items.size())==25&&offset+int(p->items.size())<p->total;hubs_.clear();
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  327 |         p->items.erase(std::remove_if(p->items.begin(),p->items.end(),[](const auto& item){return item.rating_key.empty()||(item.type!="movie"&&item.type!="show");}),p->items.end());
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  328 |         for(auto& item:p->items)item.watchlisted=true;
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~      
+  329 |         if(!p->items.empty())hubs_.push_back({"Your Watchlist","watchlist",std::move(p->items)});
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  330 |         row_=col_=0;status_=hubs_.empty()?"Your Watchlist is empty":"";
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  331 |     },life_);
+      |     ~~~~~~~~                                                
+/tmp/w34/webzy/src/screens/home.cpp:329:45: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  329 |         if(!p->items.empty())hubs_.push_back({"Your Watchlist","watchlist",std::move(p->items)});
+      |                              ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/tmp/w34/webzy/src/screens/home.cpp: In member function 'void screens::CatalogScreen::apply_catalog_filters()':
+/tmp/w34/webzy/src/screens/home.cpp:423:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  423 |         hubs_.clear();for(size_t n=0;n<items.size();n+=7){plex::Hub h{"Results","filtered",{}};for(size_t j=n;j<std::min(n+7,items.size());++j)h.items.push_back(std::move(items[j]));hubs_.push_back(std::move(h));}
+      |                                                                                              ^
+[ 30%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/detail.cpp.o
+[ 32%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/player.cpp.o
+In file included from /tmp/w34/webzy/src/screens/detail.cpp:3:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /tmp/w34/webzy/src/screens/player.cpp:7:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 34%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/search.cpp.o
+In file included from /tmp/w34/webzy/src/screens/search.cpp:3:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 36%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/live_tv.cpp.o
+[ 38%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/live_player.cpp.o
+[ 40%] Building CXX object CMakeFiles/plezy_core.dir/src/screens/settings.cpp.o
+In file included from /tmp/w34/webzy/src/screens/live_tv.cpp:3:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /tmp/w34/webzy/src/screens/live_player.cpp:3:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /tmp/w34/webzy/src/screens/settings.cpp:3:
+/tmp/w34/webzy/src/screens/screens.h: In constructor 'screens::CatalogScreen::CatalogScreen(ui::AppContext&, plex::MediaItem)':
+/tmp/w34/webzy/src/screens/screens.h:116:94: warning: missing initializer for member 'plex::Hub::page_path' [-Wmissing-field-initializers]
+  116 |     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+      |                                                                               ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[ 42%] Linking CXX static library libplezy_core.a
+[ 78%] Built target plezy_core
+[ 80%] Building CXX object CMakeFiles/plezy_tests.dir/tests/test_app.cpp.o
+[ 82%] Building CXX object CMakeFiles/plezy_tests.dir/tests/test_main.cpp.o
+[ 84%] Building CXX object CMakeFiles/plezy_tests.dir/tests/test_plex.cpp.o
+[ 86%] Building CXX object CMakeFiles/plezy_tests.dir/tests/test_livetv.cpp.o
+[ 88%] Building CXX object CMakeFiles/plezy_tests.dir/tests/test_plex_resolver.cpp.o
+[ 90%] Building CXX object CMakeFiles/plezy_tests.dir/tests/test_webos_input.cpp.o
+[ 92%] Building CXX object CMakeFiles/plezy_tests.dir/tests/test_websocket.cpp.o
+[ 94%] Linking CXX executable plezy_tests
+[100%] Built target plezy_tests
+[ 95%] Built target plezy_core
+[ 97%] Linking CXX executable webzy_party_traces
+[100%] Built target webzy_party_traces
+[  4%] Built target webzy_fake_starfish
+[ 91%] Built target plezy_core
+[ 93%] Building CXX object CMakeFiles/webzy_native_engine_tests.dir/src/platform/webos/starfish_engine.cpp.o
+[ 95%] Building CXX object CMakeFiles/webzy_native_engine_tests.dir/tests/fake_packet_demux.cpp.o
+[ 97%] Building CXX object CMakeFiles/webzy_native_engine_tests.dir/tests/test_starfish_engine.cpp.o
+[100%] Linking CXX executable webzy_native_engine_tests
+[100%] Built target webzy_native_engine_tests
+Internal ctest changing into directory: /tmp/w34/webzy/build/desktop
+UpdateCTestConfiguration  from :/tmp/w34/webzy/build/desktop/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/tmp/w34/webzy/build/desktop/DartConfiguration.tcl
+Test project /tmp/w34/webzy/build/desktop
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: plezy_tests
+
+1: Test command: /tmp/w34/webzy/build/desktop/plezy_tests "/tmp/w34/webzy/tests/vectors"
+1: Working Directory: /tmp/w34/webzy/build/desktop
+1: Test timeout computed to be: 10000000
+1: 11:59:52.916 W desktop fallback: server did not confirm fMP4; requesting H.264 MPEG-TS
+1: 11:59:52.917 W transcode decision failed:  503
+1: 11:59:52.922 W tune: connection failed (Couldn't connect to server), retrying once
+1: 11:59:52.928 I screen reset: N7screens15PartyRoomScreenE
+1: 11:59:52.935 I screen push: N7screens12_GLOBAL__N_118PartyLibraryPickerE
+1: 11:59:52.935 I screen push: N7screens13LibraryScreenE
+1: 11:59:52.935 I screen pop -> N7screens12_GLOBAL__N_118PartyLibraryPickerE
+1: 11:59:52.935 I screen pop -> N7screens15PartyRoomScreenE
+1: 11:59:52.936 I screen push: N7screens12PlayerScreenE
+1: 11:59:52.936 I player: direct play from 0ms
+1: 11:59:52.936 I player: loading media source
+1: 11:59:52.941 I watch together: session ended (reason 1)
+1: 11:59:52.941 I player: stopping at 2ms of 6000000ms
+1: 11:59:52.941 I screen pop -> N7screens15PartyRoomScreenE
+1: 11:59:52.941 I watch together: connection 1 closed (1000)
+1: 11:59:52.950 I watch together: session ended (reason 2)
+1: 11:59:52.950 I screen reset: N7screens15PartyRoomScreenE
+1: 11:59:52.960 I screen push: N7screens12PlayerScreenE
+1: 11:59:52.960 I player: direct play from 0ms
+1: 11:59:52.960 I player: loading media source
+1: 11:59:52.966 I watch together: connection 1 closed (1001)
+1: 11:59:52.975 I player: stopping at 20000ms of 6000000ms
+1: 11:59:52.975 I screen pop -> N7screens15PartyRoomScreenE
+1: 11:59:52.980 I screen push: N7screens12PlayerScreenE
+1: 11:59:52.980 I player: direct play from 0ms
+1: 11:59:52.980 I player: loading media source
+1: 11:59:52.984 I watch together: session ended (reason 2)
+1: 11:59:52.984 I player: stopping at 0ms of 6000000ms
+1: 11:59:52.985 I screen pop -> N7screens15PartyRoomScreenE
+1: 11:59:52.985 I watch together: connection 2 closed (1000)
+1: 11:59:52.994 I screen push: N7screens12PlayerScreenE
+1: 11:59:52.994 I player: direct play from 0ms
+1: 11:59:52.994 I player: loading media source
+1: 11:59:52.994 I watch together: session ended (reason 1)
+1: 11:59:52.994 I player: stopping at 0ms of 6000000ms
+1: 11:59:52.994 I screen pop -> N7screens15PartyRoomScreenE
+1: 11:59:52.994 I watch together: connection 3 closed (1000)
+1: 11:59:53.037 I screen reset: N7screens10BootScreenE
+1: 11:59:53.039 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.046 I screen reset: N7screens10BootScreenE
+1: 11:59:53.046 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.046 I PIN claimed; choosing profile
+1: 11:59:53.046 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.046 W home users: HTTP 404
+1: 11:59:53.046 I home users: 0
+1: 11:59:53.046 I screen reset: N7screens10BootScreenE
+1: 11:59:53.046 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.048 I screen reset: N7screens10BootScreenE
+1: 11:59:53.048 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.048 I PIN claimed; choosing profile
+1: 11:59:53.048 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.048 W home users: HTTP 404
+1: 11:59:53.048 I home users: 0
+1: 11:59:53.048 I screen reset: N7screens10BootScreenE
+1: 11:59:53.048 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.048 I screen push: N7screens12DetailScreenE
+1: 11:59:53.049 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.049 I screen push: N7screens14SettingsScreenE
+1: 11:59:53.049 I screen reset: N7screens10BootScreenE
+1: 11:59:53.049 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.049 I PIN claimed; choosing profile
+1: 11:59:53.049 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.049 W home users: HTTP 404
+1: 11:59:53.049 I home users: 0
+1: 11:59:53.049 I screen reset: N7screens10BootScreenE
+1: 11:59:53.049 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.050 I screen reset: N7screens10BootScreenE
+1: 11:59:53.050 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.050 I PIN claimed; choosing profile
+1: 11:59:53.050 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.050 W home users: HTTP 404
+1: 11:59:53.050 I home users: 0
+1: 11:59:53.050 I screen reset: N7screens10BootScreenE
+1: 11:59:53.050 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.051 I screen push: N7screens12DetailScreenE
+1: 11:59:53.051 I screen push: N7screens12DetailScreenE
+1: 11:59:53.051 I screen pop -> N7screens12DetailScreenE
+1: 11:59:53.051 I screen reset: N7screens10BootScreenE
+1: 11:59:53.051 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.052 I PIN claimed; choosing profile
+1: 11:59:53.052 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.052 W home users: HTTP 404
+1: 11:59:53.052 I home users: 0
+1: 11:59:53.052 I screen reset: N7screens10BootScreenE
+1: 11:59:53.052 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.052 I screen push: N7screens12DetailScreenE
+1: 11:59:53.053 I screen push: N7screens12DetailScreenE
+1: 11:59:53.053 I screen push: N7screens12DetailScreenE
+1: 11:59:53.053 I screen reset: N7screens10BootScreenE
+1: 11:59:53.053 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.053 I PIN claimed; choosing profile
+1: 11:59:53.053 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.053 W home users: HTTP 404
+1: 11:59:53.053 I home users: 0
+1: 11:59:53.053 I screen reset: N7screens10BootScreenE
+1: 11:59:53.053 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.054 I screen push: N7screens14SettingsScreenE
+1: 11:59:53.054 I screen reset: N7screens10BootScreenE
+1: 11:59:53.054 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.054 I PIN claimed; choosing profile
+1: 11:59:53.054 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.054 W home users: HTTP 404
+1: 11:59:53.054 I home users: 0
+1: 11:59:53.054 I screen reset: N7screens10BootScreenE
+1: 11:59:53.054 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.055 I screen push: N7screens13CatalogScreenE
+1: 11:59:53.055 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.056 I screen reset: N7screens10BootScreenE
+1: 11:59:53.056 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.056 I PIN claimed; choosing profile
+1: 11:59:53.056 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.056 W home users: HTTP 404
+1: 11:59:53.056 I home users: 0
+1: 11:59:53.056 I screen reset: N7screens10BootScreenE
+1: 11:59:53.057 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.057 I screen push: N7screens14SettingsScreenE
+1: 11:59:53.057 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.058 I screen push: N7screens14SettingsScreenE
+1: 11:59:53.058 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.059 I screen push: N7screens13CatalogScreenE
+1: 11:59:53.059 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.060 I screen push: N7screens13CatalogScreenE
+1: 11:59:53.060 I screen reset: N7screens10BootScreenE
+1: 11:59:53.060 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.061 I PIN claimed; choosing profile
+1: 11:59:53.061 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.061 W home users: HTTP 404
+1: 11:59:53.061 I home users: 0
+1: 11:59:53.061 I screen reset: N7screens10BootScreenE
+1: 11:59:53.061 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.061 I screen push: N7screens13CatalogScreenE
+1: 11:59:53.062 I screen reset: N7screens10BootScreenE
+1: 11:59:53.062 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.062 I PIN claimed; choosing profile
+1: 11:59:53.062 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.062 W home users: HTTP 404
+1: 11:59:53.062 I home users: 0
+1: 11:59:53.062 I screen reset: N7screens10BootScreenE
+1: 11:59:53.062 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.063 I screen push: N7screens13CatalogScreenE
+1: 11:59:53.063 I screen push: N7screens12DetailScreenE
+1: 11:59:53.063 I screen pop -> N7screens13CatalogScreenE
+1: 11:59:53.063 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.064 I screen reset: N7screens10BootScreenE
+1: 11:59:53.064 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.064 I PIN claimed; choosing profile
+1: 11:59:53.064 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.064 W home users: HTTP 404
+1: 11:59:53.064 I home users: 0
+1: 11:59:53.064 I screen reset: N7screens10BootScreenE
+1: 11:59:53.064 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.065 I screen push: N7screens13CatalogScreenE
+1: 11:59:53.065 I screen push: N7screens12DetailScreenE
+1: 11:59:53.065 I screen pop -> N7screens13CatalogScreenE
+1: 11:59:53.065 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.066 I screen push: N7screens13CatalogScreenE
+1: 11:59:53.066 I screen reset: N7screens10BootScreenE
+1: 11:59:53.066 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.066 I PIN claimed; choosing profile
+1: 11:59:53.066 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.066 W home users: HTTP 404
+1: 11:59:53.066 I home users: 0
+1: 11:59:53.066 I screen reset: N7screens10BootScreenE
+1: 11:59:53.066 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.067 I screen push: N7screens12DetailScreenE
+1: 11:59:53.067 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.067 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.067 I player: direct play from 120000ms
+1: 11:59:53.067 I player: loading media source
+1: 11:59:53.067 I player: stopping at 141000ms of 6000000ms
+1: 11:59:53.068 I screen pop -> N7screens12DetailScreenE
+1: 11:59:53.068 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.068 I screen push: N7screens12DetailScreenE
+1: 11:59:53.069 I play ratingKey=101 start=0ms duration=6000000ms
+1: 11:59:53.069 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.069 I player: direct play from 0ms
+1: 11:59:53.069 I player: loading media source
+1: 11:59:53.069 I player: stopping at 6000000ms of 6000000ms
+1: 11:59:53.069 I screen pop -> N7screens12DetailScreenE
+1: 11:59:53.069 I screen reset: N7screens10BootScreenE
+1: 11:59:53.069 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.069 I PIN claimed; choosing profile
+1: 11:59:53.069 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.069 W home users: HTTP 404
+1: 11:59:53.069 I home users: 0
+1: 11:59:53.069 I screen reset: N7screens10BootScreenE
+1: 11:59:53.069 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.070 I screen push: N7screens13LibraryScreenE
+1: 11:59:53.071 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.072 I screen reset: N7screens10BootScreenE
+1: 11:59:53.072 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.072 I PIN claimed; choosing profile
+1: 11:59:53.072 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.072 W home users: HTTP 404
+1: 11:59:53.072 I home users: 0
+1: 11:59:53.072 I screen reset: N7screens10BootScreenE
+1: 11:59:53.072 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.073 I screen push: N7screens12SearchScreenE
+1: 11:59:53.073 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.074 I screen reset: N7screens10BootScreenE
+1: 11:59:53.074 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.074 I PIN claimed; choosing profile
+1: 11:59:53.074 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.074 W home users: HTTP 404
+1: 11:59:53.074 I home users: 0
+1: 11:59:53.074 I screen reset: N7screens10BootScreenE
+1: 11:59:53.074 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.074 I screen push: N7screens12SearchScreenE
+1: 11:59:53.075 I screen push: N7screens13CatalogScreenE
+1: 11:59:53.075 I screen reset: N7screens10BootScreenE
+1: 11:59:53.075 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.075 I PIN claimed; choosing profile
+1: 11:59:53.075 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.075 I home users: 2
+1: 11:59:53.075 I switched to profile 'Kids'
+1: 11:59:53.075 I screen reset: N7screens10BootScreenE
+1: 11:59:53.075 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.076 I screen push: N7screens13ProfileScreenE
+1: 11:59:53.076 I home users: 2
+1: 11:59:53.076 I switched to profile 'Cosmin'
+1: 11:59:53.076 I screen reset: N7screens10BootScreenE
+1: 11:59:53.076 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.077 I screen reset: N7screens10BootScreenE
+1: 11:59:53.077 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.077 I PIN claimed; choosing profile
+1: 11:59:53.077 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.077 I home users: 1
+1: 11:59:53.077 I screen reset: N7screens10BootScreenE
+1: 11:59:53.077 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.078 I screen reset: N7screens10BootScreenE
+1: 11:59:53.078 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.078 I PIN claimed; choosing profile
+1: 11:59:53.078 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.078 W home users: HTTP 404
+1: 11:59:53.078 I home users: 0
+1: 11:59:53.078 I screen reset: N7screens10BootScreenE
+1: 11:59:53.078 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.079 I screen push: N7screens12SearchScreenE
+1: 11:59:53.079 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.080 I screen push: N7screens12DetailScreenE
+1: 11:59:53.081 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.081 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.081 I player: direct play from 120000ms
+1: 11:59:53.081 I player: loading media source
+1: 11:59:53.081 I player: stopping at 3000000ms of 6000000ms
+1: 11:59:53.081 I screen pop -> N7screens12DetailScreenE
+1: 11:59:53.081 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.082 I screen push: N7screens12DetailScreenE
+1: 11:59:53.082 I screen reset: N7screens10BootScreenE
+1: 11:59:53.082 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.082 I PIN claimed; choosing profile
+1: 11:59:53.082 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.082 W home users: HTTP 404
+1: 11:59:53.082 I home users: 0
+1: 11:59:53.082 I screen reset: N7screens10BootScreenE
+1: 11:59:53.082 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.083 I screen push: N7screens12DetailScreenE
+1: 11:59:53.084 I play ratingKey=101 start=7200000ms duration=0ms
+1: 11:59:53.084 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.084 I player: direct play from 7200000ms
+1: 11:59:53.084 I player: loading media source
+1: 11:59:53.084 I player: stopping at 7202000ms of 0ms
+1: 11:59:53.084 I screen pop -> N7screens12DetailScreenE
+1: 11:59:53.084 I screen reset: N7screens10BootScreenE
+1: 11:59:53.084 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.084 I PIN claimed; choosing profile
+1: 11:59:53.084 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.084 W home users: HTTP 404
+1: 11:59:53.084 I home users: 0
+1: 11:59:53.084 I screen reset: N7screens10BootScreenE
+1: 11:59:53.084 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.085 I screen push: N7screens12DetailScreenE
+1: 11:59:53.085 I play ratingKey=101 start=7200000ms duration=9000000ms
+1: 11:59:53.085 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.085 I player: direct play from 7200000ms
+1: 11:59:53.085 I player: loading media source
+1: 11:59:53.085 I screen reset: N7screens10BootScreenE
+1: 11:59:53.085 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.085 I PIN claimed; choosing profile
+1: 11:59:53.085 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.085 W home users: HTTP 404
+1: 11:59:53.085 I home users: 0
+1: 11:59:53.085 I screen reset: N7screens10BootScreenE
+1: 11:59:53.085 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.086 I screen push: N7screens14SettingsScreenE
+1: 11:59:53.087 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.088 I screen push: N7screens12DetailScreenE
+1: 11:59:53.089 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.089 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.089 I player: transcoding at 20 Mbps (1080p) from 120000ms (audio 2, subtitle 4)
+1: 11:59:53.089 I player: loading media source
+1: 11:59:53.089 I player: transcoding at 20 Mbps (1080p) from 150000ms (audio 2, subtitle 4)
+1: 11:59:53.089 I player: loading media source
+1: 11:59:53.090 I screen reset: N7screens10BootScreenE
+1: 11:59:53.090 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.090 I PIN claimed; choosing profile
+1: 11:59:53.090 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.090 W home users: HTTP 404
+1: 11:59:53.090 I home users: 0
+1: 11:59:53.090 I screen reset: N7screens10BootScreenE
+1: 11:59:53.090 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.090 I screen push: N7screens14SettingsScreenE
+1: 11:59:53.091 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.091 I screen push: N7screens12DetailScreenE
+1: 11:59:53.092 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.092 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.092 I player: direct play from 120000ms
+1: 11:59:53.092 I player: loading media source
+1: 11:59:53.092 I player: transcoding at Original (Direct Play) from 123550ms (audio 0, subtitle 0)
+1: 11:59:53.092 I player: loading media source
+1: 11:59:53.092 I screen reset: N7screens10BootScreenE
+1: 11:59:53.092 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.092 I PIN claimed; choosing profile
+1: 11:59:53.092 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.092 W home users: HTTP 404
+1: 11:59:53.092 I home users: 0
+1: 11:59:53.092 I screen reset: N7screens10BootScreenE
+1: 11:59:53.093 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.094 I screen push: N7screens12DetailScreenE
+1: 11:59:53.094 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.094 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.095 I player: direct play from 120000ms
+1: 11:59:53.095 I player: loading media source
+1: 11:59:53.095 I player: quality -> 4 Mbps (720p) (restart at 121000ms)
+1: 11:59:53.095 I player: transcoding at 4 Mbps (720p) from 121000ms (audio 0, subtitle 0)
+1: 11:59:53.095 I player: loading media source
+1: 11:59:53.095 I player: quality -> Original (Direct Play) (restart at 121000ms)
+1: 11:59:53.096 I player: direct play from 121000ms
+1: 11:59:53.096 I player: loading media source
+1: 11:59:53.096 I screen reset: N7screens10BootScreenE
+1: 11:59:53.096 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.096 I PIN claimed; choosing profile
+1: 11:59:53.096 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.096 W home users: HTTP 404
+1: 11:59:53.096 I home users: 0
+1: 11:59:53.096 I screen reset: N7screens10BootScreenE
+1: 11:59:53.096 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.097 I screen push: N7screens12DetailScreenE
+1: 11:59:53.097 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.097 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.097 I player: direct play from 120000ms
+1: 11:59:53.097 I player: loading media source
+1: 11:59:53.097 I player: audio stream -> 3 (restart at 121000ms)
+1: 11:59:53.097 I player: transcoding at Original (Direct Play) from 121000ms (audio 3, subtitle 0)
+1: 11:59:53.097 I player: loading media source
+1: 11:59:53.098 I player: subtitle stream -> 5 (restart at 121000ms)
+1: 11:59:53.098 I player: transcoding at Original (Direct Play) from 121000ms (audio 3, subtitle 5)
+1: 11:59:53.098 I player: loading media source
+1: 11:59:53.098 I player: subtitle stream -> 5 (restart at 121000ms)
+1: 11:59:53.098 I player: transcoding at Original (Direct Play) from 121000ms (audio 3, subtitle 5)
+1: 11:59:53.098 I player: loading media source
+1: 11:59:53.098 I player: stopping at 121000ms of 6000000ms
+1: 11:59:53.098 I screen pop -> N7screens12DetailScreenE
+1: 11:59:53.098 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.098 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.098 I player: direct play from 120000ms
+1: 11:59:53.098 I player: loading media source
+1: 11:59:53.099 I screen reset: N7screens10BootScreenE
+1: 11:59:53.099 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.099 I PIN claimed; choosing profile
+1: 11:59:53.099 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.099 W home users: HTTP 404
+1: 11:59:53.099 I home users: 0
+1: 11:59:53.099 I screen reset: N7screens10BootScreenE
+1: 11:59:53.099 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.099 I screen push: N7screens12DetailScreenE
+1: 11:59:53.100 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.100 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.100 I player: direct play from 120000ms
+1: 11:59:53.100 I player: loading media source
+1: 11:59:53.851 I screen reset: N7screens10BootScreenE
+1: 11:59:53.851 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.851 I PIN claimed; choosing profile
+1: 11:59:53.851 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.851 W home users: HTTP 404
+1: 11:59:53.851 I home users: 0
+1: 11:59:53.851 I screen reset: N7screens10BootScreenE
+1: 11:59:53.851 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.852 I screen push: N7screens12DetailScreenE
+1: 11:59:53.853 I play ratingKey=101 start=120000ms duration=6000000ms
+1: 11:59:53.853 I screen push: N7screens12PlayerScreenE
+1: 11:59:53.853 I player: direct play from 120000ms
+1: 11:59:53.853 I player: loading media source
+1: 11:59:53.853 I screen reset: N7screens10BootScreenE
+1: 11:59:53.853 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.853 I PIN claimed; choosing profile
+1: 11:59:53.853 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.853 W home users: HTTP 404
+1: 11:59:53.853 I home users: 0
+1: 11:59:53.853 I screen reset: N7screens10BootScreenE
+1: 11:59:53.853 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.854 I screen push: N7screens12LiveTvScreenE
+1: 11:59:53.855 I live tv: 2 channels with guide data
+1: 11:59:53.855 I live tv: tuning ch-2 on dvr 1
+1: 11:59:53.855 I screen push: N7screens16LivePlayerScreenE
+1: 11:59:53.855 I live player: starting TWO at Original (Direct Play) (time-shifted)
+1: 11:59:53.856 I live player: starting TWO at 4 Mbps (720p) (time-shifted)
+1: 11:59:53.856 I live player: starting Ten at 4 Mbps (720p) (live edge)
+1: 11:59:53.856 I live player: starting TWO at 4 Mbps (720p) (live edge)
+1: 11:59:53.856 I live player: stopped
+1: 11:59:53.856 I screen pop -> N7screens12LiveTvScreenE
+1: 11:59:53.857 I live tv: tuning ch-10 on dvr 1
+1: 11:59:53.857 I screen push: N7screens16LivePlayerScreenE
+1: 11:59:53.857 I live player: starting Ten at 4 Mbps (720p) (live edge)
+1: 11:59:53.857 I live player: stopped
+1: 11:59:53.857 I screen pop -> N7screens12LiveTvScreenE
+1: 11:59:53.857 I live tv: tuning ch-2 on dvr 1
+1: 11:59:53.858 I live tv: 2 channels with guide data
+1: 11:59:53.860 I live tv: 2 channels with guide data
+1: 11:59:53.860 I screen pop -> N7screens10HomeScreenE
+1: 11:59:53.860 I screen push: N7screens12LiveTvScreenE
+1: 11:59:53.861 I live tv: 2 channels with guide data
+1: 11:59:53.861 I screen reset: N7screens10BootScreenE
+1: 11:59:53.861 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.861 I PIN claimed; choosing profile
+1: 11:59:53.861 I screen replace: N7screens13ProfileScreenE
+1: 11:59:53.861 W home users: HTTP 404
+1: 11:59:53.861 I home users: 0
+1: 11:59:53.861 I screen reset: N7screens10BootScreenE
+1: 11:59:53.861 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.862 I screen push: N7screens13LibraryScreenE
+1: 11:59:53.862 I screen push: N7screens12DetailScreenE
+1: 11:59:53.863 I mark unwatched: 501
+1: 11:59:53.863 I screen pop -> N7screens13LibraryScreenE
+1: 11:59:53.863 I screen reset: N7screens10BootScreenE
+1: 11:59:53.863 W saved token rejected; signing out
+1: 11:59:53.863 I screen replace: N7screens11LoginScreenE
+1: 11:59:53.863 I screen reset: N7screens10BootScreenE
+1: 11:59:53.863 I screen replace: N7screens10HomeScreenE
+1: 11:59:53.864 I screen push: N7screens14SettingsScreenE
+1: 11:59:53.864 I screen reset: N7screens11LoginScreenE
+1: 11:59:53.864 I screen reset: N7screens10BootScreenE
+1: 11:59:53.864 W connect failed: Home Server: could not reach server (network: connection refused)
+1: 11:59:53.864 I screen replace: N7screens10HomeScreenE
+1: [ass] libass API version: 0x1703000
+1: [ass] libass source: tarball: 0.17.3
+1: [ass] Shaper: FriBidi 1.0.15 (SIMPLE) HarfBuzz-ng 10.2.0 (COMPLEX)
+1: [ass] Added subtitle file: <memory> (2 styles, 1 events)
+1: [ass] Using font provider fontconfig
+1: [ass] fontselect: (DejaVu Sans, 400, 0) -> /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf, 0, DejaVuSans
+1: [ass] libass API version: 0x1703000
+1: [ass] libass source: tarball: 0.17.3
+1: [ass] Shaper: FriBidi 1.0.15 (SIMPLE) HarfBuzz-ng 10.2.0 (COMPLEX)
+1: [ass] Using font provider fontconfig
+1: [ass] fontselect: (DejaVu Sans, 400, 0) -> /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf, 0, DejaVuSans
+1: plex tests done
+1: live tv tests done
+1: websocket tests done
+1: party tests done
+1: names: 50 cases
+1: room-check: 95 cases
+1: media-check: 183 cases
+1: protocol tests done
+1: app flow tests done
+1: Actual host libass rendering exercised
+1: code-routing: 39 cases
+1: timeline: 26 cases
+1: clock-sync: 23 cases
+1: reconcile: 79 cases
+1: 1470 passed, 0 failed
+1/3 Test #1: plezy_tests ......................   Passed    1.01 sec
+test 2
+    Start 2: webzy_party_traces
+
+2: Test command: /tmp/w34/webzy/build/desktop/webzy_party_traces "/tmp/w34/webzy/tests/vectors/party.json"
+2: Working Directory: /tmp/w34/webzy/build/desktop
+2: Test timeout computed to be: 10000000
+2: PASS create on Relays.at's one relay without a GET, status after joined, heartbeat 15000 ms later
+2: PASS join sends the normalized code; command checks; participant and host events in order
+2: PASS host: own media binds without the resolver, status per epoch, play at the scheduled start
+2: PASS guest: binds on the match, seeks with the lead and plays, nudges at 0.96 until under 150 ms
+2: PASS a controller's pause pauses the player and holds steps until a room carrying an action
+2: PASS a refused play reports loading and emits PlayBlocked once; reading not paused makes it ready
+2: PASS a step requested while a command runs happens when it finishes, not at the next tick
+2: PASS detachPlayer drops queued commands, restores the rate once after the running one, then settles
+2: PASS a setMedia lost on a drop is sent again after the same-epoch resume's status and binds on its media
+2: PASS the walk ranks counting durations first, skips a failed probe and matches the next
+2: PASS a resolver slower than 30000 ms is cancelled, emits ResolveFailed and leaves the match unavailable
+2: PASS closed ended ends the party, closes with 1000 and stops every timer
+2: PASS a failed reconnect attempt is retried after the doubled backoff times the random factor
+2: PASS one relay: create goes at once; relay_full fails it with the relay's error
+2: PASS several relays: create goes to the first relay with an accepted pong; the others close with 1000 then
+2: PASS several relays: a refused connection and a pong failing its check don't win the race
+2: PASS several relays: no accepted pong within 10000 ms fails create unreachable; a 1001 ms round trip is no sample
+2: PASS several relays: every connection failing fails create unreachable at once
+2: PASS relay_full tries each untried relay in list order without a pong wait, then fails with the last relay's error
+2: PASS relay_full moves create to the next relay, which joins; status there has no round trip yet
+2: PASS a refusal other than relay_full ends create with no more tries
+2: PASS after relay_full, a lost connection or no answer within 10000 ms fails create unreachable with no more tries
+2: PASS leave() after create was sent cancels it; a late relay_full only closes that connection
+2: PASS leave() before any relay answered a ping cancels create and closes every connection with 1000
+2: PASS own media is chosen with id "" and its setMedia ref; resolveAgain leaves it alone; null media pauses once
+2: PASS another participant's media clears the own choice; the same descriptor from the new host is own again
+2: PASS own media survives a refused setMedia and resets at the party's end
+2: PASS after transferHost and detachPlayer a former host's choice is still its own file; attachPlayer binds it
+2: PASS new media cancels the resolver call and the probe under way, then searches again
+2: PASS new media unbinds and queues one pause behind the commands already queued
+2: PASS resolveAgain without a choice searches again and keeps the offset and the attached player
+2: PASS resolveAgain with a choice replaces only the candidates, ranked and unprobed; a throw leaves none
+2: PASS a throwing resolver emits ResolveFailed and leaves the match unavailable; resolveAgain searches again
+2: PASS a resolver still running at the default 30000 ms is cancelled with ResolveFailed and unavailable
+2: PASS without a resolver another participant's media is unavailable, without ResolveFailed
+2: PASS a probe answering exactly when the budget left has passed is in time
+2: PASS a probe still running 1 ms after the budget left is cancelled and no probe starts after it
+2: PASS choose takes a durationMs only from 1 to 604800000 ms, else probes; a probe answer that isn't one chooses nothing
+2: PASS choose without media is false and changes nothing; resolveAgain without media does nothing
+2: PASS a later choose cancels an earlier one still probing, which returns false
+2: PASS resolveAgain, a new epoch and the party's end cancel a manual probe; its choose returns false
+2: PASS choosing another file unbinds without a command until attached with its ref; the same ref again changes only the match
+2: PASS choose with the current choice's id replaces the choice and its ref; the adapter follows only the new ref
+2: PASS a mismatch offers the closest; decline and accept it; both are no-ops without one; accept binds the offered ref
+2: PASS choose cancels the walk under way and the mismatch prompt, and keeps the offset
+2: PASS setMedia refuses a descriptor over 4096 bytes or an ext over 1024 with invalid_message and sends nothing
+2: PASS the offset ±604800000 works anywhere; joined and new epochs reset it; resolveAgain and a same-epoch resume keep it
+2: PASS a drop reconnects: commands throw not_in_room, no status meanwhile, an offset set meanwhile is kept, joined resets the rev baseline
+2: PASS a reconnect attempt waits the backoff times 0.5 + 0.5u rounded down to a whole millisecond
+2: PASS a reconnect's joined emits participant events against the snapshot before the drop and no Action
+2: PASS close statuses 1001, 1007 and 1009 are drops, each followed by a resume
+2: PASS 15 s without a message from the relay closes the connection with 1000 and resumes
+2: PASS close status 4000 ends the party as replaced and never resumes
+2: PASS resume_failed or client_blocked answering a reconnect attempt ends the party lost with that error, with no further attempt
+2: PASS any other error answering a reconnect attempt fails it and the next one follows; errors for other requests are ignored
+2: PASS a malformed joined answering a reconnect attempt fails it, closed with 1000 without leave, and the next one resumes
+2: PASS a reconnect attempt whose joined gets no clock sample within 10 s of sending resume fails, closed with 1000 without leave
+2: PASS a reconnect attempt whose connection closes before the switch, before or after its joined, fails
+2: PASS rooms that arrive after a reconnect attempt's joined but before its clock sample are handled in order after the switch
+2: PASS failed reconnect attempts back off to at most 8000 ms apart; 300000 ms after the drop the party ends lost unreachable
+2: PASS reconnect attempts whose connection never opens fail at the connect timeout without a close; the window ends lost at 300000 ms
+2: PASS leave() during a reconnect attempt ends left at once; the connection that sent resume answers a late joined with leave at once
+2: PASS close() during a reconnect attempt settles at once; the connection that sent resume waits for the answer, and an error just closes it
+2: PASS after the end, a reconnect attempt without an answer is closed with 1000 at its connect timeout, without leave
+2: PASS the end after a reconnect attempt got joined but no clock sample sends leave on it and closes it at once
+2: PASS a setMedia lost on a drop stops being pending when the same-epoch joined lists another host: it rebinds and reports ready
+2: PASS a reconnect's joined with another epoch runs a new epoch: offset 0, choice cleared, the player paused once, a new search
+2: PASS while reconnecting the party keeps stepping on the old snapshot and clock, and switches to the new ones once the attempt has joined and a clock sample
+2: PASS status: a change inside the 250 ms spacing goes out with the latest values; one undone meanwhile sends nothing
+2: PASS status leaves rttMs out before the first clock sample; a round trip alone sends no status
+2: PASS the first status of a new epoch skips the 250 ms spacing; the next change waits for it
+2: PASS a bound player is loading while the room plays and relay time is unknown, and nothing steps
+2: PASS a player whose first frame isn't shown is loading; the tick reads it
+2: PASS a buffering player is buffering while the room runs and loading while the room holds
+2: PASS a snapshot whose step seeks sends loading at once; ready follows once the seek has landed
+2: PASS a step's seek queued behind a running setRate counts as in flight: loading until it has run
+2: PASS a seek dropped by a release never ran: the next adapter is ready
+2: PASS a room pause ends blocked; a play refused after the room plays again emits PlayBlocked again
+2: PASS unbinding ends blocked: another adapter that refuses to play is reported again
+2: PASS away is false from the start of every attempt: a detachPlayer after the end doesn't carry into the next room
+2: PASS an adapter attached with the ref of a superseded choice stays unbound and gets no command
+2: PASS a setMedia refused by the relay stops being pending: the adapter binds, status goes out and the step runs at once
+2: PASS an adapter attached while idle outlives a refused and a cancelled join and is followed in the session
+2: PASS the end releases the adapter: the next session follows it only once attached again, loading until then
+2: PASS an adapter attached again after the end is followed in the session the next join starts
+2: PASS the bound adapter follows a room pause with pause and seek, and a room play with play
+2: PASS attachPlayer with another adapter drops the old one's queued commands; its hung command holds up only the release completion
+2: PASS the end while nudging drops queued commands and restores the room rate once, also after close()
+2: PASS with nothing running the release completions of detachPlayer and close settle at once
+2: PASS detachPlayer naming an adapter that isn't attached changes nothing
+2: PASS re-attaching the same adapter keeps its seek cooldown; another adapter starts without one
+2: PASS seekAccuracyMs raises the seek and held-loading thresholds; the held seek waits for the cooldown
+2: PASS a negative offset delays the local start: the play timer plays when the room reaches it
+2: PASS setOffset runs a step at once; the end then restores the room rate on the nudged adapter
+2: PASS commands check membership, then control, then the value; host commands the host first; a failed check sends nothing
+2: PASS host commands send their messages and hold nothing; the participant check takes a disconnected entry and the party itself
+2: PASS pause() pauses the adapter and sends positionMs only while it is bound
+2: PASS a pause the relay never confirms holds the steps for 2000 ms
+2: PASS an error about the held command ends the hold and steps; an error about another command doesn't
+2: PASS a new command replaces the hold: a setRate after a pause holds until 2000 ms after the setRate
+2: PASS a local seek counts as an SDK seek: loading until it lands, and the step's seek cooldown starts at the call
+2: PASS with an offset, the step targets room + offset; pause and seek send the local position − offset
+2: PASS a failed connection to the one relay fails create and join with unreachable
+2: PASS joined refreshes the public list in the background until a refresh succeeds; a hanging one delays no join and a joined starts no second
+2: PASS join refuses an invalid code with invalid_code before any network use, also while in a room
+2: PASS join normalizes the code and asks the relay that owns its first symbol
+2: PASS refresh() is false on a failed GET or an invalid list; a code no relay owns forces one refresh, then fails room_not_found
+2: PASS room_not_found refreshes from the public source, not the relay, and joins once where the code moved
+2: PASS room_not_found is final when the refreshed list gives the code the same URL under another id
+2: PASS Relays.at joins any code on its one relay and its room_not_found is final, with no GET
+2: PASS join with create keeps create where room_not_found moves the code, and relay_full is final
+2: PASS join without create sends no create member; with it, Relays.at joins the room it makes as host
+2: PASS a join without an answer in 10000 ms fails unreachable and closes its connection with 1000
+2: PASS a connection that doesn't open within the connect timeout fails join unreachable
+2: PASS create and join fail already_in_room while connecting, connected or reconnecting
+2: PASS leave() after join was sent cancels at once; a late joined gets leave and a close, no Ended
+2: PASS a cancelled join's connection closes with 1000 at its answer timeout
+2: PASS leave() while the connection is still opening cancels join and sends nothing
+2: PASS close() during join rejects it with cancelled; a late refusal only closes
+2: PASS while waiting for joined, errors for other requests are ignored; a close before joined is unreachable
+2: PASS leave() in a room sends leave, closes with 1000 and ends left; leave() idle or ended does nothing
+2: PASS close() in a room leaves and ends left; a second close() only completes
+2: PASS closed ends the party with its reason, unknown ones as ended, never resumes; the next join starts over
+2: PASS unknown message types and members and messages that aren't objects are ignored
+2: PASS client_blocked answering a reconnect attempt ends the party lost with that error
+2: PASS a malformed room is dropped and the last good snapshot and its rev stay
+2: PASS media on a room of the party's epoch is ignored; a new epoch without valid media ends the party lost with invalid_message
+2: PASS a malformed joined fails join and create with invalid_message after leave, with no fallback
+2: PASS relay errors on the member connection are Error events with code and re; a malformed error or closed is ignored
+2: PASS roomPositionMs is the reference timeline, without the offset
+2: PASS a reconnect waits for a valid pong; a room that came before the switch is handled after it
+2: PASS a reconnect's joined reports who joined and left since the drop and emits no Action
+2: PASS a room starting new media pauses the player once; bound again it waits out the seek cooldown, then seeks to the hold point
+2: PASS rooms apply by rev; a room's action fires Action once with its peer, never joined; a malformed action drops the room
+2: PASS one snapshot's events: joins in new order, then leaves in old order, then the action
+2: PASS a matching outcome binds an adapter attached with the chosen candidate's ref, which differs from its id
+2: PASS close() while nudging at room rate 1.5 drops a queued local setRate and restores 1.5 once; its completion waits for the restore
+2: PASS close() during a reconnect attempt: a late joined on the connection that sent resume gets leave and a close with 1000
+2: PASS the end after a reconnect attempt's joined got leave: no further attempt and no window end
+2: PASS choosing another id with the bound file's ref keeps the adapter bound; an unbound adapter gets no command when it drifts
+2: PASS choose without a counting duration or probe, or with a probe answering 0 or -1, is false and keeps the earlier choice; a probe answer of 604800000 counts
+2: PASS resolveAgain keeps the choice and its ref when the answer has the chosen id under another ref
+2: PASS detachPlayer while nudging restores the room rate of the release after the running command, also past a new rate and the end; its completion waits for the restore
+2: PASS detachPlayer naming a released adapter changes nothing and settles once its running command and restore have run
+2: PASS a setMedia lost on a drop goes again with its positionMs; while pending, the old file's adapter stays unbound
+2: party: 145 passed, 0 failed, 0 blocked
+2/3 Test #2: webzy_party_traces ...............   Passed    0.25 sec
+test 3
+    Start 3: webzy_native_engine_tests
+
+3: Test command: /tmp/w34/webzy/build/desktop/webzy_native_engine_tests
+3: Working Directory: /tmp/w34/webzy/build/desktop
+3: Environment variables: 
+3:  LD_LIBRARY_PATH=/tmp/w34/webzy/build/desktop/fake-starfish
+3: Test timeout computed to be: 90
+3: 11:59:54.178 I Native playback experimental Direct Play available=1
+3: 11:59:54.179 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.215 I Native playback seek requested=2500ms
+3: 11:59:54.221 I Native playback seek landed=2540ms
+3: 11:59:54.342 I Native playback unloading
+3: 11:59:54.342 I Native lifecycle destroyed; intercepted=19
+3: 11:59:54.346 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.362 I Native playback seek requested=3060ms
+3: 11:59:54.368 I Native playback seek landed=3100ms
+3: 11:59:54.388 I Native playback unloading
+3: 11:59:54.388 I Native lifecycle destroyed; intercepted=6
+3: 11:59:54.391 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.408 I Native playback seek requested=6000ms
+3: 11:59:54.414 I Native playback seek landed=6040ms
+3: 11:59:54.434 I Native playback unloading
+3: 11:59:54.434 I Native lifecycle destroyed; intercepted=6
+3: 11:59:54.437 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.453 I Native playback seek requested=10000ms
+3: 11:59:54.459 I Native playback seek landed=10040ms
+3: 11:59:54.607 I Native playback unloading
+3: 11:59:54.608 I Native lifecycle destroyed; intercepted=55
+3: 11:59:54.610 E Native playback demux open: synthetic open error
+3: 11:59:54.615 I Native playback opening MPEG-TS HLS (complete segments)
+3: 11:59:54.615 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.638 I Native playback unloading
+3: 11:59:54.638 I Native lifecycle destroyed; intercepted=6
+3: 11:59:54.646 I Native subtitle track index=3 codec=subrip language=eng
+3: 11:59:54.646 I Native subtitle track index=4 codec=hdmv_pgs_subtitle language=eng
+3: 11:59:54.646 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.685 I Native playback unloading
+3: 11:59:54.685 I Native lifecycle destroyed; intercepted=4
+3: 11:59:54.686 I Native subtitle track index=3 codec=subrip language=eng
+3: 11:59:54.686 I Native subtitle track index=4 codec=hdmv_pgs_subtitle language=eng
+3: 11:59:54.686 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.726 I Native playback seek requested=40ms
+3: 11:59:54.735 I Native playback seek landed=80ms
+3: 11:59:54.738 I Native playback unloading
+3: 11:59:54.738 I Native lifecycle destroyed; intercepted=7
+3: 11:59:54.747 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.784 I Native playback unloading
+3: 11:59:54.784 I Native lifecycle destroyed; intercepted=4
+3: 11:59:54.788 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.824 I Native playback unloading
+3: 11:59:54.824 I Native lifecycle destroyed; intercepted=4
+3: 11:59:54.828 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.865 I Native playback unloading
+3: 11:59:54.865 I Native lifecycle destroyed; intercepted=4
+3: 11:59:54.869 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.905 I Native playback unloading
+3: 11:59:54.905 I Native lifecycle destroyed; intercepted=4
+3: 11:59:54.909 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.946 I Native playback unloading
+3: 11:59:54.946 I Native lifecycle destroyed; intercepted=4
+3: 11:59:54.950 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:54.987 I Native playback unloading
+3: 11:59:54.987 I Native lifecycle destroyed; intercepted=4
+3: 11:59:54.991 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.027 I Native playback unloading
+3: 11:59:55.027 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.031 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.068 I Native playback unloading
+3: 11:59:55.068 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.072 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.108 I Native playback unloading
+3: 11:59:55.108 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.112 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.149 I Native playback unloading
+3: 11:59:55.149 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.153 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.190 I Native playback unloading
+3: 11:59:55.190 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.194 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.230 I Native playback unloading
+3: 11:59:55.230 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.234 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.271 I Native playback unloading
+3: 11:59:55.271 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.275 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.311 I Native playback unloading
+3: 11:59:55.311 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.315 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.352 I Native playback unloading
+3: 11:59:55.352 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.356 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.392 I Native playback unloading
+3: 11:59:55.392 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.396 I Native playback opening MPEG-TS HLS (complete segments)
+3: 11:59:55.396 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.419 I Native playback unloading
+3: 11:59:55.419 I Native lifecycle destroyed; intercepted=6
+3: 11:59:55.427 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.463 I Native playback unloading
+3: 11:59:55.463 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.468 I Native playback opening MPEG-TS HLS (complete segments)
+3: 11:59:55.468 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.468 I Native playback unloading
+3: 11:59:55.468 I Native lifecycle destroyed; intercepted=2
+3: 11:59:55.478 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.514 I Native playback unloading
+3: 11:59:55.514 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.518 I Native playback opening MPEG-TS HLS (complete segments)
+3: 11:59:55.518 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.541 I Native playback unloading
+3: 11:59:55.541 I Native lifecycle destroyed; intercepted=6
+3: 11:59:55.549 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.585 I Native playback unloading
+3: 11:59:55.585 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.589 I Native playback opening MPEG-TS HLS (complete segments)
+3: 11:59:55.589 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.589 I Native playback unloading
+3: 11:59:55.590 I Native lifecycle destroyed; intercepted=2
+3: 11:59:55.600 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.636 I Native playback unloading
+3: 11:59:55.636 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.640 I Native playback opening MPEG-TS HLS (complete segments)
+3: 11:59:55.640 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.663 I Native playback unloading
+3: 11:59:55.663 I Native lifecycle destroyed; intercepted=6
+3: 11:59:55.671 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.707 I Native playback unloading
+3: 11:59:55.707 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.711 I Native playback opening MPEG-TS HLS (complete segments)
+3: 11:59:55.711 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.712 I Native playback unloading
+3: 11:59:55.712 I Native lifecycle destroyed; intercepted=2
+3: 11:59:55.722 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.758 I Native playback unloading
+3: 11:59:55.758 I Native lifecycle destroyed; intercepted=4
+3: 11:59:55.763 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.780 I Native playback seek requested=2500ms
+3: 11:59:55.786 I Native playback seek landed=2540ms
+3: 11:59:55.832 I Native playback seek requested=7000ms
+3: 11:59:55.839 I Native playback seek landed=7040ms
+3: 11:59:55.859 I Native playback unloading
+3: 11:59:55.859 I Native lifecycle destroyed; intercepted=10
+3: 11:59:55.861 I Native playback source H264/AC3 1280x720 duration=12000ms
+3: 11:59:55.878 I Native playback seek requested=4000ms
+3: 11:59:55.884 I Native playback seek landed=4040ms
+3: 11:59:55.904 I Native playback unloading
+3: 11:59:55.904 I Native lifecycle destroyed; intercepted=6
+3: M7 scripted relay + real native controller (fake firmware and demux): passed
+3: Native controller fake-ABI tests passed (no real hardware or FFmpeg)
+3/3 Test #3: webzy_native_engine_tests ........   Passed    1.74 sec
+
+100% tests passed, 0 tests failed out of 3
+
+Total Test time (real) =   3.00 sec

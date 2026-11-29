@@ -1,0 +1,240 @@
+# Changelog
+## 1.0.0
+
+- First public source release for LG webOS and Linux.
+- Remove redundant platform prefixes from the distinct audio downmix descriptions.
+- Prepare GitHub release workflow, repository documentation and version consistency checks.
+- Configure official GitHub update checks on both platforms, verified atomic replacement for managed Linux x86-64 installations, and fix the equal-version updater test fixture.
+- Binary distribution and hardware acceptance remain separate gates.
+- Version consistency and modified C++ syntax checks passed. The reported 1.0.0 conformance run had four updater assertions fail because the test offered the installed version; fixture corrected and desktop checks added. Full conformance and actual installation remain pending.
+
+## 0.0.55
+
+- Make Audio downmix descriptions explicitly platform-specific: LG webOS stereo PCM fallback and boost restrictions versus Linux libmpv channel negotiation.
+- Expand filtered Discover beyond recommendation shelves using provider-advertised catalog sections and genre IDs; prefetch further pages, deduplicate and discard stale filtered results. Recommendation paging remains the fallback when catalog access is unavailable.
+- Conformance: 1590 core checks, 145 party traces and fake native controller passed (3/3). Live Plex catalog support, graphical and ARM builds and real hardware playback remain unverified.
+
+## 0.0.54
+
+- Platform-specific audio settings descriptions; remove Followers’ Favorites from Home.
+- Improve DVR channel resolution from nested subscription metadata and guide rule IDs.
+- Make Discover filters accessible while loading; use a paginated poster grid for active filters. Load deferred recommendation shelves separately, preserve selection during pagination and deduplicate results.
+- Conformance: 1585 core checks, 145 party traces and fake native controller passed (3/3). Real Plex catalog/DVR metadata and graphical behavior remain unverified.
+
+## 0.0.53
+
+- Rename internal playback namespace, core library, test target and CMake option to Webzy. Preserve external protocol compatibility and attribution.
+- Remove remaining legacy playback marker staging, deployment, packaging and CI logic. No playback behavior changes.
+- Conformance: 1576 core checks, 145 party traces and fake native controller passed (3/3). ARM and graphical playback remain unverified.
+
+## 0.0.52
+
+- Require native Starfish/FFmpeg on TV and libmpv on graphical desktop builds. Remove runtime playback marker, packaging opt-ins and browsing-only mode; preserve hardware decoding defaults.
+- Fail explicitly if desktop libmpv cannot initialize rather than simulate playback. Keep headless tests independent of graphical dependencies.
+- Preserve standby-safe deployment and remove obsolete marker files during upgrades.
+- Conformance: 1576 core checks, 145 party traces and fake native controller passed. Shell syntax and staging smoke test passed. ARM/graphical builds and hardware playback remain unverified.
+
+## 0.0.51
+- Enable native playback by default in all TV build/staging/deploy entry points; keep browsing-only diagnostics explicit.
+- Check the native marker before packaging, verify its installed checksum, and verify the actual UI backend gate in headless install tests.
+- Preserve audio, subtitle and navigation behavior.
+- Synchronize README, build guide and development bible with common script arguments and standby-safe defaults.
+
+- Conformance: 1576 core checks, 145 party traces, fake native controller passed. ARM deployment remains unverified.
+
+## 0.0.50
+- Force a clean ARM application rebuild on release changes; reject stale binary version markers before packaging.
+- Subtitle timing overlay uses directional focus, OK activation and matching pointer highlight; Back closes without altering timing.
+- Preserve audio and platform subtitle routing.
+
+## 0.0.49
+- Fix TV demux compilation by explicitly including `<optional>`.
+- Restore desktop embedded PGS/VobSub/DVB through libmpv without mandatory Plex transcoding; retain TV ServerRender and external bitmap burn-in.
+- Add backend-specific subtitle routing regression coverage. Audio and deployment behavior unchanged.
+- Conformance: 1573 core checks, 145 Watch Together traces and fake native controller passed (3/3). Actual graphical libmpv and ARM builds and TV playback are not verified here.
+
+## 0.0.48
+- Request Plex server burn-in for bitmap subtitles on TV and desktop; remove experimental local bitmap decoding and its install tests. Direct-only Watch Together remains text-only.
+- Add Allow server side transcoding (default On); report playback failure reasons with source codec context.
+- Replace subtitle timing submenu with a live playback overlay, ±10 seconds in 250 ms steps.
+- Align script commands; no argument means all. TV all builds, installs and checks without opening the app. Consolidate headless device diagnostics into six audio routing/decode cases and one downmix permission case.
+- Conformance: 1570 core checks, 145 party traces and fake native controller passed (3/3). Real Plex rendering, ARM and graphical playback pending.
+
+## 0.0.47
+- Confirm application exit on Back/Escape with Cancel selected by default; normal screen navigation is unchanged.
+- Surface native demux/decoder and desktop mpv playback errors in the player rather than directing users to logs.
+- Require completed PGS display sets before publishing bitmap events; log native subtitle selection and decoded bitmap event metadata for TV diagnosis.
+- Audio routing and downmix permission unchanged.
+- Conformance: 1576 core checks, 145 party traces, fake native controller passed (3/3 suites). TV rendering and ARM verification pending.
+
+## 0.0.46
+- Use PGS composition timestamps and authoring canvas across continuation packets; recognize explicit empty composition clears even if the decoder suppresses an empty subtitle. Reset composition state on seek and track change.
+- Split embedded PGS install diagnostics into container, enumeration, filtering, visible bitmap, canvas, display/clear timing, EOF and Off checks; print actual event and rectangle details. Audio routing unchanged.
+- Reported 0.0.45 TV result: 24 passed, 1 failed (embedded PGS combined check). Re-test on device required.
+- Conformance: 1573 core checks, 145 party traces, fake native controller passed (3/3 suites). ARM and on-device PGS confirmation pending.
+
+## 0.0.45
+- Remove audio volume and live server session status from Info; retain audio route diagnostics.
+- Put subtitle timing immediately after Off; explain server-burned timing limitations. Validate bitmap decoder canvas dimensions together.
+- Add standby-safe on-device installation checks via SSH, synthetic audio and bitmap fixtures, and a headless decoder entry point. No GUI or Starfish session is created.
+- Conformance: 1567 core checks, 145 party traces, fake native controller passed (3/3 suites). Host fixture generation verified; ARM build and actual device execution pending.
+
+## 0.0.44
+- Attempt DTS/DTS-HD through the existing Starfish DTS input mapping at unity, with the same one-shot PCM recovery as AC3/E-AC3/AAC. TrueHD remains PCM pending a verified native input contract. Desktop PCM negotiation unchanged.
+- Persist explicit Plex audio/subtitle selections (including Off and external tracks) by part and user; refresh selection flags before reopening, map container indexes separately from engine IDs, and coalesce queued writes.
+- Add subtitle timing controls (±10 seconds, 250 ms steps) for client-rendered embedded and external subtitles. Server-burned timing is not adjustable.
+- Improve Info readability and surface timing alongside audio diagnostics.
+
+- Conformance: 1563 core checks, 145 party traces, fake native controller passed; 3/3 suites. Real server, graphical playback and TV audio remain unverified.
+
+## 0.0.43
+- TV native-first audio at 100% boost, including multichannel E-AC3; allow one PCM retry on signalled native failure when downmix is enabled, after safe teardown. Preserve explicit boost and desktop PCM negotiation.
+- Test simulated native rejection, permitted retry, resume offset and disabled fallback. Real audio output remains unverified.
+
+## 0.0.42
+- Disable automatic desktop compressed passthrough; retain device-negotiated PCM and channel preference.
+- Restore 0.0.40 TV compatibility routing and gain when app downmix is allowed; retain native preference when disabled. Keep audio diagnostics.
+
+## 0.0.41
+- Document DTS Restore Plus compatibility boundary: its GStreamer decoder support does not verify the Starfish elementary-stream API.
+- Prefer native compressed TV audio at unity, restore E-AC3 multichannel native routing, retain permission-gated PCM fallback and explicit boost.
+- Add persistent Audio > Allow app audio downmix on TV and desktop; desktop prefers original channels when disabled, requests supported compressed passthrough at unity.
+- Report actual audio path, source/output channels where known and effective gain in playback Info; keep Plex server decisions separate.
+
+- Conformance: 1546 core checks, 145 party traces, fake native controller passed; 3/3 suites. Real native FFmpeg, desktop libmpv output, and device acceptance remain pending.
+
+## 0.0.40
+- Accept bitmap continuation packets without individual timestamps, use decoder display timing, and keep PGS displays until replacement/clear or a bounded timeout. Fence stale subtitle cues across seeks and re-prime bitmap tracks on selection.
+- Increase native TV PCM gain at the reference setting from 200% to 400%, with a bounded 800% maximum; preserve the soft peak limiter, desktop gain, and neutral server gain on native playback.
+- Clarify unavailable subtitle tracks, normalize PGS labels, clear stale subtitle notices, and refine audio/PGS settings text.
+- Conformance: 1543 core checks, 145 party traces, fake native controller passed; 3/3 suites. Real FFmpeg, SDL rendering, ARM build and television acceptance remain pending. PGS remains opt-in.
+
+## 0.0.39
+- Simplify the optional Glasshouse bridge to cached Home shelves, title opening, refresh and explicit Live TV shortcut only. Remove automatic startup and external channel/guide commands and their startup setting.
+- Preserve standalone Webzy and existing build/deployment workflows.
+
+## 0.0.37
+- Add optional TV-local Glasshouse bridge: profile-scoped Home snapshot, last presented channel, startup opt-out, guide/channel commands and safe local item opening. No plugin or build/deployment changes. Glasshouse fork integration remains separate.
+- Move Guide before Info in Live TV controls.
+- Raise TV reference audio gain: 100% maps to 200% PCM gain (+6 dB for quiet samples), with soft limiting and 400% maximum. Native boosted playback uses stereo PCM; desktop gain unchanged.
+
+- Conformance: 1539 core checks, 145 party traces, fake native controller passed; 3/3 suites. Graphical and hardware acceptance pending.
+
+## 0.0.36
+- Show recording-rule channel labels; include the pairing PIN in the Plex QR; size Settings to visible categories; remove the drawer Navigation heading.
+- Extend audio boost to 400%, apply gain once, request audio encoding for server gain, and initialize native stream volume to unity.
+- Keep the active Live TV session playing in the guide preview; restore fullscreen on Back and cancel pending/failed tunes safely.
+- Add opt-in GitHub stable-release update checks, explicit install confirmation, SHA-256 verified IPK staging and a webOS installer handoff. Repository is empty by default. Glasshouse launcher integration deferred.
+- Conformance: 1522 core checks, 145 party traces, fake native controller passed; 3/3 suites. Graphical, native FFmpeg and real TV installer acceptance pending.
+
+## 0.0.35
+- Prioritize Recently Added after Continue Watching and deduplicate Home shelves. Add one/two/three-row layout preferences (default one; three hides preview).
+- Refine cast and extras cards, focused scrolling labels, drawer and Live TV guide/recordings presentation.
+- Add Plex link QR code, device-local profile visibility and Linux single-instance activation.
+- Conformance: 1482 core checks, 145 party traces and fake native controller passed; graphical and hardware acceptance pending.
+
+## 0.0.34
+- Restore deduplicated Recently Added shelves, remove the oversized Home details button, and show ratings in Home/Discover previews.
+- Use paginated Discover filter results, a branded directional navigation drawer and an optional server-name overlay (off by default).
+- Add local Cast & Crew, playable Extras and Related title shelves; browse library matches by selected person and credit. Choose an in-progress or first unwatched episode across seasons.
+- Use compact vector watched/restart actions, focused-only player labels, subtitle search first, and consistent Live TV player styling.
+- Add an audio boost dropdown (100–200%); native gain above 100% uses limited stereo PCM, including HLS, without double server gain.
+- Restore the conformance gate and add regression coverage: 1470 core checks, 145 room traces and fake native controller suite passed. Graphical and TV verification remain pending.
+
+## 0.0.33
+- Add a desktop opt-in server-transcoding fallback when playback uses software video decoding; request HEVC-first fMP4 where allowed and H.264 otherwise.
+- Make library and Discover filters accessible by remote, keyboard and pointer; add Discover media-type, genre and sorting filters for loaded shelves.
+- Keep Watchlist out of Home and move recommendation visibility controls into Interface settings.
+- Use compact bookmark actions for owned titles, wrap genres separately from technical metadata, and display provider and personal ratings.
+- Hide native-only PGS experimentation settings on desktop.
+- Build a private, checksum-pinned OpenSSL 3.5.9 and libcurl 8.23.0 stack for webOS and reject legacy TLS dependencies during packaging.
+
+## 0.0.32
+- Persist artwork on disk, index the cache in memory, and preload images and library pages ahead of scrolling. Reuse recent first-page metadata while refreshing in the background.
+- Add library sorting, watched status and genre filters.
+- Hide experimental native PGS tracks by default and allow opt-in in Settings.
+- Hide playback controls when Up is pressed from the visible timeline, independently of playback information.
+- Document dependency licensing and public binary distribution gates.
+
+## 0.0.31
+- Discover installed desktop fonts by actual Unicode glyph coverage, including collection face indices.
+- Add glyph coverage and SDL pixel-level Unicode checks to CI.
+- Add mixed native HLS/VOD lifecycle stress tests and an embedded PGS demux check.
+
+## 0.0.30
+- Retain the committed timeline position during asynchronous seeks.
+- Resolve Discover library matches before displaying media actions.
+- Add Noto font fallback and optional webOS font packaging for non-Latin titles.
+- Improve artwork URL selection and cache retry behavior.
+- Normalize PGS subtitle identifiers and refresh buffered bitmap subtitles on selection.
+
+## 0.0.29
+- Retire Starfish callback admission, drain in-flight hooks, and destroy acknowledged native sessions. Keep unique object addresses reserved and discard physical storage after destruction. Fail closed if teardown cannot be proven.
+- Remove the twelve-session limit for cleanly destroyed sessions.
+- Retire Watch Together command lanes before native audio reload and rebind to the current room; require presentation evidence for asynchronous seek completion.
+- Test repeated native session destruction and late callback rejection with mock firmware.
+
+## 0.0.28
+- External SRT overlay without video reload, subtitle metadata and stable backend labels.
+- Restore Live TV tune lifecycle without explicit transcoder stop.
+- Enumerate embedded subtitle formats; PGS, VobSub, DVB and XSUB bitmap decoding and RGBA overlay.
+- Local WebVTT, MOV_TEXT and ASS/SSA; styled rendering using a pinned isolated libass stack and Matroska font attachments.
+- Standalone external SUP/bitmap-only Matroska decoding with bounded memory.
+- Subtitle filenames in search results and rendering method in playback information; preserve selected native subtitle across audio reload.
+
+## 0.0.27
+- Commit remote seek previews only on key release.
+- Stop previous Live TV transcode sessions before retuning.
+- Experimental native embedded plain-text subtitles (SRT).
+
+## 0.0.26
+
+- Defer initial native seek until first presentation; use stereo PCM compatibility for multichannel E-AC3 VOD.
+- Promote Discover and Watchlist, confirm account sign-out, and provide a video quality selection list.
+- Include shared branding in the webOS package and verify installed assets.
+
+## 0.0.25
+
+- Display the destination channel while tuning.
+- Enumerate native Direct Play audio streams, honor preferred audio language and allow track changes by reloading at the current position.
+
+## 0.0.24
+
+- Search and download subtitles via Plex; activate new tracks via server burn-in.
+- Browse playable completed recordings reported by Plex.
+- Switch Live TV channels with Red/Blue (F1/F4 on desktop).
+
+## 0.0.23
+
+- Collapsible home navigation drawer, Discover and Watchlist shelves.
+- Verify Plex and external GUIDs when matching catalog titles to the library.
+- Refined Live TV guide density, progress bars, channel preview panel and artwork.
+- Consistent focus styles, search results, settings categories and adaptive button typography.
+## 0.0.22
+
+- Poll active Plex playback sessions while playback information is visible.
+- Select a DVR recording destination before scheduling.
+
+## 0.0.21
+
+- Unified Plex library and Discover search with desktop keyboard input.
+- Catalog metadata hydration, automatic library matching and single Watchlist action.
+- Bounded background artwork decoding, size-aware texture caching and text measurement caching.
+- Grouped settings, language selection lists and a persistent desktop virtual keyboard option.
+
+## 0.0.20
+
+- Configurable optional Watch Together relay and formatted room codes.
+- Desktop hardware decoding preference.
+- Plex Discover and Watchlist catalog access.
+- Hide and restore home recommendation shelves.
+
+
+## 0.0.19
+
+- Added a persistent desktop fullscreen setting.
+- Removed obsolete duplicate bring-up applications and superseded URI playback diagnostics and replaced development logs with product documentation.
+- Changed TV deployment to retain SSH host keys and reject changed keys.
+- Added GitHub CI, release automation and contribution/security guidance.
+
+This is a prerelease; see [feature status](docs/features.md) for known limitations.

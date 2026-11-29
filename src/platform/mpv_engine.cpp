@@ -1,0 +1,285 @@
+#include "platform/mpv_engine.h"
+
+#include <mpv/client.h>
+#include <mpv/render.h>
+
+#include <clocale>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <cstring>
+
+#include "util/log.h"
+
+namespace platform {
+
+MpvPlaybackEngine::MpvPlaybackEngine() : buf_(static_cast<size_t>(kW) * kH * 4, 0) {
+    std::setlocale(LC_NUMERIC, "C");  // libmpv refuses to start under another numeric locale
+    h_ = mpv_create();
+    if (!h_) { WLOG_E("mpv: mpv_create failed"); return; }
+    mpv_set_option_string(h_, "vo", "libmpv");
+    mpv_set_option_string(h_, "hwdec", "auto-copy"); // hardware decode with CPU copy for SDL software renderer
+    mpv_set_option_string(h_, "volume-max", "400");
+    // Keep PCM device negotiation; compressed passthrough needs explicit device support.
+    mpv_set_option_string(h_, "audio-spdif", "");
+    mpv_set_option_string(h_, "terminal", "no");
+    mpv_set_option_string(h_, "ytdl", "no");
+    mpv_set_option_string(h_, "input-default-bindings", "no");
+    mpv_set_option_string(h_, "input-vo-keyboard", "no");
+    mpv_set_option_string(h_, "idle", "yes");
+    mpv_set_option_string(h_, "keep-open", "no");
+    mpv_set_option_string(h_, "user-agent", "Webzy/0.1");
+    mpv_set_option_string(h_, "tls-verify", "yes");
+    if (std::filesystem::exists("/etc/ssl/certs/ca-certificates.crt")) mpv_set_option_string(h_, "tls-ca-file", "/etc/ssl/certs/ca-certificates.crt");
+    if (mpv_initialize(h_) < 0) { WLOG_E("mpv: mpv_initialize failed"); mpv_terminate_destroy(h_); h_ = nullptr; return; }
+    mpv_request_log_messages(h_, "warn");
+    mpv_observe_property(h_, 0, "time-pos", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(h_, 0, "duration", MPV_FORMAT_DOUBLE);
+
+    mpv_render_param params[] = {{MPV_RENDER_PARAM_API_TYPE, const_cast<char*>(MPV_RENDER_API_TYPE_SW)},
+                                 {MPV_RENDER_PARAM_INVALID, nullptr}};
+    if (mpv_render_context_create(&rc_, h_, params) < 0) {
+        WLOG_E("mpv: software render context failed");
+        mpv_terminate_destroy(h_);
+        h_ = nullptr;
+        rc_ = nullptr;
+        return;
+    }
+    WLOG_I("mpv: ready (client API %lu)", static_cast<unsigned long>(mpv_client_api_version()));
+}
+
+MpvPlaybackEngine::~MpvPlaybackEngine() {
+    if (rc_) mpv_render_context_free(rc_);  // must go before the handle
+    if (h_) mpv_terminate_destroy(h_);
+}
+
+void MpvPlaybackEngine::set_allow_audio_downmix(bool allow){
+    if(h_&&mpv_set_property_string(h_,"audio-channels",allow?"auto-safe":"auto")<0)WLOG_W("mpv: audio channel preference rejected");
+}
+void MpvPlaybackEngine::set_presentation_preferences(int subtitle_size,int audio_boost) {
+    if(!h_)return;
+    double scale=subtitle_size/100.0,volume=audio_boost;
+    mpv_set_property(h_,"sub-scale",MPV_FORMAT_DOUBLE,&scale);
+    mpv_set_property(h_,"volume",MPV_FORMAT_DOUBLE,&volume);
+}
+void MpvPlaybackEngine::set_hwdec(bool enabled) {
+    if (h_) mpv_set_property_string(h_, "hwdec", enabled ? "auto-copy" : "no");
+}
+
+bool MpvPlaybackEngine::using_software_video_decode() const {
+    if(!h_||!loaded_||!have_frame_)return false;
+    char* v=mpv_get_property_string(h_,"hwdec-current");
+    bool software=v&&std::strcmp(v,"no")==0; if(v)mpv_free(v); return software;
+}
+
+bool MpvPlaybackEngine::load(const webzy::PlaybackSource& src) {
+    error_message_.clear();
+    if (!ok() || src.url.empty()) {error_message_="Desktop playback backend or media source unavailable";return false;}
+    drain_events();  // discard events still queued from the previous stream before the new one starts
+    ended_ = errored_ = have_frame_ = loaded_ = false;
+    loading_ = true;
+    cache_paused_=seeking_=false;
+    want_pause_ = true;
+    pos_ms_ = src.start_ms;
+    dur_ms_ = src.duration_hint_ms;
+    preferred_audio_index_=src.hls?-1:src.preferred_audio_index;
+    preferred_subtitle_index_=src.hls?-1:src.preferred_subtitle_index;
+    if(preferred_subtitle_index_!=-1)mpv_set_property_string(h_,"sid","no");
+    mpv_set_property_string(h_, "pause", "yes");
+    set_rate(1.0);
+    char start[32];
+    std::snprintf(start, sizeof start, "%.3f", static_cast<double>(src.start_ms) / 1000.0);
+    mpv_set_property_string(h_, "start", start);
+    const char* cmd[] = {"loadfile", src.url.c_str(), nullptr};
+    const int rc = mpv_command(h_, cmd);
+    if (rc < 0) { WLOG_E("mpv: loadfile failed: %s", mpv_error_string(rc)); loading_ = false; errored_ = true; error_message_=mpv_error_string(rc);return false; }
+    return true;
+}
+
+void MpvPlaybackEngine::play() { (void)try_play(); }
+bool MpvPlaybackEngine::try_play() { if (!h_ || mpv_set_property_string(h_, "pause", "no") < 0) return false; want_pause_=false; return true; }
+void MpvPlaybackEngine::pause() { want_pause_ = true; if (h_) mpv_set_property_string(h_, "pause", "yes"); }
+
+void MpvPlaybackEngine::seek_ms(int64_t ms) { (void)try_seek_ms(ms); }
+bool MpvPlaybackEngine::try_seek_ms(int64_t ms) {
+    if (!h_) return false;
+    drain_events();
+    if (!loaded_) return false;
+    char t[32];
+    std::snprintf(t, sizeof t, "%.3f", static_cast<double>(ms < 0 ? 0 : ms) / 1000.0);
+    const char* cmd[] = {"seek", t, "absolute+exact", nullptr};
+    if (mpv_command(h_, cmd) < 0) return false;
+    seeking_=true;
+    return true;
+}
+
+void MpvPlaybackEngine::set_rate(double rate) { if(h_) mpv_set_property(h_, "speed", MPV_FORMAT_DOUBLE, &rate); }
+
+void MpvPlaybackEngine::stop() {
+    if (h_) { const char* cmd[] = {"stop", nullptr}; mpv_command(h_, cmd); }
+    loading_ = loaded_ = ended_ = errored_ = have_frame_ = false;
+    pos_ms_ = dur_ms_ = 0;
+    cache_paused_=seeking_=false;
+    preferred_audio_index_=preferred_subtitle_index_=-1;
+    if (h_) drain_events();  // the stop's own end-of-file event must not be mistaken for the next stream's
+    loading_ = loaded_ = ended_ = errored_ = false;
+}
+
+webzy::PlaybackState MpvPlaybackEngine::state() const {
+    if (errored_) return webzy::PlaybackState::Error;
+    if (ended_) return webzy::PlaybackState::Ended;
+    if (loading_ && !loaded_) return webzy::PlaybackState::Loading;
+    if (!loaded_) return webzy::PlaybackState::Idle;
+    return want_pause_ ? webzy::PlaybackState::Paused : webzy::PlaybackState::Playing;
+}
+
+void MpvPlaybackEngine::drain_events() {
+    for (;;) {
+        mpv_event* ev = mpv_wait_event(h_, 0);
+        if (ev->event_id == MPV_EVENT_NONE) return;
+        switch (ev->event_id) {
+            case MPV_EVENT_SEEK: seeking_=true; break;
+            case MPV_EVENT_PLAYBACK_RESTART: seeking_=false; break;
+            case MPV_EVENT_FILE_LOADED: {
+                loaded_=true;loading_=false;
+                for(const auto& t:tracks())if(t.stream_index>=0){
+                    if(t.type=="audio"&&t.stream_index==preferred_audio_index_&&!t.selected)select_track("audio",t.id);
+                    if(t.type=="sub"&&t.stream_index==preferred_subtitle_index_&&!t.selected)select_track("sub",t.id);
+                }
+                preferred_audio_index_=preferred_subtitle_index_=-1;
+                WLOG_I("mpv: file loaded");break;
+            }
+            case MPV_EVENT_END_FILE: {
+                const auto* ef = static_cast<mpv_event_end_file*>(ev->data);
+                seeking_=false;
+                if (!loading_ && !loaded_) break;  // belongs to a stream we already stopped
+                if (ef->reason == MPV_END_FILE_REASON_EOF) { ended_ = true; WLOG_I("mpv: end of file"); }
+                else if (ef->reason == MPV_END_FILE_REASON_ERROR) {
+                    errored_ = true;error_message_=mpv_error_string(ef->error);
+                    WLOG_E("mpv: playback error: %s", mpv_error_string(ef->error));
+                }
+                break;
+            }
+            case MPV_EVENT_PROPERTY_CHANGE: {
+                const auto* p = static_cast<mpv_event_property*>(ev->data);
+                if (!loaded_) break;  // stale values from the previous stream until the new one is up
+                if (p->format == MPV_FORMAT_DOUBLE && p->data) {
+                    const double v = *static_cast<double*>(p->data);
+                    if (std::strcmp(p->name, "time-pos") == 0) pos_ms_ = static_cast<int64_t>(v * 1000.0);
+                    else if (std::strcmp(p->name, "duration") == 0) dur_ms_ = static_cast<int64_t>(v * 1000.0);
+                }
+                break;
+            }
+            case MPV_EVENT_LOG_MESSAGE: {
+                const auto* m = static_cast<mpv_event_log_message*>(ev->data);
+                std::string text = m->text ? m->text : "";
+                while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+                WLOG_W("mpv[%s] %s", m->prefix ? m->prefix : "", text.c_str());
+                break;
+            }
+            default: break;
+        }
+    }
+}
+
+void MpvPlaybackEngine::render_frame() {
+    int size[2] = {kW, kH};
+    size_t stride = static_cast<size_t>(kW) * 4;
+    const char* fmt = "rgb0";
+    mpv_render_param p[] = {{MPV_RENDER_PARAM_SW_SIZE, size},
+                            {MPV_RENDER_PARAM_SW_FORMAT, const_cast<char*>(fmt)},
+                            {MPV_RENDER_PARAM_SW_STRIDE, &stride},
+                            {MPV_RENDER_PARAM_SW_POINTER, buf_.data()},
+                            {MPV_RENDER_PARAM_INVALID, nullptr}};
+    if (mpv_render_context_render(rc_, p) >= 0) have_frame_ = true;
+}
+
+void MpvPlaybackEngine::update(int) {
+    if (!ok()) return;
+    drain_events();
+    int paused=0;
+    if(loaded_ && mpv_get_property(h_, "paused-for-cache", MPV_FORMAT_FLAG, &paused)>=0) cache_paused_=paused!=0;
+    if (mpv_render_context_update(rc_) & MPV_RENDER_UPDATE_FRAME) render_frame();
+}
+
+namespace {
+std::string get_prop(mpv_handle* h, const std::string& name) {
+    char* v = mpv_get_property_string(h, name.c_str());
+    if (!v) return {};
+    std::string out = v;
+    mpv_free(v);
+    return out;
+}
+}  // namespace
+
+std::vector<std::string> MpvPlaybackEngine::playback_details() {
+    std::vector<std::string> out;
+    if(!ok()||!loaded_)return out;
+    auto add=[&](const char* label,const char* property){auto value=get_prop(h_,property);if(!value.empty())out.push_back(std::string(label)+value);};
+    add("Decoded video: ","video-codec");
+    auto w=get_prop(h_,"width"),h=get_prop(h_,"height");if(!w.empty()&&!h.empty())out.push_back("Video dimensions: "+w+" x "+h);
+    add("Decoded audio: ","audio-codec-name");
+    add("Dropped frames: ","frame-drop-count");
+    add("Video bitrate (bits/s): ","video-bitrate");
+    add("Audio bitrate (bits/s): ","audio-bitrate");
+    auto hw=get_prop(h_,"hwdec-current");out.push_back("Hardware decoding: "+(hw.empty()||hw=="no"?std::string("Software"):hw));
+    auto fmt=get_prop(h_,"audio-out-params/format");
+    auto in=get_prop(h_,"audio-params/channel-count"),output=get_prop(h_,"audio-out-params/channel-count");
+    if(!fmt.empty()){
+        bool passthrough=fmt.find("spdif")!=std::string::npos;
+        out.insert(out.begin(),"Audio path: "+(passthrough?std::string("Compressed passthrough"):std::string("libmpv decoded PCM"))+(in.empty()||output.empty()?std::string{}:std::string(" / ")+in+" -> "+output+" ch"));
+        if(!passthrough&&!in.empty()&&!output.empty()&&std::atoi(output.c_str())<std::atoi(in.c_str()))out.insert(out.begin()+1,"Audio channels reduced in player output");
+    }
+    add("Audio output format: ","audio-out-params/format");
+    add("Audio output layout: ","audio-out-params/channels");
+    return out;
+}
+
+std::vector<webzy::Track> MpvPlaybackEngine::tracks() {
+    std::vector<webzy::Track> out;
+    if (!ok() || !loaded_) return out;
+    const int n = std::atoi(get_prop(h_, "track-list/count").c_str());
+    for (int i = 0; i < n; ++i) {
+        const std::string base = "track-list/" + std::to_string(i) + "/";
+        const std::string type = get_prop(h_, base + "type");
+        if (type != "audio" && type != "sub") continue;
+        webzy::Track t;
+        t.type = type;
+        t.id = std::atoi(get_prop(h_, base + "id").c_str());
+        auto index=get_prop(h_,base+"ff-index");
+        if(!index.empty()&&index.size()<6&&index.find_first_not_of("0123456789")==std::string::npos)t.stream_index=std::atoi(index.c_str());
+        t.title = get_prop(h_, base + "title");
+        t.lang = get_prop(h_, base + "lang");
+        t.codec = get_prop(h_, base + "codec");
+        t.channels = std::atoi(get_prop(h_, base + "demux-channel-count").c_str());
+        t.selected = get_prop(h_, base + "selected") == "yes";
+        t.forced = get_prop(h_, base + "forced") == "yes";
+        t.is_default = get_prop(h_, base + "default") == "yes";
+        if (t.id > 0) out.push_back(std::move(t));
+    }
+    return out;
+}
+
+void MpvPlaybackEngine::select_track(const std::string& type, int id) {
+    if (!h_) return;
+    const std::string v = id > 0 ? std::to_string(id) : "no";
+    mpv_set_property_string(h_, type == "audio" ? "aid" : "sid", v.c_str());
+}
+
+void MpvPlaybackEngine::set_subtitle_delay_ms(int ms){if(h_){double seconds=ms/1000.0;mpv_set_property(h_,"sub-delay",MPV_FORMAT_DOUBLE,&seconds);}}
+
+void MpvPlaybackEngine::set_preferences(const std::string& audio_lang, bool subtitles_on, const std::string& subtitle_lang) {
+    if (!h_) return;
+    mpv_set_property_string(h_, "alang", audio_lang.c_str());
+    mpv_set_property_string(h_, "slang", subtitle_lang.c_str());
+    mpv_set_property_string(h_, "sid", subtitles_on ? "auto" : "no");
+    mpv_set_property_string(h_, "aid", "auto");
+}
+
+bool MpvPlaybackEngine::video_frame(webzy::VideoFrame& out) {
+    if (!have_frame_) return false;
+    out = {buf_.data(), kW, kH, kW * 4};
+    return true;
+}
+
+}  // namespace platform

@@ -1,0 +1,92 @@
+#include "net/curl_http.h"
+
+#include <curl/curl.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+
+#include "util/log.h"
+
+namespace net {
+
+namespace {
+struct BodySink { std::string& body; size_t max; };
+size_t on_body(char* p, size_t sz, size_t n, void* user) {
+    auto& sink = *static_cast<BodySink*>(user);
+    if (sink.max && sz*n > sink.max - sink.body.size()) return 0;
+    sink.body.append(p, sz * n);
+    return sz * n;
+}
+int on_progress(void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    const auto& cancel = *static_cast<const Cancelled*>(user);
+    try { return cancel && cancel() ? 1 : 0; } catch (...) { return 1; }
+}
+}  // namespace
+
+CurlHttp::CurlHttp() { curl_global_init(CURL_GLOBAL_DEFAULT); }
+CurlHttp::~CurlHttp() { curl_global_cleanup(); }
+
+HttpResponse CurlHttp::send(const HttpRequest& req) {
+    HttpResponse out;
+    if (req.cancelled && req.cancelled()) { out.error = "cancelled"; return out; }
+    CURL* h = curl_easy_init();
+    if (!h) { out.error = "curl init failed"; return out; }
+    curl_slist* hdrs = nullptr;
+    for (const auto& [k, v] : req.headers) hdrs = curl_slist_append(hdrs, (k + ": " + v).c_str());
+
+    curl_easy_setopt(h, CURLOPT_URL, req.url.c_str());
+    if (const char* ca = std::getenv("SSL_CERT_FILE"); ca && *ca) curl_easy_setopt(h, CURLOPT_CAINFO, ca);
+    curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 2L);
+    curl_easy_setopt(h, CURLOPT_HTTPHEADER, hdrs);
+    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, on_body);
+    BodySink sink{out.body,req.max_body_bytes};
+    curl_easy_setopt(h, CURLOPT_WRITEDATA, &sink);
+    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, req.follow_redirects ? 1L : 0L);
+    curl_easy_setopt(h, CURLOPT_MAXREDIRS, 5L);
+    if(req.https_only){
+#if LIBCURL_VERSION_NUM >= 0x075500
+        curl_easy_setopt(h,CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(h,CURLOPT_REDIR_PROTOCOLS_STR,"https");
+#else
+        curl_easy_setopt(h,CURLOPT_PROTOCOLS,CURLPROTO_HTTPS);curl_easy_setopt(h,CURLOPT_REDIR_PROTOCOLS,CURLPROTO_HTTPS);
+#endif
+    }
+    curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);  // required when used from threads
+    curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(h, CURLOPT_USERAGENT, "Webzy/0.1");
+    curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, static_cast<long>(req.timeout_ms));
+    if (req.cancelled) {
+        curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, on_progress);
+        curl_easy_setopt(h, CURLOPT_XFERINFODATA, &req.cancelled);
+    }
+    curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(std::min(req.timeout_ms, 8000)));
+    if (req.method == "POST") {
+        curl_easy_setopt(h, CURLOPT_POST, 1L);
+        curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE, static_cast<long>(req.body.size()));
+        curl_easy_setopt(h, CURLOPT_COPYPOSTFIELDS, req.body.c_str());
+    } else if (req.method != "GET") {
+        curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, req.method.c_str());
+        if (!req.body.empty()) curl_easy_setopt(h, CURLOPT_COPYPOSTFIELDS, req.body.c_str());
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const CURLcode rc = curl_easy_perform(h);
+    if (rc != CURLE_OK) out.error = curl_easy_strerror(rc);
+    else {
+        long code = 0;
+        curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
+        out.status = static_cast<int>(code);
+    }
+    const long ms = static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+    const bool image = req.url.find("/photo/:/transcode") != std::string::npos;
+    const auto lvl = (!out.error.empty() || out.status >= 400) ? util::LogLevel::Warn : (image ? util::LogLevel::Debug : util::LogLevel::Info);
+    util::logf(lvl, "HTTP %s %s -> %s (%ld ms, %zu bytes)", req.method.c_str(), req.url.c_str(),
+               out.error.empty() ? std::to_string(out.status).c_str() : out.error.c_str(), ms, out.body.size());
+    curl_slist_free_all(hdrs);
+    curl_easy_cleanup(h);
+    return out;
+}
+
+}  // namespace net

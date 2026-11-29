@@ -1,0 +1,554 @@
+// The app's screens. Work that touches the network runs through ctx.exec; callbacks capture
+// only `this` in the *done* lambda (guarded by the screen's Lifetime), never in the work lambda.
+#pragma once
+#include "media/srt.h"
+#include "media/ass_overlay.h"
+#include "ui/seek_preview.h"
+#include "ui/player_controls.h"
+#include "app/channel_favorites.h"
+#include <memory>
+#include <atomic>
+#include <mutex>
+#include <unordered_set>
+#include <string>
+#include <vector>
+
+#include "plex/livetv.h"
+#include "plex/models.h"
+#include "ui/focus.h"
+#include "ui/options_menu.h"
+#include "ui/screen.h"
+#include "watch_together/player_adapter.h"
+
+namespace screens {
+
+using ui::AppContext;
+using ui::Key;
+
+// Shared text helpers for cards and lists.
+std::string item_title(const plex::MediaItem& it);
+std::string item_subtitle(const plex::MediaItem& it);
+std::string item_ratings(const plex::MediaItem& it);
+double item_progress(const plex::MediaItem& it);  // 0..1, or -1 when not started
+
+class LoginScreen final : public ui::Screen {
+public:
+    using Screen::Screen;
+    void on_enter() override;
+    void on_key(Key k) override;
+    void update(int dt_ms) override;
+    void draw(ui::IRenderer& r) override;
+private:
+    void create_pin();
+    plex::Pin pin_;
+    bool have_pin_ = false, creating_ = false, polling_ = false;
+    int poll_ms_ = 0, retry_ms_ = 0;
+    std::string error_;
+};
+
+class ProfileScreen final : public ui::Screen {
+public:
+    // automatic: shown right after sign-in; skipped when the account has no other profiles.
+    ProfileScreen(AppContext& c, bool automatic) : Screen(c), automatic_(automatic), grid_(5, 0), pad_(3, 12) {}
+    void on_enter() override;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    void select(int index);
+    void submit_switch(const std::string& pin);
+    void proceed();
+    bool automatic_, loaded_ = false, busy_ = false, pin_mode_ = false;
+    std::vector<plex::HomeUser> users_;
+    std::string error_, pin_;
+    int target_ = -1;
+    ui::FocusGrid grid_, pad_;
+};
+
+class BootScreen final : public ui::Screen {
+public:
+    using Screen::Screen;
+    void on_enter() override;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int) override {}
+private:
+    void connect();
+    bool busy_ = false;
+    std::string error_;
+};
+
+class HomeScreen final : public ui::Screen {
+public:
+    ~HomeScreen() override;
+    std::optional<plex::MediaItem> glasshouse_item(const std::string& id) const;
+    bool glasshouse_loaded() const {return glasshouse_cw_ready_&&glasshouse_recent_ready_;}
+    void glasshouse_refresh(){load_continue();load_discovery();}
+    void publish_glasshouse();
+    using Screen::Screen;
+    void on_enter() override;
+    void on_resume() override;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    struct Tile { std::string label; int kind; /*0 search, 1 library, 2 sign out, 3 switch profile, 4 live tv, 5 settings*/ plex::Library lib; };
+    bool on_pointer_click(int x,int y) override;
+    void load_libraries();
+    void load_continue();
+    void load_discovery();
+    void load_cloud_shelves();
+    void replace_shelf_group(std::vector<plex::Hub> hubs, int group);
+    bool drawer_open_=false;
+    int drawer_return_row_=1;
+    int drawer_logo_=0;
+    std::vector<plex::Hub> discovery_;
+    std::vector<int> discovery_cols_;
+    std::vector<Tile> tiles() const;
+    void handle_error(const std::string& err, bool unauthorized);
+    std::vector<plex::Library> libs_;
+    std::vector<plex::MediaItem> cw_;
+    bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false;
+    bool glasshouse_cw_ready_=false,glasshouse_recent_ready_=false;
+    std::vector<plex::MediaItem> glasshouse_recent_;
+    std::string error_;
+    int row_ = 1, cw_col_ = 0, tile_col_ = 0, shelf_first_=0;
+};
+
+// Cloud titles must never be passed to a local server as rating keys.
+class CatalogScreen final : public ui::Screen {
+public:
+    CatalogScreen(AppContext& c,bool watchlist):Screen(c),watchlist_(watchlist){}
+    CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
+    void on_enter() override { if(single_)open_title();else load(); }
+    void on_resume() override;
+    void update(int dt_ms) override;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    void load(int offset=0);
+    void action(int id);
+    void open_title();
+    bool on_pointer_click(int x,int y) override;
+    void open_catalog_filters();
+    void choose_catalog_filter(int column,int value);
+    void apply_catalog_filters();
+    void more_catalog();
+    bool catalog_page_busy_=false,catalog_dirty_=false;
+    bool catalog_sources_requested_=false;
+    unsigned catalog_generation_=0;
+    size_t catalog_next_source_=0;
+    std::vector<plex::Hub> catalog_sources_;
+    void refresh_catalog_results();
+    ui::OptionsMenu catalog_filters_;
+    std::vector<plex::Hub> all_hubs_;
+    std::vector<std::string> catalog_genres_{"Action","Adventure","Animation","Biography","Comedy","Crime","Documentary","Drama","Family","Fantasy","History","Horror","Music","Musical","Mystery","Reality TV","Romance","Science Fiction","Sport","Thriller","War","Western"};
+    bool catalog_filtered() const { return catalog_type_||catalog_genre_||catalog_sort_; }
+    void collect_catalog_genres();
+    int catalog_type_=0, catalog_genre_=0, catalog_sort_=0;
+    bool catalog_filter_focus_=false;
+    std::unordered_set<std::string> hydrated_;
+    std::string preview_key_;
+    int preview_delay_=0;
+    bool preview_busy_=false,resolving_=false;
+    bool watchlist_=false,busy_=false,details_=false,more_=false,single_=false;
+    int row_=0,col_=0,offset_=0,action_=0;
+    std::vector<plex::Hub> hubs_;
+    std::string status_;
+};
+
+class LibraryScreen final : public ui::Screen {
+public:
+    LibraryScreen(AppContext& c, plex::Library lib) : Screen(c), lib_(std::move(lib)), grid_(kCols, 0) {}
+    void on_enter() override;
+    void on_resume() override { refresh(); }  // watched state may have changed
+    void on_key(Key k) override;
+    void update(int dt_ms) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    static constexpr int kCols = 7, kPage = 60, kVisibleRows = 2;
+    int sort_=0, watch_filter_=0, genre_=0;
+    std::vector<std::pair<std::string,std::string>> genres_;
+    bool genres_loaded_=false, filter_focus_=false;
+    
+    ui::OptionsMenu filters_menu_;
+    util::Params filters() const;
+    void open_filters();
+    void apply_filter(int column,int value);
+    bool on_pointer_click(int x,int y) override;
+    void load_more();
+    void refresh();
+    void ensure_visible();
+    plex::Library lib_;
+    std::vector<plex::MediaItem> items_;
+    int total_ = -1;
+    bool loading_ = false;
+    unsigned request_generation_=0;
+    std::string error_;
+    ui::FocusGrid grid_;
+    int first_row_ = 0;
+};
+
+class DetailScreen final : public ui::Screen {
+public:
+    DetailScreen(AppContext& c, plex::MediaItem preview,std::optional<plex::MediaItem> cloud={},std::string preferred_episode={}) : Screen(c), item_(std::move(preview)), kids_(1000, 0),preferred_episode_(std::move(preferred_episode)) {
+        if(cloud){cloud_key_=cloud->rating_key;watchlist_known_=cloud->watchlist_known;watchlisted_=cloud->watchlisted;}
+    }
+    DetailScreen(AppContext& c, plex::Person person):Screen(c),kids_(1000,0),person_(std::move(person)){}
+    void on_enter() override { load(); }
+    void on_resume() override { load(); }
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    bool on_pointer_click(int x,int y) override;
+    struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool watchlist=false; };
+    std::vector<Button> buttons() const;
+    void load();
+    void toggle_watched();
+    void update_watchlist(bool add);
+    bool watchlist_busy_=false,watchlist_known_=false;
+    bool watchlisted_=false;
+    std::string cloud_key_;
+    plex::MediaItem item_;
+    std::vector<plex::MediaItem> children_;
+    bool loaded_ = false, kids_loaded_ = false, in_children_ = false;
+    std::string error_, hint_;
+    int button_ = 0;
+    ui::FocusGrid kids_;  // single row; wide column count so Left/Right just move the index
+    std::optional<plex::Person> person_;
+    std::string preferred_episode_;
+    std::vector<plex::MediaItem> related_;
+    int shelf_=0; bool related_loaded_=false,extras_loaded_=false,kids_pending_=false;
+    int shelf_indices_[4]={0,0,0,0};
+    bool shelf_interacted_=false;
+    void draw_shelf(ui::IRenderer&,int section,int y);
+    std::vector<int> shelves() const;
+    int shelf_count() const;
+    void select_shelf(int);
+    void open_selected();
+};
+
+// Live TV: What's On, the Guide, and Recordings, plus the program sheet (watch / record).
+class LiveTvScreen final : public ui::Screen {
+public:
+    explicit LiveTvScreen(AppContext& c, bool auto_live=false, bool guide=false) : Screen(c), auto_live_(auto_live), whats_on_(kWoCols, 0) {if(guide){tab_=Tab::Guide;tab_cursor_=1;}}
+    ~LiveTvScreen() override { release_tune(); }
+    bool glasshouse_guide(){if(sheet_!=Sheet::None)return false;tab_=Tab::Guide;tab_cursor_=1;tab_focus_=false;return true;}
+    bool glasshouse_live();
+    static constexpr ui::Rect preview_rect{1392,24,448,252};
+    void set_preview(std::string channel,std::string title,std::function<void(const plex::Channel&,const plex::Program&)> select) { preview_channel_=std::move(channel);preview_title_=std::move(title);preview_select_=std::move(select);tab_=Tab::Guide;tab_cursor_=1; }
+    void set_preview_visible(bool visible,bool native){preview_visible_=visible;preview_native_=native;}
+    void on_enter() override { load(); if(!preview_select_)load_recordings(); }
+    void on_resume() override { load_recordings(); }
+    void on_key(Key k) override;
+    void update(int dt_ms) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+    bool on_pointer_click(int x, int y) override;
+private:
+    enum class Tab { WhatsOn, Guide, Recordings };
+    enum class Sheet { None, Details, Busy, StartChoice, Record, Destination, Confirm };
+    struct Row { plex::Channel ch; std::vector<plex::Program> progs; };
+    static constexpr int kWoCols = 4;
+
+    void load();
+    void load_recordings();
+    const plex::Program* current_program(const Row& r) const;
+    const plex::Program* guide_selection() const;
+    void guide_move(int dx, int dy);
+    void guide_scroll_into_view();
+    int guide_row_count() const { return preview_select_?4:6; }
+    std::string preview_channel_,preview_title_;
+    std::function<void(const plex::Channel&,const plex::Program&)> preview_select_;
+    bool preview_visible_=false,preview_native_=false;
+    unsigned tune_generation_=0;
+    void open_sheet(const plex::Program& p, const plex::Channel& c);
+    void sheet_key(Key k);
+    void draw_sheet(ui::IRenderer& r);
+    void draw_whats_on(ui::IRenderer& r);
+    void draw_guide(ui::IRenderer& r);
+    void draw_recordings(ui::IRenderer& r);
+    std::string channel_label(const std::string& id,const std::string& name) const;
+    std::string rule_channels(const plex::RecordingRule& rule) const;
+    void recordings_key(Key k);
+    void ask_cancel_grab(const plex::Grab& g);
+    void ask_delete_rule(const plex::RecordingRule& u);
+    void tune_and_watch();
+    void open_player(std::optional<int> offset);
+    void release_tune();
+    void begin_record();
+    void do_record(int template_index);
+    void submit_record(plex::RuleTemplate t);
+    std::vector<plex::Library> record_libraries_;
+    std::vector<std::pair<int,std::string>> record_targets_;
+    int record_template_=0;
+    void remove_recording();
+    std::vector<std::pair<std::string, int>> sheet_buttons() const;
+
+    app::ChannelFavorites favorites_;
+    std::string dvr_key_, error_, status_;
+    std::vector<plex::EpgProvider> providers_;
+    std::vector<Row> rows_;
+    std::vector<int> wo_rows_;  // rows with something airing now
+    int status_ms_ = 0;
+    std::vector<plex::Grab> grabs_;
+    std::vector<plex::RecordingRule> rules_;
+    bool loaded_ = false, tab_focus_ = false;
+    bool auto_live_=false;
+    Tab tab_ = Tab::WhatsOn;
+    int tab_cursor_ = 0;                     // highlighted tab chip (hover/keys); the tab changes on click or Left/Right
+    enum class RecTab { Upcoming, Rules, Completed };
+    std::vector<plex::MediaItem> completed_;
+    enum class RecArea { Chips, List, Panel };
+    RecTab rec_tab_ = RecTab::Upcoming;
+    RecArea rec_area_ = RecArea::List;
+    int panel_btn_ = 0;
+    ui::FocusGrid whats_on_;
+    int g_row_ = 0, g_first_row_ = 0, rec_idx_ = 0, wo_first_row_ = 0;
+    int64_t g_focus_time_ = 0, view_start_ = 0;
+
+    Sheet sheet_ = Sheet::None;
+    plex::Program sheet_prog_;
+    plex::Channel sheet_chan_;
+    int sheet_btn_ = 0;
+    std::optional<plex::TuneResult> tune_;
+    plex::StartChoice start_;
+    std::vector<plex::RuleTemplate> templates_;
+    std::string confirm_text_;
+    std::function<void()> confirm_yes_;
+};
+
+// Live playback of a tuned channel. Keeps the tuner session alive and releases it on exit.
+class LivePlayerScreen final : public ui::Screen {
+public:
+    LivePlayerScreen(AppContext& c, plex::TuneResult tune, plex::Program program, plex::Channel channel, std::optional<int> offset_seconds, std::string dvr = {}, std::vector<std::pair<plex::Channel,plex::Program>> channels = {})
+        : Screen(c), tune_(std::move(tune)), prog_(std::move(program)), chan_(std::move(channel)), offset_(offset_seconds), dvr_(std::move(dvr)), channels_(std::move(channels)) {}
+    ~LivePlayerScreen() override;
+    bool glasshouse_active() const {return started_&&!finished_&&!switching_&&error_.empty()&&ctx_.player.first_frame_shown();}
+    std::string glasshouse_channel_id() const {return glasshouse_active()?chan_.key:std::string{};}
+    bool glasshouse_channel(int direction){if(!glasshouse_active()||channels_.size()<2)return false;if(guide_)close_guide();menu_.close();switch_channel(direction);return switching_;}
+    bool glasshouse_guide(){if(!glasshouse_active())return false;open_guide();return bool(guide_);}
+    void on_enter() override;
+    void on_key(Key k) override;
+    void on_key_down(Key k, bool repeat) override;
+    void on_key_up(Key k) override;
+    void cancel_input() override { preview_.cancel(); }
+    bool accepts_repeat(Key k) const override { return (menu_.is_open() || controls_.focus>=0) && Screen::accepts_repeat(k); }
+    void update(int dt_ms) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+    void on_pointer_move(int x,int y) override { if(guide_)guide_->on_pointer_move(x,y);else Screen::on_pointer_move(x,y); }
+    bool on_pointer_click(int x, int y) override;
+private:
+    ui::SeekPreview preview_;
+    std::optional<int64_t> committed_seek_;
+    int committed_seek_ms_=0;
+    void seek_relative(int64_t delta_ms);
+    void release_tuner();
+    void request_stream(std::optional<int> offset);   // (re)start the HLS stream with the current quality
+    void open_menu(int column = -1);
+    void activate_control();
+    ui::PlayerControls controls_;
+    std::vector<std::string> diagnostic_lines_;
+    int diagnostic_ms_=0;
+    void menu_select(int col, int value);
+    void heartbeat(const char* state);
+    void finish();
+    int64_t watching_epoch() const;
+    plex::PlexServer::PlaybackDecision server_decision_;
+    plex::TuneResult tune_;
+    plex::Program prog_;
+    plex::Channel chan_;
+    std::optional<int> offset_;
+    double stream_start_epoch_ = 0;
+    std::string error_;
+    bool started_ = false, finished_ = false, tuner_released_ = false;
+    bool remembered_channel_=false;
+    std::string dvr_;
+    std::vector<std::pair<plex::Channel,plex::Program>> channels_;
+    struct TunerGate { std::mutex mutex; bool stopped=false; };
+    std::shared_ptr<TunerGate> tuner_gate_=std::make_shared<TunerGate>();
+    bool switching_=false;
+    std::string switching_title_;
+    void switch_channel(int direction);
+    void switch_to(std::pair<plex::Channel,plex::Program> target);
+    void open_guide();
+    void close_guide();
+    void apply_guide_selection();
+    std::unique_ptr<LiveTvScreen> guide_;
+    std::optional<std::pair<plex::Channel,plex::Program>> guide_selection_;
+    bool guide_plane_=false,guide_plane_attempted_=false;
+    int beat_ms_ = 0, overlay_ms_ = 5000, quality_ = 0;
+    ui::OptionsMenu menu_;
+};
+
+class PlayerScreen final : public ui::Screen {
+public:
+    PlayerScreen(AppContext& c, plex::MediaItem item, int64_t start_ms,
+                 std::shared_ptr<plex::PlexServer> server = {}, std::string ref = {})
+        : Screen(c), item_(std::move(item)), start_ms_(start_ms), server_(server?std::move(server):c.server), party_ref_(std::move(ref)), adapter_(c.player) {}
+    ~PlayerScreen() override;
+    void on_enter() override;
+    void on_key(Key k) override;
+    void on_key_down(Key k, bool repeat) override;
+    void on_key_up(Key k) override;
+    void cancel_input() override { preview_.cancel(); }
+    bool accepts_repeat(Key k) const override { return (menu_.is_open() || party_panel_ || controls_.focus>=0) && Screen::accepts_repeat(k); }
+    void update(int dt_ms) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+    bool on_pointer_click(int x, int y) override;
+private:
+    ui::SeekPreview preview_;
+    std::optional<int64_t> committed_seek_;
+    int committed_seek_ms_=0;
+    enum class Mode { Direct, Transcode };
+    void start(int64_t start_ms);                       // (re)start the stream with the current choices
+    void begin_stream(const std::string& url, int64_t engine_start_ms);
+    int64_t pos() const;                                // position in the whole item, whatever the mode
+    int64_t duration() const;
+    void seek_to(int64_t abs_ms);
+    void apply_initial_choices();
+    void apply_server_track_preferences();
+    bool server_bitmap(const std::string& codec, bool external = false) const;
+    bool select_server_bitmap(int id, int64_t at);
+    bool server_bitmap_selected() const;
+    std::string playback_error(std::string reason) const;
+    void start_initial_playback();
+    void open_menu(int column = -1);
+    void activate_control();
+    ui::PlayerControls controls_;
+    std::vector<std::string> diagnostic_lines_;
+    int diagnostic_ms_=0;
+    void menu_select(int col, int value);
+    void report(const char* state);
+    void finish();
+    plex::MediaItem item_;
+    int64_t start_ms_;
+    std::string session_, error_;
+    std::shared_ptr<plex::PlexServer> server_;
+    std::string party_ref_;
+    watch_together::PlayerAdapter adapter_;
+    bool party_playback_=false, attached_=false, publishing_=false;
+    int64_t party_epoch_=-1;
+    int publish_wait_ms_=0;
+    int party_diag_ms_=0;
+    bool stream_started_=false;
+    bool software_fallback_=false; int software_probe_ms_=0;
+    std::shared_ptr<std::atomic<bool>> publish_cancel_=std::make_shared<std::atomic<bool>>(false);
+    void detach_party();
+    void start_party();
+    struct PartyAction { std::string label; std::function<void()> run; };
+    std::vector<PartyAction> party_actions();
+    void draw_party_panel(ui::IRenderer&);
+    bool party_panel_=false;
+    int party_focus_=0;
+    int report_ms_ = 0, overlay_ms_ = 4000;
+    bool finished_ = false, starting_ = false;
+    Mode mode_ = Mode::Direct;
+    plex::PlexServer::PlaybackDecision server_decision_;
+    std::string playback_request_;
+    int session_poll_ms_=0;
+    bool session_poll_pending_=false;
+    int quality_ = 0, audio_id_ = 0, sub_id_ = 0;      // quality index; Plex stream ids (0 = default / off)
+    int64_t offset_ms_ = 0;                             // transcoded streams start at this point of the item
+    ui::OptionsMenu menu_;
+    int subtitle_search_stage_=0;
+    bool subtitle_busy_=false;
+    std::string subtitle_notice_;
+    std::vector<media::SrtCue> external_cues_;
+    media::AssOverlay external_ass_;
+    bool external_styled_=false;
+    int initial_external_sub_=0;
+    int external_sub_id_=0;
+    int subtitle_delay_ms_=0;
+    int preferred_audio_index_=-1,preferred_subtitle_index_=-1;
+    void persist_stream(bool audio,int id);
+    void persist_engine_stream(bool audio,int id);
+    void timing_menu(int focus=0);
+    int subtitle_timing_focus_=0;
+    void activate_external_subtitle(int id,bool persist=true);
+    bool subtitle_timing_open_=false,server_track_override_=false;
+    std::vector<plex::PlexServer::SubtitleResult> subtitle_results_;
+    void subtitle_search_menu();
+    void subtitle_search_select(int value);
+    bool engine_tracks_[3] = {false, false, false};     // column lists the engine's own tracks (Direct Play)
+    void new_session();                                  // a restarted stream gets its own server session
+};
+
+class UpdateScreen final : public ui::Screen {
+public:
+    using Screen::Screen;
+    void on_enter() override { check(); }
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override { if(id==0||id==1)focus_=id; }
+private:
+    void check();
+    void install();
+    bool busy_=false,confirm_=false,submitted_=false;
+    int focus_=0;
+    std::string status_;
+    std::optional<app::UpdateRelease> release_;
+};
+
+class SettingsScreen final : public ui::Screen {
+public:
+    using Screen::Screen;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    bool wants_text_input() const override { return editing_relay_; }
+    void on_text(const std::string& text) override;
+    void focus_hit(int id) override;
+    bool on_pointer_click(int x,int y) override {if(profile_setting_>=0&&hit_at(x,y)<600)return true;if(shelf_setting_>=0&&hit_at(x,y)<500)return true;if(signout_choice_>=0&&hit_at(x,y)<400)return true;if(language_choice_>=0&&hit_at(x,y)<300)return true;if(editing_relay_&&hit_at(x,y)<100)return true;return Screen::on_pointer_click(x,y);}
+private:
+    int row_count() const { return 11 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec) + bool(ctx_.set_desktop_fullscreen); }
+    std::vector<int> group_rows() const;
+    void select_group(int group);
+    int group_=0,language_choice_=-1;
+    int signout_choice_=-1;
+    int shelf_setting_=-1;
+    int profile_setting_=-1;bool profiles_loading_=false;std::string profile_error_;std::vector<plex::HomeUser> profiles_;
+    bool group_focus_=false;
+    bool editing_relay_=false;
+    std::string relay_edit_, relay_error_;
+    int relay_key_=0;
+    int relay_row() const { return 5 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec); }
+    void change(int dir);
+    int row_ = 0;
+};
+
+class SearchScreen final : public ui::Screen {
+public:
+    explicit SearchScreen(AppContext& c) : Screen(c), keys_(kCols, kKeyCount) {}
+    ~SearchScreen() override { if(search_cancel_)search_cancel_->store(true); }
+    bool wants_text_input() const override { return true; }
+    void on_text(const std::string& text) override;
+    void on_key(Key k) override;
+    void update(int dt_ms) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    static constexpr int kCols = 10, kKeyCount = 39;
+    static std::string key_label(int i);
+    void run_search();
+    void changed();
+    void merge_results();
+    bool keyboard_visible() const {return !ctx_.set_desktop_fullscreen || ctx_.settings.desktop_onscreen_keyboard;}
+    std::shared_ptr<std::atomic_bool> search_cancel_;
+    std::vector<plex::MediaItem> local_,cloud_;
+    std::vector<bool> remote_;
+    bool local_pending_=false,cloud_pending_=false;
+    std::string query_;
+    std::vector<plex::MediaItem> results_;
+    bool in_results_ = false, searching_ = false;
+    int pending_ms_ = -1, result_idx_ = 0;
+    unsigned seq_ = 0;
+    std::string error_;
+    ui::FocusGrid keys_;
+};
+
+}  // namespace screens

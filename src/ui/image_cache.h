@@ -1,0 +1,44 @@
+// Fetches poster/background images off-thread and turns them into renderer textures on the
+// main thread. Bounded: least-recently-used textures are destroyed past `max_textures`
+// (the TV has little GPU memory).
+#pragma once
+#include <string>
+#include <deque>
+#include <vector>
+#include <chrono>
+#include <unordered_map>
+
+#include "net/http.h"
+#include "ui/renderer.h"
+#include "util/executor.h"
+
+namespace ui {
+
+class ImageCache {
+public:
+    ImageCache(util::Executor& exec, net::IHttpClient& http, IRenderer& r, size_t max_textures = 160, size_t max_bytes = 48*1024*1024)
+        : exec_(exec), http_(http), r_(r), max_(max_textures), max_bytes_(max_bytes) {}
+    // Texture id if ready, else 0 (and a fetch is started the first time).
+    int get(const std::string& url,int max_side=1600);
+    size_t texture_count() const;
+    static std::string disk_artwork_key(const std::string& url);
+    void prefetch_disk(std::vector<std::string> urls);
+    void pump_disk_prefetch();
+    void configure_disk(std::string directory, size_t parallel=4) { disk_=std::move(directory); parallel_=parallel; }
+private:
+    struct Entry { int tex = 0; bool loading = false, failed = false; uint64_t used = 0; size_t bytes = 0; unsigned attempts=0; std::chrono::steady_clock::time_point retry{}; };
+    void evict(const std::string& keep);
+    util::Executor& exec_;
+    net::IHttpClient& http_;
+    IRenderer& r_;
+    size_t max_, max_bytes_, bytes_=0;
+    uint64_t clock_ = 0;
+    size_t pending_=0, parallel_=2;
+    std::string disk_;
+    std::deque<std::string> disk_prefetch_;
+    bool disk_prefetch_busy_=false;
+    std::unordered_map<std::string, Entry> map_;
+    util::Lifetime life_;
+};
+
+}  // namespace ui

@@ -1,0 +1,30 @@
+// Demux test double for the native controller test, not a substitute for real FFmpeg tests.
+#include "media/packet_demux.h"
+#include <chrono>
+#include <thread>
+namespace media {
+struct PacketDemux::Impl {StreamInfo info{"H264","AC3",1280,720,12000};std::string error;std::function<bool()> cancel;int64_t pos=0;bool subtitles=false,cue_sent=false,bitmap_sent=false;int bitmap_track=0;};
+PacketDemux::PacketDemux():p_(std::make_unique<Impl>()){}
+PacketDemux::~PacketDemux()=default;
+void PacketDemux::set_audio_preference(std::string lang,int id){audio_language_=std::move(lang);audio_track_id_=id;}
+std::vector<webzy::Track> PacketDemux::audio_tracks()const{
+    bool second=audio_track_id_==3||(audio_track_id_==0&&audio_language_=="ron");
+    std::vector<webzy::Track> tracks={{2,"audio","English","eng","ac3",2,!second},{3,"audio","Romanian","ron","ac3",2,second}};if(p_->subtitles){tracks.push_back({4,"sub","English subtitles","eng","subrip"});tracks.push_back({5,"sub","PGS subtitles","eng","hdmv_pgs_subtitle"});}return tracks;
+}
+const std::vector<webzy::SubtitleFont>& PacketDemux::subtitle_fonts()const{static const std::vector<webzy::SubtitleFont> empty;return empty;}
+const StreamInfo& PacketDemux::info()const{return p_->info;}
+const std::string& PacketDemux::error()const{return p_->error;}
+bool PacketDemux::open(const std::string& path,std::function<bool()> c){return open_impl(path,std::move(c),false);}
+bool PacketDemux::open_http(const std::string& path,std::function<bool()> c){return open_impl(path,std::move(c),true);}
+bool PacketDemux::open_hls(const std::string& path,std::function<bool()> c){return open_impl(path,std::move(c),true,true);}
+bool PacketDemux::open_impl(const std::string& path,std::function<bool()> c,bool,bool){p_=std::make_unique<Impl>();p_->cancel=std::move(c);p_->subtitles=path.find("subtitles")!=path.npos;p_->info.source_audio_codec="ac3";p_->info.source_audio_channels=2;if(allow_audio_downmix_&&force_pcm_)p_->info.audio_codec="PCM";if(path.find("reject-native")!=path.npos&&!force_pcm_)p_->info.audio_codec="AC3 PLUS";if(path.find("reject-dts")!=path.npos&&!force_pcm_)p_->info.audio_codec="DTS";if(path.find("fail")!=path.npos){p_->error="synthetic open error";return false;}return true;}
+ReadResult PacketDemux::read(EncodedPacket& packet){
+    if(p_->cancel&&p_->cancel())return ReadResult::Cancelled;
+    if(p_->pos>=p_->info.duration_ms)return ReadResult::End;
+    std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    if(p_->subtitles&&!p_->cue_sent){p_->cue_sent=true;packet.bytes={72,105};packet.es=3;packet.track_id=4;packet.pts_ns=packet.dts_ns=0;packet.end_ns=12000000000LL;return ReadResult::Packet;}
+    if(p_->subtitles&&p_->bitmap_track==5&&!p_->bitmap_sent){p_->bitmap_sent=true;auto b=std::make_shared<webzy::SubtitleBitmap>();b->canvas_w=1280;b->canvas_h=720;b->rects.push_back({10,20,1,1,{255,255,255,255}});packet.bitmap=b;packet.es=4;packet.track_id=5;packet.pts_ns=packet.dts_ns=0;packet.end_ns=12000000000LL;return ReadResult::Packet;}
+    packet.bitmap.reset();packet.bytes={1,2,3,4};packet.es=1;packet.key=true;packet.pts_ns=packet.dts_ns=p_->pos*1000000;p_->pos+=40;return ReadResult::Packet;
+}
+bool PacketDemux::seek_ms(int64_t ms){p_->pos=ms;return true;}
+}

@@ -1,0 +1,118 @@
+#include "ui/widgets.h"
+
+#include <algorithm>
+#include <chrono>
+
+namespace ui {
+
+std::vector<std::string> wrap_text(IRenderer& r, std::string_view text, int px, int max_w, int max_lines) {
+    std::vector<std::string> lines;
+    std::string cur;
+    size_t i = 0;
+    bool cut = false;
+    while (i < text.size() && !cut) {
+        size_t j = text.find(' ', i);
+        if (j == std::string_view::npos) j = text.size();
+        std::string word(text.substr(i, j - i));
+        i = j + 1;
+        if (word.empty()) continue;
+        std::string trial = cur.empty() ? word : cur + " " + word;
+        if (cur.empty() || r.text_width(trial, px) <= max_w) { cur = trial; continue; }
+        lines.push_back(cur);
+        cur = word;
+        if (static_cast<int>(lines.size()) == max_lines) { cut = true; }
+    }
+    if (!cut && !cur.empty()) lines.push_back(cur);
+    if (static_cast<int>(lines.size()) > max_lines) { lines.resize(max_lines); cut = true; }
+    if (cut && !lines.empty()) lines.back() += "...";
+    return lines;
+}
+
+void draw_background(IRenderer& r) {
+    r.clear(theme::kBg);
+    r.fill_gradient({0, 0, kScreenW, kScreenH * 2 / 3}, theme::kBgTop, theme::kBg);
+}
+
+namespace {
+void card_label(IRenderer& r,const std::string& text,Rect rc,int px,Color color,bool focused,Align align){
+    const int overflow=r.text_width(text,px)-rc.w;
+    if(focused&&overflow>0){using namespace std::chrono;const auto ms=duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();const int travel=overflow*20;const int phase=int(ms%(2*travel+2400));const int offset=std::clamp((phase<1200+travel?phase-1200:2*travel+2400-phase-1200)/20,0,overflow);r.draw_marquee(text,rc,px,color,offset);}
+    else r.draw_text(text,align==Align::Center?rc.x+rc.w/2:rc.x,rc.y,px,color,align,rc.w);
+}
+void draw_badges(IRenderer& r, Rect img, const CardBadge& b) {
+    if (b.watched) {
+        r.fill_round_rect({img.x + img.w - 46, img.y + 10, 36, 36}, 18, theme::kGreen);
+        r.draw_text("\xE2\x9C\x93", img.x + img.w - 28, img.y + 12, 26, {255, 255, 255, 255}, Align::Center);  // check mark
+    } else if (b.unwatched > 0) {
+        const std::string n = std::to_string(b.unwatched);
+        const int w = std::max(40, static_cast<int>(n.size()) * 16 + 24);
+        r.fill_round_rect({img.x + img.w - w - 10, img.y + 10, w, 36}, 18, theme::kAccent);
+        r.draw_text(n, img.x + img.w - w / 2 - 10, img.y + 14, 24, theme::kAccentText, Align::Center);
+    }
+}
+
+void draw_progress(IRenderer& r, Rect img, double progress) {
+    if (progress <= 0.0) return;
+    const int bh = 8;
+    r.fill_rect({img.x, img.y + img.h - bh, img.w, bh}, theme::kBar);
+    r.fill_rect({img.x, img.y + img.h - bh, static_cast<int>(img.w * (progress > 1.0 ? 1.0 : progress)), bh}, theme::kAccent);
+}
+}  // namespace
+
+void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
+               bool focused, double progress, CardBadge badge, int image_radius) {
+    Rect img = rc;
+    r.fill_round_rect({rc.x + 4, rc.y + 10, rc.w, rc.h}, 14, theme::kShadow);
+    if (focused) {
+        img = {rc.x - 5, rc.y - 5, rc.w + 10, rc.h + 10};
+        r.fill_round_rect({img.x - 5, img.y - 5, img.w + 10, img.h + 10}, 14, theme::kText);
+    }
+    r.fill_round_rect(img, 10, theme::kPanel);
+    if (texture) r.draw_texture_rounded(texture, {img.x + 2, img.y + 2, img.w - 4, img.h - 4},image_radius);
+    else r.draw_text(title.empty() ? "?" : title.substr(0, 1), img.x + img.w / 2, img.y + img.h / 2 - 34, 68, theme::kTextDim, Align::Center);
+    draw_progress(r, {img.x + 2, img.y + 2, img.w - 4, img.h - 4}, progress);
+    draw_badges(r, img, badge);
+    const int ty = rc.y + rc.h + (focused ? 20 : 12);
+    card_label(r,title,{rc.x,ty,rc.w,32},26,focused?theme::kText:theme::kTextDim,focused,Align::Center);
+    if (!subtitle.empty()) card_label(r,subtitle,{rc.x,ty+32,rc.w,28},22,theme::kTextDim,focused,Align::Center);
+}
+
+void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
+                    bool focused, double progress) {
+    Rect img = rc;
+    r.fill_round_rect({rc.x + 4, rc.y + 10, rc.w, rc.h}, 14, theme::kShadow);
+    if (focused) {
+        img = {rc.x - 5, rc.y - 5, rc.w + 10, rc.h + 10};
+        r.fill_round_rect({img.x - 5, img.y - 5, img.w + 10, img.h + 10}, 14, theme::kText);
+    }
+    r.fill_round_rect(img, 10, theme::kPanel);
+    const Rect in{img.x + 2, img.y + 2, img.w - 4, img.h - 4};
+    if (texture) r.draw_texture_cover(texture, in);
+    r.fill_gradient({in.x, in.y + in.h * 45 / 100, in.w, in.h - in.h * 45 / 100}, {0, 0, 0, 0}, {0, 0, 0, 215});
+    card_label(r,title,{in.x+16,in.y+in.h-64,in.w-32,34},28,theme::kText,focused,Align::Left);
+    if (!subtitle.empty()) card_label(r,subtitle,{in.x+16,in.y+in.h-32,in.w-32,28},22,theme::kTextDim,focused,Align::Left);
+    draw_progress(r, in, progress);
+}
+
+void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused) {
+    r.fill_round_rect(rc, std::min(14,rc.h/4), focused ? theme::kText : theme::kPanelLight);
+    const int inset = std::min(40,std::max(12,rc.w/5));
+    int size = std::clamp(rc.h/2,20,34);
+    while(size>20 && r.text_width(label,size)>rc.w-inset) size-=2;
+    r.draw_text(label, rc.x + rc.w / 2, rc.y + (rc.h-size)/2, size, focused ? theme::kAccentText : theme::kText, Align::Center, rc.w-inset);
+}
+
+void draw_chip(IRenderer& r, Rect rc, const std::string& label, bool focused, bool selected) {
+    if (focused) r.fill_round_rect(rc, rc.h / 2, theme::kText);
+    else if (selected) r.fill_round_rect(rc, rc.h / 2, theme::kPanelLight);
+    r.draw_text(label, rc.x + rc.w / 2, rc.y + rc.h / 2 - 16, 32,
+                focused ? theme::kAccentText : (selected ? theme::kText : theme::kTextDim), Align::Center, rc.w - 24);
+}
+
+void draw_header(IRenderer& r, const std::string& left, const std::string& right) {
+    r.draw_text(left, kMargin, 44, 48, theme::kText);
+    r.fill_rect({kMargin,116,kScreenW-2*kMargin,2},theme::kPanelLight);
+    if (!right.empty()) r.draw_text(right, kScreenW - kMargin, 62, 30, theme::kTextDim, Align::Right);
+}
+
+}  // namespace ui

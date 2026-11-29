@@ -1,0 +1,16 @@
+{
+  "id": "dev.webzy.app",
+  "version": "1.0.0",
+  "vendor": "Webzy",
+  "type": "native",
+  "main": "webzy",
+  "title": "Webzy",
+  "appDescription": "Native Plex client for LG webOS (not affiliated with Plex)",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "iconColor": "#0b1020",
+  "nativeLifeCycleInterfaceVersion": 2,
+  "handlesRelaunch": false,
+  "transparent": true,
+  "requiredMemory": 160
+}

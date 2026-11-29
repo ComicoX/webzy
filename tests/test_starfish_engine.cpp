@@ -1,0 +1,150 @@
+#include "platform/webos/starfish_engine.h"
+#include "watch_together/player_adapter.h"
+#include "owp/party.h"
+#include <chrono>
+#include <iostream>
+#include <thread>
+#include <cstdlib>
+#include <cstring>
+#include <array>
+#include <algorithm>
+using webzy::PlaybackState;
+using namespace std::chrono_literals;
+static int windows=0;
+static std::array<int,4> last_viewport{};
+extern "C" const char* SDL_webOSCreateExportedWindow(int){++windows;return "test-window";}
+extern "C" int SDL_webOSSetExportedWindow(const char*,void*,void* dst){std::memcpy(last_viewport.data(),dst,sizeof(last_viewport));return 1;}
+extern "C" void SDL_webOSDestroyExportedWindow(const char*){--windows;}
+static void check(bool ok,const char* message){if(!ok){std::cerr<<"FAIL: "<<message<<'\n';std::exit(1);}}
+template<class Predicate> static bool until(platform::webos::StarfishEngine& p,Predicate pred){auto end=std::chrono::steady_clock::now()+5s;while(std::chrono::steady_clock::now()<end){p.update(5);if(pred())return true;std::this_thread::sleep_for(5ms);}return false;}
+namespace {
+struct Host final:owp::IPartyHost {
+    int open(const std::string&)override{return 1;}
+    void send(int,const std::string&)override{}
+    void close(int,int)override{}
+    double random()override{return 0;}
+};
+const char* peers=R"([{"peerId":"p1","name":"Host","client":"Plezy/1","host":true,"connected":true,"player":"ready","match":null,"offsetMs":0},{"peerId":"p2","name":"TV","client":"Webzy/0.1","host":false,"connected":true,"player":"idle","match":null,"offsetMs":0}])";
+std::string room(int rev,const char* phase,int pos,int at,bool media=false){
+    return std::string("{\"type\":\"room\",\"rev\":")+std::to_string(rev)+",\"code\":\"K7MQ2X\",\"epoch\":1,\"phase\":\""+phase+"\",\"positionMs\":"+std::to_string(pos)+",\"atMs\":"+std::to_string(at)+",\"rate\":1,\"control\":\"host\",\"locked\":false,\"waitingOn\":[],\"participants\":"+peers+(media?R"(,"media":{"kind":"movie","title":"Fixture","year":2020,"durationMs":12000,"ids":{"imdb":"tt0113277"}})":"")+"}";
+}
+void party_native(platform::webos::StarfishEngine& engine){
+    Host host;owp::Party party(host,{"TV","Webzy/0.1",true});
+    watch_together::PlayerAdapter adapter(engine);
+    check(party.join("wss://relay.test/v1/ws","K7MQ2X").empty(),"M7 join");party.on_open(1);
+    party.on_text(1,std::string(R"({"type":"joined","code":"K7MQ2X","you":{"peerId":"p2","token":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},"serverTime":1000000,"media":null,"room":{"rev":1,"code":"K7MQ2X","epoch":0,"phase":"idle","positionMs":0,"atMs":1000000,"rate":1,"control":"host","locked":false,"waitingOn":[],"participants":)")+peers+"}}");
+    party.on_text(1,R"({"type":"pong","id":1,"serverTime":1000000})");
+    check(party.connection()==owp::ConnState::Connected,"M7 connected");
+    party.on_text(1,room(2,"paused",2500,1000000,true));
+    check(engine.load({"http://test.invalid/fixture",0,12000}),"M7 load native media");
+    party.set_match("ref",owp::MatchState::Matched);party.attach_player(&adapter,"ref");
+    check(party.bound(),"M7 binds native adapter");
+    int64_t now=0;
+    auto pump=[&](auto condition){return until(engine,[&]{now+=5;party.advance(now);adapter.pump(party,5);party.player_changed();return condition();});};
+    check(pump([&]{return party.player_state()==owp::PlayerState::Ready&&engine.state()==PlaybackState::Paused&&engine.position_ms()>=2500;}),"M7 ready after native async seek");
+    party.on_text(1,room(3,"playing",2500,1000000+now));
+    check(pump([&]{return engine.state()==PlaybackState::Playing;}),"M7 remote play");
+    party.on_text(1,room(4,"paused",static_cast<int>(engine.position_ms()),1000000+now));
+    check(pump([&]{return engine.state()==PlaybackState::Paused;}),"M7 remote pause");
+    now+=2500;party.advance(now);party.on_text(1,room(5,"paused",7000,1000000+now));
+    check(pump([&]{return !engine.seek_pending()&&party.player_state()==owp::PlayerState::Ready&&engine.position_ms()>=7000;}),"M7 remote seek while paused");
+    // Rebind on an audio reload; newer room state must drive the replacement session.
+    party.detach_player();adapter.abort(party);engine.select_track("audio",3);
+    party.on_text(1,room(6,"paused",4000,1000000+now));
+    party.attach_player(&adapter,"ref");
+    now+=2500;
+    check(pump([&]{return !engine.seek_pending()&&engine.state()==PlaybackState::Paused&&engine.first_frame_shown()&&std::llabs(engine.position_ms()-4000)<1000;}),"room rebind after audio reload");
+    party.leave();party.detach_player();adapter.abort(party);engine.stop();check(windows==0,"M7 leave releases native plane");
+    std::cout<<"M7 scripted relay + real native controller (fake firmware and demux): passed\n";
+}
+}
+int main(){
+    platform::webos::StarfishEngine p;
+    check(p.available(),"fake firmware ABI");check(p.supports_hls(),"HLS capability");
+    check(p.load({"http://test.invalid/fixture",0,12000}),"initial load");
+    check(until(p,[&]{return p.state()==PlaybackState::Paused&&p.first_frame_shown();}),"paused preroll");
+    check(p.hardware_video_plane(),"owner thread placement");
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Effective audio gain: 100%")!=info.end(),"native unity reference");check(std::find(info.begin(),info.end(),"Audio path: Native compressed / TV decoder")!=info.end(),"default TV session prefers native");}
+    check(p.set_video_viewport(1392,24,448,252)&&last_viewport==std::array<int,4>{1392,24,448,252}&&windows==1,"native guide scales the existing exported window");
+    check(!p.set_video_viewport(1900,0,448,252),"offscreen native viewport rejected");
+    check(p.set_video_viewport(0,0,1920,1080)&&last_viewport==std::array<int,4>{0,0,1920,1080}&&windows==1,"native guide restores fullscreen without creating a second window");
+    check(p.try_seek_ms(2500),"seek accepted");check(p.seek_pending(),"seek pending");
+    for(int i=0;i<30;++i)check(p.try_seek_ms(2500),"duplicate seek accepted without requeue");
+    check(until(p,[&]{return !p.seek_pending()&&p.state()==PlaybackState::Paused;}),"paused seek landed");
+    check(p.position_ms()>=2500&&p.position_ms()<3500,"seek target position");
+    for(int i=0;i<40;++i){check(p.try_seek_ms(2500),"landed duplicate accepted");check(!p.seek_pending(),"landed duplicate does not restart seek");}
+    check(p.try_play(),"play accepted");
+    check(until(p,[&]{return p.state()==PlaybackState::Playing&&p.position_ms()>3000;}),"play after seek");
+    p.pause();check(until(p,[&]{return p.state()==PlaybackState::Paused;}),"pause");
+    auto before=p.position_ms();std::this_thread::sleep_for(40ms);check(p.position_ms()==before,"paused position stable");
+    check(p.tracks().size()==2&&p.tracks()[0].selected,"native audio track list");
+    p.select_track("audio",3);
+    check(until(p,[&]{return !p.seek_pending()&&p.state()==PlaybackState::Paused&&p.first_frame_shown();}),"audio track reload preserves pause");
+    check(p.tracks().size()==2&&p.tracks()[1].selected,"explicit native audio track selected");
+    check(std::llabs(p.position_ms()-before)<1000,"audio track reload preserves position");
+    p.stop();check(windows==0&&p.state()==PlaybackState::Idle,"unload and plane release");
+    check(p.load({"http://test.invalid/reject-native",2500,12000}),"native rejection fixture starts");
+    check(until(p,[&]{return p.first_frame_shown()&&!p.seek_pending()&&p.state()==PlaybackState::Paused;}),"native refusal retries PCM and resumes");
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Native audio input: PCM (local PCM path)")!=info.end(),"retry uses compatibility PCM");}
+    check(p.position_ms()>=2500,"fallback preserves resume offset");
+    p.stop();check(windows==0,"retry plane released");
+    check(p.load({"http://test.invalid/reject-dts",1500,12000,false,2,-2}),"DTS native rejection fixture starts with preferred track");
+    check(until(p,[&]{return p.first_frame_shown()&&!p.seek_pending()&&p.state()==PlaybackState::Paused;}),"DTS native rejection retries PCM");
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Native audio input: PCM (local PCM path)")!=info.end(),"DTS retry uses PCM");}
+    check(p.tracks().size()==2&&p.tracks()[1].selected&&p.position_ms()>=1500,"DTS retry retains saved track and resume position");
+    p.stop();check(windows==0,"DTS retry plane released");
+    p.set_allow_audio_downmix(false);
+    check(p.load({"http://test.invalid/reject-native",0,12000}),"native rejection with downmix disabled starts");
+    check(until(p,[&]{return p.state()==PlaybackState::Error;}),"disabled downmix refuses retry");
+    p.stop();p.set_allow_audio_downmix(true);
+    check(p.load({"http://test.invalid/fixture",6000,12000}),"second load with resume");
+    check(until(p,[&]{return !p.seek_pending()&&p.state()==PlaybackState::Paused;}),"initial resume preroll");
+    check(p.position_ms()>=6000,"resume position");
+    p.stop();check(windows==0,"second plane release");
+    check(p.load({"http://test.invalid/fixture",10000,12000}),"load near end");
+    check(p.try_play(),"play near end");
+    check(until(p,[&]{return p.state()==PlaybackState::Ended;}),"EOS acknowledged");
+    p.stop();check(windows==0,"EOS plane release");
+    check(p.load({"http://test.invalid/fail",0,12000}),"async failing load starts");
+    check(until(p,[&]{return p.state()==PlaybackState::Error;}),"async load error surfaced");
+    check(p.error_message()=="synthetic open error","native demux error reaches UI interface");
+    p.stop();check(windows==0&&p.available(),"failed load cleanup");
+    p.set_presentation_preferences(100,350);
+    check(p.load({"http://test.invalid/start.m3u8",0,0,true}),"HLS load");
+    check(p.try_play(),"HLS play");
+    check(until(p,[&]{return p.state()==PlaybackState::Playing&&p.first_frame_shown();}),"HLS presentation");
+    check(!p.try_seek_ms(5000),"HLS native seek rejected; restart at server offset");
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Effective audio gain: 733%")!=info.end(),"HLS session receives selected audio boost");check(std::find(info.begin(),info.end(),"Native audio input: PCM (local PCM path)")!=info.end(),"boosted mock demux advertises PCM");}
+    p.stop();check(windows==0,"HLS plane release");
+    p.set_allow_audio_downmix(false);
+    check(p.load({"http://test.invalid/fixture",0,12000}),"native preference load with boost selected");
+    check(until(p,[&]{return p.state()==PlaybackState::Paused&&p.first_frame_shown();}),"native preference preroll");
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: Native compressed / TV decoder")!=info.end(),"downmix off retains native compressed audio");check(std::find(info.begin(),info.end(),"Effective audio gain: 100%")!=info.end(),"downmix off skips PCM boost");}
+    p.stop();p.set_allow_audio_downmix(true);p.set_presentation_preferences(100,100);
+    check(p.load({"http://test.invalid/subtitles",0,12000}),"subtitle fixture load");
+    check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Paused;}),"subtitle fixture preroll");
+    check(p.tracks().size()==4&&p.subtitle_text().empty(),"embedded subtitle discovered but off");
+    p.select_track("sub",4);check(p.subtitle_text()=="Hi","subtitle text visible without native reload");
+    p.set_subtitle_delay_ms(10000);check(p.subtitle_text().empty(),"positive subtitle delay suppresses cue before adjusted start");
+    p.set_subtitle_delay_ms(0);check(p.subtitle_text()=="Hi","reset returns text cue without restarting");
+    p.select_track("sub",0);check(p.subtitle_text().empty()&&windows==1,"subtitle off retains video plane");
+    p.select_track("sub",5);check(!p.tracks().back().selected,"PGS selection blocked by default");
+    p.stop();check(windows==0,"subtitle fixture cleanup");
+    for(int i=0;i<16;++i){
+        check(p.load({"http://test.invalid/fixture",0,12000}),"repeated native load beyond old limit");
+        check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Paused;}),"repeated native preroll");
+        p.stop();check(windows==0&&p.available(),"repeated destructor and plane release");
+    }
+    // Alternate live and VOD in the same process, including cancellation before first frame.
+    for(int i=0;i<6;++i){
+        check(p.load({"http://test.invalid/start.m3u8",0,0,true}),"mixed lifecycle HLS load");
+        p.play();
+        if(i%2==0)check(until(p,[&]{return p.first_frame_shown();}),"mixed lifecycle HLS presentation");
+        p.stop();check(windows==0&&p.available(),"mixed lifecycle HLS cleanup");
+        check(p.load({"http://test.invalid/fixture",0,12000}),"mixed lifecycle VOD load");
+        check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Paused;}),"mixed lifecycle VOD presentation");
+        p.stop();check(windows==0&&p.available(),"mixed lifecycle VOD cleanup");
+    }
+    party_native(p);
+    std::cout<<"Native controller fake-ABI tests passed (no real hardware or FFmpeg)\n";
+}

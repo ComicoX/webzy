@@ -1,0 +1,46 @@
+# Supported features and limitations
+
+Webzy targets Plex Media Server, including tuner-based Live TV. Jellyfin and Emby are outside the current scope.
+
+| Feature | Status |
+|---|---|
+| Account sign-in, managed profiles, libraries, search, VOD progress | Implemented |
+| Desktop playback and track controls | libmpv, optional hardware decoding (copy-back); optional server conversion after sustained software video decoding, outside Watch Together |
+| Discover and Watchlist | Cloud catalog browsing, unified search, metadata hydration, automatic local match and state-aware Watchlist action; live account verification pending |
+| Home recommendations | Promoted server and Discover shelves, deduplicated Recently Added; visibility settings under Interface; Watchlist stays in its own tab and Followers’ Favorites is excluded |
+| LG native video | Starfish buffer-feed; H.264, HEVC, VP9 and AV1 exercised on webOS 25 |
+| Native audio | AC3, E-AC3, AAC and PCM exercised; unsupported formats and boost above 100% may use stereo PCM conversion |
+| Live TV | Plex HLS, guide, pause/resume, time-shift, favorites and adjacent channel switching (Red/Blue or F1/F4) |
+| DVR | Partial; recording library selection, upcoming recordings and rules implemented; completed recordings reported in subscription/grab metadata can be played; historical recordings absent from those responses are not listed |
+| Watch Together | Host/join, library matching, room controls and synchronized playback; hardware edge cases need further validation |
+| Local details | Cast & Crew, playable Extras and local Related titles where supplied by Plex; selected-person credit filtering across accessible libraries; preferred episode selection |
+| Playback information | Source metadata and server preparation response when available; active VOD session polling when information panel is open; XML-only responses and live-TV session polling remain |
+| Library browsing | Server-side genre, watched status and sort filters; page and artwork prefetch, persistent artwork cache. Discover offers Type, Genre and Sort immediately; active filters open a continuous poster grid, attempt provider-advertised movie/show catalog sections with genre IDs and sorting, and prefetch additional pages alongside recommendation results. If section browsing is unavailable, recommendation pages remain the fallback; full global coverage is not guaranteed. Genres reported by the provider supplement the built-in common choices. |
+| Native advanced playback | Plex subtitle search/download, native local SRT/WebVTT/MOV_TEXT and styled ASS/SSA, Plex server rendering for PGS/VobSub/DVB/XSUB bitmap tracks; native multichannel output remains incomplete |
+
+The native engine uses private firmware interfaces and cannot guarantee compatibility with other webOS versions or models. Successfully retired native sessions release their player resources and do not have a fixed session-count limit. An unconfirmed firmware teardown blocks new sessions until the application is restarted. Native HLS support is limited to the implemented MPEG-TS playlist path. Desktop supports additional media formats through libmpv.
+
+## Priorities before stable release
+
+Validate DVR completion history and channel switching on real servers, native track/subtitle controls, HDR and audio output, resource lifecycle and long-session testing. Validate playback and room interoperability on supported hardware, then complete release compliance and packaging checks.
+
+### Subtitle limitations
+
+Local text subtitles are composited independently of video; ASS/SSA uses libass when available, with bounded embedded fonts. Bitmap subtitles (PGS/SUP, VobSub, DVB and recognized XSUB) use Plex server burn-in on TV; desktop libmpv renders embedded bitmap subtitles locally. External bitmap files still require server burn-in. Allow server side transcoding defaults On; when Off, only subtitles requiring server burn-in are unavailable. Direct-only Watch Together supports desktop embedded bitmap subtitles but cannot use server burn-in. Server-rendered subtitles cannot be shifted locally. Video transcoding can increase server load and affect HDR/quality.
+
+0.0.36: Live TV recording rules display channel information when available; the in-player guide reuses active video for its preview. Audio boost offers up to 400%, using local PCM or server gain, not both. A TV self-update path is included but disabled until a public GitHub repository is configured; real installer acceptance is pending.
+
+### 0.0.40 playback checkpoint
+
+TV local bitmap decoding was superseded by Plex server rendering in 0.0.48; desktop embedded bitmap rendering is retained in 0.0.49. TV Audio boost still offers 100–400% in Settings, but now maps to 400–800% effective digital PCM gain with peak limiting. This does not change the system volume or desktop audio and is not a measured loudness guarantee. Test quiet dialogue and loud peaks on real hardware.
+
+### 0.0.43 audio routing
+Settings > Audio > Allow app audio downmix (On by default) allows TV stereo fallback for unsupported multichannel codecs; Off refuses that fallback and disables local TV gain. At 100%, supported AC3, E-AC3, AAC and DTS inputs are attempted natively regardless of downmix permission. On permits a single stereo PCM retry on native load refusal, startup timeout/error or audio feed refusal, after proven teardown; unsupported codecs use PCM directly. Above 100%, On requests software boost using PCM. Off refuses multichannel PCM fallback and disables local gain. Silent native output without a signalled failure cannot be detected by this API. Desktop uses decoded PCM without automatic compressed passthrough. Off prefers the original layout but libmpv and the OS/device can still negotiate fewer channels. Info distinguishes compressed native input from decoded PCM, channel counts where known, and effective gain. Actual hardware support, including TrueHD/DTS and E-AC3 multichannel, must be verified; no multichannel PCM Starfish ABI is established.
+
+DTS Restore Plus compatibility: the webOS 25 modification provides DTS/TrueHD decoding in LG’s GStreamer stack (including discrete multichannel output), but Webzy uses the Starfish elementary-stream API. Its historical native DTS probe failed; there is no verified TrueHD input contract. Webzy attempts DTS/DTS-HD through the existing DTS input name with guarded PCM recovery. TrueHD still requires PCM when allowed. Native DTS-HD lossless output is not established. The modification is neither installed nor changed by Webzy. Native compatibility needs a separate on-device probe.
+
+Plex track selections: explicit audio and subtitle choices (including Off and external subtitles) are written to the selected part using the active profile. On reopening, current server flags are refreshed for the same part. A track without a reliable container index cannot be matched to a player track automatically.
+
+Subtitle timing: choose Subtitle timing in the playback subtitle menu to open the live overlay and adjust client-rendered subtitles by 250 ms, up to ±10 seconds; Reset restores original timing. Positive values display subtitles later. Offsets are per playback session. Server-burned subtitles are not adjustable locally.
+
+1.0.0: Both platforms check official GitHub releases; verified installation requires compatible platform assets. Other desktop installations use their normal update method.

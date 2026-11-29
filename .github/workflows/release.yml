@@ -1,0 +1,50 @@
+name: Release
+on:
+  push:
+    tags: ['v[0-9]*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag and package versions
+        run: python3 tools/check-version.py "$GITHUB_REF_NAME"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk xvfb xauth
+      - name: Build and test release configuration
+        run: |
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DWEBZY_BUILD_TESTS=ON -DWEBZY_STRICT_PARTY_TRACES=ON
+          cmake --build build/release --parallel 2 --target webzy webzy_tests webzy_party_traces webzy_native_engine_tests
+          ctest --test-dir build/release --output-on-failure
+          XDG_CONFIG_HOME="$RUNNER_TEMP/webzy-release-config" WEBZY_RUN_SECS=3 xvfb-run -a build/release/webzy
+      - name: Assemble source archive and checksums
+        run: |
+          mkdir -p dist
+          git archive --format=tar --prefix="webzy-${GITHUB_REF_NAME#v}/" HEAD | gzip -n > "dist/webzy-${GITHUB_REF_NAME#v}-source.tar.gz"
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-source
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-source
+          path: dist
+      - name: Create source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Webzy ${GITHUB_REF_NAME#v}"

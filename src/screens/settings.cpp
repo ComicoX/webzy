@@ -1,0 +1,219 @@
+#include <algorithm>
+
+#include "screens/screens.h"
+#include "ui/widgets.h"
+#include "owp/relay_list.h"
+
+namespace screens {
+using namespace ui;
+
+namespace {
+constexpr int boost_options[]={100,125,150,175,200,250,300,350,400};
+constexpr int boost_count=sizeof(boost_options)/sizeof(boost_options[0]);
+int boost_index(int n){int best=0;for(int i=1;i<boost_count;++i)if(std::abs(boost_options[i]-n)<std::abs(boost_options[best]-n))best=i;return best;}
+size_t lang_index(const std::string& code) {
+    const auto& l = app::language_options();
+    for (size_t i = 0; i < l.size(); ++i) if (code == l[i].code) return i;
+    return 0;
+}
+}  // namespace
+
+void SettingsScreen::change(int dir) {
+    auto& st = ctx_.settings;
+    if(row_==relay_row()+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())){st.allow_server_transcoding=!st.allow_server_transcoding;ctx_.save_settings();return;}
+    if(row_==relay_row()+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())){st.allow_audio_downmix=!st.allow_audio_downmix;ctx_.save_settings();return;}
+    if(ctx_.has_updater()&&row_==relay_row()+12+bool(ctx_.set_desktop_fullscreen)){ctx_.nav.push(std::make_unique<UpdateScreen>(ctx_));return;}
+    if(row_==relay_row()+10+bool(ctx_.set_desktop_fullscreen)){st.home_rows=st.home_rows%3+1;ctx_.save_settings();return;}
+    if(row_==relay_row()+11+bool(ctx_.set_desktop_fullscreen)){profile_setting_=0;profiles_loading_=true;profile_error_.clear();profiles_.clear();auto* http=&ctx_.http;auto id=ctx_.identity;auto token=ctx_.auth.account_token;ctx_.exec.async<util::Result<std::vector<plex::HomeUser>>>([http,id,token]{return plex::PlexTv(*http,id).home_users(token);},[this](auto r){profiles_loading_=false;if(r)profiles_=std::move(*r);else profile_error_=r.error;},life_);return;}
+    if(row_==relay_row()+9+bool(ctx_.set_desktop_fullscreen)){st.show_home_server=!st.show_home_server;ctx_.save_settings();return;}
+    if(row_==0){language_choice_=st.quality;return;}
+    if(group_==5){signout_choice_=0;return;}
+    if(row_==1||row_==3){language_choice_=int(lang_index(row_==1?st.audio_lang:st.subtitle_lang));return;}
+    const int extra=row_-relay_row()-1;
+    if(extra>=0){
+        if(extra==0)st.allow_direct_play=!st.allow_direct_play;
+        else if(extra==1)st.allow_direct_stream=!st.allow_direct_stream;
+        else if(extra==2)st.subtitle_size=std::clamp(st.subtitle_size+dir*25,50,200);
+        else if(extra==3){language_choice_=boost_index(st.audio_boost);return;}
+        else if(extra==4&&ctx_.set_desktop_fullscreen)st.desktop_onscreen_keyboard=!st.desktop_onscreen_keyboard;
+        else if(extra==4+bool(ctx_.set_desktop_fullscreen)){shelf_setting_=0;return;}
+        else if(extra==7+bool(ctx_.set_desktop_fullscreen))st.transcode_software=!st.transcode_software;
+        ctx_.save_settings();return;
+    }
+    if(row_==relay_row()) {
+        editing_relay_=true; relay_edit_=ctx_.party_relay; relay_key_=0; relay_error_.clear(); return;
+    }
+    if(row_==5+bool(ctx_.set_desktop_fullscreen) && ctx_.set_desktop_hwdec){
+        st.desktop_hwdec=!st.desktop_hwdec; ctx_.set_desktop_hwdec(st.desktop_hwdec); ctx_.save_settings(); return;
+    }
+    switch (row_) {
+
+        case 2: st.subtitles_on = !st.subtitles_on; break;
+        case 4: st.allow_hevc = !st.allow_hevc; break;
+        case 5: {
+            const bool next = !ctx_.desktop_fullscreen_active;
+            if (!ctx_.set_desktop_fullscreen || !ctx_.set_desktop_fullscreen(next)) return;
+            ctx_.desktop_fullscreen_active = next;
+            st.desktop_fullscreen = next;
+            break;
+        }
+    }
+    ctx_.save_settings();
+}
+
+namespace { const std::string relay_chars="abcdefghijklmnopqrstuvwxyz0123456789-._:/?=&%+ABCDEFGHIJKLMNOPQRSTUVWXYZ"; }
+void SettingsScreen::on_text(const std::string& text){
+    if(!editing_relay_)return;
+    for(char c:text){if(c=='\b'){if(!relay_edit_.empty())relay_edit_.pop_back();}else if(relay_edit_.size()<512&&relay_chars.find(c)!=std::string::npos)relay_edit_+=c;}
+}
+std::vector<int> SettingsScreen::group_rows() const {
+    const int rr=relay_row();
+    switch(group_){
+        case 0:{std::vector<int> rows={0,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));return rows;}
+        case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
+        case 2:return {2,3,rr+3};
+        case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));return rows;}
+        case 4:return {rr};
+        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater())rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));return rows;}
+        default:return {};
+    }
+}
+void SettingsScreen::select_group(int group){group_=std::clamp(group,0,5);auto rows=group_rows();row_=rows.empty()?-1:rows.front();}
+void SettingsScreen::focus_hit(int id){
+    if(profile_setting_>=0){if(id>=600&&id<=600+int(profiles_.size()))profile_setting_=id-600;return;}
+    if(shelf_setting_>=0){if(id>=500&&id<=500+int(ctx_.home_shelves.size()))shelf_setting_=id-500;return;}
+    if(editing_relay_){if(id>=100&&id<200)relay_key_=id-100;return;}
+    if(signout_choice_>=0){if(id==400||id==401)signout_choice_=id-400;return;}
+    if(language_choice_>=0){if(id>=300&&id<300+int(row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():app::language_options().size()))language_choice_=id-300;return;}
+    if(id>=200&&id<206){select_group(id-200);group_focus_=true;return;}
+    auto rows=group_rows();if(std::find(rows.begin(),rows.end(),id)!=rows.end()){row_=id;group_focus_=false;}
+}
+void SettingsScreen::on_key(Key k) {
+    if(profile_setting_>=0){if(k==Key::Back){profile_setting_=-1;return;}if(profiles_loading_)return;int n=int(profiles_.size());if(k==Key::Up)profile_setting_=std::max(0,profile_setting_-1);if(k==Key::Down)profile_setting_=std::min(n,profile_setting_+1);if(k==Key::Ok){auto& hidden=ctx_.settings.hidden_profiles;if(profile_setting_==n)hidden.clear();else{auto id=profiles_[profile_setting_].uuid;if(!id.empty()&&id!=ctx_.auth.profile_uuid){auto it=std::find(hidden.begin(),hidden.end(),id);if(it==hidden.end()){if(std::count_if(profiles_.begin(),profiles_.end(),[&](const auto& p){return std::find(hidden.begin(),hidden.end(),p.uuid)==hidden.end();})>1)hidden.push_back(id);}else hidden.erase(it);}}ctx_.save_settings();}return;}
+
+    if(shelf_setting_>=0){auto& hidden=ctx_.settings.hidden_home_hubs;int n=int(ctx_.home_shelves.size());if(k==Key::Back){shelf_setting_=-1;return;}if(k==Key::Up)shelf_setting_=std::max(0,shelf_setting_-1);if(k==Key::Down)shelf_setting_=std::min(n,shelf_setting_+1);if(k==Key::Ok){if(shelf_setting_==n)hidden.clear();else {auto id=ctx_.home_shelves[shelf_setting_].first;auto it=std::find(hidden.begin(),hidden.end(),id);if(it==hidden.end())hidden.push_back(id);else hidden.erase(it);}ctx_.save_settings();}return;}
+
+    if(signout_choice_>=0){
+        if(k==Key::Back){signout_choice_=-1;return;}
+        if(k==Key::Left||k==Key::Up)signout_choice_=0;
+        if(k==Key::Right||k==Key::Down)signout_choice_=1;
+        if(k==Key::Ok){bool yes=signout_choice_==1;signout_choice_=-1;if(yes){ctx_.sign_out();ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));}}return;
+    }
+    if(editing_relay_){
+        const int n=static_cast<int>(relay_chars.size());
+        if(k==Key::Back){editing_relay_=false;return;}
+        if(k==Key::Green){relay_key_=n+3;k=Key::Ok;}
+        if(k==Key::Left)relay_key_=std::max(0,relay_key_-1);
+        if(k==Key::Right)relay_key_=std::min(n+3,relay_key_+1);
+        if(k==Key::Up)relay_key_=std::max(0,relay_key_-12);
+        if(k==Key::Down)relay_key_=std::min(n+3,relay_key_+12);
+        if(k==Key::Ok){
+            if(relay_key_<n){if(relay_edit_.size()<512)relay_edit_+=relay_chars[relay_key_];}
+            else if(relay_key_==n){if(!relay_edit_.empty())relay_edit_.pop_back();}
+            else if(relay_key_==n+1)relay_edit_.clear();
+            else if(relay_key_==n+2)relay_edit_="wss://";
+            else {
+                if(!relay_edit_.empty()&&!owp::valid_relay_url(relay_edit_)){relay_error_="Enter a secure wss:// URL ending in /v1/ws";return;}
+                if(ctx_.watch&&ctx_.watch->active()){relay_error_="Leave the current room before changing relay";return;}
+                ctx_.watch.reset();ctx_.party_relay=relay_edit_;ctx_.settings.relay_url=relay_edit_;ctx_.settings.relay_configured=true;ctx_.save_settings();editing_relay_=false;
+            }
+        }
+        return;
+    }
+    if(language_choice_>=0){
+        const auto& langs=app::language_options();const int min=row_==3?1:0;const int count=int(row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());
+        if(k==Key::Back){language_choice_=-1;return;}
+        if(k==Key::Up)language_choice_=std::max(min,language_choice_-1);
+        if(k==Key::Down)language_choice_=std::min(count-1,language_choice_+1);
+        if(k==Key::Ok&&language_choice_>=min){if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=language_choice_;else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
+        return;
+    }
+    if(group_focus_){
+        if(k==Key::Up)select_group(group_-1);
+        if(k==Key::Down)select_group(group_+1);
+        if(k==Key::Right||k==Key::Ok)group_focus_=group_rows().empty();
+        if(k==Key::Back)ctx_.nav.pop();
+        return;
+    }
+    auto rows=group_rows();auto it=std::find(rows.begin(),rows.end(),row_);
+    if(k==Key::Back){ctx_.nav.pop();return;}
+    if(k==Key::Left){group_focus_=true;return;}
+    if(it==rows.end())return;
+    if(k==Key::Up&&it!=rows.begin())row_=*std::prev(it);
+    if(k==Key::Down&&std::next(it)!=rows.end())row_=*std::next(it);
+    if(k==Key::Right||k==Key::Ok)change(1);
+
+}
+
+void SettingsScreen::draw(IRenderer& r) {
+    draw_background(r);
+    draw_header(r, "Settings", ctx_.auth.profile_name);
+    if(editing_relay_){
+        r.draw_text("Watch Together relay",kMargin,150,44,theme::kText);
+        r.draw_text(relay_edit_.empty()?"Not configured":relay_edit_,kMargin,225,32,theme::kText,Align::Left,1700);
+        const int n=static_cast<int>(relay_chars.size());
+        for(int i=0;i<n+4;++i){Rect rc{kMargin+(i%12)*145,310+(i/12)*83,135,72};
+            draw_button(r,rc,i<n?std::string(1,relay_chars[i]):i==n?"Delete":i==n+1?"Clear":i==n+2?"wss://":"Save",i==relay_key_);add_hit(rc,100+i);}
+        r.draw_text(relay_error_.empty()?"Save an empty address to disable Watch Together.":relay_error_,kMargin,970,28,theme::kTextDim);return;
+    }
+    const auto& st = ctx_.settings;
+    const auto& q = app::quality_options()[st.quality];
+    const auto& al = app::language_options()[lang_index(st.audio_lang)];
+    const auto& sl = app::language_options()[lang_index(st.subtitle_lang)];
+    struct Row { const char* label; std::string value; const char* hint; };
+    std::vector<Row> rows = {
+        {"Video quality", q.label, "Original plays the file as it is. Lower settings make your server transcode to save bandwidth."},
+        {"Audio language", al.name, "Preferred audio track. Automatic uses the file's own default."},
+        {"Subtitles", st.subtitles_on ? "On" : "Off", "Show subtitles automatically when a track in your language exists."},
+        {"Subtitle language", sl.name, "Language used when subtitles are on."},
+        {"Transcode to HEVC", st.allow_hevc ? "Allowed" : "Not allowed", "Lets the server use HEVC when it has to re-encode. Turn off if playback stutters."},
+    };
+    if(ctx_.set_desktop_fullscreen)rows.push_back({"Desktop display",ctx_.desktop_fullscreen_active?"Fullscreen":"Windowed","Switch between fullscreen and windowed mode."});
+    if(ctx_.set_desktop_hwdec)rows.push_back({"Hardware decoding",st.desktop_hwdec?"Automatic":"Software","Use available GPU video decoding on desktop."});
+    rows.push_back({"Watch Together relay",ctx_.party_relay.empty()?"Disabled":ctx_.party_relay,"Configure a trusted secure relay, or clear it to disable Watch Together."});
+    rows.push_back({"Allow Direct Play",st.allow_direct_play?"On":"Off","Use the original file when quality allows (except Watch Together, which requires direct playback)."});
+    rows.push_back({"Allow Direct Stream",st.allow_direct_stream?"On":"Off","Allow the server to remux media without re-encoding when possible."});
+    rows.push_back({"Subtitle size",std::to_string(st.subtitle_size)+"%","Desktop subtitle scale and server-rendered VOD subtitle size."});
+    rows.push_back({"Audio boost",std::to_string(st.audio_boost)+"%",ctx_.identity.platform=="webOS"?"100% prefers native audio; higher boost uses PCM when downmix is allowed.":"Adjust software PCM volume amplification."});
+    if(ctx_.set_desktop_fullscreen)rows.push_back({"On-screen keyboard",st.desktop_onscreen_keyboard?"On":"Off","Show the virtual keyboard in desktop search."});
+    rows.push_back({"Home recommendations",st.hidden_home_hubs.empty()?"All visible":std::to_string(st.hidden_home_hubs.size())+" hidden","Choose which recommendation shelves appear on Home."});
+    rows.push_back({"Sign out", "", "Disconnect this device from your Plex account."});
+    rows.push_back({}); // reserved legacy row index
+    rows.push_back({"Transcode when software decoding",st.transcode_software?"On":"Off","Request server video conversion if desktop hardware decoding is unavailable."});
+    rows.push_back({"Show server name on Home",st.show_home_server?"On":"Off","Show the active server beside your profile on Home."});
+    rows.push_back({"Home rows",std::to_string(st.home_rows),"One or two shelves with a preview; three shelves without preview."});
+    rows.push_back({"Hidden profiles",std::to_string(st.hidden_profiles.size())+" hidden","Hide profiles from this device only. Restore them here."});
+    if(ctx_.has_updater())rows.push_back({"Software update",ctx_.update_repository.empty()?"Not configured":ctx_.update_release&&ctx_.update_release->available?"Available":"Check","Check GitHub releases for a newer version of Webzy."});
+    rows.push_back({"Allow app audio downmix",st.allow_audio_downmix?"On":"Off",ctx_.identity.platform=="webOS"?"On allows stereo PCM fallback and audio boost. Off refuses multichannel downmix and disables boost.":"On uses mpv safe channel layouts. Off prefers the original layout; your audio device may still downmix."});
+    rows.push_back({"Allow server side transcoding",st.allow_server_transcoding?"On":"Off","Permit Plex conversion and server-rendered subtitles. Off uses direct playback only (Live TV requires server streaming)."});
+    const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
+    r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
+    for(int i=0;i<(6);++i){
+        Rect rc{kMargin,180+i*100,380,84};
+        const bool focus=group_focus_&&i==group_;
+        if(focus||i==group_)r.fill_round_rect(rc,12,focus?theme::kText:theme::kPanelLight);
+        if(i==group_)r.fill_round_rect({rc.x+9,rc.y+20,5,44},2,theme::kAccent);
+        r.draw_text(groups[i],rc.x+32,rc.y+23,32,focus?theme::kAccentText:theme::kText,Align::Left,rc.w-56);add_hit(rc,200+i);
+    }
+    const auto ids=group_rows();
+    if(ids.empty())r.draw_text("No desktop display options on this device",540,220,32,theme::kTextDim);
+    const int selected_index=int(std::find(ids.begin(),ids.end(),row_)-ids.begin());const int first_setting=std::max(0,selected_index-4);
+    for(size_t n=first_setting;n<ids.size()&&n<size_t(first_setting+5);++n){int i=ids[n];const Rect rc{500,180+(int(n)-first_setting)*150,1340,130};const bool foc=!group_focus_&&i==row_;
+        r.fill_round_rect(rc,16,foc?theme::kPanelLight:theme::kPanel);if(foc)r.fill_round_rect({rc.x+8,rc.y+20,5,rc.h-40},2,theme::kAccent);
+        r.draw_text(rows[i].label,rc.x+30,rc.y+20,36,theme::kText);
+        r.draw_text(rows[i].value,rc.x+rc.w-30,rc.y+22,32,foc?theme::kAccent:theme::kText,Align::Right,650);
+        int y=rc.y+67;for(const auto& line:wrap_text(r,rows[i].hint,25,rc.w-60,2)){r.draw_text(line,rc.x+30,y,25,theme::kTextDim);y+=28;}add_hit(rc,i);
+    }
+    if(language_choice_>=0){
+        r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({600,140,720,800},22,theme::kPanel);
+        r.draw_text(row_==relay_row()+4?"Audio boost":row_==0?"Video quality":row_==1?"Audio language":"Subtitle language",960,175,40,theme::kText,Align::Center);
+        const auto& langs=app::language_options();int min=row_==3?1:0;int count=int(row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());int first=std::max(min,std::min(language_choice_-7,count-8));
+        for(int i=first;i<std::min(first+8,count);++i){Rect rc{650,250+(i-first)*80,620,66};draw_button(r,rc,row_==relay_row()+4?std::to_string(boost_options[i])+"%":row_==0?app::quality_options()[i].label:langs[i].name,i==language_choice_);add_hit(rc,300+i);}
+    }
+
+    if(shelf_setting_>=0){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({440,120,1040,840},22,theme::kPanel);r.draw_text("Home recommendations",960,155,40,theme::kText,Align::Center);int n=int(ctx_.home_shelves.size());int first=std::max(0,shelf_setting_-7);for(int i=first;i<=n&&i<first+8;++i){std::string label="Restore all shelves";if(i<n){auto& entry=ctx_.home_shelves[i];bool hidden=std::find(st.hidden_home_hubs.begin(),st.hidden_home_hubs.end(),entry.first)!=st.hidden_home_hubs.end();label=(hidden?"Off   ":"On   ")+entry.second;}Rect rc{490,230+(i-first)*86,940,72};draw_button(r,rc,label,i==shelf_setting_);add_hit(rc,500+i);}}
+    if(profile_setting_>=0){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({440,120,1040,840},22,theme::kPanel);r.draw_text("Profiles on this device",960,155,40,theme::kText,Align::Center);if(profiles_loading_)r.draw_text("Loading profiles…",960,300,30,theme::kTextDim,Align::Center);else{if(!profile_error_.empty())r.draw_text(profile_error_,960,205,24,theme::kTextDim,Align::Center,900);int n=int(profiles_.size()),first=std::max(0,profile_setting_-7);for(int i=first;i<=n&&i<first+8;++i){std::string label="Restore all profiles";if(i<n){auto& p=profiles_[i];bool hidden=std::find(st.hidden_profiles.begin(),st.hidden_profiles.end(),p.uuid)!=st.hidden_profiles.end();label=(hidden?"Hidden   ":"Visible   ")+p.name+(p.uuid==ctx_.auth.profile_uuid?" (active)":"");}Rect rc{490,250+(i-first)*80,940,66};draw_button(r,rc,label,i==profile_setting_);add_hit(rc,600+i);}}}
+    if(signout_choice_>=0){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({520,330,880,360},22,theme::kPanel);r.draw_text("Sign out of Plex?",960,380,44,theme::kText,Align::Center);r.draw_text("You will need to sign in again.",960,455,30,theme::kTextDim,Align::Center);for(int i=0;i<2;++i){Rect rc{570+i*400,560,380,80};draw_button(r,rc,i?"Sign out":"Cancel",i==signout_choice_);add_hit(rc,400+i);}}
+}
+
+}  // namespace screens

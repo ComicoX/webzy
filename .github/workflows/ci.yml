@@ -1,0 +1,51 @@
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate private TLS dependency staging
+        run: python3 tests/test_tls_staging.py
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk fontconfig libavformat-dev libavcodec-dev libswresample-dev libavutil-dev ffmpeg xvfb xauth
+      - name: Build and test
+        run: WEBZY_JOBS=2 ./scripts/dev-desktop.sh test
+      - name: Unicode font coverage
+        run: |
+          cmake --build build/desktop --target webzy_fontcheck webzy_unicode_rendercheck
+          build/desktop/webzy_fontcheck
+          build/desktop/webzy_unicode_rendercheck
+      - name: HTTP range and HLS integration
+        run: |
+          WEBZY_JOBS=2 ./scripts/dev-desktop.sh rangecheck
+          WEBZY_JOBS=2 ./scripts/dev-desktop.sh hlscheck
+          WEBZY_JOBS=2 ./scripts/dev-desktop.sh demuxcheck
+      - name: Windowed and fullscreen smoke tests
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/webzy-config"
+          export WEBZY_RUN_SECS=3
+          WEBZY_FULLSCREEN=0 xvfb-run -a build/desktop/webzy
+          WEBZY_FULLSCREEN=1 xvfb-run -a build/desktop/webzy
+      - name: Shell and Python syntax
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+          python3 -m compileall -q tools
+      - name: Verify versions
+        run: python3 tools/check-version.py
+  sanitizer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Headless address and undefined behavior sanitizers
+        run: WEBZY_JOBS=2 WEBZY_SANITIZER=address ./scripts/dev-desktop.sh conformance
