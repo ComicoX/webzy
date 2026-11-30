@@ -5,6 +5,7 @@ Webzy targets Plex Media Server, including tuner-based Live TV. Jellyfin and Emb
 | Feature | Status |
 |---|---|
 | Account sign-in, managed profiles, libraries, search, VOD progress | Implemented |
+| Plex administrator playback termination | Stop on a termination response to the two-second timeline heartbeat (JSON/XML; actual network latency may vary); display the supplied reason until acknowledged, with UTF-8 validation and bounded multiline wrapping. Direct Play, transcoded VOD and Live TV; real PMS acceptance pending. |
 | Desktop playback and track controls | libmpv, optional hardware decoding (copy-back); optional server conversion after sustained software video decoding, outside Watch Together |
 | Discover and Watchlist | Cloud catalog browsing, unified search, metadata hydration, automatic local match and state-aware Watchlist action; live account verification pending |
 | Home recommendations | Promoted server and Discover shelves, deduplicated Recently Added; visibility settings under Interface; Watchlist stays in its own tab and Followers’ Favorites is excluded |

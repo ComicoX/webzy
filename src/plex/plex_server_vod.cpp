@@ -34,7 +34,7 @@ Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaI
         {"hasMDE", "1"}, {"path", "/library/metadata/" + item.rating_key}, {"mediaIndex", std::to_string(item.media_index)}, {"partIndex", "0"},
         {"protocol", "hls"}, {"fastSeek", "1"}, {"directPlay", "0"}, {"directStream", o.allow_direct_stream?"1":"0"}, {"directStreamAudio", o.allow_direct_stream&&o.audio_boost<=100?"1":"0"},
         {"subtitleSize", std::to_string(o.subtitle_size)}, {"audioBoost", std::to_string(o.audio_boost)}, {"location", "lan"}, {"addDebugOverlay", "0"},
-        {"autoAdjustQuality", "0"}, {"mediaBufferSize", "157286"}, {"session", rnd_hex(16)},
+        {"autoAdjustQuality", "0"}, {"mediaBufferSize", "157286"}, {"session", session},
         {"copyts", "0"}, {"Accept-Language", "en"},
         {"offset", std::to_string(o.start_ms / 1000)},
         {"X-Plex-Session-Identifier", session},
@@ -68,6 +68,7 @@ Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaI
         return fallback();
     }
     decision.url=util::with_query(base_ + "/video/:/transcode/universal/start.m3u8", with_token);
+    for(const auto& [k,v]:q)if(k=="session")decision.transcode_session=v;
     return Result<PlaybackDecision>::ok(std::move(decision));
 }
 

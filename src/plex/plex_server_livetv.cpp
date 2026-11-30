@@ -157,16 +157,19 @@ Result<bool> PlexServer::stop_transcode(const std::string& session){
     if(!r.ok())return fail_of<bool>(r);return Result<bool>::ok(true);
 }
 
-Result<bool> PlexServer::live_timeline(const TuneResult& tune, const std::string& state, int64_t time_ms, int64_t playback_ms) {
+Result<PlexServer::TimelineReply> PlexServer::live_timeline(const TuneResult& tune, const std::string& state, int64_t time_ms, int64_t playback_ms) {
     net::HttpRequest rq;
     rq.url = util::with_query(base_ + "/:/timeline",
         {{"ratingKey", tune.rating_key}, {"key", tune.session_path}, {"state", state}, {"hasMDE", "1"},
          {"time", std::to_string(time_ms)}, {"duration", std::to_string(tune.duration_ms)},
          {"playbackTime", std::to_string(playback_ms)}, {"X-Plex-Session-Identifier", tune.session_id}});
     rq.headers = common_headers(id_, token_);
+    if(!tune.session_id.empty())rq.headers.emplace_back("X-Plex-Session-Identifier",tune.session_id);
+    rq.max_body_bytes=64*1024;rq.timeout_ms=5000;rq.follow_redirects=false;
     auto r = http_.send(rq);
-    if (!r.ok()) return fail_of<bool>(r);
-    return Result<bool>::ok(true);
+    if(r.error.empty()){auto reply=parse_timeline_reply(r.body);if(reply.terminated)return Result<TimelineReply>::ok(std::move(reply));}
+    if (!r.ok()) return fail_of<TimelineReply>(r);
+    return Result<TimelineReply>::ok({});
 }
 
 Result<std::vector<RuleTemplate>> PlexServer::recording_templates(const std::string& guid) {

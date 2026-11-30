@@ -305,6 +305,45 @@ void run_plex_tests() {
               rq.url.find("time=65000") != std::string::npos && rq.url.find("ratingKey=101") != std::string::npos &&
               rq.url.find("duration=6000000") != std::string::npos, "timeline request shape");
         CHECK(FakeHttp::header(rq, "X-Plex-Session-Identifier") == "sess-1", "session header");
+        CHECK(tl&&!tl->terminated,"empty timeline response is not a stop");
+        CHECK(rq.url.find("X-Plex-Session-Identifier=sess-1")!=std::string::npos,"timeline includes session query identity");
+        auto xml=plex::PlexServer::parse_timeline_reply(R"(<?xml version="1.0"?><MediaContainer terminationCode="2001" terminationText="A &amp; B &#x263A;"/>)");
+        CHECK(xml.terminated&&xml.reason=="A & B \xe2\x98\xba","XML administrator reason decodes entities and Unicode");
+        const std::string unicode_reason="Întreținere: șțăâî — 100% & <OK> 😀";
+        auto unicode_json=plex::PlexServer::parse_timeline_reply(R"({"MediaContainer":{"terminationCode":2001,"terminationText":"\u00centre\u021binere: \u0219\u021b\u0103\u00e2\u00ee \u2014 100% & <OK> \ud83d\ude00"}})");
+        CHECK(unicode_json.terminated&&unicode_json.reason==unicode_reason,"JSON escapes preserve Romanian diacritics, punctuation and supplementary Unicode");
+        auto unicode_xml=plex::PlexServer::parse_timeline_reply(R"(<MediaContainer terminationCode="2001" terminationText="Întreținere: &#x219;&#539;&#259;âî — 100% &amp; &lt;OK&gt; &#x1f600;"/>)");
+        CHECK(unicode_xml.terminated&&unicode_xml.reason==unicode_reason,"XML and JSON yield identical UTF-8 notice text");
+        auto literal=plex::PlexServer::parse_timeline_reply(R"({"MediaContainer":{"terminationCode":2001,"terminationText":"literal %20 + &amp; & \"quoted\""}})");
+        CHECK(literal.terminated&&literal.reason=="literal %20 + &amp; & \"quoted\"","JSON notice is not URL or HTML decoded a second time");
+        auto multiline=plex::PlexServer::parse_timeline_reply(R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Line 1\r\nLinia 2\tOK\u2028Line 3"}})");
+        CHECK(multiline.terminated&&multiline.reason=="Line 1\nLinia 2 OK\nLine 3","normalize line separators and tabs for notice layout");
+        auto controls=plex::PlexServer::parse_timeline_reply(R"({"MediaContainer":{"terminationCode":2001,"terminationText":"A\u0000B\u0007C\ud800D"}})");
+        CHECK(controls.terminated&&controls.reason=="A�B�C�D","NUL, controls and unpaired surrogate cannot truncate or prevent a stop");
+        auto malformed=plex::PlexServer::parse_timeline_reply(std::string(R"({"MediaContainer":{"terminationCode":2001,"terminationText":"A)")+"\xc3"+R"(B"}})");
+        CHECK(malformed.terminated&&malformed.reason=="A�B","invalid UTF-8 byte is replaced without losing surrounding notice text");
+        auto bom=plex::PlexServer::parse_timeline_reply("\xef\xbb\xbf" R"({"MediaContainer":{"terminationCode":2001,"terminationText":"BOM"}})");
+        CHECK(bom.terminated&&bom.reason=="BOM","UTF-8 BOM does not discard JSON termination");
+        auto safe=plex::PlexServer::parse_timeline_reply(R"({"MediaContainer":{"terminationCode":2001,"terminationText":"X-Plex-Token=secret & maintenance"}})");
+        CHECK(safe.terminated&&safe.reason=="X-Plex-Token=*** & maintenance","notice keeps credential redaction");
+
+        CHECK(!plex::PlexServer::parse_timeline_reply(R"(<Other terminationCode="2001"/>)").terminated,"unrelated XML root cannot terminate");
+        CHECK(!plex::PlexServer::parse_timeline_reply(R"(<MediaContainer terminationCode="0"/>)").terminated,"XML zero code is not termination");
+        CHECK(!plex::PlexServer::parse_timeline_reply(R"(<MediaContainer terminationCode="2001" terminationCode="0"/>)").terminated,"ambiguous XML code rejected");
+        http.on("POST", "/:/timeline", 503, R"(<MediaContainer terminationCode="2001" terminationText="Stopped"/>)");
+        auto rejected=srv.report_timeline("101",65000,"playing",6000000,"sess-1");
+        CHECK(rejected&&rejected->terminated&&rejected->reason=="Stopped","explicit termination body survives non-success HTTP status");
+        http.on("POST", "/:/timeline", 200, R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Maintenance & upgrades"}})");
+        auto stopped=srv.report_timeline("101",65000,"paused",6000000,"sess-1");
+        CHECK(stopped&&stopped->terminated&&stopped->reason=="Maintenance & upgrades","timeline returns administrator reason");
+        auto fallback=plex::PlexServer::parse_timeline_reply(R"({"MediaContainer":{"terminationCode":"2001"}})");
+        CHECK(fallback.terminated&&!fallback.reason.empty(),"termination without reason has fallback");
+        CHECK(!plex::PlexServer::parse_timeline_reply(R"({"MediaContainer":{"terminationText":"not a command"}})").terminated,"reason alone does not stop");
+        CHECK(!plex::PlexServer::parse_timeline_reply(R"({"MediaContainer":{"terminationCode":0}})").terminated,"zero code does not stop");
+        CHECK(!plex::PlexServer::parse_timeline_reply("not JSON").terminated,"malformed response does not stop");
+        http.on("POST", "/:/timeline", 503, "");
+        CHECK(!srv.report_timeline("101",65000,"playing",6000000,"sess-1"),"HTTP failure is not a termination command");
+
 
         http.on("GET", "/:/scrobble", 200, "");
         CHECK(srv.mark_watched("101"), "scrobble with empty body succeeds");

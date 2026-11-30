@@ -97,7 +97,7 @@ void PlayerScreen::on_enter() {
     if(!item_.parts.empty()&&item_.parts.front().id>0&&(!ctx_.watch||!ctx_.watch->active())){
         starting_=true;auto srv=server_;auto key=item_.rating_key;const int part_id=item_.parts.front().id;
         ctx_.exec.async<util::Result<plex::MediaItem>>([srv,key]{return srv->metadata(key);},[this,part_id](auto result){
-            starting_=false;if(finished_)return;
+            starting_=false;if(finished_||server_stopped_)return;
             if(result&&result->rating_key==item_.rating_key){
                 item_.markers=std::move(result->markers);
                 bool matched=false;
@@ -143,7 +143,7 @@ void PlayerScreen::start_party(){
         auto media=resolver->describe_copy(c,{},cancelled);if(!media)return {};return std::make_pair(std::move(c),std::move(*media));
     },[this,at,room,peer](Result result){
         starting_=false;
-        if(finished_)return;
+        if(finished_||server_stopped_)return;
         if(!ctx_.watch||!result){publishing_=false;error_="Could not describe a supported single-part media file";return;}
         auto& p=ctx_.watch->party();if(!p.is_host()||p.connection()!=owp::ConnState::Connected||p.code()!=room||p.peer_id()!=peer){publishing_=false;error_="Room changed during media selection";return;}
         auto item=result->first.playback_item();party_ref_=result->first.ref();item_=std::move(*item);party_epoch_=p.epoch();apply_server_track_preferences();if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;}
@@ -154,13 +154,14 @@ void PlayerScreen::start_party(){
 }
 
 void PlayerScreen::start(int64_t start_ms) {
+    if(server_stopped_||finished_)return;
     offset_ms_ = 0;
     if(mode_==Mode::Transcode&&!ctx_.settings.allow_server_transcoding){error_=playback_error("Server side transcoding is disabled in Settings");return;}
     ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
     ctx_.player.set_presentation_preferences(ctx_.settings.subtitle_size,(mode_==Mode::Direct||ctx_.player.handles_transcoded_audio_gain())?ctx_.settings.audio_boost:100);
     server_decision_={}; playback_request_.clear(); session_poll_ms_=0;
     if (mode_ == Mode::Direct) {
-        const std::string url = server_->direct_play_url(item_);
+        const std::string url = server_->direct_play_url(item_,session_);
         if (url.empty()) { error_ = "This item has no playable file"; WLOG_W("player: no url for %s", item_.rating_key.c_str()); return; }
         WLOG_I("player: direct play from %lldms", (long long)start_ms);
         server_decision_.mode="Direct Play";
@@ -194,7 +195,7 @@ void PlayerScreen::start(int64_t start_ms) {
         [srv, item, o] { return srv->transcode_decision(item, o); },
         [this, start_ms](util::Result<plex::PlexServer::PlaybackDecision> r) {
             starting_ = false;
-            if (finished_) return;
+            if (finished_ || server_stopped_) return;
             if (!r) { error_ = playback_error("Could not start the stream: " + r.error); WLOG_E("player: %s", error_.c_str()); return; }
             offset_ms_ = start_ms / 1000 * 1000;  // the server starts on a whole second
             server_decision_=std::move(*r);
@@ -215,7 +216,8 @@ void PlayerScreen::begin_stream(const std::string& url, int64_t engine_start_ms)
     if(party_playback_ && ctx_.watch){ctx_.player.pause();ctx_.watch->party().attach_player(&adapter_,party_ref_);attached_=true;}
     else ctx_.player.play();
     if(initial_external_sub_){auto id=initial_external_sub_;initial_external_sub_=0;activate_external_subtitle(id,false);}
-    report_ms_ = 10000;  // report immediately on the first update
+    report_ms_ = 2000;  // report immediately once actual progress is valid
+    last_report_pos_.reset();
 }
 
 int64_t PlayerScreen::pos() const { return ctx_.player.position_ms() + offset_ms_; }
@@ -256,6 +258,7 @@ void PlayerScreen::skip_marker(){
     }
 }
 void PlayerScreen::seek_to(int64_t abs) {
+    if(server_stopped_||finished_||terminal_pending_)return;
     abs = std::max<int64_t>(0, abs);
     if (duration() > 0) abs = std::min(abs, duration());
     // A held remote key must not enqueue stale seeks while an asynchronous seek lands.
@@ -268,20 +271,68 @@ void PlayerScreen::seek_to(int64_t abs) {
 }
 
 // ------------------------------------------------------------------ reporting / lifecycle
-void PlayerScreen::report(const char* state) {
-    if(!ctx_.player.progress_valid())return;
+void PlayerScreen::report(const char* state, bool terminal) {
+    if(ctx_.player.progress_valid())last_report_pos_=pos();
+    if(!last_report_pos_&&!terminal)return;
     auto srv = server_;
+    auto gate=timeline_gate_;
     const std::string key = item_.rating_key, sess = session_, st = state;
-    const int64_t p = pos(), dur = duration();
-    ctx_.exec.submit([srv, key, sess, st, p, dur] { srv->report_timeline(key, p, st, dur, sess); });
+    const int64_t p = last_report_pos_.value_or(start_ms_), dur = duration();
+    if(st=="stopped") {
+        ctx_.exec.submit([srv,key,sess,st,p,dur,gate]{std::lock_guard<std::mutex> lock(gate->mutex);if(gate->stopped)return;gate->stopped=true;srv->report_timeline(key,p,st,dur,sess);});
+        return;
+    }
+    if(gate->pending)return;
+    gate->pending=true;terminal_pending_=terminal;report_ms_=0;
+    ctx_.exec.async<util::Result<plex::PlexServer::TimelineReply>>(
+        [srv,key,sess,st,p,dur,gate]{
+            std::lock_guard<std::mutex> lock(gate->mutex);
+            if(gate->stopped||gate->terminated)return util::Result<plex::PlexServer::TimelineReply>::ok({});
+            auto reply=srv->report_timeline(key,p,st,dur,sess);
+            if(reply&&reply->terminated)gate->terminated=true;
+            return reply;
+        },
+        [this,sess,gate,terminal](auto result){
+            gate->pending=false;
+            if(finished_||server_stopped_||sess!=session_)return;
+            terminal_pending_=false;
+            if(result&&result->terminated){server_stop(std::move(result->reason));return;}
+            if(!terminal)return;
+            if(ctx_.player.state()==webzy::PlaybackState::Error){
+                error_=playback_error(ctx_.player.error_message());WLOG_E("player: engine reported an error");
+                detach_party();if(stream_started_){report("stopped");stream_started_=false;}ctx_.player.stop();
+            }else if(ctx_.player.state()==webzy::PlaybackState::Ended)finish();
+        },life_);
+}
+
+void PlayerScreen::server_stop(std::string reason) {
+    server_stopped_=true;
+    *publish_cancel_=true;
+    if(party_playback_&&ctx_.watch){
+        auto& p=ctx_.watch->party();
+        if(p.is_host()&&p.bound()&&p.connection()==owp::ConnState::Connected)p.clear_media();
+        detach_party();
+    }
+    if(stream_started_)report("stopped");
+    if(mode_==Mode::Transcode&&!server_decision_.transcode_session.empty()){auto srv=server_;auto sess=server_decision_.transcode_session;ctx_.exec.submit([srv,sess]{srv->stop_transcode(sess);});}
+    stream_started_=false;
+    ctx_.player.stop();
+    preview_.cancel();committed_seek_.reset();menu_.close();party_panel_=false;subtitle_timing_open_=false;
+    error_=std::move(reason);
 }
 
 void PlayerScreen::update(int dt_ms) {
-    if (finished_) return;
+    if (finished_ || server_stopped_) return;
     // A room can end during metadata lookup, loading, or a playback error.
     if (party_playback_ && (!ctx_.watch || !ctx_.watch->active())) { finish(); return; }
     if (!error_.empty() || starting_) return;
     ctx_.player.update(dt_ms);
+    if(ctx_.player.progress_valid())last_report_pos_=pos();
+    // Never pop the player or close its timeline before the server can explain EOF/error.
+    if(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Error||ctx_.player.state()==webzy::PlaybackState::Ended)){
+        if(!timeline_gate_->pending)report("playing",true);
+        return;
+    }
     if(!party_playback_&&!software_fallback_&&mode_==Mode::Direct&&ctx_.settings.allow_server_transcoding&&ctx_.settings.transcode_software&&ctx_.settings.desktop_hwdec&&ctx_.player.supports_hls()&&stream_started_&&ctx_.player.state()==webzy::PlaybackState::Playing&&ctx_.player.first_frame_shown()&&ctx_.player.using_software_video_decode()){
         software_probe_ms_+=std::max(0,dt_ms);if(software_probe_ms_>=1500){auto at=pos();software_fallback_=true;new_session();ctx_.player.stop();stream_started_=false;mode_=Mode::Transcode;start(at);return;}
     }else software_probe_ms_=0;
@@ -338,20 +389,9 @@ void PlayerScreen::update(int dt_ms) {
             },life_);
     }
     if (overlay_ms_ > 0 && !menu_.is_open() && controls_.focus<0) overlay_ms_ -= dt_ms;
-    report_ms_ += dt_ms;
-    if (report_ms_ >= 10000) {
-        report_ms_ = 0;
-        report(ctx_.player.buffering()?"buffering":ctx_.player.state() == webzy::PlaybackState::Paused ? "paused" : "playing");
-    }
-    if (ctx_.player.state() == webzy::PlaybackState::Error) {
-        error_ = playback_error(ctx_.player.error_message());
-        WLOG_E("player: engine reported an error");
-        detach_party();
-        if(stream_started_){report("stopped");stream_started_=false;}
-        ctx_.player.stop();
-    } else if (ctx_.player.state() == webzy::PlaybackState::Ended && !episode_switch_pending_) {
-        finish();
-    }
+    report_ms_=std::min(2000,report_ms_+std::max(0,dt_ms));
+    if(report_ms_>=2000&&ctx_.player.progress_valid()&&!timeline_gate_->pending)
+        report(ctx_.player.buffering()?"buffering":ctx_.player.state()==webzy::PlaybackState::Paused?"paused":"playing");
 }
 
 void PlayerScreen::load_adjacent_episodes(){
@@ -373,7 +413,7 @@ void PlayerScreen::switch_episode(const std::optional<plex::MediaItem>& target){
     if(!target||finished_||episode_switch_pending_||party_playback_||(ctx_.watch&&ctx_.watch->active()))return;
     episode_switch_pending_=true;episode_notice_="Loading episode…";auto srv=server_;auto preview=*target;
     ctx_.exec.async<util::Result<plex::MediaItem>>([srv,preview]{return srv->metadata(preview.rating_key);},[this,preview](auto result){
-        episode_switch_pending_=false;if(finished_)return;
+        episode_switch_pending_=false;if(finished_||server_stopped_)return;
         if(!result||result->rating_key!=preview.rating_key||result->type!="episode"||result->parts.empty()) {episode_notice_="Could not load episode";overlay_ms_=4000;return;}
         if(ctx_.watch&&ctx_.watch->active()){episode_notice_.clear();return;}
         if(result->grandparent_rating_key.empty())result->grandparent_rating_key=item_.grandparent_rating_key;
@@ -399,9 +439,13 @@ void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_cr
         const std::string key = item_.rating_key, sess = session_;
         const int64_t p = pos(), dur = duration();
         WLOG_I("player: stopping at %lldms of %lldms", (long long)p, (long long)dur);
-        ctx_.exec.submit([srv, key, sess, p, dur, completed_credits] {
-            srv->report_timeline(key, p, "stopped", dur, sess);
-            if (completed_credits || (dur > 0 && p >= dur * 9 / 10)) srv->mark_watched(key);  // watched to the end
+        auto gate=timeline_gate_;
+        ctx_.exec.submit([srv, key, sess, p, dur, completed_credits,gate] {
+            std::lock_guard<std::mutex> lock(gate->mutex);
+            if(gate->stopped)return;
+            gate->stopped=true;
+            auto reply=srv->report_timeline(key, p, "stopped", dur, sess);
+            if (!gate->terminated&&!(reply&&reply->terminated)&&(completed_credits || (dur > 0 && p >= dur * 9 / 10))) srv->mark_watched(key);  // watched to the end
         });
     }
     if(stream_started_||party_playback_)ctx_.player.stop();
@@ -415,6 +459,8 @@ void PlayerScreen::new_session() {
     // stream gets its own id: the server tracks one stream per session identifier.
     report("stopped");
     std::random_device rd;
+    timeline_gate_=std::make_shared<TimelineGate>();
+    terminal_pending_=false;last_report_pos_.reset();
     session_.clear();
     for (int i = 0; i < 16; ++i) session_.push_back("0123456789abcdef"[rd() & 15]);
 }
@@ -492,7 +538,7 @@ void PlayerScreen::subtitle_search_select(int value){
         if(value<0||value>=15)return;
         std::string lang=codes[value];subtitle_busy_=true;subtitle_notice_="Searching Plex for subtitles...";
         ctx_.exec.async<util::Result<std::vector<plex::PlexServer::SubtitleResult>>>([srv,key,lang]{return srv->search_subtitles(key,lang);},[this](auto r){
-            subtitle_busy_=false;if(finished_)return;
+            subtitle_busy_=false;if(finished_||server_stopped_)return;
             if(!r||r->empty()){subtitle_search_stage_=0;subtitle_notice_=r?"No subtitles found":"Subtitle search failed: "+r.error;return;}
             subtitle_results_=std::move(*r);
             if(subtitle_results_.empty()){subtitle_search_stage_=0;subtitle_notice_="No supported subtitles found";return;}
@@ -511,7 +557,7 @@ void PlayerScreen::subtitle_search_select(int value){
                 std::vector<int> candidates;for(auto s:m->subtitle_streams())if(s->id>0&&!known.count(s->id)&&s->codec==selected.codec)candidates.push_back(s->id);
                 if(candidates.size()==1)return Download::ok({*m,candidates.front()});}
             return Download::fail("Downloaded; new stream not yet identified. Reopen the title to refresh tracks.");
-        },[this](Download r){subtitle_busy_=false;subtitle_search_stage_=0;if(finished_)return;
+        },[this](Download r){subtitle_busy_=false;subtitle_search_stage_=0;if(finished_||server_stopped_)return;
             if(!r){subtitle_notice_=r.error;return;}const auto at=pos();
             // Keep the selected media version intact; only refresh its subtitle metadata when the part matches.
             if(!item_.parts.empty()&&!r->first.parts.empty()&&item_.parts.front().key==r->first.parts.front().key)item_.parts.front().streams=r->first.parts.front().streams;
@@ -521,6 +567,7 @@ void PlayerScreen::subtitle_search_select(int value){
     }
 }
 void PlayerScreen::activate_external_subtitle(int id,bool persist){
+    if(server_stopped_||finished_)return;
     if(select_server_bitmap(id,pos()))return;
     for(auto* s:item_.subtitle_streams())if(s->id==id && !s->key.empty()){
         const auto codec=s->codec;
@@ -533,7 +580,7 @@ void PlayerScreen::activate_external_subtitle(int id,bool persist){
             Download out;
             {out.text=styled?media::parse_ass_text(*r):media::parse_srt(*r);if(!styled&&out.text.empty())return util::Result<Download>::fail("No valid subtitle cues");if(styled)out.script=std::move(*r);}
             return util::Result<Download>::ok(std::move(out));
-        },[this,id,styled,persist](auto r){subtitle_busy_=false;if(finished_)return;if(!r){subtitle_notice_=r.error;return;}
+        },[this,id,styled,persist](auto r){subtitle_busy_=false;if(finished_||server_stopped_)return;if(!r){subtitle_notice_=r.error;return;}
             if(styled){if(!external_ass_.load(r->script,true)&&r->text.empty()){subtitle_notice_="No valid ASS subtitle cues";return;}}
             else external_ass_.reset();
             const bool restart=mode_==Mode::Transcode&&sub_id_>0;
@@ -662,6 +709,7 @@ void PlayerScreen::draw_party_panel(IRenderer& r){
 
 // ------------------------------------------------------------------ input
 void PlayerScreen::on_key_down(Key k, bool repeat) {
+    if(server_stopped_){if(!repeat)on_key(k);return;}
     if(subtitle_timing_open_){if(!repeat||k==Key::Left||k==Key::Right)on_key(k);return;}
     if(!menu_.is_open()&&!party_panel_&&ui::SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)) {
         if(finished_||starting_||!error_.empty()||!stream_started_)return;
@@ -676,6 +724,8 @@ void PlayerScreen::on_key_down(Key k, bool repeat) {
 }
 void PlayerScreen::on_key_up(Key k) { if(auto target=preview_.release(k))seek_to(*target); }
 void PlayerScreen::on_key(Key k) {
+    if(server_stopped_){if(k==Key::Ok||k==Key::Back)finish();return;}
+    if(terminal_pending_||(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return;
     if(subtitle_timing_open_){
         const bool unavailable=mode_==Mode::Transcode&&!external_sub_id_;
         if(k==Key::Back){subtitle_timing_open_=false;overlay_ms_=0;return;}
@@ -751,6 +801,7 @@ void PlayerScreen::activate_control() {
 }
 
 void PlayerScreen::focus_hit(int id) {
+    if(server_stopped_)return;
     if(subtitle_timing_open_){if(id>=2110&&id<=2113)subtitle_timing_focus_=id-2110;return;}
     if(party_panel_){if(id>=kPartyActionHit)party_focus_=id-kPartyActionHit;return;}
     if (menu_.is_open()) { menu_.hover(id); return; }
@@ -759,6 +810,8 @@ void PlayerScreen::focus_hit(int id) {
 }
 
 bool PlayerScreen::on_pointer_click(int x, int y) {
+    if(server_stopped_){if(hit_at(x,y)==903)finish();return true;}
+    if(terminal_pending_||(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return true;
     preview_.cancel();
     const int id = hit_at(x, y);
     if(subtitle_timing_open_){if(id>=2110&&id<=2113){subtitle_timing_focus_=id-2110;on_key(Key::Ok);}return true;}
@@ -787,12 +840,13 @@ bool PlayerScreen::on_pointer_click(int x, int y) {
 
 // ------------------------------------------------------------------ drawing
 void PlayerScreen::draw(IRenderer& r) {
-    r.clear({0, 0, 0, static_cast<uint8_t>(ctx_.player.hardware_video_plane()?0:255)});
+    r.clear({0, 0, 0, static_cast<uint8_t>(!server_stopped_&&ctx_.player.hardware_video_plane()?0:255)});
     if(!menu_.is_open()) add_hit({0, 0, kScreenW, kScreenH}, 999);
     if (!error_.empty()) {
-        r.draw_text("Playback failed", kScreenW / 2, 370, 46, theme::kText, Align::Center);
-        int y=450;for(const auto& line:wrap_text(r,error_,32,1400,4)){r.draw_text(line,kScreenW/2,y,32,theme::kText,Align::Center);y+=45;}
-        r.draw_text("Back: return", kScreenW / 2, 680, 30, theme::kTextDim, Align::Center);
+        r.draw_text(server_stopped_?"Playback stopped by Plex":"Playback failed", kScreenW / 2, 370, 46, theme::kText, Align::Center);
+        int y=450;for(const auto& line:(server_stopped_?wrap_server_notice(r,error_,32,1400,7):wrap_text(r,error_,32,1400,4))){r.draw_text(line,kScreenW/2,y,32,theme::kText,Align::Center,1400);y+=45;}
+        if(server_stopped_){Rect b{760,790,400,76};draw_button(r,b,"OK",true);add_hit(b,903);}
+        else r.draw_text("Back: return", kScreenW / 2, 680, 30, theme::kTextDim, Align::Center);
         return;
     }
     if (starting_) { r.draw_text("Starting playback...", kScreenW / 2, 500, 40, theme::kText, Align::Center); return; }

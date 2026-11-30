@@ -252,18 +252,119 @@ Result<std::vector<Hub>> PlexServer::search(const std::string& query, int limit,
     return Result<std::vector<Hub>>::ok(parse_hubs(*j));
 }
 
-Result<bool> PlexServer::report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
+namespace {
+// PMS normally returns JSON, but some versions/proxies return XML. Read only
+// attributes of the root MediaContainer; no DTD, external entities or nested commands.
+std::string xml_reason(std::string_view value) {
+    std::string out;
+    for(size_t i=0;i<value.size();++i){
+        if(value[i]!='&'){out+=value[i];continue;}
+        auto end=value.find(';',i+1);
+        if(end==value.npos||end-i>12){out+='&';continue;}
+        auto e=value.substr(i+1,end-i-1);
+        if(e=="amp")out+='&';else if(e=="lt")out+='<';else if(e=="gt")out+='>';
+        else if(e=="quot")out+='"';else if(e=="apos")out+='\'';
+        else if(e.starts_with("#")){
+            unsigned cp=0;size_t k=1;unsigned base=10;
+            if(k<e.size()&&(e[k]=='x'||e[k]=='X')){base=16;++k;}
+            bool valid=k<e.size();
+            for(;k<e.size()&&valid;++k){char c=e[k];unsigned n=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:99;if(n>=base||cp>0x10ffff/base){valid=false;break;}cp=cp*base+n;}
+            if(!valid||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff)||(cp<32&&cp!=9&&cp!=10&&cp!=13)){out.append(value.substr(i,end-i+1));}
+            else if(cp<0x80)out+=char(cp);
+            else if(cp<0x800){out+=char(0xc0|(cp>>6));out+=char(0x80|(cp&63));}
+            else if(cp<0x10000){out+=char(0xe0|(cp>>12));out+=char(0x80|((cp>>6)&63));out+=char(0x80|(cp&63));}
+            else{out+=char(0xf0|(cp>>18));out+=char(0x80|((cp>>12)&63));out+=char(0x80|((cp>>6)&63));out+=char(0x80|(cp&63));}
+        }else out.append(value.substr(i,end-i+1));
+        i=end;
+    }
+    return out;
+}
+bool positive_code(std::string_view code){return !code.empty()&&std::all_of(code.begin(),code.end(),[](char c){return c>='0'&&c<='9';})&&code.find_first_not_of('0')!=code.npos;}
+// Preserve valid UTF-8 verbatim; malformed bytes and embedded NUL must never
+// reach the C-string based font renderer. Keep line breaks as layout controls.
+std::string clean_stop_reason(std::string_view text){
+    std::string out;
+    out.reserve(text.size());
+    for(size_t i=0;i<text.size();){
+        const auto first=static_cast<unsigned char>(text[i]);
+        if(first<0x80){
+            ++i;
+            if(first=='\r'){if(i<text.size()&&text[i]=='\n')++i;out+='\n';}
+            else if(first=='\n')out+='\n';
+            else if(first=='\t')out+=' ';
+            else if(first>=0x20&&first!=0x7f)out+=static_cast<char>(first);
+            else out+="\xef\xbf\xbd";
+            continue;
+        }
+        const size_t n=first>=0xc2&&first<=0xdf?2:first>=0xe0&&first<=0xef?3:first>=0xf0&&first<=0xf4?4:0;
+        uint32_t cp=n?first&((1u<<(7-n))-1):0;
+        size_t used=1;
+        while(n&&used<n&&i+used<text.size()){
+            auto b=static_cast<unsigned char>(text[i+used]);
+            if((b&0xc0)!=0x80)break;
+            cp=(cp<<6)|(b&63);++used;
+        }
+        if(!n||used!=n||(n==3&&cp<0x800)||(n==4&&cp<0x10000)||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff)){
+            out+="\xef\xbf\xbd";i+=used;continue;
+        }
+        if(cp==0x85||cp==0x2028||cp==0x2029)out+='\n';
+        else if(cp>=0x80&&cp<=0x9f)out+="\xef\xbf\xbd";
+        else if(cp!=0xfeff||i!=0)out.append(text.substr(i,n));
+        i+=n;
+    }
+    return out;
+}
+PlexServer::TimelineReply stop_reply(std::string reason){
+    reason=clean_stop_reason(util::redact_secrets(std::move(reason)));
+    if(reason.find_first_not_of(" \t\r\n")==std::string::npos)reason="The Plex server ended this playback session.";
+    return {true,std::move(reason)};
+}
+}
+PlexServer::TimelineReply PlexServer::parse_timeline_reply(const std::string& body) {
+    if(body.size()>64*1024)return {};
+    std::string_view payload(body);if(payload.starts_with("\xef\xbb\xbf"))payload.remove_prefix(3);
+    // A malformed Unicode escape in the reason must not discard an otherwise valid stop command.
+    if(auto j=util::parse_json(payload,{.allow_lone_surrogates=true})){
+        const auto& c=j->get("MediaContainer");const auto& code=c.get("terminationCode");
+        if((code.is_integer()&&code.as_int()>0)||(code.is_string()&&positive_code(code.as_string())))return stop_reply(c.get("terminationText").as_string());
+        return {};
+    }
+    std::string_view xml(payload);
+    auto space=[&]{while(!xml.empty()&&std::isspace(static_cast<unsigned char>(xml.front())))xml.remove_prefix(1);};space();
+    if(xml.starts_with("<?xml")){auto end=xml.find("?>");if(end==xml.npos)return {};xml.remove_prefix(end+2);space();}
+    constexpr std::string_view root="<MediaContainer";
+    if(!xml.starts_with(root))return {};xml.remove_prefix(root.size());
+    if(xml.empty()||(!std::isspace(static_cast<unsigned char>(xml.front()))&&xml.front()!='/'&&xml.front()!='>'))return {};
+    std::string code,reason;bool seen_code=false,seen_reason=false;
+    for(;;){
+        space();if(xml.starts_with("/>")||xml.starts_with(">"))break;
+        auto n=xml.find_first_of("= \t\r\n");if(n==xml.npos||n==0)return {};auto name=xml.substr(0,n);xml.remove_prefix(n);space();
+        if(xml.empty()||xml.front()!='=')return {};xml.remove_prefix(1);space();
+        if(xml.empty()||(xml.front()!='"'&&xml.front()!='\''))return {};auto quote=xml.front();xml.remove_prefix(1);
+        auto end=xml.find(quote);if(end==xml.npos)return {};auto value=xml.substr(0,end);xml.remove_prefix(end+1);
+        if(name=="terminationCode"){if(seen_code)return {};seen_code=true;code=xml_reason(value);}
+        if(name=="terminationText"){if(seen_reason)return {};seen_reason=true;reason=xml_reason(value);}
+    }
+    return positive_code(code)?stop_reply(std::move(reason)):TimelineReply{};
+}
+
+Result<PlexServer::TimelineReply> PlexServer::report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
                                          int64_t duration_ms, const std::string& session) {
     net::HttpRequest rq;
     rq.method = "POST";
     rq.url = util::with_query(base_ + "/:/timeline",
                               {{"ratingKey", rating_key}, {"key", "/library/metadata/" + rating_key},
-                               {"time", std::to_string(time_ms)}, {"state", state}, {"duration", std::to_string(duration_ms)}});
+                               {"time", std::to_string(time_ms)}, {"state", state}, {"duration", std::to_string(duration_ms)},
+                               {"identifier", "com.plexapp.plugins.library"}});
+    if(!session.empty())rq.url=util::with_query(rq.url,{{"X-Plex-Session-Identifier",session}});
     rq.headers = common_headers(id_, token_);
     if (!session.empty()) rq.headers.emplace_back("X-Plex-Session-Identifier", session);
+    rq.max_body_bytes = 64 * 1024;
+    rq.timeout_ms=5000;rq.follow_redirects=false;
     auto r = http_.send(rq);
-    if (!r.ok()) return http_fail<bool>(r);
-    return Result<bool>::ok(true);
+    if(r.error.empty()){auto reply=parse_timeline_reply(r.body);if(reply.terminated)return Result<TimelineReply>::ok(std::move(reply));}
+    if (!r.ok()) return http_fail<TimelineReply>(r);
+    return Result<TimelineReply>::ok({});
 }
 
 Result<bool> PlexServer::mark_watched(const std::string& rating_key) {
@@ -292,9 +393,11 @@ std::string PlexServer::image_url(const std::string& path, int width, int height
                              {"upscale", "1"}, {"url", path}, {"X-Plex-Token", token_}});
 }
 
-std::string PlexServer::direct_play_url(const MediaItem& item) const {
+std::string PlexServer::direct_play_url(const MediaItem& item, const std::string& session) const {
     if (item.parts.empty()) return {};
-    return util::with_query(base_ + item.parts.front().key, {{"X-Plex-Token", token_}});
+    auto url=util::with_query(base_ + item.parts.front().key, {{"X-Plex-Token", token_}});
+    if(!session.empty())url=util::with_query(std::move(url),{{"X-Plex-Client-Identifier",id_.client_id},{"X-Plex-Session-Identifier",session}});
+    return url;
 }
 
 Result<std::string> pick_connection(net::IHttpClient& http, const ClientIdentity& id, const ServerInfo& server, net::Cancelled cancelled) {

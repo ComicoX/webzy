@@ -46,7 +46,9 @@ public:
     bool queue_stream_selection(int part_id,bool audio,int stream_id);
     void flush_stream_selections();
     // state: "playing" | "paused" | "stopped" | "buffering"
-    util::Result<bool> report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
+    struct TimelineReply { bool terminated = false; std::string reason; };
+    static TimelineReply parse_timeline_reply(const std::string& body);
+    util::Result<TimelineReply> report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
                                        int64_t duration_ms, const std::string& session = {});
     util::Result<bool> mark_watched(const std::string& rating_key);
     util::Result<bool> mark_unwatched(const std::string& rating_key);
@@ -68,7 +70,7 @@ public:
                                               int max_kbps = 0, const std::string& resolution = {}, bool native_ts = false, int audio_boost = 100);
     // Keeps the tuner session alive (heartbeat) and releases it on state "stopped".
     util::Result<bool> stop_transcode(const std::string& session);
-    util::Result<bool> live_timeline(const TuneResult& tune, const std::string& state, int64_t time_ms, int64_t playback_ms);
+    util::Result<TimelineReply> live_timeline(const TuneResult& tune, const std::string& state, int64_t time_ms, int64_t playback_ms);
     util::Result<std::vector<RuleTemplate>> recording_templates(const std::string& program_guid);
     util::Result<bool> create_recording(const RuleTemplate& tpl);
     util::Result<std::vector<RecordingRule>> recording_rules();
@@ -99,7 +101,7 @@ public:
 
     // URLs handed to the image loader / player. They embed the token.
     std::string image_url(const std::string& path, int width, int height) const;
-    std::string direct_play_url(const MediaItem& item) const;  // empty when the item has no part
+    std::string direct_play_url(const MediaItem& item, const std::string& session = {}) const;  // empty when the item has no part
 
 private:
     util::Result<util::Json> get_json(const std::string& path, const util::Params& q = {}, net::Cancelled cancelled = {});

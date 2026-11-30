@@ -10,6 +10,8 @@ namespace ui {
 
 // Word-wraps to max_w; the last allowed line ends in "..." when text is cut.
 std::vector<std::string> wrap_text(IRenderer& r, std::string_view text, int px, int max_w, int max_lines);
+// Valid UTF-8 server notice; honor line breaks, bound line width and truncate at character boundaries.
+std::vector<std::string> wrap_server_notice(IRenderer& r, std::string_view text, int px, int max_w, int max_lines);
 
 struct CardBadge {
     bool watched = false;  // check mark

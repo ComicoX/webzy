@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4
+
+- Added support for stopping playback remotely from the Plex Dashboard, including displaying the administrator's message.
+
 ## 1.0.3
 
 - Reworked TV show and episode navigation.

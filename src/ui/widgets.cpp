@@ -28,6 +28,43 @@ std::vector<std::string> wrap_text(IRenderer& r, std::string_view text, int px, 
     return lines;
 }
 
+std::vector<std::string> wrap_server_notice(IRenderer& r, std::string_view text, int px, int max_w, int max_lines) {
+    std::vector<std::string> lines;
+    if(max_lines<=0||max_w<=0)return lines;
+    // Input was normalized by the timeline parser. Advance only at UTF-8 boundaries.
+    auto next=[&](size_t i){++i;while(i<text.size()&&(static_cast<unsigned char>(text[i])&0xc0)==0x80)++i;return i;};
+    size_t pos=0;
+    while(pos<text.size()&&int(lines.size())<max_lines){
+        while(pos<text.size()&&text[pos]==' ')++pos;
+        if(pos==text.size())break;
+        size_t end=pos,space=std::string_view::npos,units=0;
+        // Bound work even if a font cannot measure the input or it is all zero-width glyphs.
+        while(end<text.size()&&text[end]!='\n'&&units<256){
+            const size_t after=next(end);
+            if(r.text_width(text.substr(pos,after-pos),px)>max_w)break;
+            if(text[end]==' ')space=end;
+            end=after;++units;
+        }
+        // Prefer a whole word, but long unbroken words must still fit.
+        if(end<text.size()&&text[end]!='\n'&&text[end]!=' '&&space!=std::string_view::npos)end=space;
+        if(end==pos&&text[pos]!='\n')end=next(pos);
+        size_t trimmed=end;while(trimmed>pos&&text[trimmed-1]==' ')--trimmed;
+        lines.emplace_back(text.substr(pos,trimmed-pos));
+        pos=end;
+        while(pos<text.size()&&text[pos]==' ')++pos;
+        if(pos<text.size()&&text[pos]=='\n')++pos;
+    }
+    if(pos<text.size()&&!lines.empty()){
+        auto& last=lines.back();
+        while(!last.empty()&&r.text_width(last+"...",px)>max_w){
+            size_t end=last.size()-1;while(end>0&&(static_cast<unsigned char>(last[end])&0xc0)==0x80)--end;
+            last.resize(end);
+        }
+        last+="...";
+    }
+    return lines;
+}
+
 void draw_background(IRenderer& r) {
     r.clear(theme::kBg);
     r.fill_gradient({0, 0, kScreenW, kScreenH * 2 / 3}, theme::kBgTop, theme::kBg);

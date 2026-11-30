@@ -57,3 +57,7 @@ During VOD playback, open Subtitles → Subtitle timing. A compact overlay leave
 The bottom-left of Settings and the Software update header display the installed version, including any local Git commit/dirty suffix.
 
 Settings → Account → Check for updates at startup toggles the saved preference (default On). A startup update prompt defaults to No. Select Yes to download, verify, install and request relaunch. Open Software update to check manually and receive the same Yes/No installation prompt, even if startup checks are disabled. Installation failures show an error. See [release instructions](releases.md#update-behavior).
+
+### Server-requested playback stop
+
+When Plex returns a termination code, playback stops and Webzy displays the server reason. Press OK/Enter, Back or click OK to return to the previous screen. The stopped stream cannot be resumed from this notice.

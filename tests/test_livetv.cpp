@@ -110,6 +110,11 @@ void run_livetv_tests() {
     CHECK(srv.live_timeline(*t, "stopped", 5000, 5000), "live timeline ok");
     CHECK(http.log.back().url.find("state=stopped") != std::string::npos && http.log.back().url.find("key=%2Flivetv%2Fsessions%2Fabc") != std::string::npos, "stopped timeline releases the tuner session");
 
+    CHECK(FakeHttp::header(http.log.back(),"X-Plex-Session-Identifier")==t->session_id,"live timeline uses playback session header");
+    http.on("GET","/:/timeline",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Tuner needed"}})");
+    auto terminated=srv.live_timeline(*t,"playing",5000,5000);
+    CHECK(terminated&&terminated->terminated&&terminated->reason=="Tuner needed","live timeline exposes stop reason");
+
     // ---- recording rules
     http.on("GET", "/media/subscriptions/template", 200, kTemplates);
     auto tpls = srv.recording_templates("plex://episode/abc");

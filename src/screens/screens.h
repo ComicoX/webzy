@@ -373,7 +373,9 @@ private:
     std::vector<std::string> diagnostic_lines_;
     int diagnostic_ms_=0;
     void menu_select(int col, int value);
-    void heartbeat(const char* state);
+    void heartbeat(const char* state, bool terminal=false);
+    void server_stop(std::string reason);
+    bool server_stopped_=false, terminal_pending_=false;
     void finish();
     int64_t watching_epoch() const;
     plex::PlexServer::PlaybackDecision server_decision_;
@@ -387,7 +389,7 @@ private:
     bool remembered_channel_=false;
     std::string dvr_;
     std::vector<std::pair<plex::Channel,plex::Program>> channels_;
-    struct TunerGate { std::mutex mutex; bool stopped=false; };
+    struct TunerGate { std::mutex mutex; bool stopped=false, terminated=false; bool pending=false; };
     std::shared_ptr<TunerGate> tuner_gate_=std::make_shared<TunerGate>();
     bool switching_=false;
     std::string switching_title_;
@@ -451,7 +453,9 @@ private:
     std::vector<std::string> diagnostic_lines_;
     int diagnostic_ms_=0;
     void menu_select(int col, int value);
-    void report(const char* state);
+    void report(const char* state, bool terminal=false);
+    void server_stop(std::string reason);
+    bool server_stopped_=false, terminal_pending_=false;
     void finish(std::optional<plex::MediaItem> next = {}, bool completed_credits=false);
     void load_adjacent_episodes();
     void switch_episode(const std::optional<plex::MediaItem>& target);
@@ -461,6 +465,8 @@ private:
     plex::MediaItem item_;
     int64_t start_ms_;
     std::string session_, error_;
+    struct TimelineGate { std::mutex mutex; bool stopped=false, terminated=false; bool pending=false; };
+    std::shared_ptr<TimelineGate> timeline_gate_=std::make_shared<TimelineGate>();
     std::shared_ptr<plex::PlexServer> server_;
     std::string party_ref_;
     watch_together::PlayerAdapter adapter_;
@@ -479,6 +485,7 @@ private:
     bool party_panel_=false;
     int party_focus_=0;
     int report_ms_ = 0, overlay_ms_ = 4000;
+    std::optional<int64_t> last_report_pos_;
     bool finished_ = false, starting_ = false;
     Mode mode_ = Mode::Direct;
     plex::PlexServer::PlaybackDecision server_decision_;

@@ -15,6 +15,7 @@
 #include "playback/mock_engine.h"
 #include "util/log.h"
 #include "util/strutil.h"
+#include "ui/widgets.h"
 
 using ui::Key;
 
@@ -327,6 +328,72 @@ void test_continue_watching_episode_navigation(){
     CHECK(t.player.last_url.find("/202/")!=std::string::npos,"single click on another episode starts the selected episode without opening another details view");
 }
 
+void test_stop_notice_layout(){
+    NullRenderer r;
+    auto lines=ui::wrap_server_notice(r,"Întreținere\nReveniți mâine",32,1400,7);
+    CHECK(lines==std::vector<std::string>({"Întreținere","Reveniți mâine"}),"stop notice retains Unicode and explicit newlines");
+    auto long_word=ui::wrap_server_notice(r,"șșșșșș",10,20,7);
+    CHECK(long_word==std::vector<std::string>({"șș","șș","șș"}),"long notice word wraps on UTF-8 boundaries");
+    auto clipped=ui::wrap_server_notice(r,"șșșșșșș",10,25,1);
+    CHECK(clipped==std::vector<std::string>({"ș..."})&&r.text_width(clipped[0],10)<=25,"notice ellipsis fits without splitting UTF-8");
+    auto words=ui::wrap_server_notice(r,"one two three",10,35,7);
+    CHECK(words==std::vector<std::string>({"one two","three"}),"notice wraps ordinary words at spaces");
+    auto blank=ui::wrap_server_notice(r,"First\n\nLast",10,100,7);
+    CHECK(blank==std::vector<std::string>({"First","","Last"}),"notice preserves blank lines");
+}
+
+void test_plex_server_stop(){
+    for(int quality:{0,1}){
+        Rig t;t.sign_in();auto& c=t.app->context();c.settings.quality=quality;
+        t.http.on("GET","/transcode/universal/decision",200,"{}");
+        auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"991","type":"movie","title":"Stop test","duration":120000,"Media":[{"Part":[{"id":991,"key":"/library/parts/991/file.mkv"}]}]})"));
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<5;++i)t.tick();
+        CHECK(t.player.state()==webzy::PlaybackState::Playing,"server stop fixture starts playback");
+        t.http.on("POST","/:/timeline",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Server maintenance\r\nÎntreținere: șțăâî"}})");
+        t.tick(1999);t.tick();
+        CHECK(t.player.state()==webzy::PlaybackState::Playing,"no stop before next heartbeat");
+        t.tick(1);t.tick();
+        CHECK(t.player.state()==webzy::PlaybackState::Idle,"server stop halts VOD engine at two-second heartbeat without input");
+        CHECK(t.shows("Playback stopped by Plex")&&t.shows("Server maintenance")&&t.shows("Întreținere: șțăâî"),"server reason visible on VOD with accents and line breaks");
+        auto reports=t.http.count("/:/timeline");
+        t.tick(30000);t.key(Key::PlayPause);
+        CHECK(t.http.count("/:/timeline")==reports&&t.player.state()==webzy::PlaybackState::Idle,"terminated playback cannot resume or heartbeat");
+        CHECK(t.http.count("state=stopped")==1&&t.http.count("/:/scrobble")==0,"termination reports stopped without forced watched status");
+        if(quality){
+            auto start=t.player.last_url.find("&session=");
+            auto end=t.player.last_url.find('&',start+1);
+            auto sid=start==std::string::npos?std::string{}:t.player.last_url.substr(start+9,end-(start+9));
+            CHECK(!sid.empty()&&t.http.count("/transcode/universal/stop?session="+sid)==1,"terminated transcode is released by its actual transcoder session ID");
+        }
+        if(quality){t.frame();t.app->on_pointer_click(960,820);t.tick();}else t.key(Key::Ok);
+        CHECK(!t.shows("Playback stopped by Plex"),"acknowledgment returns to previous screen");
+    }
+    for(int quality:{0,1}){
+        Rig t;t.sign_in();auto& c=t.app->context();c.settings.quality=quality;
+        t.http.on("GET","/transcode/universal/decision",200,"{}");
+        auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"991","type":"movie","title":"EOF stop test","duration":120000,"Media":[{"Part":[{"id":991,"key":"/library/parts/991/file.mkv"}]}]})"));
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<5;++i)t.tick();
+        t.http.on("POST","/:/timeline",503,R"(<MediaContainer terminationCode="2001" terminationText="Maintenance &amp; upgrades"/>)");
+        t.player.seek_ms(t.player.duration_ms()-100);t.tick(100);t.tick();
+        CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.shows("Maintenance & upgrades"),"XML termination wins over EOF and retains administrator reason");
+        CHECK(t.http.count("/:/scrobble")==0,"termination at EOF does not mark watched");
+        t.tick(20000);CHECK(t.shows("Maintenance & upgrades"),"EOF termination reason remains until acknowledged");
+        t.key(Key::Ok);CHECK(!t.shows("Playback stopped by Plex"),"EOF termination can be acknowledged");
+    }
+    Rig t;t.sign_in();auto& c=t.app->context();
+    t.http.on("GET","/transcode/universal/decision",200,"{}");
+    plex::TuneResult tune;tune.rating_key="991";tune.session_path="/livetv/sessions/test";tune.session_id="live-stop";
+    c.nav.push(std::make_unique<screens::LivePlayerScreen>(c,tune,plex::Program{},plex::Channel{},std::nullopt));
+    for(int i=0;i<5;++i)t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Playing,"live server stop fixture starts");
+    t.http.on("GET","/:/timeline",200,R"(<MediaContainer terminationCode="2001" terminationText="Tuner needed&#10;Reveniți &amp; așteptați"/>)");
+    t.tick(2000);t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.shows("Tuner needed")&&t.shows("Reveniți & așteptați"),"live termination stops and displays multiline XML reason with Unicode");
+    CHECK(t.http.count("state=stopped")==1,"live termination releases tuner once");
+    t.key(Key::Back);CHECK(!t.shows("Playback stopped by Plex"),"live notice Back returns");
+    CHECK(t.http.count("state=stopped")==1,"dismissal does not release tuner twice");
+}
+
 void test_plex_skip_markers(){
     Rig t;t.sign_in();auto& c=t.app->context();
     const std::string media=R"({"ratingKey":"991","type":"episode","title":"Marker test","duration":120000,"Media":[{"Part":[{"id":991,"key":"/library/parts/991/file.mkv"}]}]})";
@@ -613,7 +680,7 @@ void test_detail_and_playback() {
     CHECK(t.player.position_ms() == 0, "start over begins at 0");
     t.tick(1000);
     t.player.seek_ms(t.player.duration_ms() - 200);
-    t.tick(500);
+    t.tick(500); t.tick(); // deliver the asynchronous final timeline before checking normal completion
     CHECK(t.http.count("/:/scrobble") >= 1, "finishing playback marks the item watched");
     CHECK(t.shows("Alpha") && !t.shows("PLAYING"), "returned to detail after the end");
 }
@@ -1371,6 +1438,8 @@ void run_app_tests() {
     test_show_resume_selection();
     test_continue_watching_episode_navigation();
     test_plex_skip_markers();
+    test_stop_notice_layout();
+    test_plex_server_stop();
     test_audio_boost_dropdown();
     test_cloud_home_shelves();
     test_cloud_catalog_and_relay();
