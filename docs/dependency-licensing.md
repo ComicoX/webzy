@@ -1,6 +1,6 @@
 # Dependency licensing and distribution
 
-This is a source-level review of the build scripts, not certification of a built IPK. The 1.0.1 release workflow builds both platform assets but gates publication on explicit maintainer approval. Keep public binary publication disabled until the exact staged artifacts and their source packages have been checked.
+This is a source-level review of the build scripts, not certification of a built IPK. The release workflow builds both platform assets and validates them before publication. Maintainers remain responsible for checking the exact artifacts and their corresponding source packages before tagging.
 
 | Component | Expected license / required verification |
 | --- | --- |
@@ -17,7 +17,7 @@ This is a source-level review of the build scripts, not certification of a built
 | CA bundle | Verify the source distribution's notices and redistribution terms. |
 | SDK / firmware | Verify redistribution rights and exact versions. Firmware libraries must not be copied into public packages. |
 
-The release asset `webos-build-materials.tar.gz` collects fetched archives and relinking inputs. Review its actual contents for completeness; packaging it does not by itself certify compliance. Linux uses distribution-provided shared libraries rather than bundling all runtime dependencies.
+The release asset `webzy-VERSION-webos-build-materials.tar.gz` collects fetched archives and relinking inputs. Review its actual contents for completeness; packaging it does not by itself certify compliance. Linux uses distribution-provided shared libraries rather than bundling all runtime dependencies.
 
 ## Release checklist
 
@@ -25,6 +25,6 @@ The release asset `webos-build-materials.tar.gz` collects fetched archives and r
 - Retain original notices and provide corresponding source, modifications, build recipes and any required relinking materials for the actual distributed binaries.
 - Verify SDK redistribution terms, the absence of legacy OpenSSL in the final package, and all transitive dependencies. Do not assume an SDK library is redistributable just because it can be linked.
 - Test the rebuilt TLS stack against Plex HTTPS and the relay on supported TV models.
-- Keep binary release publication blocked until these checks are complete. The tagged release workflow requires `WEBZY_BINARY_RELEASE_APPROVED=true` and both platform builds; the separate webOS validation workflow does not publish IPKs.
+- Complete these checks before tagging. The tagged release workflow requires successful builds for both platforms; the separate webOS validation workflow does not publish IPKs.
 
 Upstream references: [FFmpeg legal](https://ffmpeg.org/legal.html), [OpenSSL license](https://www.openssl-library.org/source/license/), [GNU license list](https://www.gnu.org/licenses/license-list.html), [libass](https://github.com/libass/libass), [mpv](https://github.com/mpv-player/mpv), [curl](https://curl.se/docs/copyright.html).

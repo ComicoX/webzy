@@ -1,6 +1,6 @@
 {
   "id": "dev.webzy.app",
-  "version": "1.0.1",
+  "version": "@PROJECT_VERSION@",
   "vendor": "Webzy",
   "type": "native",
   "main": "webzy",

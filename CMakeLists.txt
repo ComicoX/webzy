@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
-project(webzy VERSION 1.0.1 LANGUAGES CXX)
+set(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SOURCE}/VERSION")
+include(cmake/version.cmake)
+project(webzy VERSION ${WEBZY_VERSION} LANGUAGES CXX)
+configure_file(pkg/appinfo.json.in "${CMAKE_CURRENT_BINARY_DIR}/appinfo.json" @ONLY)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/webzy-version.txt" "${PROJECT_VERSION}\n")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +38,7 @@ add_library(webzy_core STATIC
   src/screens/common.cpp src/screens/boot_login.cpp src/screens/profile.cpp src/screens/home.cpp src/screens/library.cpp
   src/screens/detail.cpp src/screens/player.cpp src/screens/search.cpp src/screens/live_tv.cpp src/screens/live_player.cpp src/screens/settings.cpp src/screens/update.cpp)
 target_include_directories(webzy_core PUBLIC src)
+target_compile_definitions(webzy_core PUBLIC WEBZY_BUILD_VERSION="${PROJECT_VERSION}")
 target_compile_options(webzy_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(webzy_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
@@ -182,7 +188,6 @@ endif()
       target_link_libraries(webzy_unicode_rendercheck PRIVATE PkgConfig::SDL2 PkgConfig::SDL2_TTF PkgConfig::SDL2_IMAGE ${CMAKE_DL_LIBS})
     endif()
     add_executable(webzy src/platform/desktop_main.cpp src/platform/sdl_renderer.cpp src/net/curl_http.cpp)
-    target_compile_definitions(webzy PRIVATE WEBZY_BUILD_VERSION="${PROJECT_VERSION}")
     add_custom_target(webzy_build_id ALL
       COMMAND ${CMAKE_COMMAND} "-DBASE=${PROJECT_VERSION}" "-DRELEASE=${WEBZY_OFFICIAL_RELEASE}"
         "-DSOURCE=${CMAKE_SOURCE_DIR}" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/webzy_build_id.h"

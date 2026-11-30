@@ -34,6 +34,8 @@ Open Filters / sort with Yellow (F3) or click the button. Choose a sort order, w
 
 In Discover, Yellow (F3) or Filters / Sort opens Type, Genre and Sort. Active filters display a continuous poster grid. Move Down to browse further pages; available catalog sections and recommendation pages load as the selection approaches the end. The grid stops when available provider pages are exhausted.
 
+The Live TV navigation entry is hidden until the connected server reports a configured DVR. Availability is refreshed when returning to Home.
+
 During Live TV playback, select Guide in the action row (desktop shortcut G) to browse with the active channel playing in the top-right preview. Back restores fullscreen; selecting another channel tunes it. Back during tuning or failed playback exits rather than leaving an unusable player. Use the normal Live TV screen for recording actions.
 
 Settings → Audio → Allow app audio downmix toggles the local channel policy for subsequent playback. On TV, Off refuses multichannel downmix and disables local boost. On Linux, Off prefers the original layout; the audio device may still downmix. Green / I opens Info, including engine audio path and effective gain.
@@ -44,4 +46,4 @@ During VOD playback, open Subtitles → Subtitle timing. A compact overlay leave
 
 The bottom-left of Settings and the Software update header display the installed version, including any local Git commit/dirty suffix.
 
-Settings → Account → Check for updates at startup toggles the saved preference (default On). A startup update prompt defaults to No. On supported installations, select Yes to download, verify, install and request relaunch. Manual checks remain under Software update, even if startup checks are disabled. Unsupported installations show manual update guidance. See [release instructions](releases.md#update-behavior).
+Settings → Account → Check for updates at startup toggles the saved preference (default On). A startup update prompt defaults to No. Select Yes to download, verify, install and request relaunch. Open Software update to check manually and receive the same Yes/No installation prompt, even if startup checks are disabled. Installation failures show an error. See [release instructions](releases.md#update-behavior).

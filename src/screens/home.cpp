@@ -30,13 +30,29 @@ void HomeScreen::on_enter() {
     load_continue();
     load_discovery();
     load_cloud_shelves();
+    load_dvr_availability();
+}
+void HomeScreen::on_resume() { load_continue(); load_discovery(); load_cloud_shelves(); load_dvr_availability(); }
+
+void HomeScreen::load_dvr_availability() {
     auto srv = ctx_.server;
+    const auto generation = ++dvr_generation_;
+    if (!srv) { has_dvr_ = false; return; }
     ctx_.exec.async<util::Result<std::vector<plex::Dvr>>>(
         [srv] { return srv->dvrs(); },
-        [this](util::Result<std::vector<plex::Dvr>> r) { has_dvr_ = r && !r->empty(); },
-        life_);
+        [this, srv, generation](util::Result<std::vector<plex::Dvr>> r) {
+            if (generation != dvr_generation_ || srv != ctx_.server) return;
+            const auto before = tiles();
+            const int old = std::clamp(tile_col_, 0, int(before.size()) - 1);
+            const auto selected = before[old];
+            has_dvr_ = r && !r->empty();
+            const auto after = tiles();
+            auto match = std::find_if(after.begin(), after.end(), [&](const Tile& t) {
+                return t.kind == selected.kind && (t.kind != 1 || t.lib.id == selected.lib.id);
+            });
+            tile_col_ = match == after.end() ? std::min(old, int(after.size()) - 1) : int(match - after.begin());
+        }, life_);
 }
-void HomeScreen::on_resume() { load_continue(); load_discovery(); load_cloud_shelves(); }  // progress may have changed while playing
 
 void HomeScreen::handle_error(const std::string& err, bool unauthorized) {
     if (unauthorized) {  // token revoked or expired: sign in again

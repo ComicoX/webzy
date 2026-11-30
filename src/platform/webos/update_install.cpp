@@ -72,7 +72,7 @@ R stage_package(const app::UpdatePackage& package,Stage& stage){
 // The installer may terminate Webzy. A detached, unprivileged helper owns the
 // subscription and requests relaunch only after terminal success and version checks.
 R request_install(Stage& stage,const std::string& version){
-    constexpr char command[]="/usr/bin/luna-send";
+    const char* command=access("/usr/bin/luna-send-pub",X_OK)==0?"/usr/bin/luna-send-pub":"/usr/bin/luna-send";
     if(access(command,X_OK)!=0||access("/bin/sh",X_OK)!=0)return R::fail("TV installer client unavailable; use the normal IPK installer");
     char exe[4096];auto len=readlink("/proc/self/exe",exe,sizeof(exe)-1);
     if(len<=0||len>=static_cast<ssize_t>(sizeof(exe)-1))return R::fail("Cannot locate installed TV application");
@@ -83,11 +83,11 @@ R request_install(Stage& stage,const std::string& version){
     // No shell interpolation of release values: each is a separate positional argument.
     // Compact Luna JSON is emitted one response per line (no -f). Bound the logs and wait.
     constexpr char helper[]=R"SH(
-        dir=$1; request=$2; exe=$3; version=$4; oldpid=$5
+        dir=$1; request=$2; exe=$3; version=$4; oldpid=$5; luna=$6
         umask 077
         exec >>"$dir/helper.log" 2>&1
         ulimit -f 256 || exit 1
-        /usr/bin/luna-send -i luna://com.webos.appInstallService/dev/install "$request" >"$dir/installer.log" 2>&1 &
+        "$luna" -i luna://com.webos.appInstallService/dev/install "$request" >"$dir/installer.log" 2>&1 &
         installer=$!
         trap 'kill "$installer" 2>/dev/null || true' EXIT
         i=0
@@ -103,11 +103,11 @@ R request_install(Stage& stage,const std::string& version){
                    [ "$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${exe%/*}/appinfo.json")" = "$version" ]; then
                     kill "$installer" 2>/dev/null || true
                     if kill -0 "$oldpid" 2>/dev/null; then
-                        /usr/bin/luna-send -n 1 -w 10000 luna://com.webos.applicationManager/closeByAppId '{"id":"dev.webzy.app"}' || exit 1
+                        "$luna" -n 1 -w 10000 luna://com.webos.applicationManager/closeByAppId '{"id":"dev.webzy.app"}' || exit 1
                     fi
                     j=0; while kill -0 "$oldpid" 2>/dev/null && [ "$j" -lt 15 ]; do sleep 1; j=$((j+1)); done
                     if kill -0 "$oldpid" 2>/dev/null; then echo 'Old application still running'; exit 1; fi
-                    /usr/bin/luna-send -n 1 -w 10000 luna://com.webos.applicationManager/launch '{"id":"dev.webzy.app"}' >"$dir/launch.log" 2>&1
+                    "$luna" -n 1 -w 10000 luna://com.webos.applicationManager/launch '{"id":"dev.webzy.app"}' >"$dir/launch.log" 2>&1
                     if grep -Eq '"returnValue"[[:space:]]*:[[:space:]]*true' "$dir/launch.log"; then
                         rm -f "$dir/webzy.ipk" "$dir/installer.log" "$dir/launch.log" "$dir/helper.log"; rmdir "$dir"; exit 0
                     fi
@@ -121,7 +121,7 @@ R request_install(Stage& stage,const std::string& version){
     )SH";
     // Fork only to establish a detached session; immediately exec in the child.
     // All argument storage is prepared before fork in this multithreaded app.
-    const char* argv[]={"sh","-c",helper,"webzy-update",stage.dir.c_str(),json.c_str(),app_path.c_str(),version.c_str(),parent.c_str(),nullptr};
+    const char* argv[]={"sh","-c",helper,"webzy-update",stage.dir.c_str(),json.c_str(),app_path.c_str(),version.c_str(),parent.c_str(),command,nullptr};
     pid_t pid=fork();if(pid<0)return R::fail("Cannot start TV update helper");
     if(pid==0){if(setsid()<0)_exit(125);pid_t child=fork();if(child<0)_exit(125);if(child>0)_exit(0);execv("/bin/sh",const_cast<char* const*>(argv));_exit(127);}
     int status=0;pid_t reaped;do{reaped=waitpid(pid,&status,0);}while(reaped<0&&errno==EINTR);

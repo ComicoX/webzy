@@ -46,12 +46,18 @@ void run_plex_tests() {
         auto pkg=app::update_package(http,"owner/webzy","0.0.40");
         CHECK(pkg&&pkg->url=="https://github.com/owner/webzy/releases/download/v0.0.40/webzy.ipk"&&pkg->sha256==sha,"manifest constructs only configured repository package URL");
         CHECK(http.log.back().https_only&&http.log.back().follow_redirects,"manifest allows HTTPS release asset redirects only");
+        manifest("dev.webzy.app","0.0.40","webzy-0.0.40-webos-arm.ipk",sha);
+        CHECK(app::update_package(http,"owner/webzy","0.0.40"),"versioned TV IPK accepted");
+        http.on("GET","dev.webzy.app-0.0.40.manifest.json",404,"");
+        CHECK(app::update_package(http,"owner/webzy","0.0.40"),"older stable TV manifest fallback works");
         manifest("other.app","0.0.40","webzy.ipk",sha);CHECK(!app::update_package(http,"owner/webzy","0.0.40"),"wrong package identity refused");
         manifest("dev.webzy.app","0.0.39","webzy.ipk",sha);CHECK(!app::update_package(http,"owner/webzy","0.0.40"),"wrong package version refused");
         manifest("dev.webzy.app","0.0.40","../webzy.ipk",sha);CHECK(!app::update_package(http,"owner/webzy","0.0.40"),"package path traversal refused");
         manifest("dev.webzy.app","0.0.40","webzy.ipk","invalid");CHECK(!app::update_package(http,"owner/webzy","0.0.40"),"package without valid SHA-256 refused");
         auto dm=[&](std::string platform,std::string file){auto j=util::Json::object();j.set("id",util::Json::string("dev.webzy.app"));j.set("version",util::Json::string("1.0.1"));j.set("platform",util::Json::string(platform));j.set("file",util::Json::string(file));j.set("sha256",util::Json::string(sha));http.on("GET",".linux-x86_64.manifest.json",200,j.dump());};
         dm("linux-x86_64","webzy-linux-x86_64");auto dp=app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64");CHECK(dp&&dp->url=="https://github.com/ComicoX/webzy/releases/download/v1.0.1/webzy-linux-x86_64"&&dp->sha256==sha,"desktop manifest selects correct asset");
+        dm("linux-x86_64","webzy-1.0.1-linux-x86_64");CHECK(app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"versioned desktop asset accepted");
+        dm("linux-x86_64","webzy-1.0.0-linux-x86_64");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"wrong versioned desktop asset rejected");
         dm("webos","webzy-linux-x86_64");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"wrong desktop platform rejected");
         dm("linux-x86_64","../webzy-linux-x86_64");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"desktop traversal rejected");
 

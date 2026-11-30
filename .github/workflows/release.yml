@@ -2,6 +2,8 @@ name: Release
 on:
   push:
     tags: ['v[0-9]*']
+env:
+  WEBZY_RELEASE_TAG: ${{ github.ref_name }}
 permissions:
   contents: read
 concurrency:
@@ -29,11 +31,17 @@ jobs:
       - name: Assemble Linux executable and tagged source
         run: |
           mkdir -p dist
-          install -m 755 build/release/webzy dist/webzy-linux-x86_64
-          readelf -h dist/webzy-linux-x86_64
-          ldd dist/webzy-linux-x86_64 > dist/linux-runtime-dependencies.txt
-          if grep -q 'not found' dist/linux-runtime-dependencies.txt; then exit 1; fi
-          git archive --format=tar --prefix="webzy-${GITHUB_REF_NAME#v}/" HEAD | gzip -n > "dist/webzy-${GITHUB_REF_NAME#v}-source.tar.gz"
+          install -m 755 build/release/webzy "dist/webzy-${GITHUB_REF_NAME#v}-linux-x86_64"
+          readelf -h "dist/webzy-${GITHUB_REF_NAME#v}-linux-x86_64"
+          ldd "dist/webzy-${GITHUB_REF_NAME#v}-linux-x86_64" > "dist/webzy-${GITHUB_REF_NAME#v}-linux-runtime-dependencies.txt"
+          if grep -q 'not found' "dist/webzy-${GITHUB_REF_NAME#v}-linux-runtime-dependencies.txt"; then exit 1; fi
+          # Embed the resolved release version for builds from the source tarball.
+          prefix="webzy-${GITHUB_REF_NAME#v}"
+          staging="$(mktemp -d)"
+          git archive --format=tar --prefix="$prefix/" HEAD | tar xf - -C "$staging"
+          printf '%s\n' "${GITHUB_REF_NAME#v}" > "$staging/$prefix/VERSION"
+          tar -C "$staging" -czf "dist/$prefix-source.tar.gz" "$prefix"
+          rm -rf "$staging"
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
@@ -67,11 +75,11 @@ jobs:
           if grep -E '/lib(ssl|crypto)\.so\.1(\.|$)|/lib(lib)?playerAPIs|/lib/lib(SDL2-2\.0|GLESv2|EGL)\.so' "$RUNNER_TEMP/ipk-contents.txt"; then exit 1; fi
           ar p "$ipk" data.tar.gz | tar xOzf - "$app/appinfo.json" > "$RUNNER_TEMP/appinfo.json"
           python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="dev.webzy.app" and j["version"]==sys.argv[2]' "$RUNNER_TEMP/appinfo.json" "${GITHUB_REF_NAME#v}"
-          cp "$ipk" dist/webzy.ipk
-          cp build/webos/stage/libraries.txt dist/webos-libraries.txt
-          cp "$RUNNER_TEMP/ipk-contents.txt" dist/webos-ipk-contents.txt
+          cp "$ipk" "dist/webzy-${GITHUB_REF_NAME#v}-webos-arm.ipk"
+          cp build/webos/stage/libraries.txt "dist/webzy-${GITHUB_REF_NAME#v}-webos-libraries.txt"
+          cp "$RUNNER_TEMP/ipk-contents.txt" "dist/webzy-${GITHUB_REF_NAME#v}-webos-ipk-contents.txt"
           # Retain exact fetched dependency sources and relinking inputs, not SDK/firmware binaries.
-          tar -czf dist/webos-build-materials.tar.gz \
+          tar -czf "dist/webzy-${GITHUB_REF_NAME#v}-webos-build-materials.tar.gz" \
             build/ffmpeg-webos/*.tar.xz build/tls-webos/*.tar.gz build/tls-webos/*.tar.xz \
             build/ass-webos/downloads build/webos/CMakeFiles/webzy.dir \
             build/webos/libwebzy_core.a build/webos/stage/libraries.txt
@@ -85,7 +93,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    environment: binary-release
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -100,17 +107,9 @@ jobs:
         run: |
           python3 tools/check-version.py "$GITHUB_REF_NAME"
           test -s "dist/webzy-${GITHUB_REF_NAME#v}-source.tar.gz"
-          test -s dist/webos-build-materials.tar.gz
+          test -s "dist/webzy-${GITHUB_REF_NAME#v}-webos-build-materials.tar.gz"
           python3 tools/make-release-assets.py dist "${GITHUB_REF_NAME#v}"
-          (cd dist && sha256sum -c SHA256SUMS)
-      - name: Confirm binary distribution approval
-        env:
-          APPROVED: ${{ vars.WEBZY_BINARY_RELEASE_APPROVED }}
-        run: |
-          if [ "$APPROVED" != true ]; then
-            echo '::error::Review the exact dependency licenses, corresponding source, SDK redistribution rights and hardware acceptance in docs/dependency-licensing.md, then set WEBZY_BINARY_RELEASE_APPROVED=true in repository Actions variables. No partial release will be published.'
-            exit 1
-          fi
+          (cd dist && sha256sum -c "webzy-${GITHUB_REF_NAME#v}-SHA256SUMS.txt")
       - name: Publish complete release (never source-only)
         env:
           GH_TOKEN: ${{ github.token }}

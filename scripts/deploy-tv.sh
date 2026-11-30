@@ -9,7 +9,8 @@ STAGE="$ROOT/build/webos/stage"
 build() { "$ROOT/scripts/build-webos.sh"; }
 ipk() {
   mkdir -p "$ROOT/build/pkg"
-  cp "$ROOT/pkg/"{appinfo.json,icon.png,largeIcon.png,webzy.png} "$ROOT/build/pkg/"
+  cp "$ROOT/build/webos/appinfo.json" "$ROOT/build/pkg/"
+  cp "$ROOT/pkg/"{icon.png,largeIcon.png,webzy.png} "$ROOT/build/pkg/"
   python3 "$ROOT/tools/mkipk.py" "$BIN" "$ROOT/build/pkg" "$ROOT/build/ipk" "$STAGE"
 }
 close_app() { timeout 15s ssh "${SSH_OPTS[@]}" "root@$(tv_host)" "luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{\"id\":\"$APP_ID\"}' >/dev/null 2>&1; true"; }
@@ -34,7 +35,7 @@ install() {
   tv_ssh "test -x $APPDIR/webzy && test -s $APPDIR/appfont.ttf && test -s $APPDIR/ca-bundle.crt && test -d $APPDIR/lib" || die 'full application installation failed'
   # Verify executable and application assets against the local package.
   for asset in webzy appinfo.json icon.png largeIcon.png webzy.png relay.txt; do
-    case "$asset" in webzy) local_file="$BIN";; appinfo.json|icon.png|largeIcon.png|webzy.png) local_file="$ROOT/pkg/$asset";; *) local_file="$STAGE/$asset";; esac
+    case "$asset" in webzy) local_file="$BIN";; appinfo.json|icon.png|largeIcon.png|webzy.png) local_file="$ROOT/build/pkg/$asset";; *) local_file="$STAGE/$asset";; esac
     expected="$(sha256sum "$local_file" | cut -d' ' -f1)"
     actual="$(tv_ssh "sha256sum $APPDIR/$asset" | cut -d' ' -f1)"
     [ "$expected" = "$actual" ] || die "installed $asset does not match the build"
@@ -73,7 +74,7 @@ case "${1:-all}" in
   test|install-tests)
     echo "=== Webzy on-device install tests (headless) ==="
     "$0" check
-    expected_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/pkg/appinfo.json")"
+    expected_version="$(cat "$ROOT/build/webos/webzy-version.txt")"
     [[ "$expected_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'invalid package version'
     host="root@$(tv_host)"
     [ "$#" -eq 1 ] || die 'usage: deploy-tv.sh install-tests'

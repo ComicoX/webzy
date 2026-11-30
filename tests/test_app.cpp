@@ -133,18 +133,25 @@ void test_update_screen(){
     t.http.on("GET",".manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.1\",\"ipkUrl\":\"webzy.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
     t.frame();t.app->on_pointer_click(700,520);t.tick();t.tick();
     CHECK(t.shows("Webzy 1.0.1 is available")&&t.shows("Test release"),"update screen checks release and displays notes");
-    t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows("Install now")&&installs==0,"update install needs a separate confirmation");
+    CHECK(t.shows("Yes")&&installs==0,"update install needs a separate confirmation");
     t.key(Key::Back);CHECK(installs==0&&t.http.count(".manifest.json")==0,"Back cancels update confirmation");
     t.key(Key::Right);t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();
     CHECK(installs==1&&t.shows_part("Installer helper started"),"confirmed update performs one verified handoff, not fake installed status");
     t.key(Key::Back);t.frame();t.app->on_pointer_click(700,520);t.tick();t.tick();
     CHECK(t.shows_part("Update request already submitted")&&installs==1,"same process cannot submit another install");
-    Rig disabled;auto& off=disabled.app->context();off.update_repository="ComicoX/webzy";off.settings.auto_check_updates=false;off.save_settings();
+    Rig disabled;auto& off=disabled.app->context();off.identity.version="1.0.1";off.update_repository="ComicoX/webzy";off.settings.auto_check_updates=false;off.save_settings();
     disabled.sign_in();CHECK(!app::load_settings(disabled.storage).auto_check_updates&&disabled.http.count("api.github.com")==0,"startup update opt-out persists and skips network");
     Rig prompt;auto& pc=prompt.app->context();pc.identity.version="1.0.1";pc.update_repository="ComicoX/webzy";pc.install_update=[](const app::UpdatePackage&){return util::Result<bool>::ok(true);};
     prompt.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");
     prompt.sign_in();prompt.tick();CHECK(prompt.shows("Yes")&&prompt.shows("No")&&prompt.http.count(".manifest.json")==0,"startup asks before downloading");
     prompt.key(Key::Back);CHECK(prompt.http.count(".manifest.json")==0,"startup update can be declined");
+    Rig tv_yes;auto& tc=tv_yes.app->context();int tv_installs=0;tc.identity.version="1.0.1";tc.update_repository="ComicoX/webzy";
+    tc.install_update=[&](const app::UpdatePackage& p){++tv_installs;CHECK(p.url.ends_with("/webzy-1.0.2-webos-arm.ipk"),"TV startup selects versioned IPK");return util::Result<bool>::ok(true);};
+    tv_yes.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"TV release"})");
+    tv_yes.http.on("GET",".manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"ipkUrl\":\"webzy-1.0.2-webos-arm.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
+    tv_yes.sign_in();CHECK(tv_yes.shows("Yes")&&tv_installs==0,"TV startup prompts before installation");
+    tv_yes.key(Key::Right);tv_yes.key(Key::Ok);CHECK(tv_installs==1&&tc.update_install_submitted&&!tv_yes.app->wants_quit(),"TV startup confirmation hands off installation and relaunch to helper");
+
     Rig yes;auto& yc=yes.app->context();int desktop_installs=0;yc.identity.version="1.0.2";yc.build_id="1.0.2-g123456789abc-dirty";yc.update_repository="ComicoX/webzy";yc.update_platform="linux-x86_64";
     yc.install_update=[&](const app::UpdatePackage& p){++desktop_installs;CHECK(p.url.ends_with("/webzy-linux-x86_64")&&p.version=="1.0.2","startup Yes uses correct desktop asset");return util::Result<bool>::ok(true);};
     yes.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");
@@ -157,12 +164,12 @@ void test_update_screen(){
     disabled.http.on("GET",".linux-x86_64.manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"platform\":\"linux-x86_64\",\"file\":\"webzy-linux-x86_64\",\"sha256\":\""+std::string(64,'a')+"\"}");
     off.nav.push(std::make_unique<screens::UpdateScreen>(off));disabled.tick();disabled.tick();
     CHECK(disabled.shows("Webzy 1.0.2 is available")&&disabled.http.count("api.github.com")==1,"manual check remains enabled when startup is off");
-    disabled.key(Key::Right);disabled.key(Key::Ok);disabled.key(Key::Right);disabled.key(Key::Ok);CHECK(disabled.shows("Synthetic install failure")&&!off.restart_after_update&&!disabled.app->wants_quit(),"failed desktop installation leaves current application running");
+    disabled.key(Key::Right);disabled.key(Key::Ok);CHECK(disabled.shows("Synthetic install failure")&&!off.restart_after_update&&!disabled.app->wants_quit(),"failed desktop installation leaves current application running");
     Rig desktop;auto& dc=desktop.app->context();dc.identity.version="1.0.0";dc.update_repository="ComicoX/webzy";dc.update_platform="linux-x86_64";
     desktop.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"Desktop release"})");
     desktop.sign_in();CHECK(dc.update_release&&dc.update_release->available&&desktop.http.count("api.github.com")==1,"desktop checks at startup without installer");
     dc.nav.push(std::make_unique<screens::UpdateScreen>(dc));desktop.tick();desktop.tick();
-    CHECK(desktop.shows("Webzy 1.0.1 is available")&&desktop.shows_part("Update using your package manager")&&!desktop.shows("Install update"),"unmanaged desktop offers manual update guidance");
+    CHECK(desktop.shows("Webzy 1.0.1 is available")&&desktop.shows_part("This build does not include an update installer.")&&!desktop.shows("Install update"),"build without installer reports unavailable installation");
 }
 
 void test_sign_in_and_home() {
@@ -712,6 +719,25 @@ void test_watched_flow() {
     CHECK(t.http.count("X-Plex-Container-Start=0") >= 2, "library reloaded when returning to it");
 }
 
+void test_live_tv_visibility() {
+    Rig t;
+    t.http.on("GET", "/livetv/dvrs", 200, R"({"MediaContainer":{"size":0}})");
+    t.sign_in(); t.tick(); t.key(Key::Ok);
+    CHECK(!t.shows("Live TV"), "Home hides Live TV with no DVR");
+    auto* home = dynamic_cast<screens::HomeScreen*>(t.app->top());
+    CHECK(home != nullptr, "Home remains available without DVR");
+    if (!home) return;
+    t.http.on("GET", "/livetv/dvrs", 200, kDvrs);
+    home->on_resume(); t.tick();
+    CHECK(t.shows("Live TV"), "Home refresh reveals newly configured DVR");
+    t.http.on("GET", "/livetv/dvrs", 200, R"({"MediaContainer":{"Dvr":[]}})");
+    home->on_resume(); t.tick();
+    CHECK(!t.shows("Live TV"), "Home refresh hides removed DVR");
+    t.http.on("GET", "/livetv/dvrs", 403, "forbidden");
+    home->on_resume(); t.tick();
+    CHECK(!t.shows("Live TV"), "Home hides inaccessible DVR");
+}
+
 void test_live_tv_flow() {
     setenv("TZ", "UTC", 1);
     tzset();
@@ -1229,6 +1255,7 @@ void run_app_tests() {
     test_saved_tracks_and_subtitle_timing();
     test_subtitle_search_flow();
     test_seek_preview();
+    test_live_tv_visibility();
     test_live_tv_flow();
     test_watched_flow();
     test_expired_token_and_signout();

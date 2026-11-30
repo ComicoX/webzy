@@ -74,15 +74,8 @@ R stage_package(const app::UpdatePackage& package,Stage& stage,const std::string
 namespace {
 std::string managed_path(){
     if(getuid()==0||geteuid()!=getuid())return {};
-    const char* home=getenv("HOME");if(!home||!*home)return {};
     std::error_code ec;
     auto actual=std::filesystem::read_symlink("/proc/self/exe",ec);if(ec||!actual.is_absolute())return {};
-    auto base=std::filesystem::canonical(home,ec);if(ec)return {};
-    auto rel=actual.lexically_relative(base);
-    if(rel.empty()||rel.is_absolute()||*rel.begin()=="..")return {};
-    // The installed launcher and the official portable release name are supported;
-    // don't replace package-manager paths or the source tree's webzy build.
-    if(actual!=base/".local/bin/webzy"&&actual.filename()!="webzy-linux-x86_64")return {};
     struct stat st{},dir{};
     if(lstat(actual.c_str(),&st)||!S_ISREG(st.st_mode)||st.st_uid!=getuid()||(st.st_mode&(S_ISUID|S_ISGID|0022))||
        stat(actual.parent_path().c_str(),&dir)||dir.st_uid!=getuid()||(dir.st_mode&0022)||access(actual.parent_path().c_str(),W_OK|X_OK))return {};
@@ -92,8 +85,8 @@ std::string managed_path(){
 std::string update_target(){return managed_path();}
 bool managed_install(){return !managed_path().empty();}
 util::Result<bool> install_update(const app::UpdatePackage& package){
-    auto target=managed_path();if(target.empty())return R::fail("Only user-managed Webzy installations in your home directory can self-update");
-    if(!package.url.starts_with("https://github.com/ComicoX/webzy/releases/download/")||!package.url.ends_with("/webzy-linux-x86_64")||package.sha256.size()!=64)return R::fail("Invalid desktop update package");
+    auto target=managed_path();if(target.empty())return R::fail("Cannot safely replace the running executable: check file ownership and directory write permissions");
+    if(!package.url.starts_with("https://github.com/ComicoX/webzy/releases/download/")||!(package.url.ends_with("/webzy-linux-x86_64")||package.url.ends_with("/webzy-"+package.version+"-linux-x86_64"))||package.sha256.size()!=64)return R::fail("Invalid desktop update package");
     Stage stage;auto result=stage_package(package,stage,target);if(!result)return result;
     // Test the verified executable's version and dynamic-loader compatibility without opening the UI.
     if(chmod(stage.file.c_str(),0700))return R::fail("Cannot make verified update executable");

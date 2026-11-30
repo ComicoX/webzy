@@ -47,12 +47,14 @@ util::Result<UpdatePackage> update_package(net::IHttpClient& http,std::string_vi
     if(platform!="webos"&&platform!="linux-x86_64")return R::fail("Unsupported update platform");
     const bool tv=platform=="webos";
     auto base=download_base(repo,version);
-    auto res=http.send(request(base+std::string(kUpdateAppId)+(tv?".manifest.json":".linux-x86_64.manifest.json"),true));
+    auto suffix=tv?".manifest.json":".linux-x86_64.manifest.json";
+    auto res=http.send(request(base+std::string(kUpdateAppId)+"-"+std::string(version)+suffix,true));
+    if(res.status==404)res=http.send(request(base+std::string(kUpdateAppId)+suffix,true));
     if(!res.ok())return R::fail("Release package manifest unavailable",res.status);
     auto j=util::parse_json(res.body);if(!j||j->get("id").as_string()!=kUpdateAppId||j->get("version").as_string()!=version)return R::fail("Package manifest identity/version mismatch");
     if(!tv&&j->get("platform").as_string()!=platform)return R::fail("Package platform mismatch");
     auto file=j->get(tv?"ipkUrl":"file").as_string(),sha=tv?j->get("ipkHash").get("sha256").as_string():j->get("sha256").as_string();
-    if(!safe_component(file)||!(tv?file.ends_with(".ipk"):file=="webzy-linux-x86_64")||sha.size()!=64||!std::all_of(sha.begin(),sha.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F');}))return R::fail("Invalid package filename or SHA-256");
+    if(!safe_component(file)||!(tv?file.ends_with(".ipk"):(file=="webzy-linux-x86_64"||file=="webzy-"+std::string(version)+"-linux-x86_64"))||sha.size()!=64||!std::all_of(sha.begin(),sha.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F');}))return R::fail("Invalid package filename or SHA-256");
     for(auto& c:sha)c=char(std::tolower(static_cast<unsigned char>(c)));
     return R::ok({std::string(version),base+file,sha});
 }

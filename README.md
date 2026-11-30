@@ -6,7 +6,7 @@ Webzy brings a remote-friendly Plex experience to LG televisions without a brows
 
 **Official updates:** Both platforms can check [GitHub Releases](https://github.com/ComicoX/webzy/releases) at startup (enabled by default) or manually. Confirm an update to download, verify, install and relaunch on supported installations.
 
-**Version 1.0.1** targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64. Webzy is an independent project and is not endorsed by Plex or LG. Binary publication is conditional on the [release gates](docs/releases.md); the presence of a version number does not guarantee a published binary or compatibility with every device.
+Webzy targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64. Webzy is an independent project and is not endorsed by Plex or LG. Binary publication is conditional on the [release gates](docs/releases.md); the presence of a version number does not guarantee a published binary or compatibility with every device.
 
 ## Features
 
@@ -14,7 +14,7 @@ Webzy brings a remote-friendly Plex experience to LG televisions without a brows
 - Cinematic home screen with Plex Discover recommendations and paginated genre browsing and deduplicated Recently Added shelves, a navigation drawer, movie and episode details with cast, extras and related titles, and remote-friendly playback controls.
 - Native hardware video playback on compatible LG firmware; desktop playback via libmpv with hardware decoding enabled by default. Both graphical builds require their real playback backend.
 - Direct Play and HLS playback, with server-reported playback decisions where available.
-- Plex tuner Live TV, guide, favorites and time-shifting; DVR support is partial.
+- Plex tuner Live TV, guide, favorites and time-shifting when the connected server reports a configured DVR; DVR support is partial.
 - Open Watch Party rooms with compatible clients, including Android Plezy.
 - Configurable audio downmix, stereo PCM fallback for unsupported native audio formats and audio boost, subject to platform capabilities.
 
@@ -26,12 +26,12 @@ Common text subtitles render locally; desktop libmpv also renders embedded bitma
 
 Open [GitHub Releases](https://github.com/ComicoX/webzy/releases) and select a stable release with the assets for your platform. A source ZIP alone is not installable by the updater.
 
-- **Linux x86-64:** download `webzy-linux-x86_64` and `SHA256SUMS`, verify the checksum, and follow the [binary installation instructions](docs/building.md#installing-a-published-linux-binary). The release build uses Ubuntu 24.04 system libraries; it is not a standalone AppImage.
-- **LG webOS:** download `webzy.ipk`, verify the checksum and install it using your compatible TV’s trusted IPK installer. Installation and self-update require appropriate developer installer permissions. See [building and deployment](docs/building.md#lg-webos-25-armv7).
+- **Linux x86-64:** download `webzy-VERSION-linux-x86_64` and `webzy-VERSION-SHA256SUMS.txt`, verify the checksum, and follow the [binary installation instructions](docs/building.md#installing-a-published-linux-binary). The release build uses Ubuntu 24.04 system libraries; it is not a standalone AppImage.
+- **LG webOS:** download `webzy-VERSION-webos-arm.ipk`, verify the checksum and install it using your compatible TV’s trusted IPK installer. Installation and self-update require appropriate developer installer permissions. See [building and deployment](docs/building.md#lg-webos-25-armv7).
 
 The current build version is shown at the bottom of Settings. Local builds include a Git commit and dirty-state suffix (or `-local` for a source archive); the matching official release can replace them.
 
-In Settings → Account, **Check for updates at startup** defaults to On. Software update can check manually even when it is Off. Installation always requires confirmation. Supported installations automatically install and attempt to relaunch; unsupported installations need a manual update. See [release and update behavior](docs/releases.md#update-behavior).
+In Settings → Account, **Check for updates at startup** defaults to On. Software update can check manually even when it is Off. Installation always requires confirmation. Confirmed updates automatically install and attempt to relaunch; failures are reported in the update screen. See [release and update behavior](docs/releases.md#update-behavior).
 
 ### Build from source — Linux (Ubuntu / Pop!_OS)
 

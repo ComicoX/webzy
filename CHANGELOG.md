@@ -1,11 +1,19 @@
 # Changelog
 
+## 1.0.2
+
+- Derive official application, Plex client, IPK and release asset versions from the pushed Git tag; use a single numeric baseline for local and archive builds.
+- Keep local Git build identities and same-version official upgrade behavior.
+- Offer update confirmation on Linux and webOS, report installation errors directly, and retain automatic installation/relaunch and versioned release assets.
+- Remove the custom binary approval gate and unnecessary updater path restrictions.
+- Refresh Live TV navigation availability on Home entry and resume; hide it when the connected server has no accessible DVR.
+
 ## 1.0.1
 - Added Git-derived local build identities, the installed version in Settings, and same-version upgrades from local builds to official releases.
 
 - Persist the startup update-check preference (default on); prompt once for a newer stable release with No focused by default. Manual checks remain available.
-- Confirmed updates download and verify the matching platform asset. Managed Linux installs check loader/version compatibility, atomically replace the executable and relaunch. TV uses a detached installer helper, checks terminal success and installed version before requesting relaunch.
-- Tag-triggered GitHub release workflow builds both platforms, generates manifests and checksums, and publishes only complete releases after distribution approval.
+- Confirmed updates download and verify the matching platform asset. Linux installs check loader/version compatibility, atomically replace the executable and relaunch. TV uses a detached installer helper, checks terminal success and installed version before requesting relaunch.
+- Tag-triggered GitHub release workflow builds both platforms, generates manifests and checksums, and publishes only complete releases after successful builds and artifact verification.
 - Conformance: 1,603 core checks, 145 party traces and fake native controller passed (3/3). GitHub runner builds and real installation/relaunch remain unverified.
 - Reconcile public documentation with current behavior, release assets, installation eligibility and validation limits.
 

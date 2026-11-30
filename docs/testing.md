@@ -13,7 +13,7 @@ Run `WEBZY_SANITIZER=address ./scripts/dev-desktop.sh conformance` for ASan/UBSa
 
 ## Update acceptance checklist
 
-On eligible Linux and TV installations, test startup checking On and Off, manual checks with startup disabled, decline/accept confirmation, rejection of missing or corrupted manifests/assets, and successful installation followed by relaunch into the new version. Confirm settings and profile data survive. Verify incompatible Linux binaries leave the existing executable intact; verify the TV installer reaches terminal success and the installed version matches before relaunch. Also check unsupported installs show manual guidance. Use controlled release artifacts and disposable test installations. A fake transport or a green CTest run is not proof of a real update.
+On Linux and TV installations, test startup checking On and Off, manual checks with startup disabled, decline/accept confirmation, rejection of missing or corrupted manifests/assets, and successful installation followed by relaunch into the new version. Confirm settings and profile data survive. Verify incompatible Linux binaries leave the existing executable intact; verify the TV installer reaches terminal success and the installed version matches before relaunch. Also check permission failures report an error without restarting. Use controlled release artifacts and disposable test installations. A fake transport or a green CTest run is not proof of a real update.
 
 ## Hardware acceptance
 

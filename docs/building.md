@@ -2,15 +2,16 @@
 
 ## Installing a published Linux binary
 
-Download `webzy-linux-x86_64` and `SHA256SUMS` from the same stable [release](https://github.com/ComicoX/webzy/releases). In the download directory, verify the executable and install it without root privileges:
+Download `webzy-VERSION-linux-x86_64` and `webzy-VERSION-SHA256SUMS.txt` from the same stable [release](https://github.com/ComicoX/webzy/releases). In the download directory, verify the executable and install it without root privileges:
 
 ```sh
-grep -F "  webzy-linux-x86_64" SHA256SUMS | sha256sum -c - &&
-  install -D -m 755 webzy-linux-x86_64 "$HOME/.local/bin/webzy" &&
+VERSION=1.0.2 # substitute the downloaded release version
+grep -F "  webzy-${VERSION}-linux-x86_64" "webzy-${VERSION}-SHA256SUMS.txt" | sha256sum -c - &&
+  install -D -m 755 "webzy-${VERSION}-linux-x86_64" "$HOME/.local/bin/webzy" &&
   "$HOME/.local/bin/webzy"
 ```
 
-Proceed only if checksum verification succeeds. Install the required runtime libraries for the Ubuntu 24.04 build; the release asset `linux-runtime-dependencies.txt` lists its resolved shared libraries. A portable executable with the exact release filename in a user-owned home directory is also eligible for self-update. Do not run it as root or install it into a system-managed location if you want in-app installation. See [update eligibility](releases.md#linux). The source-build launcher script is optional and requires a built checkout.
+Proceed only if checksum verification succeeds. Install the required runtime libraries for the Ubuntu 24.04 build; the release asset `webzy-VERSION-linux-runtime-dependencies.txt` lists its resolved shared libraries. The running executable can self-update regardless of its filename or location when ownership and directory permissions allow safe replacement. Do not run it as root. See [update eligibility](releases.md#linux). The source-build launcher script is optional and requires a built checkout.
 
 ## Linux source build
 
@@ -49,7 +50,7 @@ For packaging without connecting to a television:
 
 Output: `build/ipk/dev.webzy.app_<version>_arm.ipk`. Every TV build includes the pinned FFmpeg demuxer and audio decoder and native Starfish backend. Native builds also compile the private libass font stack for styled ASS/SSA subtitles. Set `WEBZY_ASS=0` to skip it (ASS falls back to plain text). First build downloads checksum-pinned dependency archives and requires git. Only target SDK libraries are staged, never host libraries or copies of firmware graphics libraries. The package includes a local DejaVu font and public CA trust bundle; custom paths can be supplied using `WEBZY_TV_FONT`, `WEBZY_TV_FONT_LICENSE` and `WEBZY_TV_CA_BUNDLE`.
 
-`./scripts/diag-ndk.sh` diagnoses toolchain issues. `./scripts/deploy-tv.sh native-suite` runs hardware audio fallback diagnostics before launching. See [testing](testing.md) for more diagnostics. For a published release, install `webzy.ipk` through a trusted compatible TV installer after verifying its SHA-256 against `SHA256SUMS`. A source ZIP is not an IPK. Never publish a locally built package without completing the [release compliance checklist](dependency-licensing.md#release-checklist).
+`./scripts/diag-ndk.sh` diagnoses toolchain issues. `./scripts/deploy-tv.sh native-suite` runs hardware audio fallback diagnostics before launching. See [testing](testing.md) for more diagnostics. For a published release, install `webzy-VERSION-webos-arm.ipk` through a trusted compatible TV installer after verifying its SHA-256 against `webzy-VERSION-SHA256SUMS.txt`. A source ZIP is not an IPK. Never publish a locally built package without completing the [release compliance checklist](dependency-licensing.md#release-checklist).
 
 ## Common commands
 
@@ -70,4 +71,4 @@ Native playback is unconditional in the TV application. The headless executable 
 
 TV release builds automatically clean application objects when the package version changes (SDK and FFmpeg dependency caches are retained). The cross-build rejects an executable without the expected compiled version marker before packaging; the on-device headless version check remains mandatory.
 
-Local builds report a Git-derived build ID (or `-local` for extracted archives) in Settings and `webzy --version`. Use `./scripts/dev-desktop.sh install` to install a local build into the user-managed update location. See [local build identity](releases.md#local-build-identity).
+Local builds report a Git-derived build ID (or `-local` for extracted archives) in Settings and `webzy --version`. Local builds can update directly when filesystem permissions allow; `./scripts/dev-desktop.sh install` optionally installs a launcher. See [local build identity](releases.md#local-build-identity).

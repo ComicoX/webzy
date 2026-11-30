@@ -242,7 +242,7 @@ int main(int argc,char** argv) {
             application.context().update_platform="linux-x86_64";
 #ifdef WEBZY_DESKTOP_UPDATER
             update_target=platform::desktop::update_target();
-            if(!update_target.empty()) application.context().install_update=platform::desktop::install_update;
+            application.context().install_update=platform::desktop::install_update;
 #endif
 #endif
 #ifdef WEBZY_HAVE_OWP_SOCKET

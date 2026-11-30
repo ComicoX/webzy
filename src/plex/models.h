@@ -9,7 +9,7 @@ namespace plex {
 struct ClientIdentity {
     std::string client_id;  // persistent random id
     std::string product = "Webzy";
-    std::string version = "1.0.1";
+    std::string version = WEBZY_BUILD_VERSION;
     std::string platform = "Linux";
     std::string device_name = "Webzy";
 };

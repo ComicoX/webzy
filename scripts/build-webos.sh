@@ -22,7 +22,7 @@ cmake -S "$ROOT" -B "$B" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/toolchain-webos.cma
       -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE="${WEBZY_OFFICIAL_RELEASE:-OFF}" -DWEBZY_BUILD_TESTS=OFF -DWEBZY_DEMUX_PREFIX="$demux_prefix" -DWEBZY_TLS_PREFIX="$tls_prefix"
 # A source archive can preserve older file mtimes than an existing object file.
 # Force a clean application rebuild on release changes, without rebuilding SDK dependencies.
-version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/pkg/appinfo.json")"
+version="$(cat "$B/webzy-version.txt")"
 clean_args=()
 if [[ ! -f "$B/.webzy-built-version" || "$(cat "$B/.webzy-built-version")" != "$version" ]]; then
   echo "Release changed to $version; rebuilding application objects"

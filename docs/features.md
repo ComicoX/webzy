@@ -10,7 +10,7 @@ Webzy targets Plex Media Server, including tuner-based Live TV. Jellyfin and Emb
 | Home recommendations | Promoted server and Discover shelves, deduplicated Recently Added; visibility settings under Interface; Watchlist stays in its own tab and Followers’ Favorites is excluded |
 | LG native video | Starfish buffer-feed; H.264, HEVC, VP9 and AV1 exercised on webOS 25 |
 | Native audio | AC3, E-AC3, AAC and PCM exercised; unsupported formats and boost above 100% may use stereo PCM conversion |
-| Live TV | Plex HLS, guide, pause/resume, time-shift, favorites and adjacent channel switching (Red/Blue or F1/F4) |
+| Live TV | Navigation entry appears only when the connected server reports an accessible DVR; Plex HLS, guide, pause/resume, time-shift, favorites and adjacent channel switching (Red/Blue or F1/F4) |
 | DVR | Partial; recording library selection, upcoming recordings and rules implemented; completed recordings reported in subscription/grab metadata can be played; historical recordings absent from those responses are not listed |
 | Watch Together | Host/join, library matching, room controls and synchronized playback; hardware edge cases need further validation |
 | Local details | Cast & Crew, playable Extras and local Related titles where supplied by Plex; selected-person credit filtering across accessible libraries; preferred episode selection |
@@ -41,4 +41,4 @@ Subtitle timing: choose Subtitle timing in the playback subtitle menu to open th
 
 ### Software updates
 
-Both platforms check the official [ComicoX/webzy releases](https://github.com/ComicoX/webzy/releases). Startup checks default On and can be disabled. Manual checks remain available. Confirmed updates download and verify the matching platform binary and request installation and relaunch on eligible installations. Other desktop installations use their normal update method. Source-only releases cannot be installed. Real installation and relaunch remain subject to platform acceptance. See [releases](releases.md).
+Both platforms check the official [ComicoX/webzy releases](https://github.com/ComicoX/webzy/releases). Startup checks default On and can be disabled. Manual checks remain available. Confirmed updates download and verify the matching platform binary and request installation and relaunch. Installation failures are reported in the update screen. Source-only releases cannot be installed. Real installation and relaunch remain subject to platform acceptance. See [releases](releases.md).

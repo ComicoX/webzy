@@ -95,6 +95,7 @@ private:
     struct Tile { std::string label; int kind; /*0 search, 1 library, 2 sign out, 3 switch profile, 4 live tv, 5 settings*/ plex::Library lib; };
     bool on_pointer_click(int x,int y) override;
     void load_libraries();
+    void load_dvr_availability();
     void load_continue();
     void load_discovery();
     void load_cloud_shelves();
@@ -109,6 +110,7 @@ private:
     std::vector<plex::Library> libs_;
     std::vector<plex::MediaItem> cw_;
     bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false;
+    unsigned dvr_generation_ = 0;
     bool glasshouse_cw_ready_=false,glasshouse_recent_ready_=false;
     std::vector<plex::MediaItem> glasshouse_recent_;
     std::string error_;

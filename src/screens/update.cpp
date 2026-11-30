@@ -13,7 +13,7 @@ void UpdateScreen::check(){
     if(ctx_.update_repository.empty()){status_="No update repository configured";return;}
     busy_=true;status_="Checking for updates…";
     auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version();
-    ctx_.exec.async<util::Result<app::UpdateRelease>>([http,repo,version]{return app::check_update(*http,repo,version);},[this](auto r){busy_=false;if(!r){status_=r.error;return;}release_=std::move(*r);ctx_.update_release=release_;status_=release_->available?"Webzy "+release_->version+" is available":"You're up to date";},life_);
+    ctx_.exec.async<util::Result<app::UpdateRelease>>([http,repo,version]{return app::check_update(*http,repo,version);},[this](auto r){busy_=false;if(!r){status_=r.error;return;}release_=std::move(*r);ctx_.update_release=release_;status_=release_->available?"Webzy "+release_->version+" is available":"You're up to date";confirm_=release_->available&&bool(ctx_.install_update);focus_=0;},life_);
 }
 void UpdateScreen::install(){
     if(busy_||submitted_||!release_||!release_->available||!ctx_.install_update)return;
@@ -39,8 +39,8 @@ void UpdateScreen::draw(IRenderer& r){
     if(release_&&!release_->notes.empty()){int y=350;for(const auto& l:wrap_text(r,release_->notes,26,1650,9)){r.draw_text(l,120,y,26,theme::kTextDim);y+=34;}}
     if(busy_||submitted_)return;
     if(confirm_)r.draw_text("Install this release and relaunch Webzy?",120,700,32,theme::kText);
-    Rect a{120,790,440,76};draw_button(r,a,confirm_?(startup_?"No":"Cancel"):"Check again",focus_==0);add_hit(a,0);
-    if(release_&&release_->available&&!ctx_.install_update)r.draw_text("Update using your package manager or install the official binary from GitHub Releases.",120,700,28,theme::kTextDim,Align::Left,1680);
-    if(release_&&release_->available&&ctx_.install_update){Rect b{580,790,500,76};draw_button(r,b,confirm_?(startup_?"Yes":"Install now"):"Install update",focus_==1);add_hit(b,1);}
+    Rect a{120,790,440,76};draw_button(r,a,confirm_?"No":"Check again",focus_==0);add_hit(a,0);
+    if(release_&&release_->available&&!ctx_.install_update)r.draw_text("This build does not include an update installer.",120,700,28,theme::kTextDim,Align::Left,1680);
+    if(release_&&release_->available&&ctx_.install_update){Rect b{580,790,500,76};draw_button(r,b,confirm_?"Yes":"Install update",focus_==1);add_hit(b,1);}
 }
 }
