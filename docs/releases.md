@@ -14,15 +14,15 @@ The tag workflow explicitly enables `WEBZY_OFFICIAL_RELEASE` to produce a plain 
 
 Enable Actions and protect the default branch with CI checks. The release job uses the repository-provided `GITHUB_TOKEN` and `contents: write`; no personal token is required. Review [dependency licensing](dependency-licensing.md), actual redistribution rights, corresponding source and hardware acceptance. No custom repository approval variable or environment is required.
 
-Run `python3 tools/check-version.py` (or `python3 tools/check-version.py v1.0.2` to resolve a release tag) and `./scripts/dev-desktop.sh conformance`; commit all changes and wait for branch CI before tagging:
+Run `python3 tools/check-version.py` (or `python3 tools/check-version.py v1.0.3` to resolve a release tag) and `./scripts/dev-desktop.sh conformance`; commit all changes and wait for branch CI before tagging (example for the next eligible release; do not tag until the gates are met):
 
 ```sh
 git add -A
 git commit -m "Prepare next release"
 git push origin main
 # Wait for CI and complete the release acceptance gates before tagging.
-git tag -a v1.0.2 -m "Webzy 1.0.2"
-git push origin v1.0.2
+git tag -a v1.0.3 -m "Webzy 1.0.3"
+git push origin v1.0.3
 ```
 
 The tag workflow builds and tests Linux, cross-builds and validates the ARM IPK, collects dependency/build materials, then generates manifests and SHA256SUMS from the actual files. Publication requires both successful build jobs and asset verification. A draft is uploaded before publication; an existing published release is not overwritten. Required assets:

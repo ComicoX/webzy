@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -19,6 +21,16 @@ inline std::string url_encode(std::string_view s) {
         else { out.push_back('%'); out.push_back(hex[c >> 4]); out.push_back(hex[c & 15]); }
     }
     return out;
+}
+
+// For presentation only: never replace Plex identities or media source paths.
+inline bool looks_like_media_filename(std::string_view text) {
+    if(text.empty())return false;
+    if(text.front()=='/'||text.front()=='\\'||(text.size()>2&&text[1]==':'&&(text[2]=='/'||text[2]=='\\')))return true;
+    const auto pos=text.rfind('.');if(pos==std::string_view::npos)return false;
+    std::string ext(text.substr(pos));std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+    for(auto suffix:{".mkv",".mp4",".m4v",".avi",".mov",".wmv",".ts",".m2ts",".webm",".mpg",".mpeg",".srt",".ass",".ssa",".vtt",".sup",".sub",".idx",".smi",".aac",".ac3",".eac3",".dts",".flac",".m4a",".mp3"})if(ext==suffix)return true;
+    return false;
 }
 
 using Params = std::vector<std::pair<std::string, std::string>>;

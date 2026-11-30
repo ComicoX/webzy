@@ -78,7 +78,7 @@ void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, con
 }
 
 void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
-                    bool focused, double progress) {
+                    bool focused, double progress, CardBadge badge) {
     Rect img = rc;
     r.fill_round_rect({rc.x + 4, rc.y + 10, rc.w, rc.h}, 14, theme::kShadow);
     if (focused) {
@@ -92,6 +92,7 @@ void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title
     card_label(r,title,{in.x+16,in.y+in.h-64,in.w-32,34},28,theme::kText,focused,Align::Left);
     if (!subtitle.empty()) card_label(r,subtitle,{in.x+16,in.y+in.h-32,in.w-32,28},22,theme::kTextDim,focused,Align::Left);
     draw_progress(r, in, progress);
+    draw_badges(r,img,badge);
 }
 
 void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused) {

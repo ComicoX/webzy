@@ -654,7 +654,7 @@ void LiveTvScreen::draw_recordings(IRenderer& r) {
         const int first=std::max(0,rec_idx_-5);
         for(int i=first;i<static_cast<int>(completed_.size())&&i<first+7;++i){
             Rect rc{kMargin,kBodyY+64+(i-first)*94, kScreenW-2*kMargin,84};
-            const bool focus=!tab_focus_&&rec_area_==RecArea::List&&i==rec_idx_;r.fill_round_rect(rc,12,focus?theme::kPanelLight:theme::kPanel);if(focus)r.fill_round_rect({rc.x+8,rc.y+12,5,rc.h-24},2,theme::kAccent);r.draw_text(completed_[i].title,rc.x+28,rc.y+23,32,theme::kText,Align::Left,rc.w-240);r.draw_text("Completed",rc.x+rc.w-28,rc.y+27,24,theme::kTextDim,Align::Right);add_hit(rc,i);
+            const bool focus=!tab_focus_&&rec_area_==RecArea::List&&i==rec_idx_;r.fill_round_rect(rc,12,focus?theme::kPanelLight:theme::kPanel);if(focus)r.fill_round_rect({rc.x+8,rc.y+12,5,rc.h-24},2,theme::kAccent);r.draw_text(completed_[i].pretty_title(),rc.x+28,rc.y+23,32,theme::kText,Align::Left,rc.w-240);r.draw_text("Completed",rc.x+rc.w-28,rc.y+27,24,theme::kTextDim,Align::Right);add_hit(rc,i);
         }return;
     }
     const int n = up ? static_cast<int>(grabs_.size()) : static_cast<int>(rules_.size());

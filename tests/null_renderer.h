@@ -7,7 +7,14 @@
 
 struct NullRenderer : ui::IRenderer {
     std::vector<std::string> texts;
+    std::vector<int> text_positions_y;
+    int text_y(const std::string& s) const {
+        for (size_t i=0;i<texts.size();++i) if(texts[i]==s) return text_positions_y[i];
+        return -1;
+    }
     ui::Rect last_video{};
+    bool glass_prompt=false;
+    bool has_glass_prompt() const { return glass_prompt; }
     int next_id = 1, created = 0, destroyed = 0, fills = 0, videos = 0;
 
     bool has(const std::string& s) const {
@@ -18,12 +25,15 @@ struct NullRenderer : ui::IRenderer {
         for (auto& t : texts) if (t.find(s) != std::string::npos) return true;
         return false;
     }
-    void clear(ui::Color) override { texts.clear(); }
+    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); glass_prompt=false; }
     void fill_rect(ui::Rect, ui::Color) override { ++fills; }
     void stroke_rect(ui::Rect, ui::Color, int) override {}
-    void fill_round_rect(ui::Rect, int, ui::Color) override { ++fills; }
+    void fill_round_rect(ui::Rect rc, int, ui::Color c) override {
+        ++fills;
+        if(rc.w==330&&rc.h==72&&c.r==34&&c.g==40&&c.b==48&&c.a>0&&c.a<255)glass_prompt=true;
+    }
     void fill_gradient(ui::Rect, ui::Color, ui::Color) override { ++fills; }
-    void draw_text(std::string_view t, int, int, int, ui::Color, ui::Align, int) override { texts.emplace_back(t); }
+    void draw_text(std::string_view t, int, int y, int, ui::Color, ui::Align, int) override { texts.emplace_back(t); text_positions_y.push_back(y); }
     int text_width(std::string_view t, int px) override { return static_cast<int>(t.size()) * px / 2; }
     int create_texture(const uint8_t* d, size_t n) override { if (!d || n == 0) return 0; ++created; return next_id++; }
     void draw_texture(int, ui::Rect) override {}

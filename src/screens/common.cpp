@@ -5,11 +5,11 @@
 namespace screens {
 
 std::string item_title(const plex::MediaItem& it) {
-    return (it.type == "episode" && !it.grandparent_title.empty()) ? it.grandparent_title : it.title;
+    return (it.type == "episode" && !it.grandparent_title.empty()&&!util::looks_like_media_filename(it.grandparent_title)) ? it.grandparent_title : it.pretty_title();
 }
 
 std::string item_subtitle(const plex::MediaItem& it) {
-    if (it.type == "episode") return "S" + std::to_string(it.parent_index) + "E" + std::to_string(it.index) + "  " + it.title;
+    if (it.type == "episode") return "S" + std::to_string(it.parent_index) + "E" + std::to_string(it.index) + "  " + it.pretty_title();
     if (it.type == "movie") return it.year > 0 ? std::to_string(it.year) : std::string();
     if (it.type == "season" && it.leaf_count > 0) return std::to_string(it.leaf_count) + " episodes";
     if (it.type == "show" && it.leaf_count > 0) return std::to_string(it.leaf_count) + " episodes";

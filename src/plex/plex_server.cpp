@@ -41,11 +41,9 @@ Result<std::vector<PlexServer::SubtitleResult>> PlexServer::search_subtitles(con
     if(streams.is_array())for(const auto& s:streams.items()) {
         SubtitleResult x; x.key=flex_string(s.get("key")); x.codec=flex_string(s.get("codec")); x.language=flex_string(s.get("languageCode"));
         if(x.language.empty())x.language=language;
-        x.provider=flex_string(s.get("providerTitle")); x.label=flex_string(s.get("fileName"));
-        if(x.label.empty())x.label=flex_string(s.get("filename"));
-        if(x.label.empty())x.label=flex_string(s.get("title"));
-        if(x.label.empty())x.label=flex_string(s.get("displayTitle"));
-        if(x.label.empty())x.label=x.language+" "+x.codec;
+        x.provider=flex_string(s.get("providerTitle")); x.label=flex_string(s.get("displayTitle"));
+        if(x.label.empty()||util::looks_like_media_filename(x.label))x.label=flex_string(s.get("title"));
+        if(x.label.empty()||util::looks_like_media_filename(x.label))x.label=x.language+" subtitle";
         auto flag=[&](const char* k){const auto& v=s.get(k);return v.as_bool()||flex_int(v)==1||v.as_string()=="true";};
         x.forced=flag("forced");x.hearing_impaired=flag("hearingImpaired");
         if(!x.key.empty()&&!x.codec.empty()&&out.size()<90)out.push_back(std::move(x));
@@ -175,7 +173,7 @@ Result<std::vector<MediaItem>> PlexServer::continue_watching(int count) {
 Result<MediaItem> PlexServer::metadata(const std::string& rating_key, net::Cancelled cancelled, bool include_extras) {
     if(cancelled&&cancelled())return Result<MediaItem>::fail("cancelled");
     flush_stream_selections();
-    util::Params q={{"includeGuids","1"}};if(include_extras)q.emplace_back("includeExtras","1");
+    util::Params q={{"includeGuids","1"},{"includeMarkers","1"}};if(include_extras)q.emplace_back("includeExtras","1");
     auto j = get_json("/library/metadata/" + util::url_encode(rating_key), q, std::move(cancelled));
     if (!j) return Result<MediaItem>::fail(j.error, j.http_status);
     const Json& list = j->get("MediaContainer").get("Metadata");

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.3
+
+- Reworked TV show and episode navigation.
+- Added Previous/Next episode controls.
+- Added manual and automatic Skip Intro/Credits, with an option to exclude season premieres.
+- Added watched confirmation prompts and episode checkmarks.
+- Removed series-wide watched actions.
+- Improved media and track display names.
+- Fixed missing build scripts.
+
 ## 1.0.2
 
 - Derive official application, Plex client, IPK and release asset versions from the pushed Git tag; use a single numeric baseline for local and archive builds.

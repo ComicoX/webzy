@@ -8,6 +8,7 @@ namespace screens {
 using namespace ui;
 
 namespace {
+constexpr const char* skip_options[]={"Off","Manual","Automatic","Auto except season premieres"};
 constexpr int boost_options[]={100,125,150,175,200,250,300,350,400};
 constexpr int boost_count=sizeof(boost_options)/sizeof(boost_options[0]);
 int boost_index(int n){int best=0;for(int i=1;i<boost_count;++i)if(std::abs(boost_options[i]-n)<std::abs(boost_options[best]-n))best=i;return best;}
@@ -20,6 +21,8 @@ size_t lang_index(const std::string& code) {
 
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
+    const int marker_row=relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater());
+    if(row_==marker_row||row_==marker_row+1){language_choice_=row_==marker_row?st.skip_intro:st.skip_credits;return;}
     if(ctx_.has_updater()&&row_==relay_row()+15+bool(ctx_.set_desktop_fullscreen)){st.auto_check_updates=!st.auto_check_updates;ctx_.save_settings();return;}
     if(row_==relay_row()+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())){st.allow_server_transcoding=!st.allow_server_transcoding;ctx_.save_settings();return;}
     if(row_==relay_row()+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())){st.allow_audio_downmix=!st.allow_audio_downmix;ctx_.save_settings();return;}
@@ -70,7 +73,7 @@ void SettingsScreen::on_text(const std::string& text){
 std::vector<int> SettingsScreen::group_rows() const {
     const int rr=relay_row();
     switch(group_){
-        case 0:{std::vector<int> rows={0,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));return rows;}
+        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,rr+3};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));return rows;}
@@ -85,7 +88,7 @@ void SettingsScreen::focus_hit(int id){
     if(shelf_setting_>=0){if(id>=500&&id<=500+int(ctx_.home_shelves.size()))shelf_setting_=id-500;return;}
     if(editing_relay_){if(id>=100&&id<200)relay_key_=id-100;return;}
     if(signout_choice_>=0){if(id==400||id==401)signout_choice_=id-400;return;}
-    if(language_choice_>=0){if(id>=300&&id<300+int(row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():app::language_options().size()))language_choice_=id-300;return;}
+    if(language_choice_>=0){if(id>=300&&id<300+int(marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():app::language_options().size()))language_choice_=id-300;return;}
     if(id>=200&&id<206){select_group(id-200);group_focus_=true;return;}
     auto rows=group_rows();if(std::find(rows.begin(),rows.end(),id)!=rows.end()){row_=id;group_focus_=false;}
 }
@@ -122,11 +125,11 @@ void SettingsScreen::on_key(Key k) {
         return;
     }
     if(language_choice_>=0){
-        const auto& langs=app::language_options();const int min=row_==3?1:0;const int count=int(row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());
+        const auto& langs=app::language_options();const int min=row_==3?1:0;const int count=int(marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());
         if(k==Key::Back){language_choice_=-1;return;}
         if(k==Key::Up)language_choice_=std::max(min,language_choice_-1);
         if(k==Key::Down)language_choice_=std::min(count-1,language_choice_+1);
-        if(k==Key::Ok&&language_choice_>=min){if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=language_choice_;else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
+        if(k==Key::Ok&&language_choice_>=min){if(marker_setting()){(row_==marker_row()?ctx_.settings.skip_intro:ctx_.settings.skip_credits)=language_choice_;}else if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=language_choice_;else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
         return;
     }
     if(group_focus_){
@@ -189,6 +192,8 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Allow app audio downmix",st.allow_audio_downmix?"On":"Off",ctx_.identity.platform=="webOS"?"On allows stereo PCM fallback and audio boost. Off refuses multichannel downmix and disables boost.":"On uses mpv safe channel layouts. Off prefers the original layout; your audio device may still downmix."});
     rows.push_back({"Allow server side transcoding",st.allow_server_transcoding?"On":"Off","Permit Plex conversion and server-rendered subtitles. Off uses direct playback only (Live TV requires server streaming)."});
     if(ctx_.has_updater())rows.push_back({"Check for updates at startup",st.auto_check_updates?"On":"Off","Check GitHub when Webzy starts. Installation always requires your approval."});
+    rows.push_back({"Skip intro",skip_options[st.skip_intro],"Off, manual button, or automatically skip Plex-detected intros."});
+    rows.push_back({"Skip credits",skip_options[st.skip_credits],"Off, manual button, or automatically skip Plex-detected credits."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
     for(int i=0;i<(6);++i){
@@ -209,9 +214,9 @@ void SettingsScreen::draw(IRenderer& r) {
     }
     if(language_choice_>=0){
         r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({600,140,720,800},22,theme::kPanel);
-        r.draw_text(row_==relay_row()+4?"Audio boost":row_==0?"Video quality":row_==1?"Audio language":"Subtitle language",960,175,40,theme::kText,Align::Center);
-        const auto& langs=app::language_options();int min=row_==3?1:0;int count=int(row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());int first=std::max(min,std::min(language_choice_-7,count-8));
-        for(int i=first;i<std::min(first+8,count);++i){Rect rc{650,250+(i-first)*80,620,66};draw_button(r,rc,row_==relay_row()+4?std::to_string(boost_options[i])+"%":row_==0?app::quality_options()[i].label:langs[i].name,i==language_choice_);add_hit(rc,300+i);}
+        r.draw_text(marker_setting()?(row_==marker_row()?"Skip intro":"Skip credits"):row_==relay_row()+4?"Audio boost":row_==0?"Video quality":row_==1?"Audio language":"Subtitle language",960,175,40,theme::kText,Align::Center);
+        const auto& langs=app::language_options();int min=row_==3?1:0;int count=int(marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());int first=std::max(min,std::min(language_choice_-7,count-8));
+        for(int i=first;i<std::min(first+8,count);++i){Rect rc{650,250+(i-first)*80,620,66};draw_button(r,rc,marker_setting()?std::string(skip_options[i]):row_==relay_row()+4?std::to_string(boost_options[i])+"%":row_==0?app::quality_options()[i].label:langs[i].name,i==language_choice_);add_hit(rc,300+i);}
     }
 
     if(shelf_setting_>=0){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({440,120,1040,840},22,theme::kPanel);r.draw_text("Home recommendations",960,155,40,theme::kText,Align::Center);int n=int(ctx_.home_shelves.size());int first=std::max(0,shelf_setting_-7);for(int i=first;i<=n&&i<first+8;++i){std::string label="Restore all shelves";if(i<n){auto& entry=ctx_.home_shelves[i];bool hidden=std::find(st.hidden_home_hubs.begin(),st.hidden_home_hubs.end(),entry.first)!=st.hidden_home_hubs.end();label=(hidden?"Off   ":"On   ")+entry.second;}Rect rc{490,230+(i-first)*86,940,72};draw_button(r,rc,label,i==shelf_setting_);add_hit(rc,500+i);}}

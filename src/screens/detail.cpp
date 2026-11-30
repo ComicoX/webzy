@@ -18,10 +18,18 @@ void check_icon(IRenderer& r,int cx,int cy,Color ink){
 }
 }  // namespace
 
+const plex::MediaItem* DetailScreen::selected_overview_season() const {
+    if(tv_view_||item_.type!="show"||!kids_loaded_)return nullptr;
+    const int index=shelf_==0?kids_.index():shelf_indices_[0];
+    if(index<0||index>=int(children_.size())||children_[index].type!="season")return nullptr;
+    return &children_[index];
+}
+
 std::vector<DetailScreen::Button> DetailScreen::buttons() const {
     std::vector<Button> b;
     if (!item_.playable()) {
-        if (loaded_) b.push_back({item_.watched() ? "Mark as unwatched" : "Mark as watched", 0, true});
+        if (loaded_&&!tv_view_&&item_.type!="show") b.push_back({item_.watched() ? "Mark as unwatched" : "Mark as watched", 0, true});
+        if(loaded_)if(const auto* season=selected_overview_season())b.push_back({season->watched()?"Mark season unwatched":"Mark season watched",0,true,false,true});
         if(loaded_&&item_.type=="show"&&(!item_.guids.empty()||!item_.guid.empty()||!cloud_key_.empty()))b.push_back({!watchlist_known_?"Watchlist …":watchlisted_?"Remove from Watchlist":"Add to Watchlist",0,false,true});
         return b;
     }
@@ -32,15 +40,109 @@ std::vector<DetailScreen::Button> DetailScreen::buttons() const {
     } else {
         b.push_back({"Play", 0, false});
     }
-    b.push_back({item_.watched() ? "Mark unwatched" : "Mark watched", 0, true});
-    if(loaded_&&item_.type=="movie"&&(!item_.guids.empty()||!item_.guid.empty()||!cloud_key_.empty()))b.push_back({!watchlist_known_?"Watchlist …":watchlisted_?"Remove from Watchlist":"Add to Watchlist",0,false,true});
+    b.push_back({item_.watched() ? "Mark episode unwatched" : "Mark episode watched", 0, true});
+    if(item_.type!="episode")b.back().label=item_.watched()?"Mark unwatched":"Mark watched";
+    if(loaded_&&(item_.type=="movie"||tv_view_)&&(!(tv_view_?series_:item_).guids.empty()||!(tv_view_?series_:item_).guid.empty()||!cloud_key_.empty()))b.push_back({!watchlist_known_?"Watchlist …":watchlisted_?"Remove from Watchlist":"Add to Watchlist",0,false,true});
     return b;
 }
 
-std::vector<int> DetailScreen::shelves() const {std::vector<int> s;if(!children_.empty())s.push_back(0);if(!item_.people.empty())s.push_back(1);if(!item_.extras.empty())s.push_back(2);if(!related_.empty())s.push_back(3);return s;}
-int DetailScreen::shelf_count() const {return int(shelf_==0?children_.size():shelf_==1?item_.people.size():shelf_==2?item_.extras.size():related_.size());}
+std::vector<int> DetailScreen::shelves() const {std::vector<int> s;if(item_.type=="show"&&!tv_view_&&!kids_loaded_)return s;if(!children_.empty())s.push_back(0);if(tv_view_||item_.type=="episode"||item_.type=="season")return s;if(!item_.people.empty())s.push_back(1);if(!(tv_view_?series_:item_).extras.empty())s.push_back(2);if(!related_.empty())s.push_back(3);return s;}
+int DetailScreen::shelf_count() const {return int(shelf_==0?children_.size():shelf_==1?(tv_view_?series_:item_).people.size():shelf_==2?(tv_view_?series_:item_).extras.size():related_.size());}
 void DetailScreen::select_shelf(int s){shelf_indices_[shelf_]=kids_.index();shelf_=s;kids_.set_count(shelf_count());kids_.set_index(shelf_indices_[shelf_]);in_children_=true;}
-void DetailScreen::open_selected(){int i=kids_.index();if(i<0||i>=shelf_count())return;if(shelf_==1)ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,item_.people[i]));else ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,(shelf_==0?children_:shelf_==2?item_.extras:related_)[i],std::nullopt,shelf_==0?preferred_episode_:std::string{}));}
+void DetailScreen::open_selected(){
+    int i=kids_.index();if(i<0||i>=shelf_count())return;
+    if(shelf_==1){ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,(tv_view_?series_:item_).people[i]));return;}
+    auto child=(shelf_==0?children_:shelf_==2?(tv_view_?series_:item_).extras:related_)[i];
+    if(shelf_==0&&item_.type=="show"&&child.type=="season"){if(child.parent_rating_key.empty())child.parent_rating_key=item_.rating_key;if(child.parent_title.empty())child.parent_title=item_.title;if(child.art.empty())child.art=item_.art;}
+    ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,std::move(child),std::nullopt,shelf_==0?preferred_episode_:std::string{}));
+}
+void DetailScreen::load_tv(const std::string& key){
+    if(tv_pending_||tv_view_)return;
+    tv_pending_=true;auto srv=ctx_.server;
+    struct Data { util::Result<plex::MediaItem> show; util::Result<std::vector<plex::MediaItem>> seasons, episodes, extras, related; };
+    ctx_.exec.async<Data>([srv,key]{auto show=srv->metadata(key,{},true);auto seasons=srv->children(key);auto episodes=srv->episodes(key);
+        if(seasons){
+            std::vector<plex::MediaItem> leaves=episodes?*episodes:std::vector<plex::MediaItem>{};
+            for(const auto& season:*seasons){if(season.type!="season")continue;
+                const bool present=std::any_of(leaves.begin(),leaves.end(),[&](const auto& e){return e.parent_rating_key==season.rating_key||(e.parent_rating_key.empty()&&e.parent_index_known&&e.parent_index==season.index);});
+                if(present)continue;
+                auto items=srv->children(season.rating_key);if(items)for(auto& e:*items){if(e.type!="episode")continue;e.parent_rating_key=season.rating_key;if(!e.parent_index_known){e.parent_index=season.index;e.parent_index_known=season.index_known;}if(std::none_of(leaves.begin(),leaves.end(),[&](const auto& old){return old.rating_key==e.rating_key;}))leaves.push_back(std::move(e));}
+            }
+            if(!leaves.empty())episodes=util::Result<std::vector<plex::MediaItem>>::ok(std::move(leaves));
+        }
+        return Data{std::move(show),std::move(seasons),std::move(episodes),srv->extras(key),srv->related(key)};},[this,key](Data d){
+        tv_pending_=false;
+        if(!d.seasons){kids_loaded_=true;hint_="Seasons unavailable";return;}
+        if(!d.episodes)d.episodes=util::Result<std::vector<plex::MediaItem>>::ok({});
+        series_=d.show?*d.show:item_;
+        if(!d.show&&item_.type!="show"){series_={};series_.title=item_.type=="season"?item_.parent_title:item_.grandparent_title;series_.rating_key=key;series_.type="show";series_.thumb=item_.grandparent_thumb;series_.art=item_.art;}
+        if(d.extras&&series_.extras.empty())series_.extras=std::move(*d.extras);
+        if(d.related)related_=std::move(*d.related);
+        seasons_=std::move(*d.seasons);episodes_=std::move(*d.episodes);
+        std::erase_if(seasons_,[](const auto& s){return s.type!="season"||s.rating_key.empty();});
+        std::erase_if(episodes_,[](const auto& e){return e.type!="episode"||e.rating_key.empty();});
+        
+        std::stable_sort(seasons_.begin(),seasons_.end(),[](const auto& a,const auto& b){return a.index<b.index;});
+        std::stable_sort(episodes_.begin(),episodes_.end(),[](const auto& a,const auto& b){return a.parent_index==b.parent_index?a.index<b.index:a.parent_index<b.parent_index;});
+        int best=plex::preferred_episode_index(episodes_);
+        for(int i=0;i<int(episodes_.size());++i)if(episodes_[i].rating_key==preferred_episode_){best=i;break;}
+        if(best<0&&!episodes_.empty())best=0;
+        const auto e=best>=0?episodes_[best]:plex::MediaItem{};int season=0;
+        for(int i=0;i<int(seasons_.size());++i)if(seasons_[i].rating_key==e.parent_rating_key||(e.parent_rating_key.empty()&&e.parent_index_known&&seasons_[i].index==e.parent_index)){season=i;break;}
+        if(!preferred_season_.empty())for(int i=0;i<int(seasons_.size());++i)if(seasons_[i].rating_key==preferred_season_){season=i;break;}
+        if(item_.type=="show"){
+            const bool first=!kids_loaded_;kids_loaded_=true;
+            const auto old=shelf_==0&&kids_.index()<int(children_.size())?children_[kids_.index()].rating_key:std::string{};
+            item_=series_;children_=seasons_;preferred_episode_=e.rating_key;
+            if(first||shelf_==0){kids_.set_count(int(children_.size()));if(!first&&!old.empty())for(int i=0;i<int(children_.size());++i)if(children_[i].rating_key==old){season=i;break;}kids_.set_index(season);shelf_indices_[0]=kids_.index();if(first&&!children_.empty()&&!shelf_interacted_&&!confirm_watched_){shelf_=0;in_children_=true;}if(children_.empty())in_children_=false;}
+        }else if(!seasons_.empty()){
+            in_children_=item_.type=="season";tv_view_=true;button_=0;select_season(season,e.rating_key);
+        }else{kids_loaded_=true;hint_="Episode browser unavailable";}
+
+        if(!watchlist_known_&&!watchlist_busy_&&(!series_.guid.empty()||!series_.guids.empty()||!cloud_key_.empty())){
+            auto tv=ctx_.tv;auto token=ctx_.auth.token;auto item=series_;watchlist_busy_=true;
+            ctx_.exec.async<util::Result<plex::MediaItem>>([tv,token,item]()mutable{auto m=tv.discover_match(token,item);if(m&&!m->watchlist_known){auto state=tv.watchlist_contains(token,m->rating_key);if(state){m->watchlisted=*state;m->watchlist_known=true;}}return m;},[this](auto m){watchlist_busy_=false;if(m){cloud_key_=m->rating_key;watchlisted_=m->watchlisted;watchlist_known_=m->watchlist_known;}},life_);
+        }
+    },life_);
+}
+void DetailScreen::select_season(int index,const std::string& preferred){
+    if(index<0||index>=int(seasons_.size()))return;
+    pending_play_.reset();season_index_=index;children_.clear();const auto& season=seasons_[index];
+    for(const auto& e:episodes_)if(e.parent_rating_key==season.rating_key||(e.parent_rating_key.empty()&&e.parent_index_known&&e.parent_index==season.index))children_.push_back(e);
+    int best=plex::preferred_episode_index(children_);
+    for(int i=0;i<int(children_.size());++i)if(children_[i].rating_key==preferred){best=i;break;}
+    shelf_=0;kids_.set_count(int(children_.size()));kids_.set_index(std::max(0,best));shelf_indices_[0]=kids_.index();
+    if(children_.empty()){in_children_=false;++episode_generation_;item_=seasons_[season_index_];loaded_=true;button_=0;hint_="No episodes in this season";return;}
+    select_episode(kids_.index());
+}
+void DetailScreen::select_episode(int index){
+    if(index<0||index>=int(children_.size()))return;
+    pending_play_.reset();shelf_indices_[0]=index;item_=children_[index];loaded_=false;button_=0;hint_.clear();error_.clear();
+    if(item_.grandparent_title.empty())item_.grandparent_title=series_.pretty_title();
+    if(item_.grandparent_rating_key.empty())item_.grandparent_rating_key=series_.rating_key;
+    if(item_.art.empty())item_.art=series_.art;
+    auto srv=ctx_.server;auto generation=++episode_generation_;
+    ctx_.exec.async<util::Result<plex::MediaItem>>([srv,key=item_.rating_key]{return srv->metadata(key,{},true);},[this,generation](auto result){
+        if(generation!=episode_generation_)return;
+        if(!result){pending_play_.reset();error_=result.error;return;}
+        auto fresh=std::move(*result);
+        if(fresh.grandparent_title.empty())fresh.grandparent_title=item_.grandparent_title;
+        if(fresh.grandparent_rating_key.empty())fresh.grandparent_rating_key=item_.grandparent_rating_key;
+        if(fresh.parent_rating_key.empty())fresh.parent_rating_key=item_.parent_rating_key;
+        if(!fresh.parent_index_known){fresh.parent_index=item_.parent_index;fresh.parent_index_known=item_.parent_index_known;}
+        if(!fresh.index_known){fresh.index=item_.index;fresh.index_known=item_.index_known;}
+        if(fresh.title.empty())fresh.title=item_.title;
+        if(fresh.alternate_display_title.empty())fresh.alternate_display_title=item_.alternate_display_title;
+        if(fresh.alternate_display_title.empty()&&!item_.title.empty()&&!util::looks_like_media_filename(item_.title))fresh.alternate_display_title=item_.title;
+        if(fresh.summary.empty())fresh.summary=item_.summary;
+        if(fresh.art.empty())fresh.art=item_.art;
+        if(fresh.thumb.empty())fresh.thumb=item_.thumb;
+        item_=std::move(fresh);loaded_=true;
+        for(auto& e:children_)if(e.rating_key==item_.rating_key)e=item_;
+        for(auto& e:episodes_)if(e.rating_key==item_.rating_key)e=item_;
+        if(pending_play_){const auto start=pending_primary_&&!buttons().empty()?buttons().front().start_ms:*pending_play_;pending_play_.reset();play_selected(start);}
+    },life_);
+}
 void DetailScreen::load() {
     if(person_){if(loaded_)return;auto srv=ctx_.server;auto p=*person_;ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,p]{return srv->person_items(p);},[this](auto r){loaded_=true;if(r){children_=std::move(*r);select_shelf(0);}else error_=r.error;},life_);return;}
     auto srv = ctx_.server;
@@ -54,8 +156,18 @@ void DetailScreen::load() {
             if(r->thumb.empty())r->thumb=item_.thumb;
             if(r->art.empty())r->art=item_.art;
             if(r->grandparent_thumb.empty())r->grandparent_thumb=item_.grandparent_thumb;
+            if(r->grandparent_rating_key.empty())r->grandparent_rating_key=item_.grandparent_rating_key;
+            if(r->parent_rating_key.empty())r->parent_rating_key=item_.parent_rating_key;
+            if(r->parent_title.empty())r->parent_title=item_.parent_title;
+            if(r->grandparent_title.empty())r->grandparent_title=item_.grandparent_title;
+            if(r->title.empty())r->title=item_.title;
+            if(r->alternate_display_title.empty())r->alternate_display_title=item_.alternate_display_title;
+            if(!r->parent_index_known&&item_.parent_index_known){r->parent_index=item_.parent_index;r->parent_index_known=true;}
             if(r->extras.empty()&&extras_loaded_)r->extras=item_.extras;
             item_ = *r;
+            if(item_.type=="episode"){preferred_episode_=item_.rating_key;if(item_.grandparent_rating_key.empty())kids_loaded_=true;}
+            if(item_.type=="season"&&!item_.parent_rating_key.empty()){preferred_season_=item_.rating_key;load_tv(item_.parent_rating_key);return;}
+            if(item_.type=="show"||(item_.type=="episode"&&!item_.grandparent_rating_key.empty())){load_tv(item_.type=="show"?item_.rating_key:item_.grandparent_rating_key);return;}
             std::erase_if(item_.extras,[&](const auto& i){return !i.playable()||i.rating_key.empty()||i.rating_key==item_.rating_key||i.rating_key.find_first_not_of("0123456789")!=std::string::npos;});
             if(!extras_loaded_&&(item_.type=="movie"||item_.type=="show")){extras_loaded_=true;if(item_.extras.empty()){auto srv=ctx_.server;auto key=item_.rating_key;ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,key]{return srv->extras(key);},[this](auto extras){if(extras)item_.extras=std::move(*extras);},life_);}}
             if(!related_loaded_&&(item_.type=="movie"||item_.type=="show")){related_loaded_=true;auto srv=ctx_.server;auto key=item_.rating_key;ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,key]{return srv->related(key);},[this](auto r){if(r)related_=std::move(*r);},life_);}
@@ -64,9 +176,9 @@ void DetailScreen::load() {
                 watchlist_busy_=true;
                 ctx_.exec.async<util::Result<plex::MediaItem>>([tv,token,item]()mutable{auto m=tv.discover_match(token,item);if(m&&!m->watchlist_known){auto state=tv.watchlist_contains(token,m->rating_key);if(state){m->watchlisted=*state;m->watchlist_known=true;}}return m;},[this](auto m){watchlist_busy_=false;if(m){cloud_key_=m->rating_key;watchlisted_=m->watchlisted;watchlist_known_=m->watchlist_known;}},life_);
             }
-            if (item_.has_children() && !kids_pending_) {
+            if ((item_.has_children() || (item_.type=="episode"&&!item_.grandparent_rating_key.empty())) && !kids_pending_) {
                 kids_pending_=true;
-                auto srv2=ctx_.server;const auto key=item_.rating_key;const bool show=item_.type=="show";
+                auto srv2=ctx_.server;const bool episode=item_.type=="episode";const auto key=episode?item_.grandparent_rating_key:item_.rating_key;const bool show=item_.type=="show";
                 using ChildrenResult=std::pair<util::Result<std::vector<plex::MediaItem>>,std::vector<plex::MediaItem>>;
                 ctx_.exec.async<ChildrenResult>([srv2,key,show]{
                     auto children=srv2->children(key);std::vector<plex::MediaItem> episodes;
@@ -76,8 +188,24 @@ void DetailScreen::load() {
                     kids_pending_=false;auto& c=result.first;
                     if(!c){error_=c.error;return;}
                     const bool first=!kids_loaded_;kids_loaded_=true;
-                    std::string old_key;if(shelf_==0&&kids_.index()<int(children_.size()))old_key=children_[kids_.index()].rating_key;
+                    const int old_index=shelf_==0?kids_.index():shelf_indices_[0];
+                    std::string old_key;if(old_index<int(children_.size()))old_key=children_[old_index].rating_key;
                     children_=std::move(*c);
+                    if(item_.type=="episode"){
+                        std::erase_if(children_,[](const auto& season){return season.type!="season"||season.rating_key.empty();});
+                        // This shelf is additive: never steal focus from Resume or another shelf.
+                        // On refresh, preserve the selected season by identity, not row position.
+                        int best=-1;
+                        if(!old_key.empty())for(int i=0;i<int(children_.size());++i)if(children_[i].rating_key==old_key){best=i;break;}
+                        if(best<0)for(int i=0;i<int(children_.size());++i){
+                            const auto& season=children_[i];
+                            if((!item_.parent_rating_key.empty()&&season.rating_key==item_.parent_rating_key)||
+                               (item_.parent_rating_key.empty()&&item_.parent_index_known&&season.index_known&&season.index==item_.parent_index)){best=i;break;}
+                        }
+                        shelf_indices_[0]=std::clamp(best<0?old_index:best,0,std::max(0,int(children_.size())-1));
+                        if(shelf_==0){kids_.set_count(int(children_.size()));kids_.set_index(shelf_indices_[0]);}
+                        return;
+                    }
                     if(shelf_==0)kids_.set_count(int(children_.size()));
                     if(first&&!shelf_interacted_&&!children_.empty())select_shelf(0);
                     if(!first&&shelf_!=0)return; // keep focus on cast/extras/related when returning
@@ -89,7 +217,7 @@ void DetailScreen::load() {
                         if(best<0)for(int i=0;i<int(children_.size());++i)if(!children_[i].watched()&&children_[i].index!=0){best=i;break;}
                     }else if(item_.type=="season"){
                         best=plex::preferred_episode_index(children_);
-                        if(first)for(int i=0;i<int(children_.size());++i)if(!preferred_episode_.empty()&&children_[i].rating_key==preferred_episode_&&!children_[i].watched()){best=i;break;}
+                        if(first)for(int i=0;i<int(children_.size());++i)if(!preferred_episode_.empty()&&children_[i].rating_key==preferred_episode_){best=i;break;}
                     }
                     if(best<0&&!old_key.empty())for(int i=0;i<int(children_.size());++i)if(children_[i].rating_key==old_key){best=i;break;}
                     if(best>=0&&shelf_==0){kids_.set_index(best);shelf_indices_[0]=best;}
@@ -99,20 +227,46 @@ void DetailScreen::load() {
         life_);
 }
 
-void DetailScreen::toggle_watched() {
-    if (!loaded_) return;
-    auto srv = ctx_.server;
-    const std::string key = item_.rating_key;
-    const bool was_watched = item_.watched();
-    WLOG_I("mark %s: %s", was_watched ? "unwatched" : "watched", key.c_str());
-    ctx_.exec.async<util::Result<bool>>(
-        [srv, key, was_watched] { return was_watched ? srv->mark_unwatched(key) : srv->mark_watched(key); },
-        [this](util::Result<bool> r) {
-            if (!r) { error_ = "Could not update watched state: " + r.error; return; }
-            error_.clear();
-            load();  // refresh the item (and its children's counts) from the server
-        },
-        life_);
+void DetailScreen::toggle_watched(bool season) {
+    if(watched_busy_||(!loaded_&&!season))return;
+    pending_play_.reset();
+    const auto* selected=season?selected_overview_season():nullptr;
+    if(season&&!selected)return;
+    if(tv_view_&&!item_.playable())return;
+    auto target=selected?*selected:item_;
+    if(target.rating_key.empty()||target.type=="show")return;
+    if(target.watched()){apply_watched(std::move(target));return;}
+    confirm_watched_=std::move(target);confirm_yes_=false;
+}
+void DetailScreen::apply_watched(plex::MediaItem target){
+    if(watched_busy_)return;
+    watched_busy_=true;++season_generation_;auto srv=ctx_.server;const auto key=target.rating_key;const bool was_watched=target.watched();
+    ctx_.exec.async<util::Result<bool>>([srv,key,was_watched]{return was_watched?srv->mark_unwatched(key):srv->mark_watched(key);},[this,target,was_watched](auto r){
+        watched_busy_=false;
+        if(!r){error_="Could not update watched state: "+r.error;return;}
+        error_.clear();
+        auto update=[&](plex::MediaItem& e){if(e.rating_key==target.rating_key||(target.type=="season"&&e.parent_rating_key==target.rating_key)||(target.type=="show"&&(e.grandparent_rating_key==target.rating_key||e.parent_rating_key==target.rating_key))){e.view_offset_ms=0;e.view_count=was_watched?0:1;e.viewed_leaf_count=was_watched?0:e.leaf_count;}};
+        update(item_);for(auto& e:children_)update(e);for(auto& e:episodes_)update(e);for(auto& e:seasons_)update(e);
+        if(tv_view_){
+            // Refresh counts from Plex without replacing the selected episode or focus.
+            refresh_seasons();
+            // Rehydrate only the selected episode after successful mutation. It remains selected.
+            if(!children_.empty())select_episode(shelf_indices_[0]);
+        }else load();
+    },life_);
+}
+void DetailScreen::refresh_seasons(){
+    if(!tv_view_||series_.rating_key.empty())return;
+    auto srv=ctx_.server;auto series_key=series_.rating_key;const auto generation=++season_generation_;
+    ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,series_key]{return srv->children(series_key);},[this,generation](auto result){
+        if(generation!=season_generation_||!result)return;
+        for(auto& season:seasons_)for(const auto& fresh:*result)if(fresh.rating_key==season.rating_key){season.viewed_leaf_count=fresh.viewed_leaf_count;if(fresh.leaf_count>0)season.leaf_count=fresh.leaf_count;break;}
+    },life_);
+}
+void DetailScreen::play_selected(int64_t start,bool primary){
+    if(!loaded_){if(tv_view_&&!error_.empty())return;if(tv_view_){pending_play_=start;pending_primary_=primary;hint_="Loading episode…";}else hint_="Still loading, try again in a moment";return;}
+    if(item_.parts.empty()){error_="The server returned no playable file for this item";return;}
+    hint_.clear();ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,item_,start));
 }
 
 void DetailScreen::update_watchlist(bool add){
@@ -122,73 +276,87 @@ void DetailScreen::update_watchlist(bool add){
     ctx_.exec.async<util::Result<bool>>([tv,token,key,add]()mutable{return tv.set_watchlist(token,key,add);},[this,add](auto r){watchlist_busy_=false;if(r)watchlisted_=add;hint_=r?(add?"Added to Watchlist":"Removed from Watchlist"):r.error;},life_);
 }
 void DetailScreen::on_key(Key k) {
+    if(confirm_watched_){
+        if(k==Key::Back){confirm_watched_.reset();return;}
+        if(k==Key::Left||k==Key::Right){confirm_yes_=k==Key::Right;return;}
+        if(k==Key::Ok){auto target=*confirm_watched_;confirm_watched_.reset();if(confirm_yes_)apply_watched(std::move(target));}return;
+    }
+    if(k!=Key::Ok)pending_play_.reset();
     if (k == Key::Back) { ctx_.nav.pop(); return; }
     shelf_interacted_=true;
     if(person_){if(k==Key::Left)kids_.set_index(kids_.index()-1);else if(k==Key::Right)kids_.set_index(kids_.index()+1);else if(k==Key::Up)kids_.set_index(kids_.index()-7);else if(k==Key::Down)kids_.set_index(kids_.index()+7);else if(k==Key::Ok)open_selected();return;}
     const auto btns = buttons();
+    if(tv_view_&&season_focus_){
+        if(k==Key::Left||k==Key::Right){int next=std::clamp(season_index_+(k==Key::Left?-1:1),0,int(seasons_.size())-1);if(next!=season_index_)select_season(next);}
+        else if(k==Key::Down||k==Key::Ok){season_focus_=false;in_children_=false;button_=0;}
+        return;
+    }
+    if(tv_view_&&in_children_&&shelf_==0){
+        if(k==Key::Left||k==Key::Right){int old=kids_.index();kids_.move(k==Key::Left?Dir::Left:Dir::Right);if(old!=kids_.index())select_episode(kids_.index());return;}
+        if(k==Key::Up){in_children_=false;button_=0;return;}
+        if(k==Key::Ok){if(!btns.empty()&&!children_.empty())play_selected(btns.front().start_ms,true);return;}
+    }
     if (in_children_) {
         kids_.set_count(shelf_count());
         if (k == Key::Left) kids_.move(Dir::Left);
         else if (k == Key::Right) kids_.move(Dir::Right);
-        else if(k==Key::Up||k==Key::Down){auto s=shelves();auto it=std::find(s.begin(),s.end(),shelf_);if(it!=s.end()){if(k==Key::Down&&std::next(it)!=s.end())select_shelf(*std::next(it));else if(k==Key::Up){if(it!=s.begin())select_shelf(*std::prev(it));else if(!btns.empty())in_children_=false;}}}
+        else if(k==Key::Up||k==Key::Down){auto s=shelves();auto it=std::find(s.begin(),s.end(),shelf_);if(it!=s.end()){if(k==Key::Down&&std::next(it)!=s.end())select_shelf(*std::next(it));else if(k==Key::Up){if(it!=s.begin())select_shelf(*std::prev(it));else if(tv_view_){season_focus_=true;in_children_=false;}else if(!btns.empty())in_children_=false;}}}
         else if(k==Key::Ok)open_selected();
         return;
     }
     if (k == Key::Left) button_ = std::max(0, button_ - 1);
     else if (k == Key::Right) button_ = std::max(0,std::min(static_cast<int>(btns.size()) - 1, button_ + 1));
+    else if(k==Key::Up&&tv_view_)season_focus_=true;
     else if (k == Key::Down && !shelves().empty()) select_shelf(shelves().front());
     else if (k == Key::Ok && button_ >=0 && button_ < static_cast<int>(btns.size())) {
         if (btns[button_].watchlist) {if(watchlist_known_)update_watchlist(!watchlisted_);else hint_="Watchlist state unavailable";return;}
-        if (btns[button_].toggle_watched) { toggle_watched(); return; }
-        if (!loaded_) { hint_ = "Still loading, try again in a moment"; WLOG_W("play pressed before metadata arrived"); return; }
-        if (item_.parts.empty()) {
-            error_ = "The server returned no playable file for this item";
-            WLOG_W("no media parts for ratingKey %s", item_.rating_key.c_str());
-            return;
-        }
-        WLOG_I("play ratingKey=%s start=%lldms duration=%lldms", item_.rating_key.c_str(), (long long)btns[button_].start_ms, (long long)item_.duration_ms);
-        hint_.clear();
-        ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_, item_, btns[button_].start_ms));
+        if (btns[button_].toggle_watched) { toggle_watched(btns[button_].season_watched); return; }
+        play_selected(btns[button_].start_ms,button_==0);
     }
 }
 
-bool DetailScreen::on_pointer_click(int x,int y){return Screen::on_pointer_click(x,y);}
+bool DetailScreen::on_pointer_click(int x,int y){if(confirm_watched_&&hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return false;return Screen::on_pointer_click(x,y);}
 void DetailScreen::focus_hit(int id) {
+    if(confirm_watched_){if(id==6000||id==6001)confirm_yes_=id==6001;return;}
+    if(tv_view_&&id>=5000&&id<5000+int(seasons_.size())){season_focus_=true;in_children_=false;if(id-5000!=season_index_)select_season(id-5000);return;}
+    season_focus_=false;
     if(id>=1000){
         int section=person_?0:(id-1000)/1000,index=person_?id-1000:(id-1000)%1000;
         if(section<0||section>3)return;
         auto available=shelves();if(std::find(available.begin(),available.end(),section)==available.end())return;
         shelf_interacted_=true;if(shelf_!=section)select_shelf(section);
-        if(index>=0&&index<shelf_count()){in_children_=true;kids_.set_count(shelf_count());kids_.set_index(index);}
-    }else if(id>=0&&id<int(buttons().size())){shelf_interacted_=true;in_children_=false;button_=id;}
+        if(index>=0&&index<shelf_count()){in_children_=true;kids_.set_count(shelf_count());kids_.set_index(index);if(tv_view_&&section==0&&index!=shelf_indices_[0])select_episode(index);}
+    }else if(id>=0&&id<int(buttons().size())){if(in_children_||button_!=id)pending_play_.reset();shelf_interacted_=true;in_children_=false;button_=id;}
 }
 
 void DetailScreen::draw_shelf(IRenderer& r,int section,int y){
     const std::string label=section==0?(item_.type=="show"?"Seasons":"Episodes"):section==1?"Cast & Crew":section==2?"Extras":"Related Movies & TV Shows";
-    const int count=section==0?int(children_.size()):section==1?int(item_.people.size()):section==2?int(item_.extras.size()):int(related_.size());
+    const int count=section==0?int(children_.size()):section==1?int((tv_view_?series_:item_).people.size()):section==2?int((tv_view_?series_:item_).extras.size()):int(related_.size());
     if(count<=0)return;
     const int selected=std::clamp(section==shelf_?kids_.index():shelf_indices_[section],0,count-1);
     r.draw_text(label,kMargin,y-50,32,theme::kText);
     r.draw_text(std::to_string(selected+1)+" / "+std::to_string(count),kScreenW-kMargin,y-44,22,theme::kTextDim,Align::Right);
-    const int cardW=section==2?330:kKidW,cardH=section==2?186:kKidH;
+    const bool episode_cards=section==0&&(tv_view_||item_.type=="season");
+    const int cardW=(section==2||episode_cards)?330:kKidW,cardH=(section==2||episode_cards)?186:kKidH;
     const int visible=(kScreenW-2*kMargin+kKidGap)/(cardW+kKidGap);
     const int first=std::max(0,selected-visible+1);
     for(int i=first;i<std::min(count,first+visible)&&i<1000;++i){
         Rect rc{kMargin+(i-first)*(cardW+kKidGap),y,cardW,cardH};
         const bool focused=in_children_&&section==shelf_&&i==selected;
-        if(section==1){const auto& p=item_.people[i];draw_card(r,rc,ctx_.images.get(ctx_.server->image_url(p.thumb,kKidW*2,kKidH*2)),p.name,p.role,focused,0,{},20);}
-        else if(section==2){const auto& c=item_.extras[i];draw_wide_card(r,rc,ctx_.images.get(ctx_.server->image_url(c.landscape_image(),660,372)),c.title,{},focused,item_progress(c));}
-        else{const auto& c=(section==0?children_:related_)[i];draw_card(r,rc,ctx_.images.get(ctx_.server->image_url(c.thumb,kKidW*2,kKidH*2)),c.type=="episode"?"E"+std::to_string(c.index)+"  "+c.title:c.title,{},focused,item_progress(c),{c.watched(),c.unwatched_count()});}
+        if(section==1){const auto& p=(tv_view_?series_:item_).people[i];draw_card(r,rc,ctx_.images.get(ctx_.server->image_url(p.thumb,kKidW*2,kKidH*2)),p.name,p.role,focused,0,{},20);}
+        else if(episode_cards){const auto& c=children_[i];draw_wide_card(r,rc,ctx_.images.get(ctx_.server->image_url(c.thumb,660,372)),"E"+std::to_string(c.index)+"  "+c.pretty_title(),{},focused,item_progress(c),{c.watched(),0});}
+        else if(section==2){const auto& c=(tv_view_?series_:item_).extras[i];draw_wide_card(r,rc,ctx_.images.get(ctx_.server->image_url(c.landscape_image(),660,372)),c.pretty_title(),{},focused,item_progress(c));}
+        else{const auto& c=(section==0?children_:related_)[i];draw_card(r,rc,ctx_.images.get(ctx_.server->image_url(c.thumb,kKidW*2,kKidH*2)),c.type=="episode"?"E"+std::to_string(c.index)+"  "+c.pretty_title():c.pretty_title(),{},focused,item_progress(c),{c.watched(),c.unwatched_count()});}
         add_hit({rc.x,rc.y,rc.w,rc.h+64},1000+section*1000+i);
     }
 }
 
 void DetailScreen::draw(IRenderer& r) {
     draw_background(r);
-    if(person_){draw_header(r,person_->name,"Cast & Crew");r.draw_text(loaded_?(children_.empty()?"No matching library titles":"Movies & TV Shows"):"Loading library titles…",kMargin,150,36,theme::kText);if(!error_.empty())r.draw_text(error_,kMargin,210,26,theme::kTextDim);const int cols=7,first=std::max(0,kids_.index()/cols-1)*cols;for(int i=first;i<std::min(int(children_.size()),first+cols*2);++i){auto& c=children_[i];Rect rc{kMargin+(i-first)%cols*250,240+(i-first)/cols*400,180,270};draw_card(r,rc,ctx_.images.get(ctx_.server->image_url(c.thumb,360,540)),c.title,{},i==kids_.index(),item_progress(c),{});add_hit(rc,1000+i);}return;}
+    if(person_){draw_header(r,person_->name,"Cast & Crew");r.draw_text(loaded_?(children_.empty()?"No matching library titles":"Movies & TV Shows"):"Loading library titles…",kMargin,150,36,theme::kText);if(!error_.empty())r.draw_text(error_,kMargin,210,26,theme::kTextDim);const int cols=7,first=std::max(0,kids_.index()/cols-1)*cols;for(int i=first;i<std::min(int(children_.size()),first+cols*2);++i){auto& c=children_[i];Rect rc{kMargin+(i-first)%cols*250,240+(i-first)/cols*400,180,270};draw_card(r,rc,ctx_.images.get(ctx_.server->image_url(c.thumb,360,540)),c.pretty_title(),{},i==kids_.index(),item_progress(c),{});add_hit(rc,1000+i);}return;}
     const auto available=shelves();
     auto focused_shelf=std::find(available.begin(),available.end(),shelf_);
-    if(in_children_&&focused_shelf!=available.end()&&focused_shelf!=available.begin()){
+    if(!confirm_watched_&&in_children_&&focused_shelf!=available.end()&&focused_shelf!=available.begin()){
         draw_header(r,item_title(item_),"Details");
         r.draw_text("Up to return to overview  ·  Left / Right to browse",kMargin,155,26,theme::kTextDim);
         const int first=std::max(0,int(focused_shelf-available.begin())-1);
@@ -203,63 +371,96 @@ void DetailScreen::draw(IRenderer& r) {
             r.fill_gradient({0, kScreenH / 2, kScreenW, kScreenH / 2}, {6, 8, 14, 0}, {6, 8, 14, 255});
         }
     }
-    const int tex = ctx_.images.get(ctx_.server->image_url(item_.thumb.empty() ? item_.grandparent_thumb : item_.thumb, kPosterW*2, kPosterH*2));
-    r.fill_round_rect({kMargin + 6, kPosterY + 12, kPosterW, kPosterH}, 12, theme::kShadow);
-    r.fill_round_rect({kMargin, kPosterY, kPosterW, kPosterH}, 12, theme::kPanel);
-    if (tex) r.draw_texture_cover(tex, {kMargin + 2, kPosterY + 2, kPosterW - 4, kPosterH - 4});
+    // Choose the layout from the incoming media type, not the arrival of async data.
+    // The top tabs and bottom shelf occupy their final positions from frame one.
+    const bool episode_layout=tv_view_||item_.type=="episode"||item_.type=="season";
+    const int posterY=episode_layout?150:kPosterY, posterH=episode_layout?500:kPosterH;
+    if(episode_layout){
+        r.draw_text(tv_view_?series_.pretty_title():item_.type=="episode"?item_.grandparent_title:item_.parent_title,kMargin,24,34,theme::kText,Align::Left,1700);
+        r.draw_text("Seasons",kMargin,88,26,theme::kTextDim);
+        if(!tv_view_){
+            const std::string label=item_.type=="season"?item_.pretty_title():item_.parent_index_known?"Season "+std::to_string(item_.parent_index):kids_loaded_||!error_.empty()?"Unavailable":"Loading seasons…";
+            draw_chip(r,{kMargin+180,76,205,54},label,false,true);
+        }
+        const int visible=7,first=std::max(0,season_index_-visible+1);
+        for(int i=first;i<std::min(int(seasons_.size()),first+visible);++i){Rect rc{kMargin+180+(i-first)*218,76,205,54};draw_chip(r,rc,seasons_[i].pretty_title(),season_focus_&&i==season_index_,i==season_index_);add_hit(rc,5000+i);}
+    }
+    const auto poster=tv_view_&&!series_.thumb.empty()?series_.thumb:episode_layout&&!item_.grandparent_thumb.empty()?item_.grandparent_thumb:item_.thumb.empty()?item_.grandparent_thumb:item_.thumb;
+    const int tex = ctx_.images.get(ctx_.server->image_url(poster, kPosterW*2, posterH*2));
+    r.fill_round_rect({kMargin + 6, posterY + 12, kPosterW, posterH}, 12, theme::kShadow);
+    r.fill_round_rect({kMargin, posterY, kPosterW, posterH}, 12, theme::kPanel);
+    if (tex) r.draw_texture_cover(tex, {kMargin + 2, posterY + 2, kPosterW - 4, posterH - 4});
 
 
-    if(item_.watched()){r.fill_round_rect({kMargin+kPosterW-64,kPosterY+14,50,50},25,theme::kGreen);check_icon(r,kMargin+kPosterW-39,kPosterY+39,theme::kText);}
+    if(item_.watched()){r.fill_round_rect({kMargin+kPosterW-64,posterY+14,50,50},25,theme::kGreen);check_icon(r,kMargin+kPosterW-39,posterY+39,theme::kText);}
     const int x = kMargin + kPosterW + 60, w = kScreenW - x - kMargin;
-    r.draw_text(item_title(item_), x, kPosterY, 60, theme::kText, Align::Left, w);
-    std::string meta = item_.type == "episode" ? item_subtitle(item_) : std::string();
+    r.draw_text(episode_layout?item_.pretty_title():item_title(item_), x, posterY, 60, theme::kText, Align::Left, w);
+    std::string meta = item_.type == "episode" ? (episode_layout?"S"+std::to_string(item_.parent_index)+"E"+std::to_string(item_.index):item_subtitle(item_)) : std::string();
     auto add = [&](const std::string& s) { if (!s.empty()) meta += (meta.empty() ? "" : "   |   ") + s; };
     if (item_.type != "episode" && item_.year > 0) add(std::to_string(item_.year));
     add(item_.content_rating);
     
     if (item_.duration_ms > 0) add(std::to_string(item_.duration_ms / 60000) + " min");
 
-    r.draw_text(meta, x, kPosterY + 84, 30, theme::kTextDim, Align::Left, w);
+    r.draw_text(meta, x, posterY + 84, 30, theme::kTextDim, Align::Left, w);
 
-    int y = kPosterY + 125;
+    int y = posterY + 125;
     std::string technical;for(const auto& v:{item_.video_resolution,item_.audio_codec,item_.hdr})if(!v.empty())technical+=(technical.empty()?"":"  ·  ")+v;
     if(!technical.empty()){r.draw_text(technical,x,y,20,theme::kTextDim,Align::Left,w);y+=27;}
     std::string tags;for(const auto& g:item_.genres){if(!tags.empty())tags+="  ·  ";tags+=g;}
     for(const auto& line:wrap_text(r,tags,25,w,3)){r.draw_text(line,x,y,25,theme::kTextDim,Align::Left,w);y+=31;}
     const auto ratings=item_ratings(item_);
     if(!ratings.empty()){r.draw_text(ratings,x,y,25,theme::kAccent,Align::Left,w);y+=34;}y+=10;
-    for (const auto& l : wrap_text(r, item_.summary, 30, w, std::max(1,(kPosterY+kPosterH-100-y)/40))) { r.draw_text(l, x, y, 30, theme::kText); y += 40; }
+    for (const auto& l : wrap_text(r, item_.summary, 30, w, std::max(1,(posterY+posterH-100-y)/40))) { r.draw_text(l, x, y, 30, theme::kText); y += 40; }
 
     const auto btns = buttons();
     int bx = x;
     for (size_t i = 0; i < btns.size(); ++i) {
         const int bw = (btns[i].watchlist||btns[i].toggle_watched||btns[i].label=="Start over")?90:std::min((w-24*std::max(0,static_cast<int>(btns.size())-1))/std::max(1,static_cast<int>(btns.size())),std::max(220, r.text_width(btns[i].label, 34) + 80));
         if(btns[i].watchlist){
-            bool focus=!in_children_&&int(i)==button_;auto ink=focus?theme::kAccentText:theme::kText;
-            r.fill_round_rect({bx,kPosterY+kPosterH-90,bw,80},12,focus?theme::kAccent:theme::kPanelLight);
-            int cx=bx+bw/2,cy=kPosterY+kPosterH-50;
+            bool focus=!in_children_&&!season_focus_&&int(i)==button_;auto ink=focus?theme::kAccentText:theme::kText;
+            r.fill_round_rect({bx,posterY+posterH-90,bw,80},12,focus?theme::kAccent:theme::kPanelLight);
+            int cx=bx+bw/2,cy=posterY+posterH-50;
             // Bookmark icon with a notched tail, drawn as vectors instead of font glyphs.
             r.fill_rect({cx-15,cy-21,30,3},ink);r.fill_rect({cx-15,cy-21,3,42},ink);r.fill_rect({cx+12,cy-21,3,42},ink);
             for(int j=0;j<13;++j){r.fill_rect({cx-12+j,cy+17-j/2,2,3},ink);r.fill_rect({cx+j,cy+11+j/2,2,3},ink);}
             if(watchlist_known_){r.fill_rect({cx-8,cy-5,16,3},ink);if(!watchlisted_)r.fill_rect({cx-1,cy-12,3,16},ink);}
             else r.draw_text("…",cx,cy-15,22,ink,Align::Center);
-            if(focus)r.draw_text(btns[i].label,cx,kPosterY+kPosterH+6,22,theme::kText,Align::Center);
+            if(focus)r.draw_text(btns[i].label,cx,posterY+posterH+6,22,theme::kText,Align::Center);
         }else if(btns[i].toggle_watched||btns[i].label=="Start over"){
-            bool focus=!in_children_&&int(i)==button_;Rect rc{bx,kPosterY+kPosterH-90,bw,80};if(btns[i].toggle_watched){auto ink=focus?theme::kAccentText:theme::kText;r.fill_round_rect(rc,12,focus?theme::kAccent:theme::kPanelLight);int cx=rc.x+rc.w/2,cy=rc.y+rc.h/2;check_icon(r,cx,cy,ink);if(item_.watched())r.fill_round_rect({cx-15,cy+22,30,4},2,theme::kGreen);}else draw_button(r,rc,"↺",focus);
+            bool focus=!in_children_&&!season_focus_&&int(i)==button_;Rect rc{bx,posterY+posterH-90,bw,80};if(btns[i].toggle_watched){auto ink=focus?theme::kAccentText:theme::kText;r.fill_round_rect(rc,12,focus?theme::kAccent:theme::kPanelLight);int cx=rc.x+rc.w/2,cy=rc.y+rc.h/2;check_icon(r,cx,cy,ink);if(btns[i].season_watched?selected_overview_season()->watched():item_.watched())r.fill_round_rect({cx-15,cy+22,30,4},2,theme::kGreen);}else draw_button(r,rc,"↺",focus);
             if(focus)r.draw_text(btns[i].label,bx+bw/2,rc.y-30,20,theme::kText,Align::Center);
-        }else draw_button(r, {bx, kPosterY + kPosterH - 90, bw, 80}, btns[i].label, !in_children_ && static_cast<int>(i) == button_);
-        add_hit({bx, kPosterY + kPosterH - 90, bw, 80}, static_cast<int>(i));
+            if(btns[i].season_watched)r.draw_text(selected_overview_season()->pretty_title(),bx+bw/2,rc.y+rc.h+2,20,theme::kTextDim,Align::Center);
+            else if(btns[i].toggle_watched&&episode_layout&&item_.type=="episode")r.draw_text("Episode",bx+bw/2,rc.y+rc.h+2,20,theme::kTextDim,Align::Center);
+        }else draw_button(r, {bx, posterY + posterH - 90, bw, 80}, btns[i].label, !in_children_ && !season_focus_ && static_cast<int>(i) == button_);
+        add_hit({bx, posterY + posterH - 90, bw, 80}, static_cast<int>(i));
         bx += bw + 24;
     }
-    if (!loaded_ && error_.empty()) r.draw_text("Loading...", x, kPosterY + kPosterH - 70, 32, theme::kTextDim);
-    if (!error_.empty()) r.draw_text(error_, x, kPosterY + kPosterH + 10, 30, theme::kAccent, Align::Left, w);
-    else if (!hint_.empty()) r.draw_text(hint_, x, kPosterY + kPosterH + 10, 30, theme::kTextDim, Align::Left, w);
+    if (!loaded_ && error_.empty() && (!tv_view_||!children_.empty())) r.draw_text("Loading...", x, posterY + posterH - 115, 24, theme::kTextDim);
+    if (!error_.empty()) r.draw_text(error_, x, tv_view_?posterY+posterH-120:posterY+posterH+10, 24, theme::kAccent, Align::Left, w);
+    else if (!hint_.empty()) r.draw_text(hint_, x, tv_view_?posterY+posterH-120:posterY+posterH+10, 24, theme::kTextDim, Align::Left, w);
 
-    if(!available.empty()){
+    if(episode_layout){
+        if(!children_.empty())draw_shelf(r,0,755);
+        else {r.draw_text("Episodes",kMargin,705,32,theme::kText);r.draw_text(!error_.empty()||kids_loaded_?"Episodes unavailable":tv_view_?"No episodes in this season":"Loading episodes…",kMargin,755,26,theme::kTextDim);}
+    }else if(item_.type=="show"&&!kids_loaded_){
+        r.draw_text("Seasons",kMargin,kKidsY-50,32,theme::kText);
+        r.draw_text("Loading seasons…",kMargin,kKidsY,26,theme::kTextDim);
+    }else if(!available.empty()){
         draw_shelf(r,available.front(),kKidsY);
 
     }
 
+    if(confirm_watched_){
+        hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
+        Rect panel{440,350,1040,380};r.fill_round_rect(panel,22,theme::kPanel);
+        const auto& type=confirm_watched_->type;
+        const std::string kind=type=="season"?"season":type=="episode"?"episode":type=="movie"?"movie":"item";
+        r.draw_text("Mark as watched",960,395,42,theme::kText,Align::Center);
+        r.draw_text("Are you sure you want to mark this "+kind+" as watched?",960,480,31,theme::kText,Align::Center,980);
+        r.draw_text(confirm_watched_->pretty_title(),960,530,27,theme::kTextDim,Align::Center,960);
+        Rect no{650,610,290,72},yes{980,610,290,72};draw_button(r,no,"No",!confirm_yes_);draw_button(r,yes,"Yes",confirm_yes_);add_hit(no,6000);add_hit(yes,6001);
+    }
 }
 
 }  // namespace screens

@@ -15,6 +15,22 @@ void run_plex_tests() {
     plex::ClientIdentity id;
     id.client_id = "test-client";
 
+    {
+        auto j=util::parse_json(R"({"type":"episode","duration":120000,"Marker":[{"type":"intro","startTimeOffset":"1000","endTimeOffset":10000},{"type":"credits","startTimeOffset":90000,"endTimeOffset":100000},{"type":"credits","startTimeOffset":110000,"endTimeOffset":120000,"final":1},{"type":"commercial","startTimeOffset":1,"endTimeOffset":2},{"type":"intro","startTimeOffset":-1,"endTimeOffset":3},{"type":"intro","startTimeOffset":4,"endTimeOffset":3},{"type":"credits","startTimeOffset":4,"endTimeOffset":120001},{"type":"intro","endTimeOffset":2},{"type":"intro","startTimeOffset":1e100,"endTimeOffset":2}]})");
+        auto item=plex::parse_item(*j);
+        CHECK(item.markers.size()==3,"only valid intro and credits markers retained");
+        if(item.markers.size()==3){
+            CHECK(item.markers[0].kind==plex::PlaybackMarker::Kind::Intro&&item.markers[0].start_ms==1000&&item.markers[0].end_ms==10000,"Plex intro milliseconds parsed");
+            CHECK(!item.markers[1].final&&item.markers[2].final,"mid-credit and final credit markers distinguished");
+        }
+        auto single=util::parse_json(R"({"Marker":{"type":"credits","startTimeOffset":10,"endTimeOffset":20,"final":true}})");
+        CHECK(plex::parse_item(*single).markers.size()==1&&plex::parse_item(*single).markers[0].final,"singleton marker and boolean final supported");
+        app::MemoryStorage storage;
+        auto st=app::load_settings(storage);CHECK(st.skip_intro&&st.skip_credits,"skip prompts enabled for existing installations");
+        st.skip_intro=false;app::save_settings(storage,st);st=app::load_settings(storage);
+        CHECK(!st.skip_intro&&st.skip_credits,"intro preference independent and persistent");
+        st.skip_credits=2;app::save_settings(storage,st);CHECK(app::load_settings(storage).skip_credits==2,"automatic credits preference persists");
+    }
     { auto qr=ui::plex_link_qr("AB12"); uint32_t h=2166136261u; for(const auto& row:qr)for(char c:row)h=(h^uint32_t(c))*16777619u; CHECK(h==254310685u,"QR matches independent version-2-L encoder for pairing URL"); CHECK(qr!=ui::plex_link_qr("CD34"),"QR updates with PIN"); }
     // GitHub updater contract: empty context disabled, strict stable versions, trusted repo,
     // explicit manifest identity and HTTPS-only downloads. No real network or installation.
@@ -122,9 +138,19 @@ void run_plex_tests() {
       CHECK(!srv.active_playback("8","ours"),"unrelated session rejected");
       http.on("GET","/status/sessions",403,"");CHECK(srv.active_playback("7","ours").unauthorized(),"session permissions surfaced");
     }
+    { auto item=plex::parse_item(*util::parse_json(R"({"type":"movie","title":"Movie.2026.mkv","displayTitle":"Movie Night"})"));
+      CHECK(item.pretty_title()=="Movie Night"&&item.title=="Movie.2026.mkv","pretty display name does not change canonical metadata identity");
+      auto ep=plex::parse_item(*util::parse_json(R"({"type":"episode","title":"/media/episode.mkv","index":3})"));
+      CHECK(ep.pretty_title()=="Episode 3","missing pretty episode name uses safe episode number, not file path");
+    }
+    { auto item=plex::parse_item(*util::parse_json(R"({"Media":[{"Part":[{"key":"/file","Stream":[{"id":1,"streamType":2,"displayTitle":"English AC3","title":"Director Commentary","commentary":1},{"id":2,"streamType":3,"displayTitle":"English SRT","title":"English SDH","forced":"1","hearingImpaired":true},{"id":3,"streamType":3,"displayTitle":"English SRT","title":"Movie.2026.srt"}]}]}]})"));
+      CHECK(item.audio_streams().front()->label()=="English AC3 · Director Commentary","server audio label retains commentary without duplication");
+      CHECK(item.subtitle_streams()[0]->label()=="English SRT · English SDH · Forced","server subtitle label retains SDH and numeric forced flag");
+      CHECK(item.subtitle_streams()[1]->label()=="English SRT","ordinary subtitle labels still hide filenames");
+    }
     { FakeHttp http; plex::PlexServer srv(http,id,"http://server","token");
       http.on("GET","/library/metadata/101/subtitles",200,R"({"MediaContainer":{"Stream":[{"key":"provider/a?b","codec":"srt","languageCode":"eng","providerTitle":"OpenSubtitles","displayTitle":"English subtitle","fileName":"Movie.2026.en.srt","forced":1},{"codec":"srt"}]}})");
-      auto subs=srv.search_subtitles("101","en");CHECK(subs&&subs->size()==1&&subs->front().forced&&subs->front().label=="Movie.2026.en.srt","subtitle search prefers filename, filters invalid result and parses flags");
+      auto subs=srv.search_subtitles("101","en");CHECK(subs&&subs->size()==1&&subs->front().forced&&subs->front().label=="English subtitle","subtitle search prefers pretty title over filename, filters invalid result and parses flags");
       CHECK(http.log.back().url.find("language=en")!=std::string::npos,"subtitle search sends two-letter language");
       http.on("PUT","/library/metadata/101/subtitles",204,"");
       CHECK(subs&&srv.download_subtitle("101",subs->front()),"Plex downloads subtitle");
@@ -250,6 +276,7 @@ void run_plex_tests() {
 
         http.on("GET", "/library/metadata/101", 200, kMetadata);
         auto md = srv.metadata("101");
+        CHECK(http.log.back().url.find("includeMarkers=1")!=std::string::npos,"metadata requests Plex markers explicitly");
         CHECK(md && md->summary == "A film." && md->year == 1999 && md->content_rating == "PG", "metadata fields");
         CHECK(md && srv.direct_play_url(*md) == "http://pms:32400/library/parts/55/1/file.mkv?X-Plex-Token=srvtok", "direct play url");
         http.on("GET", "/library/metadata/404", 200, R"({"MediaContainer":{"size":0}})");

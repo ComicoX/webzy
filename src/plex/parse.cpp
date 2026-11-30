@@ -1,6 +1,7 @@
 #include "plex/parse.h"
 
 #include <cstdlib>
+#include <charconv>
 
 namespace plex {
 using util::Json;
@@ -25,6 +26,8 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     it.rating_key = flex_string(m.get("ratingKey"));
     it.type = m.get("type").as_string();
     it.title = m.get("title").as_string();
+    it.alternate_display_title=m.get("displayTitle").as_string();
+    if(it.alternate_display_title.empty()||util::looks_like_media_filename(it.alternate_display_title))it.alternate_display_title=m.get("originalTitle").as_string();
     it.summary = m.get("summary").as_string();
     const auto merge_summary=[&](const Json& x){auto s=x.get("tag").as_string();if(s.empty())s=x.get("summary").as_string();if(s.size()>it.summary.size())it.summary=std::move(s);};
     const auto& summaries=m.get("Summary");if(summaries.is_object())merge_summary(summaries);else for(const auto& x:summaries.items())merge_summary(x);
@@ -60,6 +63,20 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     it.view_count = static_cast<int>(flex_int(m.get("viewCount")));
     it.duration_ms = flex_int(m.get("duration"));
     it.view_offset_ms = flex_int(m.get("viewOffset"));
+    const auto marker_offset=[](const Json& value)->int64_t{
+        if(value.is_integer())return value.as_int();
+        if(!value.is_string())return -1;
+        const auto& text=value.as_string();int64_t offset=-1;
+        const auto result=std::from_chars(text.data(),text.data()+text.size(),offset);
+        return result.ec==std::errc{}&&result.ptr==text.data()+text.size()?offset:-1;
+    };
+    const auto add_marker=[&](const Json& marker){
+        const auto type=marker.get("type").as_string();
+        const auto start=marker_offset(marker.get("startTimeOffset")), end=marker_offset(marker.get("endTimeOffset"));
+        if(it.markers.size()>=128 || (type!="intro"&&type!="credits") || start<0 || end<=start || (it.duration_ms>0&&end>it.duration_ms))return;
+        it.markers.push_back({type=="intro"?PlaybackMarker::Kind::Intro:PlaybackMarker::Kind::Credits,start,end,type=="credits"&&(marker.get("final").as_bool()||flex_string(marker.get("final"))=="1"||marker.get("final").as_string()=="true")});
+    };
+    const auto& markers=m.get("Marker");if(markers.is_object())add_marker(markers);else for(const auto& marker:markers.items())add_marker(marker);
     for(const Json* state:{&m.get("watchlisted"),&m.get("UserState").get("watchlisted"),&m.get("userState").get("watchlisted")}){
         if(state->is_bool()||state->is_number()||state->is_string()){
             it.watchlist_known=true;
@@ -119,7 +136,10 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
                 ms.key = st.get("key").as_string();
                 ms.selected = st.get("selected").as_bool() || flex_int(st.get("selected")) == 1 || st.get("selected").as_string()=="true";
                 ms.is_default = st.get("default").as_bool();
-                ms.forced = st.get("forced").as_bool();
+                auto flag=[&](const char* key){const auto& v=st.get(key);return v.as_bool()||flex_int(v)==1||v.as_string()=="true";};
+                ms.forced = flag("forced");
+                ms.hearing_impaired = flag("hearingImpaired");
+                ms.commentary = flag("commentary");
                 if (ms.id != 0 && ms.type != 0) p.streams.push_back(std::move(ms));
             }
             if (!p.key.empty()) { version.parts.push_back(p); it.parts.push_back(std::move(p)); }

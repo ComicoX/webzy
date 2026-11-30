@@ -200,28 +200,44 @@ public:
     }
     DetailScreen(AppContext& c, plex::Person person):Screen(c),kids_(1000,0),person_(std::move(person)){}
     void on_enter() override { load(); }
-    void on_resume() override { load(); }
+    void on_resume() override { if(tv_view_){select_episode(shelf_indices_[0]);refresh_seasons();} else load(); }
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
     void focus_hit(int id) override;
 private:
     bool on_pointer_click(int x,int y) override;
-    struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool watchlist=false; };
+    struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool watchlist=false; bool season_watched=false; };
     std::vector<Button> buttons() const;
+    const plex::MediaItem* selected_overview_season() const;
     void load();
-    void toggle_watched();
+    void toggle_watched(bool season=false);
+    void apply_watched(plex::MediaItem target);
+    void play_selected(int64_t start,bool primary=false);
+    void refresh_seasons();
+    std::optional<plex::MediaItem> confirm_watched_;
+    bool confirm_yes_=false, watched_busy_=false;
+    std::optional<int64_t> pending_play_;
+    bool pending_primary_=false;
+    unsigned season_generation_=0;
     void update_watchlist(bool add);
     bool watchlist_busy_=false,watchlist_known_=false;
     bool watchlisted_=false;
     std::string cloud_key_;
     plex::MediaItem item_;
-    std::vector<plex::MediaItem> children_;
+    std::vector<plex::MediaItem> children_, seasons_, episodes_;
+    plex::MediaItem series_;
+    bool tv_view_=false, tv_pending_=false, season_focus_=false;
+    int season_index_=0;
+    unsigned episode_generation_=0;
+    void load_tv(const std::string&);
+    void select_season(int,const std::string& preferred={});
+    void select_episode(int);
     bool loaded_ = false, kids_loaded_ = false, in_children_ = false;
     std::string error_, hint_;
     int button_ = 0;
     ui::FocusGrid kids_;  // single row; wide column count so Left/Right just move the index
     std::optional<plex::Person> person_;
-    std::string preferred_episode_;
+    std::string preferred_episode_, preferred_season_;
     std::vector<plex::MediaItem> related_;
     int shelf_=0; bool related_loaded_=false,extras_loaded_=false,kids_pending_=false;
     int shelf_indices_[4]={0,0,0,0};
@@ -413,6 +429,15 @@ private:
     int64_t pos() const;                                // position in the whole item, whatever the mode
     int64_t duration() const;
     void seek_to(int64_t abs_ms);
+    std::optional<size_t> active_skip_marker() const;
+    void skip_marker();
+    std::optional<size_t> shown_marker_;
+    std::vector<size_t> auto_skipped_markers_;
+    int skip_remaining_ms_=0;
+    bool automatic_marker(size_t) const;
+    bool skip_prompt_visible() const;
+    void accept_skip_prompt();
+    bool skip_focus_=false;
     void apply_initial_choices();
     void apply_server_track_preferences();
     bool server_bitmap(const std::string& codec, bool external = false) const;
@@ -427,7 +452,12 @@ private:
     int diagnostic_ms_=0;
     void menu_select(int col, int value);
     void report(const char* state);
-    void finish();
+    void finish(std::optional<plex::MediaItem> next = {}, bool completed_credits=false);
+    void load_adjacent_episodes();
+    void switch_episode(const std::optional<plex::MediaItem>& target);
+    std::optional<plex::MediaItem> previous_episode_, next_episode_;
+    bool episode_switch_pending_=false;
+    std::string episode_notice_;
     plex::MediaItem item_;
     int64_t start_ms_;
     std::string session_, error_;
@@ -518,6 +548,8 @@ private:
     bool editing_relay_=false;
     std::string relay_edit_, relay_error_;
     int relay_key_=0;
+    int marker_row() const { return relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater()); }
+    bool marker_setting() const { return row_==marker_row()||row_==marker_row()+1; }
     int relay_row() const { return 5 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec); }
     void change(int dir);
     int row_ = 0;

@@ -303,7 +303,7 @@ void HomeScreen::draw(IRenderer& r) {
         for(int i=first;i<std::min(int(items.size()),first+visible)&&i<100;++i){
             const auto& it=items[i];Rect rc{kMargin+(i-first)*(kCardW+kGap),y+53,kCardW,kCardH};
             const auto tex=ctx_.images.get(cloud?plex::cloud_artwork(it.landscape_image(),ctx_.auth.token):ctx_.server->image_url(it.landscape_image(),kCardW*2,kCardH*2),660);
-            draw_wide_card(r,rc,tex,item_title(it),item_subtitle(it),focused&&i==selected,item_progress(it));add_hit(rc,base+i);
+            draw_wide_card(r,rc,tex,item_title(it),item_subtitle(it),focused&&i==selected,item_progress(it),{it.type=="episode"&&it.watched(),0});add_hit(rc,base+i);
         }
         for(int i=first+visible;i<std::min(int(items.size()),first+visible+3);++i){const auto& it=items[i];ctx_.images.get(cloud?plex::cloud_artwork(it.landscape_image(),ctx_.auth.token):ctx_.server->image_url(it.landscape_image(),kCardW*2,kCardH*2),660);}
     };
@@ -338,6 +338,7 @@ void HomeScreen::draw(IRenderer& r) {
 namespace {
 void merge_cloud_details(plex::MediaItem& into,plex::MediaItem from){
     if(!from.title.empty())into.title=std::move(from.title);
+    if(!from.alternate_display_title.empty())into.alternate_display_title=std::move(from.alternate_display_title);
     if(!from.summary.empty())into.summary=std::move(from.summary);
     if(!from.content_rating.empty())into.content_rating=std::move(from.content_rating);
     if(!from.thumb.empty())into.thumb=std::move(from.thumb);
@@ -571,14 +572,14 @@ void CatalogScreen::focus_hit(int id){
 }
 void CatalogScreen::draw(IRenderer& r){
     draw_background(r);draw_header(r,single_?"Title details":watchlist_?"Watchlist":"Discover",ctx_.auth.profile_name);
-    if(resolving_){r.draw_text(hubs_[row_].items[col_].title,kScreenW/2,470,52,theme::kText,Align::Center,1600);r.draw_text("Loading title details…",kScreenW/2,555,30,theme::kTextDim,Align::Center);return;}
+    if(resolving_){r.draw_text(hubs_[row_].items[col_].pretty_title(),kScreenW/2,470,52,theme::kText,Align::Center,1600);r.draw_text("Loading title details…",kScreenW/2,555,30,theme::kTextDim,Align::Center);return;}
     if(!hubs_.empty()){
         auto& item=hubs_[row_].items[col_];
         if(details_){
             if(auto bg=ctx_.images.get(plex::cloud_artwork(item.art.empty()?item.thumb:item.art,ctx_.auth.token),1280)){r.draw_texture_cover(bg,{0,0,kScreenW,kScreenH});r.fill_rect({0,0,kScreenW,kScreenH},{6,8,14,190});r.fill_gradient({0,480,kScreenW,600},{6,8,14,30},theme::kBg);draw_header(r,single_?"Title details":watchlist_?"Watchlist":"Discover",ctx_.auth.profile_name);}
             if(auto tex=ctx_.images.get(plex::cloud_artwork(item.thumb.empty()?item.art:item.thumb,ctx_.auth.token),800))r.draw_texture_cover(tex,{kMargin,180,360,540});
             else r.fill_round_rect({kMargin,180,360,540},15,theme::kPanel);
-            r.draw_text(item.title,500,185,56,theme::kText,Align::Left,1300);
+            r.draw_text(item.pretty_title(),500,185,56,theme::kText,Align::Left,1300);
             r.draw_text(cloud_meta(item),500,265,32,theme::kTextDim,Align::Left,1300);
             std::string tags;for(const auto& g:item.genres){if(!tags.empty())tags+="  ·  ";tags+=g;}int y=310;for(const auto& line:wrap_text(r,tags,26,1230,3)){r.draw_text(line,500,y,26,theme::kTextDim,Align::Left,1230);y+=32;}const auto ratings=item_ratings(item);if(!ratings.empty()){r.draw_text(ratings,500,y,25,theme::kAccent,Align::Left,1230);y+=34;}y+=12;for(const auto& line:wrap_text(r,item.summary,32,1230,std::max(1,(580-y)/42))){r.draw_text(line,500,y,32,theme::kText);y+=42;}
             r.draw_text("Not available for playback",500,585,25,theme::kTextDim);Rect rc{500,620,500,80};draw_button(r,rc,!item.watchlist_known?"Watchlist status unavailable":item.watchlisted?"Remove from Watchlist":"Add to Watchlist",true);add_hit(rc,9000);
@@ -589,19 +590,19 @@ void CatalogScreen::draw(IRenderer& r){
             for(int rr=first;rr<std::min(first+2,int(hubs_.size()));++rr){
                 for(int cc=0;cc<int(hubs_[rr].items.size());++cc){
                     const auto& it=hubs_[rr].items[cc];Rect rc{left+cc*(w+gap),180+(rr-first)*pitch,w,h};
-                    draw_card(r,rc,ctx_.images.get(plex::cloud_artwork(it.thumb.empty()?it.art:it.thumb,ctx_.auth.token),512),it.title,item_subtitle(it),!catalog_filter_focus_&&rr==row_&&cc==col_,item_progress(it),{it.watched(),it.unwatched_count()});
+                    draw_card(r,rc,ctx_.images.get(plex::cloud_artwork(it.thumb.empty()?it.art:it.thumb,ctx_.auth.token),512),it.pretty_title(),item_subtitle(it),!catalog_filter_focus_&&rr==row_&&cc==col_,item_progress(it),{it.watched(),it.unwatched_count()});
                     add_hit({rc.x,rc.y,rc.w,rc.h+70},200000+rr*100+cc);
                 }
             }
         }else{
-            r.draw_text(item.title,kMargin,130,46,theme::kText,Align::Left,watchlist_?1700:1360);r.draw_text(cloud_meta(item)+(item_ratings(item).empty()?"":"  |  "+item_ratings(item)),kMargin,190,28,theme::kTextDim,Align::Left,1700);
+            r.draw_text(item.pretty_title(),kMargin,130,46,theme::kText,Align::Left,watchlist_?1700:1360);r.draw_text(cloud_meta(item)+(item_ratings(item).empty()?"":"  |  "+item_ratings(item)),kMargin,190,28,theme::kTextDim,Align::Left,1700);
             int y=232;for(auto& line:wrap_text(r,item.summary,28,1600,2)){r.draw_text(line,kMargin,y,28,theme::kText);y+=35;}
             int first=std::clamp(row_,0,std::max(0,int(hubs_.size())-2));
             for(int h=first;h<std::min(first+2,int(hubs_.size()));++h){
                 auto& hub=hubs_[h];int yy=345+(h-first)*310;if(!(catalog_type_||catalog_genre_||catalog_sort_)||h==first)r.draw_text(hub.title,kMargin,yy,32,theme::kText);
                 int start=h==row_?std::max(0,col_-6):0;
                 for(int i=start;i<std::min(start+7,int(hub.items.size()));++i){auto& it=hub.items[i];Rect rc{kMargin+(i-start)*252,yy+46,224,200};
-                    draw_wide_card(r,rc,ctx_.images.get(plex::cloud_artwork(it.landscape_image(),ctx_.auth.token),512),it.title,item_subtitle(it),h==row_&&col_==i);add_hit(rc,(catalog_type_||catalog_genre_||catalog_sort_?200000:0)+h*100+i);}
+                    draw_wide_card(r,rc,ctx_.images.get(plex::cloud_artwork(it.landscape_image(),ctx_.auth.token),512),it.pretty_title(),item_subtitle(it),h==row_&&col_==i,item_progress(it),{it.type=="episode"&&it.watched(),0});add_hit(rc,(catalog_type_||catalog_genre_||catalog_sort_?200000:0)+h*100+i);}
             }
             if(watchlist_&&(offset_||more_))r.draw_text("Page "+std::to_string(offset_/25+1)+"   Rewind / Forward: change page",kMargin,970,25,theme::kTextDim);
         }

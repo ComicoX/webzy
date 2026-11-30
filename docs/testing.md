@@ -11,6 +11,8 @@ Conformance runs the regression suite, the 145 upstream Open Watch Party room tr
 
 Run `WEBZY_SANITIZER=address ./scripts/dev-desktop.sh conformance` for ASan/UBSan, or `WEBZY_SANITIZER=thread` for TSan. Sanitizer configurations use separate build directories.
 
+The 1.0.3 app-flow regression covers series overview versus season/Continue Watching episode browser, reserved Seasons shelf while loading, immediate focused-episode synopsis, remote and pointer direct playback, watched badges, content-specific No-default confirmation and Plex rating-key targeting, pretty track/subtitle/media labels, preserved resume offset, remote and pointer switching across seasons, missing neighbors at boundaries, failed metadata lookup, outgoing timeline reports, and returning directly to details after switching. See `1.0.3-conformance.txt`.
+
 ## Update acceptance checklist
 
 On Linux and TV installations, test startup checking On and Off, manual checks with startup disabled, decline/accept confirmation, rejection of missing or corrupted manifests/assets, and successful installation followed by relaunch into the new version. Confirm settings and profile data survive. Verify incompatible Linux binaries leave the existing executable intact; verify the TV installer reaches terminal success and the installed version matches before relaunch. Also check permission failures report an error without restarting. Use controlled release artifacts and disposable test installations. A fake transport or a green CTest run is not proof of a real update.
@@ -18,6 +20,8 @@ On Linux and TV installations, test startup checking On and Off, manual checks w
 ## Hardware acceptance
 
 Use `./scripts/deploy-tv.sh matrix` to exercise codec combinations, and `native-suite` for software audio fallback followed by real Plex playback. These diagnostics generate synthetic local fixtures. An API PASS does not prove visible video or audible audio; verify both on the television. DTS hardware decoding may be rejected and requires PCM fallback.
+
+On a real Plex server and both graphical platforms, open a partially watched episode from Home, browse another season, resume the original episode, switch forward and backward across season boundaries, verify the focus labels and pointer areas, and confirm progress in Plex. Check that unavailable neighbors and room playback do not expose standalone switch actions.
 
 For release validation, also test sign-in, profile switching, long VOD playback, held-key seeking, subtitles and tracks where supported, Live TV retuning, tuner cleanup, and Watch Together host/join with a compatible Android client. No hardware test runs in standard GitHub CI.
 

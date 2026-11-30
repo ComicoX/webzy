@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+#include "util/strutil.h"
 
 namespace plex {
 
@@ -36,11 +37,27 @@ struct MediaStream {
     int id = 0, type = 0, index = -1, channels = 0;
     std::string codec, language, language_code, display_title, title, key;  // key: external subtitle file
     bool selected = false, is_default = false, forced = false;
+    bool hearing_impaired = false, commentary = false;
+    // Keep descriptive track titles alongside Plex's generic display labels.
+    static void append_track_title(std::string& label, const std::string& title) {
+        if(title.empty()||util::looks_like_media_filename(title))return;
+        auto lower=[](std::string value){for(auto& c:value)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));return value;};
+        if(lower(label).find(lower(title))==std::string::npos)label+=" · "+title;
+    }
     // "English (AC3 5.1)" style label for menus.
     std::string label() const {
-        if (!display_title.empty()) return display_title;
-        std::string s = language.empty() ? "Unknown" : language;
-        if (!codec.empty()) s += " (" + codec + (channels > 0 ? " " + std::to_string(channels) + "ch" : "") + ")";
+        std::string s;
+        if (!display_title.empty()&&!util::looks_like_media_filename(display_title)) {
+            s=display_title;
+            append_track_title(s,title);
+        } else if (!title.empty()&&!util::looks_like_media_filename(title)) s=title;
+        else {
+            s = language.empty() ? "Unknown" : language;
+            if (!codec.empty()) s += " (" + codec + (channels > 0 ? " " + std::to_string(channels) + "ch" : "") + ")";
+        }
+        if(forced&&type==3)append_track_title(s,"Forced");
+        if(hearing_impaired&&type==3&&s.find("Hearing Impaired")==std::string::npos)append_track_title(s,"SDH");
+        if(commentary&&type==2)append_track_title(s,"Commentary");
         return s;
     }
 };
@@ -55,6 +72,12 @@ struct MediaVersion {
 };
 
 struct Person { std::string id, name, role, thumb, filter; };
+struct PlaybackMarker {
+    enum class Kind { Intro, Credits };
+    Kind kind;
+    int64_t start_ms, end_ms;
+    bool final=false;
+};
 struct MediaItem {
     std::string rating_key, type, title, summary, content_rating;
     std::string thumb, art;
@@ -62,6 +85,7 @@ struct MediaItem {
     int year = 0, index = 0, parent_index = 0, leaf_count = 0, viewed_leaf_count = 0, view_count = 0;
     int64_t duration_ms = 0, view_offset_ms = 0;
     std::vector<MediaPart> parts;
+    std::vector<PlaybackMarker> markers;
     bool watchlisted = false, watchlist_known = false;
     std::vector<std::string> genres;
     std::vector<Person> people;
@@ -78,6 +102,16 @@ struct MediaItem {
 
     std::string rating_image,audience_rating_image,hdr;
     double rating=-1,audience_rating=-1,user_rating=-1;
+    std::string alternate_display_title; // only used for presentation; canonical title and identity retained
+    std::string pretty_title() const {
+        if(!title.empty()&&!util::looks_like_media_filename(title))return title;
+        if(!alternate_display_title.empty()&&!util::looks_like_media_filename(alternate_display_title))return alternate_display_title;
+        if(type=="episode")return index_known?"Episode "+std::to_string(index):"Episode";
+        if(type=="season")return index_known?"Season "+std::to_string(index):"Season";
+        if(type=="show")return "Untitled series";
+        if(type=="movie")return "Untitled movie";
+        return "Untitled";
+    }
 
     std::vector<const MediaStream*> streams_of(int type) const {
         std::vector<const MediaStream*> out;

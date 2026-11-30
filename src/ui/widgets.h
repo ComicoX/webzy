@@ -23,7 +23,7 @@ void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, con
                bool focused, double progress = -1.0, CardBadge badge = {}, int image_radius = 0);
 // 16:9 card with the title laid over a gradient at the bottom (Continue Watching, Live TV).
 void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
-                    bool focused, double progress = -1.0);
+                    bool focused, double progress = -1.0, CardBadge badge = {});
 void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused);   // pill
 void draw_chip(IRenderer& r, Rect rc, const std::string& label, bool focused, bool selected);  // tab
 void draw_header(IRenderer& r, const std::string& left, const std::string& right = {});

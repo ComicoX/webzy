@@ -239,16 +239,146 @@ void test_new_detail_shelves(){
 
 void test_show_resume_selection(){
     Rig t;t.sign_in();auto& ctx=t.app->context();
-    t.http.on("GET","/library/metadata/800?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"800","type":"show","title":"Resume series","leafCount":4}]}})");
+    t.http.on("GET","/library/metadata/800?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"800","type":"show","title":"Resume series","summary":"Series synopsis","leafCount":4,"Role":[{"id":"1","tag":"Lead actor"}]}]}})");
     t.http.on("GET","/library/metadata/800/children",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"810","type":"season","title":"Season 1","index":1,"leafCount":2},{"ratingKey":"820","type":"season","title":"Season 2","index":2,"leafCount":2}]}})");
-    t.http.on("GET","/library/metadata/800/allLeaves",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"811","type":"episode","title":"Earlier unwatched","parentRatingKey":"810","parentIndex":1,"index":1},{"ratingKey":"822","type":"episode","title":"Started episode","parentRatingKey":"820","parentIndex":2,"index":2,"viewOffset":120000,"lastViewedAt":50}]}})");
+    t.http.on("GET","/library/metadata/800/allLeaves",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"811","type":"episode","title":"Earlier unwatched","parentRatingKey":"810","parentIndex":1,"index":1,"summary":"Earlier synopsis"},{"ratingKey":"822","type":"episode","title":"Started episode","parentRatingKey":"820","parentIndex":2,"index":2,"viewOffset":120000,"lastViewedAt":50,"summary":"Resume target","Media":[{"Part":[{"key":"/library/parts/822/file.mkv"}]}]}]}})");
     t.http.on("GET","/library/metadata/820?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"820","type":"season","title":"Season 2","index":2}]}})");
     t.http.on("GET","/library/metadata/820/children",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"821","type":"episode","title":"Other episode","parentIndex":2,"index":1},{"ratingKey":"822","type":"episode","title":"Started episode","parentIndex":2,"index":2,"viewOffset":120000,"lastViewedAt":50}]}})");
-    t.http.on("GET","/library/metadata/822?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"822","type":"episode","title":"Started episode","summary":"Resume target","duration":1200000,"viewOffset":120000}]}})");
+    t.http.on("GET","/library/metadata/822?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"822","type":"episode","title":"Started episode","summary":"Resume target","duration":1200000,"viewOffset":120000,"Media":[{"Part":[{"key":"/library/parts/822/file.mkv"}]}]}]}})");
     plex::MediaItem preview;preview.type="show";preview.rating_key="800";preview.title="Resume series";
-    ctx.nav.push(std::make_unique<screens::DetailScreen>(ctx,preview));t.tick();t.tick();t.tick();
-    t.key(Key::Ok);t.tick();t.tick();CHECK(t.shows("Season 2")&&t.shows("E2  Started episode"),"show opens preselected most recently started season");
-    t.key(Key::Ok);t.tick();t.tick();CHECK(t.shows("Resume target")&&t.shows("Resume from 2:00"),"season opens preselected in-progress episode");
+    ctx.nav.push(std::make_unique<screens::DetailScreen>(ctx,preview));t.tick();
+    CHECK(t.shows("Seasons")&&!t.shows("Cast & Crew"),"show reserves seasons shelf instead of flashing cast while loading");
+    t.tick();CHECK(t.shows("Seasons")&&!t.shows("Cast & Crew"),"hydrated cast stays hidden until season data is ready");t.tick();t.tick();
+    CHECK(t.shows("Season 2")&&t.shows("Series synopsis")&&!t.shows("Episodes"),"show opens overview with seasons, not episode browser");
+    t.key(Key::Up);t.key(Key::Ok);
+    CHECK(t.shows("Are you sure you want to mark this season as watched?")&&!t.shows("Series"),"overview exposes season action instead of series action");
+    const auto before=t.http.count("/:/scrobble");t.key(Key::Ok);
+    CHECK(t.http.count("/:/scrobble")==before,"No is focused by default and cancels mark watched");
+    t.key(Key::Ok);
+    CHECK(t.shows("Are you sure you want to mark this season as watched?")&&t.shows("Season 2"),"season watched action belongs to overview and targets highlighted season");
+    t.key(Key::Right);t.key(Key::Ok);t.tick();t.tick();t.tick();
+    CHECK(t.http.count("/:/scrobble")==before+1&&t.http.count("key=820")>=1,"confirming season marks season by its own rating key");
+    t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();t.tick();
+    CHECK(t.shows("Season 2")&&t.shows("E2  Started episode"),"entering preferred season opens top tabs and episode cards");
+    CHECK(t.shows("Resume target"),"episode browser preselects in-progress episode");
+    t.key(Key::Up);t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("Are you sure you want to mark this episode as watched?"),"episode watched confirmation uses episode type");
+    t.key(Key::Back);t.key(Key::Right);
+    CHECK(t.shows("Mark episode watched")&&!t.shows("Mark season watched"),"episode browser has no season watched action");
+    t.key(Key::Ok);CHECK(t.shows("Are you sure you want to mark this episode as watched?"),"rightmost watched action remains episode-only");t.key(Key::Back);
+    t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.player.last_url.find("/822/")!=std::string::npos,"OK on focused episode resumes playback directly");
+}
+
+void test_continue_watching_episode_navigation(){
+    Rig t;
+    auto episode=[](const std::string& id,int season,int index,int offset){return std::string(R"({"ratingKey":")")+id+R"(","type":"episode","title":"Episode )"+id+R"(","grandparentTitle":"Show A","grandparentRatingKey":"90","parentRatingKey":")"+(season==1?"910":"920")+R"(","parentIndex":)"+std::to_string(season)+R"(,"index":)"+std::to_string(index)+R"(,"duration":1200000,"viewOffset":)"+std::to_string(offset)+R"(,"Media":[{"Part":[{"key":"/library/parts/)"+id+R"(/file.mkv","container":"mkv"}]}]})";};
+    auto page=[](std::string items){return R"({"MediaContainer":{"Metadata":[)"+items+"]}}";};
+    auto first=episode("201",1,1,0),current=episode("202",1,2,5000),last=episode("203",2,1,0);
+    first.insert(first.size()-1,",\"viewCount\":1,\"summary\":\"First synopsis\"");
+    t.http.on("GET","/library/metadata/90/children",200,page(R"({"ratingKey":"910","type":"season","title":"Season 1","index":1},{"ratingKey":"920","type":"season","title":"Season 2","index":2})"));
+    t.http.on("GET","/library/metadata/90/allLeaves",200,page(last+","+current+","+first));
+    t.http.on("GET","/library/metadata/910?",200,page(R"({"ratingKey":"910","type":"season","title":"Season 1","index":1})"));
+    t.http.on("GET","/library/metadata/920?",200,page(R"({"ratingKey":"920","type":"season","title":"Season 2","index":2})"));
+    t.http.on("GET","/library/metadata/910/children",200,page(first+","+current));
+    t.http.on("GET","/library/metadata/920/children",200,page(last));
+    t.http.on("GET","/library/metadata/201",200,page(first));
+    auto hydrated=current;hydrated.insert(hydrated.size()-1,",\"Role\":[{\"id\":\"1\",\"tag\":\"Episode actor\"}]");
+    t.http.on("GET","/library/metadata/202",200,page(hydrated));
+    t.http.on("GET","/library/metadata/203",200,page(last));
+    t.sign_in();t.key(Key::Down);t.app->on_key(Key::Ok);
+    CHECK(t.shows("Seasons")&&t.shows("Episodes")&&!t.shows("Cast & Crew"),"Continue Watching reserves tabs and episode shelf before metadata arrives");
+    const int tabs_y=t.r.text_y("Seasons"),episodes_y=t.r.text_y("Episodes");
+    CHECK(tabs_y==88&&episodes_y==705,"episode browser reserves final row coordinates immediately");
+    t.tick();CHECK(t.shows("Seasons")&&t.shows("Episodes")&&!t.shows("Cast & Crew")&&!t.shows("Episode actor"),"episode metadata cannot promote cast while season tabs load");
+    CHECK(t.r.text_y("Seasons")==tabs_y&&t.r.text_y("Episodes")==episodes_y,"row coordinates stay fixed during episode metadata hydration");t.tick();t.tick();
+    t.frame();CHECK(t.r.text_y("Seasons")==tabs_y&&t.r.text_y("Episodes")==episodes_y,"row coordinates stay fixed after season hydration");
+    CHECK(t.shows("Seasons")&&t.shows("Resume from 0:05"),"Continue Watching keeps resume and exposes seasons");
+    CHECK(t.shows("Episodes")&&t.shows("E2  Episode 202"),"current season opens episode shelf in same screen");
+    CHECK(t.shows("\xE2\x9C\x93")&&!t.shows("Watched"),"watched episode uses thumbnail checkmark, not text");
+    t.key(Key::Up);t.key(Key::Right);t.tick();t.tick();
+    CHECK(t.shows("E1  Episode 203"),"can choose another season from Continue Watching");
+    t.key(Key::Left);t.tick();t.tick();t.key(Key::Down);t.key(Key::Down);
+    t.key(Key::Left);CHECK(t.shows("Episode 201")&&t.shows_part("S1E1")&&t.shows("First synopsis")&&t.player.state()==webzy::PlaybackState::Idle,"moving episode focus changes displayed episode without playing");
+    t.key(Key::Right);CHECK(t.shows("Episode 202")&&t.shows_part("S1E2"),"moving back restores selected episode metadata");
+    t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.player.last_url.find("/202/")!=std::string::npos&&t.player.position_ms()==5000,"resume still starts original episode at saved offset");
+    t.key(Key::Down);for(int i=0;i<5;++i)t.key(Key::Right);
+    CHECK(t.shows("Previous episode"),"previous episode is remote focusable");
+    t.key(Key::Right);CHECK(t.shows("Next episode"),"next episode is remote focusable");
+    const int stopped=t.http.count("state=stopped");
+    t.http.on("GET","/library/metadata/203",503,"unavailable");
+    t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.shows("Could not load episode")&&t.player.last_url.find("/202/")!=std::string::npos&&t.http.count("state=stopped")==stopped,"failed next metadata leaves original playback running");
+    t.http.on("GET","/library/metadata/203",200,page(last));
+    t.frame();t.app->on_pointer_click(1120,1010);t.tick();t.tick();
+    CHECK(t.player.last_url.find("/203/")!=std::string::npos&&t.player.position_ms()==0,"pointer next crosses season boundary and starts at zero");
+    CHECK(t.http.count("state=stopped")==stopped+1&&t.http.count("/:/scrobble")==0,"switch reports old episode stopped without marking it watched early");
+    t.key(Key::Down);for(int i=0;i<8;++i)t.key(Key::Right);
+    CHECK(t.shows("Previous episode"),"last episode has no next action");
+    t.key(Key::Ok);t.tick();t.tick();CHECK(t.player.last_url.find("/202/")!=std::string::npos,"previous crosses back to earlier season");
+    t.key(Key::Down);for(int i=0;i<5;++i)t.key(Key::Right);t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.player.last_url.find("/201/")!=std::string::npos,"previous selects preceding episode within season");
+    t.key(Key::Down);for(int i=0;i<8;++i)t.key(Key::Right);CHECK(t.shows("Next episode"),"first episode has no previous action");
+    t.key(Key::Back);CHECK(!t.shows("Seasons"),"first Back dismisses focused player controls");
+    t.key(Key::Back);t.tick();CHECK(t.shows("Seasons"),"episode switches replace player instead of stacking screens");
+    t.frame();t.app->on_pointer_move(100,820);CHECK(t.shows("Episode 201"),"pointer hover changes episode synopsis in place");
+    t.frame();t.app->on_pointer_click(460,820);t.tick();t.tick();
+    CHECK(t.player.last_url.find("/202/")!=std::string::npos,"single click on another episode starts the selected episode without opening another details view");
+}
+
+void test_plex_skip_markers(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    const std::string media=R"({"ratingKey":"991","type":"episode","title":"Marker test","duration":120000,"Media":[{"Part":[{"id":991,"key":"/library/parts/991/file.mkv"}]}]})";
+    auto with_markers=media;with_markers.pop_back();with_markers+=R"(,"Marker":[{"type":"intro","startTimeOffset":1000,"endTimeOffset":10000},{"type":"credits","startTimeOffset":90000,"endTimeOffset":100000},{"type":"credits","startTimeOffset":110000,"endTimeOffset":120000,"final":1}]})";
+    t.http.on("GET","/library/metadata/991?",200,"{\"MediaContainer\":{\"Metadata\":["+with_markers+"]}}");
+    auto item=plex::parse_item(*util::parse_json(media));
+    auto open=[&](int64_t at){c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,at));t.tick();t.tick();t.tick();};
+    open(0);
+    CHECK(!t.shows("Skip intro"),"intro button not shown before marker");
+    t.tick(1000);CHECK(t.shows("Skip intro"),"refreshed Plex marker shows intro button");
+    CHECK(t.r.has_glass_prompt(),"focused intro prompt uses translucent slate instead of opaque white");
+    t.player.pending_seek=true;t.tick();CHECK(!t.shows("Skip intro"),"skip prompt hidden while seek is pending");
+    t.player.pending_seek=false;t.tick();
+    t.key(Key::Down);CHECK(t.shows("Pause")&&t.shows("Skip intro"),"Down reaches normal player controls while prompt is visible");
+    t.key(Key::Up);t.key(Key::Up);
+    auto calls=t.player.seek_calls;t.key(Key::Ok);
+    CHECK(t.player.seek_calls==calls+1&&t.player.position_ms()==10000&&!t.shows("Skip intro"),"remote OK skips intro exactly once");
+    t.tick(80000);CHECK(t.shows("Skip credits"),"credits button visible during first credit segment");
+    CHECK(t.r.has_glass_prompt(),"credits prompt uses same glass surface");
+    t.frame();t.app->on_pointer_click(1700,575);t.tick();
+    CHECK(t.player.position_ms()==100000&&!t.shows("Skip credits"),"pointer skips only first credits segment, preserving extra scene");
+    t.tick(10000);CHECK(t.shows("Skip credits"),"final credits prompt appears after extra scene");
+    const auto watched=t.http.count("/:/scrobble");t.key(Key::Ok);t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.http.count("/:/scrobble")==watched+1,"explicit final credits skip finishes and marks watched");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+    CHECK(t.shows("Skip intro")&&t.shows("Skip credits"),"Playback settings expose both marker preferences");
+    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);CHECK(!app::load_settings(t.storage).skip_intro&&app::load_settings(t.storage).skip_credits,"settings toggle intro independently");
+    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);CHECK(!app::load_settings(t.storage).skip_credits,"settings toggle credits independently");
+    t.key(Key::Back);open(2000);CHECK(!t.shows("Skip intro"),"disabled intro hidden inside marker");
+    t.tick(90000);CHECK(!t.shows("Skip credits"),"disabled credits hidden inside marker");
+    t.key(Key::Back);
+    c.settings.skip_intro=true;c.settings.skip_credits=true;
+    c.settings.quality=1;
+    t.http.on("GET","/transcode/universal/decision",200,"{}");
+    open(2000);t.tick();
+    CHECK(t.shows("Skip intro")&&t.player.last_url.find("offset=2")!=std::string::npos,"transcoded resume uses full item position for marker");
+    t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.player.last_url.find("offset=10")!=std::string::npos&&!t.shows("Skip intro"),"transcoded intro skip restarts at Plex marker end");
+    t.key(Key::Back);c.settings.quality=0;
+    c.settings.skip_intro=2;c.settings.skip_credits=2;
+    open(0);auto auto_calls=t.player.seek_calls;t.tick(1000);CHECK(t.shows("Watch intro")&&t.player.seek_calls==auto_calls,"automatic intro offers five-second cancellation");t.tick(4999);CHECK(t.player.seek_calls==auto_calls,"automatic intro does not skip early");t.tick(1);
+    CHECK(t.player.position_ms()==10000&&t.player.seek_calls==auto_calls+1,"automatic intro skips once");
+    t.tick(80000);CHECK(t.shows("Watch credits"),"automatic credits offers cancellation");t.tick(5000);CHECK(t.player.position_ms()==100000,"automatic mid credits preserves extra scene");
+    t.tick(); // deliver seek acknowledgement before advancing to next marker
+    auto auto_watched=t.http.count("/:/scrobble");t.tick(10000);t.tick(5000);
+    CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.http.count("/:/scrobble")==auto_watched+1,"automatic final credits marks watched and exits");
+    open(1000);CHECK(t.shows("Watch intro"),"automatic prompt is focused on resume inside marker");t.key(Key::Ok);t.tick(5000);CHECK(t.player.position_ms()<10000&&!t.shows("Watch intro"),"watch intro cancels automatic skip");t.key(Key::Back);
+    c.settings.skip_intro=3;item.index=1;item.index_known=true;open(1000);CHECK(t.shows("Skip intro"),"season premiere uses manual prompt");t.tick(5000);CHECK(t.player.position_ms()<10000&&!t.shows("Skip intro"),"manual prompt expires without seeking");t.key(Key::Back);
+    item.index=2;open(1000);CHECK(t.shows("Watch intro"),"later episodes use automatic prompt");t.tick(5000);CHECK(t.player.position_ms()==10000,"later episode intro automatically skips");t.key(Key::Back);
+    c.settings.skip_intro=1;c.settings.skip_credits=1;
+    t.http.on("GET","/library/metadata/991?",200,"{\"MediaContainer\":{\"Metadata\":["+media+"]}}");
+    open(2000);CHECK(!t.shows("Skip intro"),"missing markers do not invent intro skip");t.key(Key::Back);
 }
 
 void test_home_recent_dedup_and_drawer(){
@@ -717,6 +847,13 @@ void test_watched_flow() {
     t.tick(); t.tick();
     CHECK(t.shows("Seen"), "library shown again (and refreshed)");
     CHECK(t.http.count("X-Plex-Container-Start=0") >= 2, "library reloaded when returning to it");
+    plex::MediaItem movie;movie.type="movie";movie.title="Alpha";movie.rating_key="101";
+    auto& c=t.app->context();c.nav.push(std::make_unique<screens::DetailScreen>(c,movie));t.tick();t.tick();
+    t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("Are you sure you want to mark this movie as watched?"),"movie watched confirmation uses movie type");
+    const auto count=t.http.count("/:/scrobble");t.key(Key::Right);t.key(Key::Ok);t.tick();
+    CHECK(t.http.count("/:/scrobble")==count+1,"explicit confirmation sends movie scrobble");
+
 }
 
 void test_live_tv_visibility() {
@@ -919,8 +1056,9 @@ void test_software_transcode(){
     Rig t;t.sign_in();auto& ctx=t.app->context();
     ctx.set_desktop_hwdec=[](bool){};ctx.set_desktop_fullscreen=[](bool){return true;};
     ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
+    for(int i=0;i<6;++i)t.key(Key::Down);
     CHECK(!t.shows("Experimental")&&t.shows("Transcode when software decoding"),"desktop hides experimental PGS and offers conversion policy");
-    for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);
+    t.key(Key::Ok);
     CHECK(ctx.settings.transcode_software&&app::load_settings(t.storage).transcode_software,"software conversion setting saved");
     t.key(Key::Back);
     open_alpha_player(t);t.tick();
@@ -940,7 +1078,7 @@ void test_settings_and_quality() {
     CHECK(t.shows("Settings") && t.shows("Video quality") && t.shows_part("Original (Direct Play)"), "settings screen");
     t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok); // quality dropdown -> 20 Mbps
     CHECK(t.shows_part("20 Mbps (1080p)"), "quality changes");
-    t.key(Key::Down);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok); // HEVC off
+    for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok); // HEVC off
     CHECK(t.shows_part("Not allowed"),"HEVC changes within Playback group");
     t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok); // Audio language opens menu
     CHECK(t.shows("English")&&t.shows("Romanian"),"language opens a selection list");
@@ -1004,13 +1142,13 @@ void test_seek_preview() {
 
 void test_subtitle_search_flow(){
     Rig t;t.sign_in();open_alpha_player(t);
-    t.http.on("GET","/library/metadata/101/subtitles",200,R"({"MediaContainer":{"Stream":[{"key":"online123","codec":"srt","languageCode":"eng","displayTitle":"Alpha subtitle","providerTitle":"OpenSubtitles"}]}})");
+    t.http.on("GET","/library/metadata/101/subtitles",200,R"({"MediaContainer":{"Stream":[{"key":"online123","codec":"srt","languageCode":"eng","displayTitle":"Alpha subtitle","fileName":"Alpha.release.group.srt","providerTitle":"OpenSubtitles"}]}})");
     t.http.on("PUT","/library/metadata/101/subtitles",204,"");
     t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);
     CHECK(t.shows_part("Search subtitles online"),"subtitle menu offers server search");
     t.key(Key::Up);t.key(Key::Ok);
     CHECK(t.shows_part("English")&&t.shows_part("Romanian"),"subtitle search language selection");
-    t.key(Key::Ok);t.tick();CHECK(t.shows_part("Alpha subtitle"),"subtitle result visible");
+    t.key(Key::Ok);t.tick();CHECK(t.shows_part("Alpha subtitle")&&!t.shows_part("Alpha.release.group.srt"),"subtitle result displays pretty name, not filename");
     std::string updated=kMetaStreams;auto pos=updated.find("]}]}]}]}}");CHECK(pos!=std::string::npos,"metadata fixture supports extra subtitle");
     updated.insert(pos,R"(,{"id":6,"streamType":3,"codec":"srt","languageCode":"eng","key":"/library/streams/6"})");
     t.http.on("GET","/library/metadata/101?",200,updated);
@@ -1022,17 +1160,17 @@ void test_subtitle_search_flow(){
 
 void test_saved_tracks_and_subtitle_timing(){
     Rig t;t.sign_in();auto& c=t.app->context();
-    auto meta=std::string(R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":6000000,"Media":[{"Part":[{"id":55,"key":"/library/parts/55/1/file.mkv","Stream":[{"id":20,"streamType":2,"index":1,"codec":"ac3"},{"id":21,"streamType":2,"index":2,"codec":"ac3","selected":true},{"id":30,"streamType":3,"index":3,"codec":"srt","selected":true}]}]}]})");
+    auto meta=std::string(R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":6000000,"Media":[{"Part":[{"id":55,"key":"/library/parts/55/1/file.mkv","Stream":[{"id":20,"streamType":2,"index":1,"codec":"ac3","displayTitle":"English AC3 5.1","title":"Director Commentary"},{"id":21,"streamType":2,"index":2,"codec":"ac3","selected":true},{"id":30,"streamType":3,"index":3,"codec":"srt","displayTitle":"English SRT","selected":true}]}]}]})");
     auto item=plex::parse_item(*util::parse_json(meta));
     t.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
     t.http.on("PUT","/library/parts/55?",200,"");
-    t.player.track_list={{7,"audio","English","eng","ac3",6,true,false,false,"",1},{8,"audio","Romanian","rum","ac3",6,false,false,false,"",2},{9,"sub","English","eng","srt",0,false,false,false,"",3}};
+    t.player.track_list={{7,"audio","Movie.2026.ac3","eng","ac3",6,true,false,false,"",1},{8,"audio","Romanian","rum","ac3",6,false,false,false,"",2},{9,"sub","English SDH","eng","srt",0,false,true,false,"",3}};
     c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,120000));t.tick();t.tick();
     CHECK(t.player.track_list[1].selected&&t.player.track_list[2].selected,"restore exact Plex stream indexes, not engine ids");
     CHECK(t.http.count("/library/parts/55?")==0,"restoring preferences does not rewrite server selection");
-    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Up);t.key(Key::Ok);
+    t.key(Key::Yellow);t.key(Key::Right);CHECK(t.shows_part("English AC3 5.1")&&t.shows_part("Director Commentary")&&!t.shows_part("Movie.2026.ac3"),"engine track uses Plex pretty display title matched by stream index");t.key(Key::Up);t.key(Key::Ok);
     CHECK(t.player.track_list[0].selected&&t.http.count("audioStreamID=20")==1,"audio switch persists matching Plex stream ID");
-    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);CHECK(t.shows_part("English SDH")&&t.shows_part("Forced"),"subtitle menu preserves engine title and forced flag alongside Plex display title");t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
     CHECK(!t.player.track_list[2].selected&&t.http.count("subtitleStreamID=0")==1,"subtitles off persists across clients");
     t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows("Subtitle timing"),"timing submenu opens with remote navigation");
@@ -1231,6 +1369,8 @@ void run_app_tests() {
     test_desktop_instance();
     test_new_detail_shelves();
     test_show_resume_selection();
+    test_continue_watching_episode_navigation();
+    test_plex_skip_markers();
     test_audio_boost_dropdown();
     test_cloud_home_shelves();
     test_cloud_catalog_and_relay();
