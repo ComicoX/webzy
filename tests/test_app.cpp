@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "app/app.h"
+#include "app/preferred_versions.h"
 #include "plex/parse.h"
 #include "plex/media_versions.h"
 #include "plex/preplay_tracks.h"
@@ -1538,6 +1539,39 @@ void test_movie_versions(){
     for(int i=0;i<3;++i)t.key(Key::Left);t.key(Key::Ok);t.tick();t.tick();t.tick();
     CHECK(t.player.last_url.find("/library/parts/22/file")!=std::string::npos&&t.player.position_ms()==12000,"chosen movie version starts exact file at resume offset");
     t.key(Key::Back);t.tick();t.tick();CHECK(t.shows_part("Version 2"),"selected version retained after returning to details");
+    CHECK(!app::PreferredVersions::choice(t.storage,c.auth,preview).empty(),"explicit version persisted");
+    t.key(Key::Back);t.tick();c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));t.tick();t.tick();
+    CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"reopening movie restores preferred version");
+    t.key(Key::Back);t.tick();c.nav.push(std::make_unique<screens::PlayerScreen>(c,preview,12000));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.player.last_url.find("/library/parts/22/file")!=std::string::npos&&t.player.position_ms()==12000,"launch without details uses saved version");
+
+}
+
+void test_preferred_version_storage(){
+    using app::PreferredVersions;
+    app::MemoryStorage storage;app::AuthState auth;auth.server_id="server-a";auth.profile_uuid="profile-a";auth.token="private-token";
+    plex::MediaItem item;item.rating_key="901";item.type="episode";
+    plex::MediaVersion a,b;a.id="a";b.id="b";
+    plex::MediaPart p,q,r;p.id=11;p.key="/library/parts/11/file";p.duration_ms=50000;
+    q.id=22;q.key="/library/parts/22/file";q.duration_ms=50000;
+    r.id=33;r.key="/library/parts/33/file";r.duration_ms=50000;
+    a.parts={p};b.parts={q,r};item.versions={a,b};item.parts={p,q,r};
+    auto selected=plex::select_media_version(item,1);
+    CHECK(selected&&PreferredVersions::remember(storage,auth,*selected),"multipart choice persisted");
+    auto text=storage.read(PreferredVersions::filename);CHECK(text&&text->find("private-token")==std::string::npos&&text->find("/library/parts/")==std::string::npos,"store contains identities, not tokens or paths");
+    auto fresh=item;std::swap(fresh.versions[0],fresh.versions[1]);
+    CHECK(PreferredVersions::restore(storage,auth,fresh)&&fresh.media_index==0&&fresh.parts.size()==2&&fresh.parts[0].id==22,"persistent choice remapped by ordered identity");
+    auto other=auth;other.profile_uuid="profile-b";fresh=item;
+    CHECK(!PreferredVersions::restore(storage,other,fresh),"profile scope isolated");
+    other=auth;other.server_id="server-b";CHECK(!PreferredVersions::restore(storage,other,fresh),"server scope isolated");
+    fresh.rating_key="902";CHECK(!PreferredVersions::restore(storage,auth,fresh),"episode scope isolated");
+    fresh=item;fresh.type="movie";CHECK(!PreferredVersions::restore(storage,auth,fresh),"title type scope isolated");
+    fresh=item;fresh.versions.pop_back();CHECK(!PreferredVersions::restore(storage,auth,fresh)&&!fresh.explicit_version,"removed preference falls back to default");
+    fresh=item;std::swap(fresh.versions[1].parts[0],fresh.versions[1].parts[1]);CHECK(!PreferredVersions::restore(storage,auth,fresh),"part order must match");
+    fresh=item;fresh.versions.push_back(b);CHECK(!PreferredVersions::restore(storage,auth,fresh),"ambiguous identity rejected");
+    auto replacement=plex::select_media_version(item,0);CHECK(replacement&&PreferredVersions::remember(storage,auth,*replacement),"new explicit selection replaces previous choice");
+    fresh=item;CHECK(PreferredVersions::restore(storage,auth,fresh)&&fresh.parts.size()==1&&fresh.parts[0].id==11,"replacement restored");
+    storage.write(PreferredVersions::filename,"malformed");fresh=item;CHECK(!PreferredVersions::restore(storage,auth,fresh),"corrupt preference file ignored");
 }
 
 void test_episode_versions(){
@@ -2503,6 +2537,7 @@ void run_app_tests() {
     test_multipart_playback();
     test_preplay_tracks();
     test_preplay_subtitle_download();
+    test_preferred_version_storage();
     test_movie_versions();
     test_episode_versions();
     test_library_paging();

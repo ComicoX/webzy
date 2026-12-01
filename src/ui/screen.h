@@ -92,6 +92,7 @@ struct AppContext {
         images.prefetch_disk({});
         storage.remove("glasshouse-home.json");
         storage.remove("last-live-channel.json");
+        storage.remove("preferred-versions.json");
         auth.token.clear(); auth.account_token.clear(); auth.server_id.clear();
         auth.profile_uuid.clear(); auth.profile_name.clear();
         server.reset();

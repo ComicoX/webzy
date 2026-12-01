@@ -28,7 +28,10 @@ void ProfileScreen::on_enter() {
             WLOG_I("home users: %d", static_cast<int>(users_.size()));
             const auto original_count=users_.size();
             std::erase_if(users_,[this](const auto& u){return std::find(ctx_.settings.hidden_profiles.begin(),ctx_.settings.hidden_profiles.end(),u.uuid)!=ctx_.settings.hidden_profiles.end();});
-            if (automatic_ && original_count <= 1 && users_.size()==original_count) { proceed(); return; }  // nothing to choose
+            if (automatic_ && original_count <= 1 && users_.size()==original_count) {
+                if(users_.size()==1&&!users_.front().uuid.empty()){ctx_.auth.profile_uuid=users_.front().uuid;ctx_.auth.profile_name=users_.front().name;ctx_.save_auth();}
+                proceed(); return;
+            }  // nothing to choose
             grid_.set_count(static_cast<int>(users_.size()));
             for (size_t i = 0; i < users_.size(); ++i)  // start on the active profile
                 if (!ctx_.auth.profile_uuid.empty() && users_[i].uuid == ctx_.auth.profile_uuid) grid_.set_index(static_cast<int>(i));

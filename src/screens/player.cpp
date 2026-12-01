@@ -7,6 +7,7 @@
 
 #include "screens/screens.h"
 #include "plex/media_versions.h"
+#include "app/preferred_versions.h"
 #include "plex/preplay_tracks.h"
 #include "ui/widgets.h"
 #include "util/log.h"
@@ -117,6 +118,25 @@ bool PlayerScreen::apply_preplay_track_preferences(){
 void PlayerScreen::on_enter() {
     if(ctx_.sleep_timer.due(ctx_.sleep_now())){expire_sleep_timer();return;}
     if (!ctx_.player.available()) { error_ = "Playback backend unavailable. Check device compatibility and restart Webzy."; return; }
+    // Queue/playlist launches may bypass details. Resolve saved identity against fresh metadata.
+    if(!preferred_version_checked_){
+        preferred_version_checked_=true;
+        if(!item_.explicit_version&&server_==ctx_.server&&party_ref_.empty()&&(!ctx_.watch||!ctx_.watch->active())){
+            auto wanted=app::PreferredVersions::choice(ctx_.storage,ctx_.auth,item_);
+            if(!wanted.empty()){
+                starting_=true;auto srv=server_;auto key=item_.rating_key;
+                ctx_.exec.async<util::Result<plex::MediaItem>>([srv,key]{return srv->metadata(key);},[this,wanted](auto result){
+                    starting_=false;if(finished_||server_stopped_||sleep_stop_.active())return;
+                    if(!result||result->rating_key!=item_.rating_key||result->type!=item_.type||result->parts.empty()){
+                        error_="Could not verify preferred media version. Return to details and retry.";return;
+                    }
+                    if(!ctx_.watch||!ctx_.watch->active())app::PreferredVersions::restore(*result,wanted);
+                    item_=std::move(*result);
+                    on_enter();
+                },life_);return;
+            }
+        }
+    }
     if(!cinema_checked_&&item_.type=="movie"&&start_ms_==0&&playlist_position_<0&&server_==ctx_.server&&party_ref_.empty()&&(!ctx_.watch||!ctx_.watch->active())&&ctx_.settings.cinema_trailers&&(ctx_.settings.cinema_trailer_count>0||ctx_.settings.cinema_prerolls)){
         cinema_checked_=true;starting_=true;auto srv=server_;auto key=item_.rating_key;auto sid=ctx_.auth.server_id;auto cancel=publish_cancel_;
         int count=ctx_.settings.cinema_trailer_count;bool prerolls=ctx_.settings.cinema_prerolls;

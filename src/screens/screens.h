@@ -568,6 +568,7 @@ private:
     std::string playback_error(std::string reason) const;
     void start_initial_playback();
     std::vector<plex::MediaItem> cinema_remaining_, recommendations_;
+    bool preferred_version_checked_=false;
     bool cinema_checked_=false, cinema_skip_focus_=false, cinema_transition_=false, cinema_skip_all_=false;
     bool post_play_=false, post_play_loading_=false, episode_catalog_complete_=false;
     bool series_finale() const;

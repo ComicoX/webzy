@@ -127,6 +127,7 @@ void LoginScreen::update(int dt_ms) {
                     if (!r) return;  // transient: the next poll tries again
                     if (r->state == plex::PinState::Claimed) {
                         ctx_.storage.remove("glasshouse-home.json");
+                        ctx_.storage.remove("preferred-versions.json");
                         ctx_.auth.token = r->token;
                         ctx_.auth.account_token = r->token;
                         ctx_.auth.profile_uuid.clear();

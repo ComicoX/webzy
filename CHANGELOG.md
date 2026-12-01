@@ -2,6 +2,7 @@
 
 ## 1.0.5
 
+- Remember explicitly selected movie and episode versions locally, with independent server/profile preferences, stable multipart identity matching and restoration for queue playback.
 - Added multipart movie and episode playback with a unified timeline, cross-file seeking and resume, automatic part transitions, and part-specific Plex sessions and tracks.
 - Added pre-play audio and subtitle selection and online subtitle search in the More menu for movies and episodes.
 - Added persistent subtitle appearance controls with live preview and in-player editing for local text subtitles, accessible directly below Subtitle timing.

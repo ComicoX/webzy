@@ -7,6 +7,7 @@
 #include "screens/screens.h"
 #include "plex/resume_selection.h"
 #include "plex/media_versions.h"
+#include "app/preferred_versions.h"
 #include "plex/preplay_tracks.h"
 #include "plex/cinema_clip.h"
 #include "ui/widgets.h"
@@ -287,7 +288,8 @@ void DetailScreen::choose_version(int index){
     if(index<0)return;
     if(auto selected=plex::select_media_version(item_,size_t(index))){
         item_=std::move(*selected);error_.clear();hint_.clear();
-        // Keep choices local to the episode browser and keyed by the exact episode.
+        if((!ctx_.watch||!ctx_.watch->active())&&!app::PreferredVersions::remember(ctx_.storage,ctx_.auth,item_))hint_="Version selected for this visit; preference could not be saved";
+        // Keep the current episode browser copies consistent with the saved choice.
         if(tv_view_){
             for(auto& e:children_)if(e.rating_key==item_.rating_key)e=item_;
             for(auto& e:episodes_)if(e.rating_key==item_.rating_key)e=item_;
@@ -394,6 +396,7 @@ void DetailScreen::select_episode(int index){
             if(selected)fresh=std::move(*selected);
             else {pending_play_.reset();hint_="Selected version is no longer available";}
         }
+        if(!item_.explicit_version&&(!ctx_.watch||!ctx_.watch->active()))app::PreferredVersions::restore(ctx_.storage,ctx_.auth,fresh);
         if(item_.preplay_tracks.active()&&!plex::retain_preplay_tracks(fresh,item_)){pending_play_.reset();hint_="Selected tracks are no longer available";}
         item_=std::move(fresh);loaded_=true;
         for(auto& e:children_)if(e.rating_key==item_.rating_key)e=item_;
@@ -428,6 +431,7 @@ void DetailScreen::load() {
                 if(index){if(auto chosen=plex::select_media_version(*r,*index))*r=std::move(*chosen);}
                 else {hint_="Selected version is no longer available";version_menu_.close();}
             }
+            if(!item_.explicit_version&&(!ctx_.watch||!ctx_.watch->active())&&r->rating_key==item_.rating_key&&r->type==item_.type)app::PreferredVersions::restore(ctx_.storage,ctx_.auth,*r);
             item_ = *r;
             if(item_.type=="episode"){preferred_episode_=item_.rating_key;if(item_.grandparent_rating_key.empty())kids_loaded_=true;}
             if(item_.type=="season"&&!item_.parent_rating_key.empty()){preferred_season_=item_.rating_key;load_tv(item_.parent_rating_key);return;}
