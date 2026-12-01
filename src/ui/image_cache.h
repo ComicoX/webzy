@@ -6,6 +6,7 @@
 #include <deque>
 #include <vector>
 #include <chrono>
+#include <optional>
 #include <unordered_map>
 
 #include "net/http.h"
@@ -20,13 +21,24 @@ public:
         : exec_(exec), http_(http), r_(r), max_(max_textures), max_bytes_(max_bytes) {}
     // Texture id if ready, else 0 (and a fetch is started the first time).
     int get(const std::string& url,int max_side=1600);
+    // Decode an already retrieved frame, using the same bounded texture cache.
+    int get_encoded(const std::string& key,std::string_view bytes,int max_side);
+    bool failed(const std::string& url,int max_side) const;
+    // Reuse a ready texture without starting a request.
+    int cached_texture(const std::string& url,int max_side);
+    // HTTP result of a completed request (including status 0 for network errors).
+    // No result while queued/loading or before the first fetch.
+    std::optional<int> response_status(const std::string& url,int max_side) const;
+    // Allow a new playback session to recheck a previously missing resource.
+    void forget_missing(const std::string& url,int max_side);
     size_t texture_count() const;
     static std::string disk_artwork_key(const std::string& url);
     void prefetch_disk(std::vector<std::string> urls);
     void pump_disk_prefetch();
     void configure_disk(std::string directory, size_t parallel=4) { disk_=std::move(directory); parallel_=parallel; }
 private:
-    struct Entry { int tex = 0; bool loading = false, failed = false; uint64_t used = 0; size_t bytes = 0; unsigned attempts=0; std::chrono::steady_clock::time_point retry{}; };
+    struct Entry { int tex = 0; bool loading = false, failed = false; uint64_t used = 0; size_t bytes = 0; unsigned attempts=0; std::optional<int> status; std::chrono::steady_clock::time_point retry{}; };
+    int get_impl(const std::string& url,int max_side,std::string_view encoded);
     void evict(const std::string& keep);
     util::Executor& exec_;
     net::IHttpClient& http_;

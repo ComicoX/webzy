@@ -10,6 +10,8 @@ Webzy targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64
 
 ## Features
 
+- Plex-generated seek preview thumbnails for the selected media file with bounded BIF fallback; timeline chapter markers and a remote-friendly horizontal chapter shelf below playback controls for titles with more than two usable chapters.
+
 - Plex-synchronized personal star ratings beneath provider ratings, compact More actions for local Watchlist and Continue Watching management, and continuously scrolling profile-scoped watch history in Account settings.
 - Plex sign-in, managed profiles, library browsing with combined advanced filters, A–Z title browsing, saved sort/filter preferences and poster grid/list layouts, search and playback progress.
 - Movie and TV episode version selection on local details (resolution, HDR, codecs and bitrate where available), with independent Plex edition labels and exact-file playback.

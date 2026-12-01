@@ -1,6 +1,8 @@
 #include "plex/parse.h"
+#include "plex/preview_images.h"
 
 #include <cstdlib>
+#include <algorithm>
 #include <charconv>
 
 namespace plex {
@@ -74,6 +76,25 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
         const auto result=std::from_chars(text.data(),text.data()+text.size(),offset);
         return result.ec==std::errc{}&&result.ptr==text.data()+text.size()?offset:-1;
     };
+    const auto parse_chapters=[&](const Json& source,int64_t duration){
+        std::vector<Chapter> chapters;
+        auto add=[&](const Json& c){
+            auto start=marker_offset(c.get("startTimeOffset"));
+            if(start<0||(duration>0&&start>=duration)||chapters.size()>=512)return;
+            auto title=c.get("tag").as_string();if(title.empty())title=c.get("title").as_string();
+            auto thumb=c.get("thumb").as_string();
+            if(!safe_chapter_image_path(thumb))thumb.clear();
+            chapters.push_back({start,std::move(title),std::move(thumb)});
+        };
+        const auto& direct=source.get("Chapter");
+        const auto& c=direct.is_null()?source.get("Chapters").get("Chapter"):direct;
+        if(c.is_object())add(c);else for(const auto& entry:c.items())add(entry);
+        std::stable_sort(chapters.begin(),chapters.end(),[](const auto& a,const auto& b){return a.start_ms<b.start_ms;});
+        chapters.erase(std::unique(chapters.begin(),chapters.end(),[](const auto& a,const auto& b){return a.start_ms==b.start_ms;}),chapters.end());
+        for(size_t i=0;i<chapters.size();++i)if(chapters[i].title.empty()||util::looks_like_media_filename(chapters[i].title))chapters[i].title="Chapter "+std::to_string(i+1);
+        return chapters;
+    };
+    it.chapters=parse_chapters(m,it.duration_ms);
     const auto add_marker=[&](const Json& marker){
         const auto type=marker.get("type").as_string();
         const auto start=marker_offset(marker.get("startTimeOffset")), end=marker_offset(marker.get("endTimeOffset"));
@@ -93,8 +114,10 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     it.index_known = flex_int(m.get("index"), -1) >= 0;
     it.parent_index_known = flex_int(m.get("parentIndex"), -1) >= 0;
     it.episode_numbers_known = it.index_known && it.parent_index_known;
+    const auto entries=[](const Json& j){std::vector<const Json*> out;if(j.is_object())out.push_back(&j);else if(j.is_array())for(const auto& v:j.items())if(v.is_object())out.push_back(&v);return out;};
     bool first_media = true;
-    for (const Json& media : m.get("Media").items()) {
+    for (const auto* media_entry : entries(m.get("Media"))) {
+        const auto& media=*media_entry;
         MediaVersion version;
         version.id = flex_string(media.get("id"));
         version.duration_ms = flex_int(media.get("duration"));
@@ -116,7 +139,8 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
             it.height = static_cast<int>(flex_int(media.get("height")));
         }
         if (it.duration_ms == 0) it.duration_ms = flex_int(media.get("duration"));  // some items only carry it here
-        for (const Json& part : media.get("Part").items()) {
+        for (const auto* part_entry : entries(media.get("Part"))) {
+            const auto& part=*part_entry;
             MediaPart p;
             p.id = static_cast<int>(flex_int(part.get("id")));
             p.key = part.get("key").as_string();
@@ -125,6 +149,8 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
             p.size_known = flex_int(part.get("size"), -1) >= 0;
             p.file = part.get("file").as_string();
             p.duration_ms = flex_int(part.get("duration"));
+            p.indexes=part.get("indexes").as_string();
+            p.chapters=parse_chapters(part,p.duration_ms>0?p.duration_ms:version.duration_ms);
             for (const Json& st : part.get("Stream").items()) {
                 if(version.hdr.empty()&&flex_int(st.get("streamType"))==1){auto range=st.get("videoDynamicRange").as_string();if(range.empty())range=st.get("displayTitle").as_string();if(range.find("Dolby Vision")!=std::string::npos||flex_int(st.get("DOVIPresent"))==1||st.get("DOVIPresent").as_bool())version.hdr="Dolby Vision";else if(range.find("HDR10+")!=std::string::npos)version.hdr="HDR10+";else if(range.find("HDR")!=std::string::npos||st.get("colorTrc").as_string()=="smpte2084")version.hdr="HDR";}
                 MediaStream ms;
@@ -146,11 +172,31 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
                 ms.commentary = flag("commentary");
                 if (ms.id != 0 && ms.type != 0) p.streams.push_back(std::move(ms));
             }
-            if (!p.key.empty()) { version.parts.push_back(p); it.parts.push_back(std::move(p)); }
+            if (!p.key.empty()) version.parts.push_back(std::move(p));
         }
+        if(version.parts.size()==1&&version.parts.front().chapters.empty())
+            version.parts.front().chapters=parse_chapters(media,version.duration_ms>0?version.duration_ms:version.parts.front().duration_ms);
         if(it.versions.empty())it.hdr=version.hdr;
         it.versions.push_back(std::move(version));
     }
+    const auto root_chapters=std::move(it.chapters);
+    for(auto& version:it.versions){
+        if(version.parts.size()==1&&version.parts.front().chapters.empty()){
+            auto& chapters=version.parts.front().chapters;
+            for(const auto& ch:root_chapters){
+                const auto media_id=chapter_image_media_id(ch.thumb);
+                const bool single=it.versions.size()==1;
+                if((single&&(media_id.empty()||version.id.empty()||media_id==version.id))||(!single&&!version.id.empty()&&media_id==version.id))chapters.push_back(ch);
+            }
+        }
+        // Reject chapter artwork explicitly referring to a different media version.
+        for(auto& part:version.parts){
+            for(auto& ch:part.chapters){auto media_id=chapter_image_media_id(ch.thumb);if(!media_id.empty()&&!version.id.empty()&&media_id!=version.id)ch.thumb.clear();}
+            it.parts.push_back(part);
+        }
+    }
+    it.chapters.clear();
+    if(!it.parts.empty())it.chapters=it.parts.front().chapters;
     return it;
 }
 

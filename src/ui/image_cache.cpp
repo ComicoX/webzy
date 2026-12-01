@@ -1,4 +1,5 @@
 #include "ui/image_cache.h"
+#include "util/log.h"
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -141,7 +142,29 @@ void ImageCache::pump_disk_prefetch(){
         write_disk(disk,url,b);return true;
     },[this](bool){disk_prefetch_busy_=false;},life_);
 }
-int ImageCache::get(const std::string& url,int max_side) {
+int ImageCache::get(const std::string& url,int max_side) {return get_impl(url,max_side,{});}
+int ImageCache::get_encoded(const std::string& key,std::string_view bytes,int max_side){
+    return bytes.empty()?0:get_impl(key,max_side,bytes);
+}
+bool ImageCache::failed(const std::string& url,int max_side) const {
+    auto it=map_.find(std::to_string(max_side)+":"+url);return it!=map_.end()&&it->second.failed;
+}
+int ImageCache::cached_texture(const std::string& url,int max_side){
+    auto it=map_.find(std::to_string(max_side)+":"+url);
+    if(it==map_.end()||!it->second.tex)return 0;
+    it->second.used=++clock_;
+    return it->second.tex;
+}
+std::optional<int> ImageCache::response_status(const std::string& url,int max_side) const {
+    auto it=map_.find(std::to_string(max_side)+":"+url);
+    if(it==map_.end()||it->second.loading)return {};
+    return it->second.status;
+}
+void ImageCache::forget_missing(const std::string& url,int max_side){
+    auto it=map_.find(std::to_string(max_side)+":"+url);
+    if(it!=map_.end()&&!it->second.loading&&it->second.failed&&it->second.status==404)map_.erase(it);
+}
+int ImageCache::get_impl(const std::string& url,int max_side,std::string_view encoded) {
     if (url.empty()) return 0;
     const std::string key=std::to_string(max_side)+":"+url;
     Entry& e = map_[key];
@@ -152,17 +175,22 @@ int ImageCache::get(const std::string& url,int max_side) {
     ++pending_;
     e.loading = true;
     net::IHttpClient* http = &http_;  // not `this`: the cache may be destroyed while a worker runs
-    struct Loaded {net::HttpResponse response;IRenderer::PreparedImage image;bool prepared=false;};
+    struct Loaded {net::HttpResponse response;IRenderer::PreparedImage image;bool prepared=false,preview=false;size_t bytes=0;};
     const auto decoder=r_.image_decoder();
     exec_.async<Loaded>(
-        [http,url,max_side,decoder,disk=disk_]{
+        [http,url,max_side,decoder,disk=disk_,encoded=std::string(encoded)]() mutable {
             net::HttpRequest rq;rq.url=url;rq.timeout_ms=12000;rq.follow_redirects=!url.starts_with("https://discover.provider.plex.tv/");rq.max_body_bytes=12*1024*1024;
-            Loaded out;auto cached=read_disk(disk,url);if(!cached.empty())out.response={200,std::move(cached),{}};else {out.response=http->send(rq);if(out.response.ok())write_disk(disk,url,out.response.body);}
+            const bool preview=url.find("/indexes/sd/")!=std::string::npos||url.find("/indexes/sd?")!=std::string::npos||url.find("/indexes/hd/")!=std::string::npos||url.find("/indexes/hd?")!=std::string::npos||url.find("/chapterImages/")!=std::string::npos||url.find("/chapter/")!=std::string::npos;
+            if(preview){rq.follow_redirects=false;rq.headers={{"Accept","image/jpeg,image/png,*/*"}};rq.timeout_ms=5000;}
+            Loaded out;out.preview=preview;
+            if(!encoded.empty())out.response={200,std::move(encoded),{}};
+            else {auto cached=read_disk(disk,url);if(!cached.empty())out.response={200,std::move(cached),{}};else {out.response=http->send(rq);if(out.response.ok())write_disk(disk,url,out.response.body);}}
+            out.bytes=out.response.body.size();
             if(out.response.ok()&&decoder){out.prepared=true;out.image=decoder(reinterpret_cast<const uint8_t*>(out.response.body.data()),out.response.body.size(),max_side);if(!out.image)remove_disk(disk,url);std::string{}.swap(out.response.body);}
             return out;
         },
         [this,key,max_side](Loaded loaded){
-            Entry& en=map_[key];en.loading=false;--pending_;
+            Entry& en=map_[key];en.loading=false;en.status=loaded.response.status;--pending_;
             int tex=0;
             if(loaded.response.ok())tex=loaded.prepared?r_.upload_image(loaded.image):r_.create_texture_sized(reinterpret_cast<const uint8_t*>(loaded.response.body.data()),loaded.response.body.size(),max_side);
             if (tex) {
@@ -170,7 +198,11 @@ int ImageCache::get(const std::string& url,int max_side) {
                 if(en.bytes>max_bytes_){r_.destroy_texture(tex);en.bytes=0;en.failed=true;en.attempts=3;return;}
                 bytes_+=en.bytes;en.attempts=0;en.tex=tex;en.used=++clock_;evict(key);
             }
-            else { en.failed=true;en.retry=std::chrono::steady_clock::now()+std::chrono::seconds(5*en.attempts); }
+            else {
+                if(loaded.preview&&en.attempts==1)WLOG_W("seek preview image: HTTP %d, %zu bytes, %s",loaded.response.status,loaded.bytes,
+                    !loaded.response.ok()?"request failed":loaded.prepared&&!loaded.image?"decode failed":"texture creation failed");
+                en.failed=true;en.retry=std::chrono::steady_clock::now()+std::chrono::seconds(5*en.attempts);
+            }
         },
         life_);
     return 0;

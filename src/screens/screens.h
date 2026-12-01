@@ -479,14 +479,31 @@ public:
     void on_key(Key k) override;
     void on_key_down(Key k, bool repeat) override;
     void on_key_up(Key k) override;
-    void cancel_input() override { preview_.cancel(); }
+    void cancel_input() override { preview_.cancel(); hover_preview_.reset(); released_preview_.reset(); last_seek_preview_key_.clear(); }
     bool accepts_repeat(Key k) const override { return (menu_.is_open() || party_panel_ || controls_.focus>=0) && Screen::accepts_repeat(k); }
     void update(int dt_ms) override;
     void draw(ui::IRenderer& r) override;
     void focus_hit(int id) override;
+    void on_pointer_move(int x,int y) override;
     bool on_pointer_click(int x, int y) override;
+    void on_scroll(int dy) override;
 private:
     ui::SeekPreview preview_;
+    std::optional<int64_t> hover_preview_,released_preview_;
+    int released_preview_ms_=0,hover_preview_ms_=0;
+    bool chapters_open_=false;
+    int chapter_focus_=0;
+    bool has_chapters() const { return !party_playback_&&item_.chapters.size()>2; }
+    int chapter_lift() const { return chapters_open_?260:has_chapters()?44:0; }
+    void open_chapters();
+    void draw_chapters(ui::IRenderer& r);
+    int preview_texture(int64_t ms, std::string* ready_key=nullptr);
+    std::string last_seek_preview_key_;
+    int chapter_texture(const plex::Chapter& chapter);
+    void request_preview_index();
+    bool preview_index_requested_=false,preview_direct_unavailable_=false;
+    std::string preview_probe_url_;
+    std::optional<plex::BifIndex> preview_index_;
     std::optional<int64_t> committed_seek_;
     int committed_seek_ms_=0;
     enum class Mode { Direct, Transcode };

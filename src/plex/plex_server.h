@@ -12,6 +12,7 @@
 #include "net/http.h"
 #include "plex/livetv.h"
 #include "plex/models.h"
+#include "plex/preview_images.h"
 #include "util/json.h"
 #include "util/result.h"
 #include "util/strutil.h"
@@ -114,6 +115,10 @@ public:
     util::Result<std::string> transcode_url(const MediaItem& item, const TranscodeOptions& opts);
 
     // URLs handed to the image loader / player. They embed the token.
+    std::string seek_thumbnail_url(const MediaItem& item,int64_t ms) const;
+    std::string preview_index_url(const MediaItem& item) const;
+    std::optional<BifIndex> fetch_preview_index(const MediaItem& item) const;
+    std::string chapter_thumbnail_url(const std::string& path) const;
     std::string image_url(const std::string& path, int width, int height) const;
     std::string direct_play_url(const MediaItem& item, const std::string& session = {}) const;  // empty when the item has no part
 

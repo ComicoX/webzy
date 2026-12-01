@@ -1,3 +1,4 @@
+#include "preview_fixture.h"
 // End-to-end flows: the real App, real screens, real Plex client; fake network and renderer.
 #include <array>
 #include <chrono>
@@ -1659,6 +1660,103 @@ void test_settings_and_quality() {
     CHECK(t.player.last_url.find("offset=150") != std::string::npos, "seek +30 s restarts the stream at 2:30");
 }
 
+void test_chapters_and_thumbnails(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    const std::string meta=R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":6000000,"Chapter":[{"startTimeOffset":0,"tag":"Opening"},{"startTimeOffset":200000,"tag":"Journey","thumb":"/library/media/555/chapterImages/2"},{"startTimeOffset":300000,"tag":"Arrival"},{"startTimeOffset":400000,"tag":"Fourth"},{"startTimeOffset":500000,"tag":"Fifth"},{"startTimeOffset":600000,"tag":"Sixth"},{"startTimeOffset":700000,"tag":"Seventh"},{"startTimeOffset":800000,"tag":"Eighth"}],"Media":[{"id":555,"Part":[{"id":55,"key":"/library/parts/55/1/file.mkv","indexes":"sd"}]}]})";
+    t.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
+    t.http.on("GET","/library/parts/55/indexes/sd/",200,"IMG");
+    t.http.on("GET","/library/media/555/chapterImages/2",200,"CHAPTER");
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,plex::parse_item(*util::parse_json(meta)),10000));for(int i=0;i<5;++i)t.tick();
+    const auto seeks=t.player.seek_calls;
+    auto preview_drawn=[](const Rig& r){return std::any_of(r.r.drawn_textures.begin(),r.r.drawn_textures.end(),[](auto rc){return rc.w==320&&rc.h==180&&(rc.y==643||rc.y==687);});};
+    t.app->on_key_down(Key::Right,false);t.frame();t.tick();t.frame();
+    CHECK(t.http.count("/library/parts/55/indexes/sd/40000")>0&&t.player.seek_calls==seeks&&preview_drawn(t),"held seek requests and draws exact thumbnail without committing");
+    CHECK(t.r.text_y("0:40")==827,"image timestamp aligned with compact fallback just above timeline");
+    t.app->on_key_down(Key::Right,true);t.frame();
+    CHECK(preview_drawn(t)&&t.player.seek_calls==seeks,"last ready thumbnail stays visible while next image loads");
+    t.tick();t.frame();CHECK(preview_drawn(t),"replacement thumbnail stays anchored above timeline");
+    t.tick(5000);t.frame();CHECK(preview_drawn(t),"pending release-only seek keeps its image visible");
+    t.app->on_key_down(Key::Back,false);t.app->on_key_up(Key::Right);CHECK(t.player.seek_calls==seeks,"thumbnail preview cancels without seek");
+    t.app->on_pointer_move(960,871);t.frame();t.tick();t.frame();
+    CHECK(t.http.count("/library/parts/55/indexes/sd/3000000")>0&&t.player.seek_calls==seeks&&preview_drawn(t),"hover draws timestamp preview on shifted timeline without seeking");
+    t.tick(1000);t.frame();CHECK(!preview_drawn(t)&&t.player.seek_calls==seeks,"idle pointer preview expires without seeking");
+    t.key(Key::Down);CHECK(t.shows("Chapters")&&!t.shows("Opening"),"chapter shelf affordance below playback actions, not a separate modal button");
+    t.key(Key::Down);t.frame();t.tick();t.frame();
+    CHECK(t.shows("Opening")&&t.shows("Journey")&&t.shows("Arrival")&&t.r.text_y("Opening")==t.r.text_y("Journey"),"Down expands horizontal chapter shelf below timeline");
+    CHECK(t.http.count("/library/media/555/chapterImages/2")>0&&std::any_of(t.r.drawn_textures.begin(),t.r.drawn_textures.end(),[](auto rc){return rc.y==834&&rc.w>200;}),"chapter image requested and shelf draws artwork");
+    t.key(Key::Right);t.key(Key::Ok);CHECK(t.player.seek_calls==seeks+1&&t.player.position_ms()==200000,"remote chapter selection commits one seek");
+    t.tick();t.key(Key::Down);t.frame();t.app->on_pointer_click(700,900);t.tick();CHECK(t.player.seek_calls==seeks+2&&t.player.position_ms()==300000,"pointer chapter selection commits correct chapter");
+    t.tick();t.key(Key::Down);for(int i=0;i<6;++i)t.app->on_key_down(Key::Right,true);
+    CHECK(t.shows("Eighth")&&!t.shows("Opening"),"held Right scrolls chapter shelf horizontally");
+    t.key(Key::Up);CHECK(!t.shows("Opening")&&!t.shows("Eighth")&&t.player.seek_calls==seeks+2,"Up returns to playback controls without seek");
+    t.frame();t.app->on_pointer_click(960,1030);CHECK(t.shows("Arrival"),"pointer affordance expands chapter shelf at current chapter");
+    t.app->on_scroll(-1);t.key(Key::Ok);CHECK(t.player.seek_calls==seeks+3&&t.player.position_ms()==400000,"mouse wheel scrolls shelf to the next chapter");
+    Rig no;no.sign_in();open_alpha_player(no);no.key(Key::Down);no.key(Key::Down);CHECK(!no.shows("Chapters"),"missing chapters leave original player action row");
+    for(int count:{1,2}){
+        Rig few;few.sign_in();auto response=util::parse_json(meta);auto chapters=util::Json::array();for(int i=0;i<count;++i)chapters.push(response->get("Chapter")[i]);response->set("Chapter",std::move(chapters));
+        few.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+response->dump()+"]}}");
+        auto& fc=few.app->context();fc.nav.push(std::make_unique<screens::PlayerScreen>(fc,plex::parse_item(*response),0));for(int i=0;i<5;++i)few.tick();
+        few.key(Key::Down);few.key(Key::Down);CHECK(!few.shows("Chapters")&&!few.shows("Opening"),"one or two chapters hide shelf and navigation");
+    }
+    Rig fallback;fallback.sign_in();auto& fc=fallback.app->context();
+    auto sparse=plex::parse_item(*util::parse_json(R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":6000000,"Media":[{"Part":[{"key":"/library/parts/55/1/file.mkv","indexes":"sd"}]}]})"));
+    fallback.http.on("GET","/library/parts/55/indexes/sd/",404,"not found");fallback.http.on("GET","/library/parts/55/indexes/sd?",200,test_bif());
+    fc.nav.push(std::make_unique<screens::PlayerScreen>(fc,std::move(sparse),10000));for(int i=0;i<5;++i)fallback.tick();
+    auto fs=fallback.player.seek_calls;fallback.app->on_key_down(Key::Right,false);
+    for(int i=0;i<7;++i){fallback.frame();fallback.tick();}fallback.frame();
+    CHECK(preview_drawn(fallback)&&fallback.http.count("/library/parts/55/indexes/sd?")==1&&fallback.player.seek_calls==fs,"advertised index with sparse part ID renders via one bounded BIF download");
+    fallback.app->on_key_down(Key::Right,true);for(int i=0;i<3;++i){fallback.frame();fallback.tick();}fallback.frame();
+    CHECK(preview_drawn(fallback)&&fallback.http.count("/library/parts/55/indexes/sd?")==1&&fallback.player.seek_calls==fs,"subsequent preview reuses downloaded index without another seek or index request");
+    fallback.app->on_key_down(Key::Back,false);fallback.app->on_key_up(Key::Right);CHECK(fallback.player.seek_calls==fs,"fallback preview Back still cancels");
+    // Advertised BIF is fetched before the first scrub. A quick press/release
+    // must allow asynchronous image creation even if no frame was drawn while held.
+    Rig quick;quick.sign_in();auto& qc=quick.app->context();
+    quick.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
+    quick.http.on("GET","/library/parts/55/indexes/sd?",200,test_bif());
+    qc.nav.push(std::make_unique<screens::PlayerScreen>(qc,plex::parse_item(*util::parse_json(meta)),10000));for(int i=0;i<5;++i)quick.tick();
+    CHECK(quick.http.count("/library/parts/55/indexes/sd?")==1,"advertised preview index prefetched on playback start");
+    const auto qs=quick.player.seek_calls;
+    quick.app->on_key_down(Key::Right,false);quick.app->on_key_up(Key::Right);
+    for(int i=0;i<4;++i){quick.frame();quick.tick(16);}quick.frame();
+    CHECK(quick.player.seek_calls==qs+1&&preview_drawn(quick),"quick release commits once and displays thumbnail after asynchronous image creation");
+    quick.tick(1000);quick.frame();CHECK(!preview_drawn(quick)&&quick.player.seek_calls==qs+1,"released thumbnail expires within one second without altering playback");
+    quick.app->on_key_down(Key::Left,false);quick.frame();quick.app->on_key_down(Key::Back,false);quick.app->on_key_up(Key::Left);quick.frame();
+    CHECK(!preview_drawn(quick)&&quick.player.seek_calls==qs+1,"cancelling new scrub cannot show the previous released thumbnail or seek");
+    // A transient error must not disable later valid image targets.
+    Rig changed;changed.sign_in();auto& cc=changed.app->context();
+    changed.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
+    changed.http.on("GET","/library/parts/55/indexes/sd/",503,"temporary failure");
+    changed.http.on("GET","/library/parts/55/indexes/sd/70000?",200,"IMG");
+    cc.nav.push(std::make_unique<screens::PlayerScreen>(cc,plex::parse_item(*util::parse_json(meta)),10000));for(int i=0;i<5;++i)changed.tick();
+    const auto cs=changed.player.seek_calls;changed.app->on_key_down(Key::Right,false);changed.frame();changed.tick(120);
+    changed.app->on_key_down(Key::Right,true);changed.frame();changed.tick();changed.frame();
+    CHECK(changed.http.count("/library/parts/55/indexes/sd/70000?")>0&&preview_drawn(changed)&&changed.player.seek_calls==cs,"temporary image failure does not prevent subsequent valid target image");
+    // Disabled server previews: no index or image requests, even while seeking.
+    Rig disabled;disabled.sign_in();auto& dc=disabled.app->context();
+    auto without=meta;auto flag=without.find(",\"indexes\":\"sd\"");without.erase(flag,std::string(",\"indexes\":\"sd\"").size());
+    disabled.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+without+"]}}");
+    dc.nav.push(std::make_unique<screens::PlayerScreen>(dc,plex::parse_item(*util::parse_json(without)),10000));for(int i=0;i<5;++i)disabled.tick();
+    disabled.app->on_key_down(Key::Right,false);disabled.frame();disabled.tick();disabled.frame();
+    CHECK(disabled.http.count("/indexes/")==0&&!preview_drawn(disabled)&&disabled.r.text_y("0:40")==827,"missing index draws timestamp directly above timeline and makes no preview requests");
+    for(int i=0;i<8;++i){disabled.app->on_key_down(Key::Right,true);disabled.frame();disabled.tick();}
+    CHECK(disabled.http.count("/indexes/")==0,"disabled preview remains disabled across seek targets");
+    // Stale advertisement: a definitive 404 stops per-timestamp probing.
+    Rig absent;absent.sign_in();auto& ac=absent.app->context();
+    absent.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
+    absent.http.on("GET","/library/parts/55/indexes/sd",404,"not found");
+    ac.nav.push(std::make_unique<screens::PlayerScreen>(ac,plex::parse_item(*util::parse_json(meta)),10000));for(int i=0;i<5;++i)absent.tick();
+    absent.app->on_key_down(Key::Right,false);absent.frame();absent.tick();absent.frame();
+    const auto requests=absent.http.count("/library/parts/55/indexes/sd/");
+    for(int i=0;i<12;++i){absent.app->on_key_down(Key::Right,true);absent.frame();absent.tick();}
+    CHECK(requests==1&&absent.http.count("/library/parts/55/indexes/sd/")==requests&&!preview_drawn(absent),"404 disables further direct image requests for this playback");
+    absent.app->on_key_down(Key::Back,false);absent.app->on_key_up(Key::Right);absent.key(Key::Back);
+    absent.http.on("GET","/library/parts/55/indexes/sd/",200,"IMG");
+    ac.nav.push(std::make_unique<screens::PlayerScreen>(ac,plex::parse_item(*util::parse_json(meta)),10000));for(int i=0;i<5;++i)absent.tick();
+    absent.app->on_key_down(Key::Right,false);for(int i=0;i<4;++i){absent.frame();absent.tick();}absent.frame();
+    CHECK(absent.http.count("/library/parts/55/indexes/sd/")>requests&&preview_drawn(absent),"new player rechecks an earlier missing thumbnail");
+
+}
+
 void test_seek_preview() {
     Rig t; t.sign_in(); open_alpha_player(t);
     auto before=t.player.seek_calls;
@@ -1994,6 +2092,7 @@ void run_app_tests() {
     test_dashboard_subtitle_reporting();
     test_subtitle_search_flow();
     test_seek_preview();
+    test_chapters_and_thumbnails();
     test_live_tv_visibility();
     test_live_tv_flow();
     test_guide_filters_and_favorite_order();

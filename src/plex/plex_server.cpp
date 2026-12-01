@@ -282,7 +282,7 @@ Result<std::vector<MediaItem>> PlexServer::continue_watching(int count) {
 Result<MediaItem> PlexServer::metadata(const std::string& rating_key, net::Cancelled cancelled, bool include_extras) {
     if(cancelled&&cancelled())return Result<MediaItem>::fail("cancelled");
     flush_stream_selections();
-    util::Params q={{"includeGuids","1"},{"includeMarkers","1"}};if(include_extras)q.emplace_back("includeExtras","1");
+    util::Params q={{"includeGuids","1"},{"includeMarkers","1"},{"includeChapters","1"},{"includeIndexes","1"}};if(include_extras)q.emplace_back("includeExtras","1");
     auto j = get_json("/library/metadata/" + util::url_encode(rating_key), q, std::move(cancelled));
     if (!j) return Result<MediaItem>::fail(j.error, j.http_status);
     const Json& list = j->get("MediaContainer").get("Metadata");
@@ -539,6 +539,64 @@ Result<bool> PlexServer::mark_unwatched(const std::string& rating_key) {
         return Result<bool>::fail(j.error, j.http_status);
     }
     return Result<bool>::ok(true);
+}
+
+namespace {
+int preview_part_id(const MediaItem& item){
+    if(item.parts.empty())return 0;
+    const auto& part=item.parts.front();if(part.id>0)return part.id;
+    // A sparse response can omit id while still carrying the canonical file key.
+    std::string_view path=part.key;constexpr std::string_view prefix="/library/parts/";
+    if(!path.starts_with(prefix))return 0;path.remove_prefix(prefix.size());
+    const auto slash=path.find('/');if(slash==std::string_view::npos)return 0;
+    const auto digits=path.substr(0,slash);int id=0;auto result=std::from_chars(digits.data(),digits.data()+digits.size(),id);
+    return result.ec==std::errc{}&&result.ptr==digits.data()+digits.size()&&id>0?id:0;
+}
+// Do not guess an index when PMS does not advertise one. Restrict the
+// path component to supported names; metadata must never supply a URL.
+std::string preview_index_type(const MediaItem& item){
+    if(item.parts.empty())return {};
+    const auto& type=item.parts.front().indexes;
+    return type=="sd"||type=="hd"?type:std::string{};
+}
+}
+std::string PlexServer::seek_thumbnail_url(const MediaItem& item,int64_t ms) const {
+    const int part=preview_part_id(item);const auto type=preview_index_type(item);
+    if(part<=0||ms<0||type.empty())return {};
+    if(item.duration_ms>0)ms=std::min(ms,item.duration_ms-1);
+    // Quantize requests to reduce churn while holding a seek key.
+    return util::with_query(base_+"/library/parts/"+std::to_string(part)+"/indexes/"+type+"/"+std::to_string(ms/2000*2000),{{"X-Plex-Token",token_}});
+}
+std::string PlexServer::preview_index_url(const MediaItem& item) const {
+    const int part=preview_part_id(item);const auto type=preview_index_type(item);
+    if(part<=0||type.empty())return {};
+    return util::with_query(base_+"/library/parts/"+std::to_string(part)+"/indexes/"+type,{{"X-Plex-Token",token_}});
+}
+std::optional<BifIndex> PlexServer::fetch_preview_index(const MediaItem& item) const {
+    net::HttpRequest rq;const auto url=preview_index_url(item);if(url.empty())return {};
+    rq.follow_redirects=false;rq.timeout_ms=10000;rq.max_body_bytes=BifIndex::max_bytes;
+    rq.headers=common_headers(id_,token_);
+    for(auto& [key,value]:rq.headers)if(key=="Accept")value="application/octet-stream,*/*";
+    // PMS supports a downsampled index. This fits long movies into the same
+    // bounded memory budget and avoids a large transfer on the TV.
+    rq.url=util::with_query(url,{{"interval","10000"}});
+    auto response=http_.send(rq);
+    if(response.ok()){
+        if(auto parsed=BifIndex::parse(std::move(response.body))){WLOG_I("seek preview index: ready (10s interval request)");return parsed;}
+        WLOG_W("seek preview index: invalid or unsupported sampled BIF");
+    }else WLOG_I("seek preview index: sampled request HTTP %d",response.status);
+    // Older servers may not implement the interval option. Do not retry an
+    // authorization failure or redirect; preserve the bounded raw fallback.
+    if(response.status==401||response.status==403||(response.status>=300&&response.status<400))return {};
+    rq.url=url;response=http_.send(rq);
+    if(!response.ok()){WLOG_I("seek preview index: raw request HTTP %d",response.status);return {};}
+    auto parsed=BifIndex::parse(std::move(response.body));
+    if(parsed)WLOG_I("seek preview index: ready (raw BIF)");else WLOG_W("seek preview index: invalid or unsupported raw BIF");
+    return parsed;
+}
+std::string PlexServer::chapter_thumbnail_url(const std::string& path) const {
+    if(!safe_chapter_image_path(path))return {};
+    return util::with_query(base_+path,{{"X-Plex-Token",token_}});
 }
 
 std::string PlexServer::image_url(const std::string& path, int width, int height) const {

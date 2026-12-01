@@ -62,7 +62,8 @@ struct MediaStream {
     }
 };
 
-struct MediaPart { std::string key, container; int64_t size = 0; std::vector<MediaStream> streams; std::string file; int64_t duration_ms = 0; bool size_known = false; int id = 0; };
+struct Chapter { int64_t start_ms=0; std::string title, thumb; };
+struct MediaPart { std::string key, container; int64_t size = 0; std::vector<MediaStream> streams; std::string file; int64_t duration_ms = 0; bool size_known = false; int id = 0; std::string indexes; std::vector<Chapter> chapters; };
 struct MediaVersion {
     std::string id;
     int64_t duration_ms = 0;
@@ -87,6 +88,7 @@ struct MediaItem {
     int64_t duration_ms = 0, view_offset_ms = 0;
     std::vector<MediaPart> parts;
     std::vector<PlaybackMarker> markers;
+    std::vector<Chapter> chapters;
     bool watchlisted = false, watchlist_known = false;
     std::vector<std::string> genres;
     std::vector<Person> people;

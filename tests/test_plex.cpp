@@ -1,3 +1,4 @@
+#include "preview_fixture.h"
 #include "check.h"
 #include "fake_http.h"
 #include "fixtures.h"
@@ -15,6 +16,45 @@
 void run_plex_tests() {
     plex::ClientIdentity id;
     id.client_id = "test-client";
+    {
+        FakeHttp http;plex::PlexServer srv(http,id,"https://server","profile-token");
+        auto item=plex::parse_item(*util::parse_json(R"({"type":"movie","ratingKey":"9","duration":100000,"Chapter":[{"startTimeOffset":30000,"tag":"Arrival"},{"startTimeOffset":0},{"startTimeOffset":30000},{"startTimeOffset":-1},{"startTimeOffset":100000}],"Media":[{"Part":[{"id":11,"key":"/part/11","indexes":"sd"}]}]})"));
+        CHECK(item.chapters.size()==2&&item.chapters[0].start_ms==0&&item.chapters[0].title=="Chapter 1"&&item.chapters[1].title=="Arrival","chapters sorted, validated and deduplicated");
+        CHECK(srv.seek_thumbnail_url(item,34567)=="https://server/library/parts/11/indexes/sd/34000?X-Plex-Token=profile-token","seek thumbnail uses actual selected part and bounded time bucket");
+        auto multi=plex::parse_item(*util::parse_json(R"({"type":"movie","ratingKey":"9","duration":100000,"Chapter":[{"startTimeOffset":0}],"Media":[{"Part":[{"id":11,"key":"/part/11","indexes":"sd"}]},{"duration":90000,"Part":[{"id":22,"key":"/part/22","indexes":"sd","Chapter":[{"startTimeOffset":4000,"tag":"Second version"}]}]}]})"));
+        auto v=plex::select_media_version(multi,1);
+        CHECK(multi.chapters.empty()&&v&&v->chapters.size()==1&&v->chapters.front().title=="Second version","ambiguous item chapters not reused across versions");
+        CHECK(v&&srv.seek_thumbnail_url(*v,90000).find("/22/indexes/sd/88000?")!=std::string::npos,"version thumbnail exact part and end clamping");
+        item.parts.front().indexes.clear();CHECK(srv.seek_thumbnail_url(item,1000).empty(),"unindexed part has no thumbnail request");
+        CHECK(srv.preview_index_url(item).empty(),"unindexed part has no BIF request");
+        item.parts.front().indexes="hd";
+        CHECK(srv.seek_thumbnail_url(item,1000).find("/11/indexes/hd/0?")!=std::string::npos&&srv.preview_index_url(item).find("/11/indexes/hd?")!=std::string::npos,"HD index uses advertised path");
+        item.parts.front().indexes="../sd";
+        CHECK(srv.preview_index_url(item).empty()&&srv.seek_thumbnail_url(item,1000).empty(),"unknown index name cannot supply a path");
+        item.parts.front().indexes="sd";item.parts.front().id=0;item.parts.front().key="/library/parts/77/123/file.mkv";
+        CHECK(srv.preview_index_url(item).find("/77/indexes/sd?")!=std::string::npos,"preview identity recovered from exact canonical file key");
+        CHECK(srv.chapter_thumbnail_url("/library/media/123/chapterImages/2")=="https://server/library/media/123/chapterImages/2?X-Plex-Token=profile-token","real PMS chapter image path requested directly");
+        CHECK(srv.chapter_thumbnail_url("/library/media/123/chapterImages/2?X-Plex-Token=bad").empty()&&srv.chapter_thumbnail_url("/library/metadata/1/../secret").empty()&&srv.chapter_thumbnail_url("https://other.invalid/image.jpg").empty(),"chapter image paths cannot redirect tokens or traverse");
+        auto nested=plex::parse_item(*util::parse_json(R"({"type":"movie","ratingKey":"9","duration":100000,"Media":{"id":123,"Chapter":[{"startTimeOffset":0,"thumb":"/library/media/123/chapterImages/1"},{"startTimeOffset":20000},{"startTimeOffset":40000}],"Part":{"id":77,"key":"/part/77","indexes":"sd"}}})"));
+        CHECK(nested.chapters.size()==3&&nested.chapters.front().thumb=="/library/media/123/chapterImages/1","media-level chapters and singleton media/part responses retain artwork");
+        auto tagged=plex::parse_item(*util::parse_json(R"({"type":"movie","ratingKey":"9","duration":100000,"Chapter":[{"startTimeOffset":0,"thumb":"/library/media/22/chapterImages/1"},{"startTimeOffset":10000,"thumb":"/library/media/22/chapterImages/2"},{"startTimeOffset":20000,"thumb":"/library/media/22/chapterImages/3"}],"Media":[{"id":11,"Part":[{"id":1,"key":"/part/1"}]},{"id":22,"Part":[{"id":2,"key":"/part/2"}]}]})"));
+        auto exact=plex::select_media_version(tagged,1);
+        CHECK(tagged.chapters.empty()&&exact&&exact->chapters.size()==3&&exact->chapters.front().thumb=="/library/media/22/chapterImages/1","root chapters with exact media identity attach only to that version");
+        auto raw=test_bif();auto bif=plex::BifIndex::parse(raw);
+        CHECK(bif&&bif->frame(39999)&&bif->frame(39999)->time_ms==20000&&bif->jpeg(*bif->frame(40000))[3]=='c',"BIF selects bounded preceding JPEG with timestamp multiplier");
+        auto broken=raw;broken[68]=0;CHECK(!plex::BifIndex::parse(broken),"BIF rejects offsets inside index header");
+        broken=raw;broken.pop_back();CHECK(!plex::BifIndex::parse(broken),"BIF rejects truncated final frame");
+        CHECK(!plex::BifIndex::parse(test_bif({0,20,20}))&&!plex::BifIndex::parse("not an index"),"BIF rejects repeated timestamps and non-BIF data");
+        http.on("GET","/library/parts/77/indexes/sd?",200,raw);
+        auto fetched=srv.fetch_preview_index(item);
+        CHECK(fetched&&fetched->frame(40000)&&http.log.back().max_body_bytes==plex::BifIndex::max_bytes&&!http.log.back().follow_redirects,"BIF fallback size bounded and cannot follow redirects");
+        CHECK(http.log.back().url.find("interval=10000")!=std::string::npos&&FakeHttp::header(http.log.back(),"Accept").find("application/octet-stream")!=std::string::npos&&FakeHttp::header(http.log.back(),"X-Plex-Token")=="profile-token","sampled BIF uses binary accept and exact profile authentication");
+        http.on("GET","interval=10000",404,"unsupported interval");
+        auto raw_fallback=srv.fetch_preview_index(item);
+        CHECK(raw_fallback&&http.log.back().url==srv.preview_index_url(item),"servers without interval support fall back to bounded raw index");
+        http.on("GET","interval=10000",403,"forbidden");const auto requests=http.log.size();
+        CHECK(!srv.fetch_preview_index(item)&&http.log.size()==requests+1,"preview index authorization failures do not retry raw index");
+    }
     {
         FakeHttp http;plex::PlexServer srv(http,id,"https://server","profile-token");
         http.on("PUT","/:/rate",200,"");http.on("PUT","/actions/removeFromContinueWatching",200,"");
@@ -360,6 +400,7 @@ void run_plex_tests() {
         http.on("GET", "/library/metadata/101", 200, kMetadata);
         auto md = srv.metadata("101");
         CHECK(http.log.back().url.find("includeMarkers=1")!=std::string::npos,"metadata requests Plex markers explicitly");
+        CHECK(http.log.back().url.find("includeChapters=1")!=std::string::npos&&http.log.back().url.find("includeIndexes=1")!=std::string::npos,"metadata requests chapters and indexes explicitly");
         CHECK(md && md->summary == "A film." && md->year == 1999 && md->content_rating == "PG", "metadata fields");
         CHECK(md && srv.direct_play_url(*md) == "http://pms:32400/library/parts/55/1/file.mkv?X-Plex-Token=srvtok", "direct play url");
         http.on("GET", "/library/metadata/404", 200, R"({"MediaContainer":{"size":0}})");

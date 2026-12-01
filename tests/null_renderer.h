@@ -9,6 +9,7 @@ struct NullRenderer : ui::IRenderer {
     std::vector<std::string> texts;
     std::vector<int> text_positions_y;
     std::vector<std::pair<ui::Rect,ui::Color>> scanlines;
+    std::vector<ui::Rect> drawn_textures;
     int text_y(const std::string& s) const {
         for (size_t i=0;i<texts.size();++i) if(texts[i]==s) return text_positions_y[i];
         return -1;
@@ -26,7 +27,7 @@ struct NullRenderer : ui::IRenderer {
         for (auto& t : texts) if (t.find(s) != std::string::npos) return true;
         return false;
     }
-    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); scanlines.clear(); glass_prompt=false; }
+    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); scanlines.clear(); drawn_textures.clear(); glass_prompt=false; }
     void fill_rect(ui::Rect rc, ui::Color c) override { ++fills; if(rc.h==1)scanlines.emplace_back(rc,c); }
     void stroke_rect(ui::Rect, ui::Color, int) override {}
     void fill_round_rect(ui::Rect rc, int, ui::Color c) override {
@@ -37,7 +38,7 @@ struct NullRenderer : ui::IRenderer {
     void draw_text(std::string_view t, int, int y, int, ui::Color, ui::Align, int) override { texts.emplace_back(t); text_positions_y.push_back(y); }
     int text_width(std::string_view t, int px) override { return static_cast<int>(t.size()) * px / 2; }
     int create_texture(const uint8_t* d, size_t n) override { if (!d || n == 0) return 0; ++created; return next_id++; }
-    void draw_texture(int, ui::Rect) override {}
+    void draw_texture(int, ui::Rect rc) override {drawn_textures.push_back(rc);}
     void destroy_texture(int) override { ++destroyed; }
     void draw_video(const uint8_t*, int, int, int, ui::Rect rc) override { ++videos;last_video=rc; }
     void present() override {}
