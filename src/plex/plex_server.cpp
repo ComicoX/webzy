@@ -1,6 +1,7 @@
 #include "plex/plex_server.h"
 
 #include <algorithm>
+#include <charconv>
 #include <set>
 
 #include "plex/parse.h"
@@ -475,6 +476,50 @@ Result<PlexServer::TimelineReply> PlexServer::report_timeline(const std::string&
     if(r.error.empty()){auto reply=parse_timeline_reply(r.body);if(reply.terminated)return Result<TimelineReply>::ok(std::move(reply));}
     if (!r.ok()) return http_fail<TimelineReply>(r);
     return Result<TimelineReply>::ok({});
+}
+
+Result<bool> PlexServer::rate_item(const std::string& key,int rating){
+    if(key.empty()||rating< -1||rating>10)return Result<bool>::fail("Invalid rating");
+    net::HttpRequest rq;rq.method="PUT";rq.follow_redirects=false;rq.headers=common_headers(id_,token_);
+    rq.url=util::with_query(base_+"/:/rate",{{"identifier","com.plexapp.plugins.library"},{"key",key},{"rating",std::to_string(rating)}});
+    auto r=http_.send(rq);if(!r.ok())return http_fail<bool>(r);
+    {std::lock_guard lock(library_cache_mutex_);library_cache_.clear();}
+    return Result<bool>::ok(true);
+}
+Result<bool> PlexServer::remove_continue_watching(const std::string& key){
+    if(key.empty())return Result<bool>::fail("Missing item identity");
+    net::HttpRequest rq;rq.method="PUT";rq.follow_redirects=false;rq.headers=common_headers(id_,token_);
+    rq.url=util::with_query(base_+"/actions/removeFromContinueWatching",{{"ratingKey",key}});
+    auto r=http_.send(rq);return r.ok()?Result<bool>::ok(true):http_fail<bool>(r);
+}
+Result<PlexServer::HistoryPage> PlexServer::watch_history(int64_t account_id,int start,int size){
+    using R=Result<HistoryPage>;
+    if(account_id<=0||start<0||start>1000000||size<1||size>100)return R::fail("Invalid history scope or page");
+    net::HttpRequest rq;rq.follow_redirects=false;rq.max_body_bytes=4*1024*1024;rq.headers=common_headers(id_,token_);
+    rq.headers.emplace_back("X-Plex-Container-Start",std::to_string(start));rq.headers.emplace_back("X-Plex-Container-Size",std::to_string(size));
+    rq.url=util::with_query(base_+"/status/sessions/history/all",{{"accountID",std::to_string(account_id)},{"sort","viewedAt:desc"}});
+    auto response=http_.send(rq);if(!response.ok())return http_fail<HistoryPage>(response);
+    auto j=util::parse_json(response.body);if(!j)return R::fail("Unexpected history response");
+    const auto& mc=j->get("MediaContainer");if(!mc.is_object())return R::fail("Unexpected history response");
+    auto integer=[](const Json& value,int64_t fallback){
+        auto raw=flex_string(value);int64_t n=0;auto [end,ec]=std::from_chars(raw.data(),raw.data()+raw.size(),n);
+        return ec==std::errc{}&&end==raw.data()+raw.size()?n:fallback;
+    };
+    if(!mc.get("offset").is_null()&&integer(mc.get("offset"),-1)!=start)return R::fail("Server did not return the requested history page");
+    HistoryPage page;int received=0;const auto& rows=mc.get("Metadata");
+    if(rows.is_array()&&rows.size()>size_t(size))return R::fail("Server did not paginate watch history");
+    const auto account=std::to_string(account_id);
+    auto append=[&](const Json& row){
+        ++received;if(flex_string(row.get("accountID"))!=account)return;
+        auto item=parse_item(row);item.last_viewed_at=integer(row.get("viewedAt"),0);
+        if(item.last_viewed_at>0&&item.last_viewed_at<=253402300799LL&&!item.rating_key.empty()&&(item.type=="movie"||item.type=="episode"))page.items.push_back(std::move(item));
+    };
+    if(rows.is_object())append(rows);else if(rows.is_array())for(const auto& row:rows.items())append(row);
+    else if(!rows.is_null()||integer(mc.get("size"),0)>0)return R::fail("Unexpected history entries");
+    std::stable_sort(page.items.begin(),page.items.end(),[](const auto& a,const auto& b){return a.last_viewed_at>b.last_viewed_at;});
+    page.next=start+received;const auto total=integer(mc.get("totalSize"),-1);
+    page.more=received>0&&page.next<=1000000&&(total>=0?page.next<total:received==size);
+    return R::ok(std::move(page));
 }
 
 Result<bool> PlexServer::mark_watched(const std::string& rating_key) {

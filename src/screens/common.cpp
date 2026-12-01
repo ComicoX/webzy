@@ -17,7 +17,7 @@ std::string item_subtitle(const plex::MediaItem& it) {
     return {};
 }
 
-std::string item_ratings(const plex::MediaItem& it) {
+std::string item_ratings(const plex::MediaItem& it,bool include_personal) {
     std::string ratings;
     auto score=[&](double v,const std::string& source,std::string label){
         if(!std::isfinite(v)||v<0||v>10)return;
@@ -30,7 +30,7 @@ std::string item_ratings(const plex::MediaItem& it) {
         int n=int(std::lround(v*10));
         ratings+=label+" "+(rt?std::to_string(n)+"%":std::to_string(n/10)+"."+std::to_string(n%10)+"/10");
     };
-    score(it.rating,it.rating_image,"Critic");score(it.audience_rating,it.audience_rating_image,"Audience");score(it.user_rating,"","Your rating");
+    score(it.rating,it.rating_image,"Critic");score(it.audience_rating,it.audience_rating_image,"Audience");if(include_personal)score(it.user_rating,"","Your rating");
     return ratings;
 }
 

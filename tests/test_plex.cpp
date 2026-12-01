@@ -16,6 +16,30 @@ void run_plex_tests() {
     plex::ClientIdentity id;
     id.client_id = "test-client";
     {
+        FakeHttp http;plex::PlexServer srv(http,id,"https://server","profile-token");
+        http.on("PUT","/:/rate",200,"");http.on("PUT","/actions/removeFromContinueWatching",200,"");
+        CHECK(srv.rate_item("101",8)&&http.log.back().url.find("rating=8")!=std::string::npos,"rating writes exact Plex score");
+        CHECK(srv.rate_item("101",-1)&&http.log.back().url.find("rating=-1")!=std::string::npos,"rating removal uses clear value");
+        CHECK(!srv.rate_item("101",11)&&!srv.rate_item("",5),"invalid rating rejected");
+        CHECK(srv.remove_continue_watching("101")&&http.log.back().url.find("ratingKey=101")!=std::string::npos&&http.count("scrobble")==0,"remove Continue Watching uses separate endpoint");
+        http.on("GET","/status/sessions/history/all",200,R"({"MediaContainer":{"totalSize":5,"Metadata":[{"ratingKey":"101","type":"movie","title":"Own movie","viewedAt":1700000000,"accountID":1},{"ratingKey":"102","type":"episode","title":"Other profile","viewedAt":1699999999,"accountID":2},{"ratingKey":"103","type":"movie","title":"Unknown profile","viewedAt":1699999998}]}})");
+        auto h=srv.watch_history(1,0,3);
+        CHECK(h&&h->items.size()==1&&h->items[0].rating_key=="101"&&h->next==3&&h->more,"history excludes foreign or unknown account and pages by raw count");
+        CHECK(http.log.back().url.find("accountID=1")!=std::string::npos&&FakeHttp::header(http.log.back(),"X-Plex-Token")=="profile-token","history scoped to active Plex token and account");
+        CHECK(FakeHttp::header(http.log.back(),"X-Plex-Container-Start")=="0"&&FakeHttp::header(http.log.back(),"X-Plex-Container-Size")=="3","history uses Plex paging headers");
+        http.on("GET","/status/sessions/history/all",200,R"({"MediaContainer":{"offset":0,"totalSize":5,"Metadata":[]}})");
+        CHECK(!srv.watch_history(1,3,3),"history rejects incorrect page offset");
+        CHECK(!srv.watch_history(0,0,40),"unscoped history forbidden");
+        http.on("GET","/resources",200,kResources);plex::PlexTv tv(http,id);
+        auto owner=tv.history_account("profile-token","srv-1","");CHECK(owner&&*owner==1,"owned server history uses local owner ID");
+        CHECK(!tv.history_account("profile-token","missing",""),"unverified server history rejected");
+        http.on("GET","/resources",200,R"([{"name":"Shared","provides":"server","clientIdentifier":"shared","owned":false,"connections":[{"uri":"https://server"}]}])");
+        http.on("GET","/api/v2/user",200,R"({"uuid":"child","id":123})");
+        auto child=tv.history_account("profile-token","shared","child");CHECK(child&&*child==123,"shared profile history uses verified account identity");
+        CHECK(!tv.history_account("profile-token","shared","different"),"profile identity mismatch fails closed");
+    }
+
+    {
         auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"901","type":"movie","title":"Example","editionTitle":"Director's Cut","duration":90000,"viewOffset":12000,"Media":[{"id":"a","videoResolution":"1080","videoCodec":"h264","Part":[{"id":11,"key":"/part/11"}]},{"id":"b","duration":100000,"videoResolution":"4k","videoCodec":"hevc","audioCodec":"eac3","bitrate":24000,"Part":[{"id":22,"key":"/part/22","Stream":[{"id":23,"streamType":1,"displayTitle":"Dolby Vision"},{"id":24,"streamType":2}]}]},{"id":"c","Part":[{"key":"/part/31"},{"key":"/part/32"}]}]})"));
         CHECK(item.edition_title=="Director's Cut"&&item.hdr.empty()&&item.versions[1].hdr=="Dolby Vision","edition and per-version HDR parsed independently");
         auto v=plex::select_media_version(item,1);

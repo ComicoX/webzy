@@ -8,6 +8,7 @@
 struct NullRenderer : ui::IRenderer {
     std::vector<std::string> texts;
     std::vector<int> text_positions_y;
+    std::vector<std::pair<ui::Rect,ui::Color>> scanlines;
     int text_y(const std::string& s) const {
         for (size_t i=0;i<texts.size();++i) if(texts[i]==s) return text_positions_y[i];
         return -1;
@@ -25,8 +26,8 @@ struct NullRenderer : ui::IRenderer {
         for (auto& t : texts) if (t.find(s) != std::string::npos) return true;
         return false;
     }
-    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); glass_prompt=false; }
-    void fill_rect(ui::Rect, ui::Color) override { ++fills; }
+    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); scanlines.clear(); glass_prompt=false; }
+    void fill_rect(ui::Rect rc, ui::Color c) override { ++fills; if(rc.h==1)scanlines.emplace_back(rc,c); }
     void stroke_rect(ui::Rect, ui::Color, int) override {}
     void fill_round_rect(ui::Rect rc, int, ui::Color c) override {
         ++fills;

@@ -1,4 +1,5 @@
 // End-to-end flows: the real App, real screens, real Plex client; fake network and renderer.
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -16,6 +17,7 @@
 #include "util/log.h"
 #include "util/strutil.h"
 #include "ui/widgets.h"
+#include "ui/theme.h"
 
 using ui::Key;
 
@@ -262,14 +264,25 @@ void test_show_resume_selection(){
     CHECK(t.shows("Are you sure you want to mark this season as watched?")&&t.shows("Season 2"),"season watched action belongs to overview and targets highlighted season");
     t.key(Key::Right);t.key(Key::Ok);t.tick();t.tick();t.tick();
     CHECK(t.http.count("/:/scrobble")==before+1&&t.http.count("key=820")>=1,"confirming season marks season by its own rating key");
+    t.http.on("PUT","/:/rate",200,"");
+    t.key(Key::Right);t.key(Key::Ok);t.key(Key::Ok);CHECK(t.shows("Your rating — show"),"overview offers series rating separately from season watched action");
+    for(int i=0;i<6;++i)t.key(Key::Right);t.key(Key::Ok);t.tick();
+    CHECK(t.http.count("key=800&rating=7")==1,"series rating targets exact show key");
+    t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Your rating — season"),"selected season has its own rating action");
+    for(int i=0;i<5;++i)t.key(Key::Right);t.key(Key::Ok);t.tick();
+    CHECK(t.http.count("key=820&rating=6")==1,"season rating targets highlighted season key");
     t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();t.tick();
     CHECK(t.shows("Season 2")&&t.shows("E2  Started episode"),"entering preferred season opens top tabs and episode cards");
     CHECK(t.shows("Resume target"),"episode browser preselects in-progress episode");
     t.key(Key::Up);t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);
     CHECK(t.shows("Are you sure you want to mark this episode as watched?"),"episode watched confirmation uses episode type");
     t.key(Key::Back);t.key(Key::Right);
-    CHECK(t.shows("Mark episode watched")&&!t.shows("Mark season watched"),"episode browser has no season watched action");
-    t.key(Key::Ok);CHECK(t.shows("Are you sure you want to mark this episode as watched?"),"rightmost watched action remains episode-only");t.key(Key::Back);
+    CHECK(t.shows("More")&&!t.shows("Mark season watched"),"episode browser adds rating without adding a season watched action");
+    t.key(Key::Ok);t.key(Key::Ok);CHECK(t.shows("Your rating — episode"),"episode rating picker is available");
+    for(int i=0;i<8;++i)t.key(Key::Right);t.key(Key::Ok);t.tick();
+    CHECK(t.http.count("key=822&rating=9")==1,"episode rating targets selected episode key");
+    t.key(Key::Left);CHECK(t.shows("Mark episode watched")&&!t.shows("Mark season watched"),"watched action remains episode-only");
+    t.key(Key::Ok);CHECK(t.shows("Are you sure you want to mark this episode as watched?"),"watched action still confirms episode type");t.key(Key::Back);
     t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();
     CHECK(t.player.last_url.find("/822/")!=std::string::npos,"OK on focused episode resumes playback directly");
 }
@@ -869,6 +882,15 @@ void test_catalog_local_match(){
     ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,cloud));t.tick();t.tick();t.tick();
     CHECK(t.shows("Resume from 2:00")&&t.shows("A film."),"matching cloud title automatically opens playable library details");
     t.key(Key::Right);CHECK(t.shows("Start over"),"start over icon exposes its focused label");
+    t.http.on("PUT","/actions/addToWatchlist",200,"");t.http.on("PUT","/actions/removeFromWatchlist",204,"");
+    t.key(Key::Right);t.key(Key::Right);
+    CHECK(t.shows("More")&&!t.shows("Remove from Watchlist"),"owned movie has More rather than a standalone Watchlist control");
+    t.key(Key::Ok);CHECK(t.shows("Rate")&&t.shows("Remove from Watchlist"),"owned movie More offers the current Watchlist action");
+    t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.http.count("/actions/removeFromWatchlist")==1&&t.http.count("ratingKey=cloud-match")>=1,"Watchlist removal uses the matched cloud identity");
+    t.key(Key::Ok);CHECK(t.shows("Add to Watchlist"),"More updates to Add after successful removal");
+    t.frame();t.app->on_pointer_click(960,590);t.tick();
+    CHECK(t.http.count("/actions/addToWatchlist")==1,"pointer adds owned movie to Watchlist from More");
     t.key(Key::Back);CHECK(t.shows("Continue Watching"),"back from auto-matched search detail returns directly to prior screen");
 }
 
@@ -1192,6 +1214,69 @@ void test_video_frames_and_resume_guard() {
     u.key(Key::Down); u.key(Key::Right); u.key(Key::Ok); u.tick();
     u.key(Key::Ok);
     CHECK(u.player.duration_ms() == 9000000 && u.player.position_ms() == 7200000, "Media duration used when the item has none");
+}
+
+void test_personal_ratings_history(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    t.http.on("GET","/library/metadata/991",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"991","type":"movie","title":"Rating test","rating":9.1,"ratingImage":"rottentomatoes://image.rating.ripe","audienceRating":8.4,"audienceRatingImage":"rottentomatoes://image.rating.upright","userRating":7,"duration":120000,"Media":[{"Part":[{"key":"/part/file"}]}]}]}})");
+    t.http.on("PUT","/:/rate",200,"");t.http.on("PUT","/actions/removeFromContinueWatching",200,"");
+    plex::MediaItem item;item.rating_key="991";item.type="movie";item.title="Rating test";
+    c.nav.push(std::make_unique<screens::DetailScreen>(c,item,std::nullopt,std::string{},true));t.tick();t.tick();
+    auto star_areas=[&]{
+        t.frame();std::array<int,5> areas{};
+        const int provider_y=t.r.text_y("Rotten Tomatoes Critic 91%   |   Rotten Tomatoes Audience 84%");
+        const int y=provider_y+34+2,first=ui::kMargin+360+60+12;
+        if(provider_y<0)return areas;
+        for(const auto& [rc,color]:t.r.scanlines){
+            if(color.r!=ui::theme::kAccent.r||color.g!=ui::theme::kAccent.g||color.b!=ui::theme::kAccent.b||rc.y<y||rc.y>y+24)continue;
+            for(int i=0;i<5;++i)if(rc.x>=first+i*29-12&&rc.x+rc.w<=first+i*29+13)areas[i]+=rc.w;
+        }
+        return areas;
+    };
+    const auto initial=star_areas();
+    CHECK(!t.r.has("Rate")&&!t.r.has_part("Your rating"),"detail displays a separate star row without a Rate button or numeric rating");
+    CHECK(initial[0]>0&&t.r.text_y("Rotten Tomatoes Critic 91%   |   Rotten Tomatoes Audience 84%")>=0,"personal stars appear beneath the provider ratings");
+    CHECK(initial[0]>0&&initial[0]==initial[1]&&initial[1]==initial[2]&&initial[3]>0&&initial[3]<initial[2]&&initial[4]==0,"7/10 draws three full stars, one half star and one empty star");
+    t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Ok);
+    CHECK(t.shows_part("Your rating —"),"remote opens rating picker");t.key(Key::Right);t.key(Key::Ok);t.tick();
+    CHECK(star_areas()[3]==initial[0]&&t.http.count("rating=8")==1,"remote saves selected personal rating");
+    t.key(Key::Ok);t.key(Key::Ok);CHECK(t.shows("4.0 / 5"),"rating opens on existing four-star selection");
+    t.key(Key::Left);CHECK(t.shows("3.5 / 5"),"left adjusts rating by half a star");t.key(Key::Back);
+    CHECK(t.http.count("/:/rate")==1&&star_areas()[3]==initial[0],"Back cancels draft without saving");
+    t.key(Key::Ok);t.key(Key::Ok);t.frame();t.app->on_pointer_click(1060,530);t.tick();
+    CHECK(t.http.count("rating=7")==1&&star_areas()==initial,"pointer selects left half of fourth star");
+    t.key(Key::Ok);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK((star_areas()==std::array<int,5>{})&&t.http.count("rating=-1")==1,"remote removes personal rating");
+    t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.http.count("removeFromContinueWatching")==1&&t.http.count("scrobble")==0,"remove from Continue Watching preserves watched state");
+    t.http.on("GET","/status/sessions/history/all",200,R"({"MediaContainer":{"totalSize":3,"Metadata":[{"ratingKey":"991","type":"movie","title":"History movie","viewedAt":1700000000,"accountID":1},{"ratingKey":"992","type":"episode","title":"History episode","viewedAt":1699999999,"accountID":1},{"ratingKey":"993","type":"movie","title":"Foreign title","viewedAt":1699999998,"accountID":2}]}})");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<5;++i)t.key(Key::Down);
+    CHECK(t.shows("Watch history"),"account settings includes history");t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
+    CHECK(t.shows("History movie")&&t.shows("History episode")&&!t.shows("Foreign title"),"history displays only active account movies and episodes");
+    t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows("History movie")&&!t.shows("History episode"),"movie filter applies to loaded history");
+    t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.shows("Rating test"),"history entry opens normal details");
+}
+
+void test_watch_history_scroll(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    std::string first=R"({"MediaContainer":{"offset":0,"totalSize":11,"Metadata":[)";
+    for(int i=0;i<8;++i){if(i)first+=",";first+="{\"ratingKey\":\""+std::to_string(500+i)+"\",\"type\":\"movie\",\"title\":\"History row "+std::to_string(i)+"\",\"viewedAt\":"+std::to_string(1700000000-i)+",\"accountID\":1}";}
+    first+="]}}";
+    t.http.on("GET","/status/sessions/history/all",200,first);
+    c.nav.push(std::make_unique<screens::WatchHistoryScreen>(c));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.shows("History row 0")&&!t.shows("Next page")&&!t.shows("Previous page"),"history is a continuous list, not page controls");
+    CHECK(t.http.count("/status/sessions/history/all")==1,"history waits for scrolling before loading more rows");
+    t.http.on("GET","/status/sessions/history/all",200,R"({"MediaContainer":{"offset":8,"totalSize":11,"Metadata":[{"ratingKey":"600","type":"episode","title":"Older episode","viewedAt":1699999991,"accountID":1},{"ratingKey":"601","type":"movie","title":"Older movie","viewedAt":1699999990,"accountID":1},{"ratingKey":"602","type":"movie","title":"Private foreign row","viewedAt":1699999989,"accountID":2}]}})");
+    for(int i=0;i<10;++i){t.app->on_scroll(-1);t.tick();t.frame();}
+    CHECK(t.shows("Older episode")&&t.shows("Older movie")&&!t.shows("Private foreign row"),"wheel scroll appends next server batch and excludes other accounts");
+    CHECK(t.http.count("/status/sessions/history/all")==2,"scroll prefetches next batch exactly once");
+    bool offset_ok=false;for(const auto& req:t.http.log)if(req.url.find("/status/sessions/history/all")!=std::string::npos&&FakeHttp::header(req,"X-Plex-Container-Start")=="8")offset_ok=true;
+    CHECK(offset_ok,"scroll advances by raw server record count");
+    for(int i=0;i<10;++i){t.key(Key::Up);t.frame();}
+    CHECK(t.shows("History row 0"),"previously loaded rows remain available when scrolling back");
+    t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("Older episode")&&!t.shows("History row 0"),"episode filter searches across all accumulated batches");
+    CHECK(t.http.count("/status/sessions/history/all")==2,"end of history does not repeatedly request exhausted batches");
 }
 
 void test_movie_versions(){
@@ -1888,6 +1973,8 @@ void run_app_tests() {
     test_catalog_local_match();
     test_catalog_guid_fallback();
     test_detail_and_playback();
+    test_personal_ratings_history();
+    test_watch_history_scroll();
     test_movie_versions();
     test_episode_versions();
     test_library_paging();

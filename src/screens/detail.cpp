@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 
 #include "screens/screens.h"
 #include "plex/resume_selection.h"
@@ -17,6 +18,26 @@ void check_icon(IRenderer& r,int cx,int cy,Color ink){
     for(int j=0;j<12;++j)r.fill_round_rect({cx-20+j,cy+j-3,6,6},2,ink);
     for(int j=0;j<24;++j)r.fill_round_rect({cx-9+j,cy+8-j,6,6},2,ink);
 }
+template<int Radius> void draw_star(IRenderer& r,int cx,int cy,int amount){
+    // Rasterize each star size once; no glyph or font dependency.
+    struct Span{int x,y,w;};
+    static const auto spans=[] {
+        std::vector<Span> result;double px[10],py[10];
+        for(int i=0;i<10;++i){const double angle=-1.57079632679+i*0.628318530718,radius=i%2?Radius*20.0/47:Radius;px[i]=radius*std::cos(angle);py[i]=radius*std::sin(angle);}
+        for(int y=-Radius;y<=Radius;++y){
+            std::vector<double> xs;
+            for(int i=0;i<10;++i){int j=(i+1)%10;if((py[i]<=y&&py[j]>y)||(py[j]<=y&&py[i]>y))xs.push_back(px[i]+(y-py[i])*(px[j]-px[i])/(py[j]-py[i]));}
+            std::sort(xs.begin(),xs.end());
+            for(size_t i=0;i+1<xs.size();i+=2){int l=int(std::ceil(xs[i])),rr=int(std::floor(xs[i+1]))+1;if(rr>l)result.push_back({l,y,rr-l});}
+        }
+        return result;
+    }();
+    for(const auto& span:spans){
+        r.fill_rect({cx+span.x,cy+span.y,span.w,1},theme::kBar);
+        const int fill=amount==2?span.w:amount==1?std::clamp(-span.x,0,span.w):0;
+        if(fill>0)r.fill_rect({cx+span.x,cy+span.y,fill,1},theme::kAccent);
+    }
+}
 }  // namespace
 
 const plex::MediaItem* DetailScreen::selected_overview_season() const {
@@ -30,8 +51,8 @@ std::vector<DetailScreen::Button> DetailScreen::buttons() const {
     std::vector<Button> b;
     if (!item_.playable()) {
         if (loaded_&&!tv_view_&&item_.type!="show") b.push_back({item_.watched() ? "Mark as unwatched" : "Mark as watched", 0, true});
-        if(loaded_)if(const auto* season=selected_overview_season())b.push_back({season->watched()?"Mark season unwatched":"Mark season watched",0,true,false,true});
-        if(loaded_&&item_.type=="show"&&(!item_.guids.empty()||!item_.guid.empty()||!cloud_key_.empty()))b.push_back({!watchlist_known_?"Watchlist …":watchlisted_?"Remove from Watchlist":"Add to Watchlist",0,false,true});
+        if(loaded_)if(const auto* season=selected_overview_season())b.push_back({season->watched()?"Mark season unwatched":"Mark season watched",0,true,true});
+        if(loaded_&&(item_.type=="show"||item_.type=="season"||item_.type=="movie"||item_.type=="episode")&&!item_.rating_key.empty())b.push_back({"More",0,false,false,false,true});
         return b;
     }
     const bool resumable = item_.view_offset_ms > 0 && (item_.duration_ms == 0 || item_.view_offset_ms < item_.duration_ms * 95 / 100);
@@ -43,12 +64,85 @@ std::vector<DetailScreen::Button> DetailScreen::buttons() const {
     }
     b.push_back({item_.watched() ? "Mark episode unwatched" : "Mark episode watched", 0, true});
     if(item_.type!="episode")b.back().label=item_.watched()?"Mark unwatched":"Mark watched";
-    if(loaded_&&(item_.type=="movie"||tv_view_)&&(!(tv_view_?series_:item_).guids.empty()||!(tv_view_?series_:item_).guid.empty()||!cloud_key_.empty()))b.push_back({!watchlist_known_?"Watchlist …":watchlisted_?"Remove from Watchlist":"Add to Watchlist",0,false,true});
-    if(loaded_&&plex::supports_version_selection(item_)&&item_.versions.size()>1&&std::any_of(item_.versions.begin(),item_.versions.end(),plex::selectable_version))b.push_back({"Version",0,false,false,false,true});
+    if(loaded_&&plex::supports_version_selection(item_)&&item_.versions.size()>1&&std::any_of(item_.versions.begin(),item_.versions.end(),plex::selectable_version))b.push_back({"Version",0,false,false,true});
+    if(loaded_&&(item_.type=="movie"||item_.type=="episode")&&!item_.rating_key.empty())b.push_back({"More",0,false,false,false,true});
     return b;
 }
 
+std::vector<std::pair<std::string,int>> DetailScreen::more_actions() const {
+    std::vector<std::pair<std::string,int>> actions;
+    actions.emplace_back("Rate",0);
+    if(selected_overview_season())actions.emplace_back("Rate season",1);
+    if(from_continue_&&!continue_key_.empty()&&item_.rating_key==continue_key_)actions.emplace_back("Remove from Continue Watching",2);
+    const auto& title=tv_view_?series_:item_;
+    if((item_.type=="movie"||item_.type=="show"||tv_view_)&&(!title.guids.empty()||!title.guid.empty()||!cloud_key_.empty()))
+        actions.emplace_back(watchlist_busy_?"Updating Watchlist…":!watchlist_known_?"Watchlist state unavailable":watchlisted_?"Remove from Watchlist":"Add to Watchlist",3);
+    return actions;
+}
+void DetailScreen::open_more(){more_focus_=0;more_menu_=true;}
+void DetailScreen::activate_more(){
+    const auto actions=more_actions();
+    more_menu_=false;
+    if(more_focus_<0||more_focus_>=int(actions.size()))return;
+    const int action=actions[more_focus_].second;
+    if(action==2)remove_continue();
+    else if(action==3){if(watchlist_known_&&!cloud_key_.empty())update_watchlist(!watchlisted_);else hint_="Watchlist state unavailable";}
+    else open_rating(action==1);
+}
+void DetailScreen::draw_more(IRenderer& r){
+    const auto actions=more_actions();
+    const int height=128+actions.size()*78,y=(kScreenH-height)/2;
+    hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
+    r.fill_round_rect({530,y,860,height},22,theme::kPanel);
+    r.draw_text("More actions",570,y+28,37,theme::kText);
+    for(int i=0;i<int(actions.size());++i){
+        Rect rc{560,y+92+i*78,800,68};const bool focus=i==more_focus_;
+        r.fill_round_rect(rc,12,focus?theme::kAccent:theme::kPanelLight);
+        r.draw_text(actions[i].first,rc.x+24,rc.y+16,28,focus?theme::kAccentText:theme::kText,Align::Left,rc.w-48);
+        add_hit(rc,8100+i);
+    }
+}
+void DetailScreen::open_rating(bool season){
+    if(rating_busy_)return;
+    const auto* target=season?selected_overview_season():&item_;if(!target||target->rating_key.empty())return;
+    rating_target_=*target;rating_menu_=true;
+    rating_value_=rating_focus_=target->user_rating>=0?std::clamp(int(std::lround(target->user_rating)),0,10):1;
+}
+void DetailScreen::draw_rating(IRenderer& r){
+    hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
+    r.fill_round_rect({450,315,1020,450},24,theme::kPanel);
+    r.draw_text("Your rating — "+rating_target_->type,960,352,40,theme::kText,Align::Center);
+    r.draw_text(rating_target_->pretty_title(),960,409,28,theme::kTextDim,Align::Center,900);
+    const int value=rating_value_;
+    for(int star=0;star<5;++star){
+        const int cx=720+star*120,cy=530,amount=std::clamp(value-2*star,0,2);
+        draw_star<47>(r,cx,cy,amount);
+        if(rating_focus_>=0&&star==std::max(0,value-1)/2)
+            r.fill_round_rect({cx-22,583,44,4},2,theme::kAccent);
+        add_hit({cx-60,475,60,110},8001+star*2);add_hit({cx,475,60,110},8002+star*2);
+    }
+    r.draw_text(std::to_string(value/2)+(value%2?".5":".0")+" / 5",960,598,30,theme::kText,Align::Center);
+    Rect remove{590,657,350,68},cancel{980,657,350,68};draw_button(r,remove,"Remove rating",rating_focus_==-1);draw_button(r,cancel,"Cancel",rating_focus_==-2);add_hit(remove,8011);add_hit(cancel,8012);
+}
+void DetailScreen::choose_detail_option(int value){
+    if(!rating_menu_){choose_version(value);return;}
+    rating_menu_=false;if(!rating_target_||rating_busy_)return;
+    auto target=*rating_target_;rating_target_.reset();rating_busy_=true;auto srv=ctx_.server;
+    ctx_.exec.async<util::Result<bool>>([srv,target,value]{return srv->rate_item(target.rating_key,value);},[this,target,value](auto result){
+        rating_busy_=false;if(!result){error_="Could not update rating: "+result.error;return;}
+        auto update=[&](plex::MediaItem& item){if(item.rating_key==target.rating_key)item.user_rating=value;};
+        update(item_);update(series_);for(auto& i:children_)update(i);for(auto& i:seasons_)update(i);for(auto& i:episodes_)update(i);
+        error_.clear();hint_=value<0?"Rating removed":"Rating saved";
+    },life_);
+}
+void DetailScreen::remove_continue(){
+    if(continue_busy_||!from_continue_||item_.rating_key!=continue_key_)return;
+    continue_busy_=true;auto srv=ctx_.server;auto key=continue_key_;
+    ctx_.exec.async<util::Result<bool>>([srv,key]{return srv->remove_continue_watching(key);},[this](auto result){continue_busy_=false;if(!result){error_="Could not remove from Continue Watching: "+result.error;return;}from_continue_=false;ctx_.nav.pop();},life_);
+}
+
 void DetailScreen::open_versions(){
+    rating_menu_=false;rating_target_.reset();
     OptionsMenu::Columns cols;
     for(size_t i=0;i<item_.versions.size()&&cols[0].size()<100;++i)if(plex::selectable_version(item_.versions[i]))cols[0].push_back({plex::version_label(item_.versions[i],i),int(i),i==item_.media_index});
     version_menu_.set_titles({item_.type=="episode"?"Episode version":"Movie version","",""});version_menu_.open(cols,0);
@@ -310,7 +404,24 @@ void DetailScreen::update_watchlist(bool add){
     ctx_.exec.async<util::Result<bool>>([tv,token,key,add]()mutable{return tv.set_watchlist(token,key,add);},[this,add](auto r){watchlist_busy_=false;if(r)watchlisted_=add;hint_=r?(add?"Added to Watchlist":"Removed from Watchlist"):r.error;},life_);
 }
 void DetailScreen::on_key(Key k) {
-    if(version_menu_.is_open()){int c=0,v=0;if(version_menu_.on_key(k,&c,&v))choose_version(v);return;}
+    if((continue_busy_||rating_busy_)&&k!=Key::Back)return;
+    if(more_menu_){
+        if(k==Key::Back)more_menu_=false;
+        else if(k==Key::Up)more_focus_=std::max(0,more_focus_-1);
+        else if(k==Key::Down)more_focus_=std::min(int(more_actions().size())-1,more_focus_+1);
+        else if(k==Key::Ok)activate_more();
+        return;
+    }
+    if(rating_menu_){
+        if(k==Key::Back||(k==Key::Ok&&rating_focus_==-2)){rating_menu_=false;rating_target_.reset();return;}
+        if(k==Key::Left){if(rating_focus_==-2)rating_focus_=-1;else if(rating_focus_>=0)rating_focus_=std::max(0,rating_focus_-1);}
+        if(k==Key::Right){if(rating_focus_==-1)rating_focus_=-2;else if(rating_focus_>=0)rating_focus_=std::min(10,rating_focus_+1);}
+        if(k==Key::Down&&rating_focus_>=0)rating_focus_=-1;
+        if(k==Key::Up&&rating_focus_<0)rating_focus_=rating_value_;
+        if(rating_focus_>=0)rating_value_=rating_focus_;
+        if(k==Key::Ok)choose_detail_option(rating_focus_);return;
+    }
+    if(version_menu_.is_open()){int c=0,v=0;if(version_menu_.on_key(k,&c,&v))choose_detail_option(v);return;}
     if(confirm_watched_){
         if(k==Key::Back){confirm_watched_.reset();return;}
         if(k==Key::Left||k==Key::Right){confirm_yes_=k==Key::Right;return;}
@@ -344,15 +455,18 @@ void DetailScreen::on_key(Key k) {
     else if(k==Key::Up&&tv_view_)season_focus_=true;
     else if (k == Key::Down && !shelves().empty()) select_shelf(shelves().front());
     else if (k == Key::Ok && button_ >=0 && button_ < static_cast<int>(btns.size())) {
+        if (btns[button_].more){open_more();return;}
         if (btns[button_].version){open_versions();return;}
-        if (btns[button_].watchlist) {if(watchlist_known_)update_watchlist(!watchlisted_);else hint_="Watchlist state unavailable";return;}
         if (btns[button_].toggle_watched) { toggle_watched(btns[button_].season_watched); return; }
         play_selected(btns[button_].start_ms,button_==0);
     }
 }
 
-bool DetailScreen::on_pointer_click(int x,int y){if(version_menu_.is_open()){int c=0,v=0;if(version_menu_.choose_hit(hit_at(x,y)-7000,&c,&v))choose_version(v);else if(!version_menu_.inside(x,y))version_menu_.close();return true;}if(confirm_watched_&&hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return false;return Screen::on_pointer_click(x,y);}
+bool DetailScreen::on_pointer_click(int x,int y){if(more_menu_){const int id=hit_at(x,y);if(id>=8100&&id<8100+int(more_actions().size())){more_focus_=id-8100;activate_more();}else more_menu_=false;return true;}if(rating_menu_){int id=hit_at(x,y);if(id>=8001&&id<=8012){focus_hit(id);on_key(Key::Ok);}return true;}if(version_menu_.is_open()){int c=0,v=0;if(version_menu_.choose_hit(hit_at(x,y)-7000,&c,&v))choose_detail_option(v);else if(!version_menu_.inside(x,y))version_menu_.close();return true;}if(confirm_watched_&&hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return false;return Screen::on_pointer_click(x,y);}
 void DetailScreen::focus_hit(int id) {
+    if(continue_busy_||rating_busy_)return;
+    if(more_menu_){if(id>=8100&&id<8100+int(more_actions().size()))more_focus_=id-8100;return;}
+    if(rating_menu_){if(id>=8001&&id<=8012){rating_focus_=id<=8010?id-8000:id==8011?-1:-2;if(rating_focus_>=0)rating_value_=rating_focus_;}return;}
     if(version_menu_.is_open()){version_menu_.hover(id-7000);return;}
     if(confirm_watched_){if(id==6000||id==6001)confirm_yes_=id==6001;return;}
     if(tv_view_&&id>=5000&&id<5000+int(seasons_.size())){season_focus_=true;in_children_=false;if(id-5000!=season_index_)select_season(id-5000);return;}
@@ -448,24 +562,27 @@ void DetailScreen::draw(IRenderer& r) {
     if(!technical.empty()){r.draw_text(technical,x,y,20,theme::kTextDim,Align::Left,w);y+=27;}
     std::string tags;for(const auto& g:item_.genres){if(!tags.empty())tags+="  ·  ";tags+=g;}
     for(const auto& line:wrap_text(r,tags,25,w,3)){r.draw_text(line,x,y,25,theme::kTextDim,Align::Left,w);y+=31;}
-    const auto ratings=item_ratings(item_);
-    if(!ratings.empty()){r.draw_text(ratings,x,y,25,theme::kAccent,Align::Left,w);y+=34;}y+=10;
+    const auto ratings=item_ratings(item_,false);
+    if(!ratings.empty()){r.draw_text(ratings,x,y,25,theme::kAccent,Align::Left,w);y+=34;}
+    if(std::isfinite(item_.user_rating)&&item_.user_rating>=0&&item_.user_rating<=10){
+        const int value=std::clamp(int(std::lround(item_.user_rating)),0,10);
+        const int sx=x;
+        for(int i=0;i<5;++i)draw_star<12>(r,sx+12+i*29,y+14,std::clamp(value-i*2,0,2));
+        y+=31;
+    }
+    y+=10;
     for (const auto& l : wrap_text(r, item_.summary, 30, w, std::max(1,(posterY+posterH-100-y)/40))) { r.draw_text(l, x, y, 30, theme::kText); y += 40; }
 
     const auto btns = buttons();
     int bx = x;
     for (size_t i = 0; i < btns.size(); ++i) {
-        const int bw = (btns[i].watchlist||btns[i].toggle_watched||btns[i].label=="Start over")?90:std::min((w-24*std::max(0,static_cast<int>(btns.size())-1))/std::max(1,static_cast<int>(btns.size())),std::max(220, r.text_width(btns[i].label, 34) + 80));
-        if(btns[i].watchlist){
-            bool focus=!in_children_&&!season_focus_&&int(i)==button_;auto ink=focus?theme::kAccentText:theme::kText;
-            r.fill_round_rect({bx,posterY+posterH-90,bw,80},12,focus?theme::kAccent:theme::kPanelLight);
-            int cx=bx+bw/2,cy=posterY+posterH-50;
-            // Bookmark icon with a notched tail, drawn as vectors instead of font glyphs.
-            r.fill_rect({cx-15,cy-21,30,3},ink);r.fill_rect({cx-15,cy-21,3,42},ink);r.fill_rect({cx+12,cy-21,3,42},ink);
-            for(int j=0;j<13;++j){r.fill_rect({cx-12+j,cy+17-j/2,2,3},ink);r.fill_rect({cx+j,cy+11+j/2,2,3},ink);}
-            if(watchlist_known_){r.fill_rect({cx-8,cy-5,16,3},ink);if(!watchlisted_)r.fill_rect({cx-1,cy-12,3,16},ink);}
-            else r.draw_text("…",cx,cy-15,22,ink,Align::Center);
-            if(focus)r.draw_text(btns[i].label,cx,posterY+posterH+6,22,theme::kText,Align::Center);
+        const auto compact=[](const Button& b){return b.more||b.toggle_watched||b.label=="Start over";};
+        const int small=int(std::count_if(btns.begin(),btns.end(),compact));
+        const int wide=std::max(1,int(btns.size())-small);
+        const int budget=(w-24*std::max(0,int(btns.size())-1)-small*90)/wide;
+        const int bw=compact(btns[i])?90:std::min(budget,std::max(220,r.text_width(btns[i].label,34)+80));
+        if(btns[i].more){
+            Rect rc{bx,posterY+posterH-90,bw,80};bool focus=!in_children_&&!season_focus_&&int(i)==button_;r.fill_round_rect(rc,12,focus?theme::kAccent:theme::kPanelLight);auto ink=focus?theme::kAccentText:theme::kText;for(int j=-1;j<=1;++j)r.fill_round_rect({rc.x+rc.w/2+j*16-4,rc.y+36,8,8},4,ink);if(focus)r.draw_text("More",bx+bw/2,rc.y-30,20,theme::kText,Align::Center);
         }else if(btns[i].toggle_watched||btns[i].label=="Start over"){
             bool focus=!in_children_&&!season_focus_&&int(i)==button_;Rect rc{bx,posterY+posterH-90,bw,80};if(btns[i].toggle_watched){auto ink=focus?theme::kAccentText:theme::kText;r.fill_round_rect(rc,12,focus?theme::kAccent:theme::kPanelLight);int cx=rc.x+rc.w/2,cy=rc.y+rc.h/2;check_icon(r,cx,cy,ink);if(btns[i].season_watched?selected_overview_season()->watched():item_.watched())r.fill_round_rect({cx-15,cy+22,30,4},2,theme::kGreen);}else draw_button(r,rc,"↺",focus);
             if(focus)r.draw_text(btns[i].label,bx+bw/2,rc.y-30,20,theme::kText,Align::Center);
@@ -491,6 +608,8 @@ void DetailScreen::draw(IRenderer& r) {
     }
 
     if(version_menu_.is_open()){hits_.clear();version_menu_.draw(r,[this](Rect rc,int id){add_hit(rc,7000+id);});}
+    if(more_menu_)draw_more(r);
+    if(rating_menu_)draw_rating(r);
     if(confirm_watched_){
         hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
         Rect panel{440,350,1040,380};r.fill_round_rect(panel,22,theme::kPanel);

@@ -29,7 +29,7 @@ using ui::Key;
 // Shared text helpers for cards and lists.
 std::string item_title(const plex::MediaItem& it);
 std::string item_subtitle(const plex::MediaItem& it);
-std::string item_ratings(const plex::MediaItem& it);
+std::string item_ratings(const plex::MediaItem& it,bool include_personal=true);
 double item_progress(const plex::MediaItem& it);  // 0..1, or -1 when not started
 
 class LoginScreen final : public ui::Screen {
@@ -216,7 +216,8 @@ private:
 
 class DetailScreen final : public ui::Screen {
 public:
-    DetailScreen(AppContext& c, plex::MediaItem preview,std::optional<plex::MediaItem> cloud={},std::string preferred_episode={}) : Screen(c), item_(std::move(preview)), kids_(1000, 0),preferred_episode_(std::move(preferred_episode)) {
+    DetailScreen(AppContext& c, plex::MediaItem preview,std::optional<plex::MediaItem> cloud={},std::string preferred_episode={},bool from_continue=false) : Screen(c), item_(std::move(preview)), kids_(1000, 0),preferred_episode_(std::move(preferred_episode)) {
+        from_continue_=from_continue;if(from_continue_)continue_key_=item_.rating_key;
         if(cloud){cloud_key_=cloud->rating_key;watchlist_known_=cloud->watchlist_known;watchlisted_=cloud->watchlisted;}
     }
     DetailScreen(AppContext& c, plex::Person person):Screen(c),kids_(1000,0),person_(std::move(person)){}
@@ -227,9 +228,22 @@ public:
     void focus_hit(int id) override;
 private:
     bool on_pointer_click(int x,int y) override;
-    struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool watchlist=false; bool season_watched=false; bool version=false; };
+    struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool season_watched=false; bool version=false; bool more=false; };
     std::vector<Button> buttons() const;
     ui::OptionsMenu version_menu_;
+    bool more_menu_=false;
+    int rating_focus_=1,rating_value_=1,more_focus_=0;
+    std::vector<std::pair<std::string,int>> more_actions() const;
+    void open_more();
+    void activate_more();
+    void draw_more(ui::IRenderer&);
+    void draw_rating(ui::IRenderer&);
+    bool rating_menu_=false,rating_busy_=false,from_continue_=false,continue_busy_=false;
+    std::string continue_key_;
+    std::optional<plex::MediaItem> rating_target_;
+    void open_rating(bool season);
+    void choose_detail_option(int value);
+    void remove_continue();
     void open_versions();
     void choose_version(int index);
     const plex::MediaItem* selected_overview_season() const;
@@ -599,6 +613,26 @@ private:
     int focus_=0;
     std::string status_;
     std::optional<app::UpdateRelease> release_;
+};
+
+class WatchHistoryScreen final : public ui::Screen {
+public:
+    using Screen::Screen;
+    void on_enter() override;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    void load(int start);
+    void fetch(int start,int64_t account);
+    int64_t account_=0;
+    int next_=0,filter_=0,focus_=0,first_=0;
+    void update(int) override;
+    std::vector<std::pair<std::string,int64_t>> last_page_;
+    bool more_=false,busy_=false;
+    std::vector<plex::MediaItem> items_;
+    std::string error_;
+    std::vector<int> visible() const;
 };
 
 class SettingsScreen final : public ui::Screen {

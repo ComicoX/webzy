@@ -23,6 +23,7 @@ public:
     util::Result<Pin> create_pin();
     util::Result<PinStatus> check_pin(int64_t pin_id);
     util::Result<std::vector<ServerInfo>> servers(const std::string& token, net::Cancelled cancelled = {});
+    util::Result<int64_t> history_account(const std::string& token,const std::string& server_id,const std::string& profile_uuid);
     // Plex Home profiles. Both use the account (admin) token. A wrong PIN comes back as an
     // unauthorized() result.
     util::Result<std::vector<HomeUser>> home_users(const std::string& account_token);

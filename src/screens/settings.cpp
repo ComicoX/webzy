@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <ctime>
 
 #include "screens/screens.h"
 #include "ui/widgets.h"
@@ -25,6 +26,7 @@ size_t lang_index(const std::string& code) {
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
     const int marker_row=relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater());
+    if(row_==marker_row+7){if(ctx_.server)ctx_.nav.push(std::make_unique<WatchHistoryScreen>(ctx_));return;}
     if(row_==marker_row+6){language_choice_=st.skip_commercials;return;}
     if(row_==marker_row+4){st.show_collections=!st.show_collections;ctx_.save_settings();return;}
     if(row_==marker_row+5){st.show_playlists=!st.show_playlists;ctx_.save_settings();return;}
@@ -86,7 +88,7 @@ std::vector<int> SettingsScreen::group_rows() const {
         case 2:return {2,3,rr+3};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
         case 4:return {rr};
-        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}return rows;}
+        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(marker_row()+7);return rows;}
         default:return {};
     }
 }
@@ -207,6 +209,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Show Collections",st.show_collections?"On":"Off","Show the Collections button in movie and TV libraries."});
     rows.push_back({"Show Playlists",st.show_playlists?"On":"Off","Show Playlists in the navigation drawer."});
     rows.push_back({"Skip commercials",skip_options[st.skip_commercials],"Off, manual button, or automatically skip Plex-detected commercials."});
+    rows.push_back({"Watch history","Browse","View your recent plays on the active Plex server."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
     for(int i=0;i<(6);++i){
@@ -235,6 +238,81 @@ void SettingsScreen::draw(IRenderer& r) {
     if(shelf_setting_>=0){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({440,120,1040,840},22,theme::kPanel);r.draw_text("Home recommendations",960,155,40,theme::kText,Align::Center);int n=int(ctx_.home_shelves.size());int first=std::max(0,shelf_setting_-7);for(int i=first;i<=n&&i<first+8;++i){std::string label="Restore all shelves";if(i<n){auto& entry=ctx_.home_shelves[i];bool hidden=std::find(st.hidden_home_hubs.begin(),st.hidden_home_hubs.end(),entry.first)!=st.hidden_home_hubs.end();label=(hidden?"Off   ":"On   ")+entry.second;}Rect rc{490,230+(i-first)*86,940,72};draw_button(r,rc,label,i==shelf_setting_);add_hit(rc,500+i);}}
     if(profile_setting_>=0){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({440,120,1040,840},22,theme::kPanel);r.draw_text("Profiles on this device",960,155,40,theme::kText,Align::Center);if(profiles_loading_)r.draw_text("Loading profiles…",960,300,30,theme::kTextDim,Align::Center);else{if(!profile_error_.empty())r.draw_text(profile_error_,960,205,24,theme::kTextDim,Align::Center,900);int n=int(profiles_.size()),first=std::max(0,profile_setting_-7);for(int i=first;i<=n&&i<first+8;++i){std::string label="Restore all profiles";if(i<n){auto& p=profiles_[i];bool hidden=std::find(st.hidden_profiles.begin(),st.hidden_profiles.end(),p.uuid)!=st.hidden_profiles.end();label=(hidden?"Hidden   ":"Visible   ")+p.name+(p.uuid==ctx_.auth.profile_uuid?" (active)":"");}Rect rc{490,250+(i-first)*80,940,66};draw_button(r,rc,label,i==profile_setting_);add_hit(rc,600+i);}}}
     if(signout_choice_>=0){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({520,330,880,360},22,theme::kPanel);r.draw_text("Sign out of Plex?",960,380,44,theme::kText,Align::Center);r.draw_text("You will need to sign in again.",960,455,30,theme::kTextDim,Align::Center);for(int i=0;i<2;++i){Rect rc{570+i*400,560,380,80};draw_button(r,rc,i?"Sign out":"Cancel",i==signout_choice_);add_hit(rc,400+i);}}
+}
+
+void WatchHistoryScreen::on_enter(){load(0);}
+void WatchHistoryScreen::load(int start){
+    if(busy_||!ctx_.server)return;
+    busy_=true;error_.clear();
+    if(account_>0){fetch(start,account_);return;}
+    auto tv=ctx_.tv;auto token=ctx_.auth.token;auto server=ctx_.auth.server_id;auto profile=ctx_.auth.profile_uuid;
+    ctx_.exec.async<util::Result<int64_t>>([tv,token,server,profile]()mutable{return tv.history_account(token,server,profile);},[this,start](auto result){
+        if(!result){busy_=false;error_="Watch history unavailable: "+result.error;return;}account_=*result;fetch(start,account_);
+    },life_);
+}
+void WatchHistoryScreen::fetch(int start,int64_t account){
+    auto srv=ctx_.server;
+    ctx_.exec.async<util::Result<plex::PlexServer::HistoryPage>>([srv,start,account]{return srv->watch_history(account,start,40);},[this,start](auto result){
+        busy_=false;if(!result){error_="Watch history unavailable: "+result.error;return;}
+        std::vector<std::pair<std::string,int64_t>> signature;
+        for(const auto& item:result->items)signature.emplace_back(item.rating_key,item.last_viewed_at);
+        if(start>0&&!signature.empty()&&signature==last_page_){more_=false;error_="Server returned repeated history";return;}
+        last_page_=std::move(signature);
+        next_=result->next;more_=result->more&&next_>start;
+        for(auto& item:result->items)items_.push_back(std::move(item));
+        const int count=int(visible().size());if(focus_>=count+3)focus_=count?count+2:filter_;
+    },life_);
+}
+std::vector<int> WatchHistoryScreen::visible() const{
+    std::vector<int> out;for(int i=0;i<int(items_.size());++i)if(filter_==0||(filter_==1&&items_[i].type=="movie")||(filter_==2&&items_[i].type=="episode"))out.push_back(i);return out;
+}
+void WatchHistoryScreen::update(int){
+    if(busy_||!more_||!error_.empty())return;
+    const int n=int(visible().size());
+    if(n<7||focus_>=n-2)load(next_);
+}
+void WatchHistoryScreen::on_key(Key k){
+    if(k==Key::Back){ctx_.nav.pop();return;}
+    const auto indices=visible();int n=int(indices.size());
+    if(k==Key::Left){if(focus_<3)focus_=std::max(0,focus_-1);else focus_=filter_;}
+    if(k==Key::Right&&focus_<3)focus_=std::min(2,focus_+1);
+    if(k==Key::Up){if(focus_==3)focus_=filter_;else if(focus_>3)--focus_;}
+    if(k==Key::Down){if(focus_<3&&n)focus_=3;else if(focus_>=3&&focus_<2+n)++focus_;else if(!error_.empty()&&!busy_)focus_=3+n;}
+    if(k==Key::Ok){if(focus_<3){if(filter_!=focus_)first_=0;filter_=focus_;return;}if(focus_<3+n){auto item=items_[indices[focus_-3]];ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,std::move(item)));}else if(!error_.empty()&&!busy_)load(next_);}
+}
+void WatchHistoryScreen::focus_hit(int id){if(id>=0&&id<=int(visible().size())+3)focus_=id;}
+void WatchHistoryScreen::draw(IRenderer& r){
+    draw_background(r);draw_header(r,"Watch history",ctx_.auth.profile_name);
+    r.draw_text(ctx_.server?ctx_.server->name():"",kMargin,120,26,theme::kTextDim);
+    const char* labels[]={"All","Movies","Episodes"};
+    for(int i=0;i<3;++i){Rect rc{kMargin+i*250,165,230,60};draw_chip(r,rc,labels[i],focus_==i,filter_==i);add_hit(rc,i);}
+    if(busy_&&items_.empty()){r.draw_text("Loading watch history…",kMargin,270,32,theme::kTextDim);return;}
+    if(!error_.empty())r.draw_text(error_,kMargin,245,26,theme::kTextDim,Align::Left,1700);
+    const auto indices=visible();const int n=int(indices.size());
+    if(focus_>=3&&focus_<3+n){if(focus_-3<first_)first_=focus_-3;else if(focus_-3>=first_+5)first_=focus_-3-4;}
+    const int first=first_=std::clamp(first_,0,std::max(0,n-5));
+    if(n==0&&error_.empty()&&!more_)r.draw_text("No matching plays",kMargin,340,34,theme::kTextDim);
+    int y=error_.empty()?250:285;std::string previous_date;
+    for(int i=first;i<std::min(n,first+5);++i){
+        const auto& item=items_[indices[i]];
+        std::time_t time=static_cast<std::time_t>(item.last_viewed_at);std::tm local{};std::string date="Unknown date",clock;
+        if(static_cast<int64_t>(time)==item.last_viewed_at&&localtime_r(&time,&local)){
+            char buf[64];if(std::strftime(buf,sizeof(buf),"%d %b %Y",&local))date=buf;
+            if(std::strftime(buf,sizeof(buf),"%H:%M",&local))clock=buf;
+        }
+        if(date!=previous_date){r.draw_text(date,kMargin+12,y,23,theme::kTextDim);y+=29;previous_date=date;}
+        Rect rc{kMargin,y,kScreenW-2*kMargin,96};bool focused=focus_==i+3;
+        r.fill_round_rect(rc,14,focused?theme::kPanelLight:theme::kPanel);if(focused)r.fill_round_rect({rc.x+5,rc.y+12,5,rc.h-24},2,theme::kAccent);
+        auto tex=ctx_.images.get(ctx_.server->image_url(item.card_image(),108,162));if(tex)r.draw_texture_cover(tex,{rc.x+20,rc.y+8,54,81});
+        r.draw_text(item_title(item),rc.x+98,rc.y+8,32,theme::kText,Align::Left,1100);
+        auto subtitle=item_subtitle(item);if(item.type=="movie")subtitle=subtitle.empty()?"Movie":"Movie · "+subtitle;
+        r.draw_text(subtitle,rc.x+98,rc.y+51,25,theme::kTextDim,Align::Left,1100);
+        r.draw_text(clock,rc.x+rc.w-30,rc.y+31,26,theme::kTextDim,Align::Right,400);add_hit(rc,3+i);y+=101;
+    }
+    if(!error_.empty()){Rect retry{kMargin,945,300,70};draw_button(r,retry,"Retry",focus_==3+n);add_hit(retry,3+n);}
+    else if(busy_)r.draw_text("Loading more…",960,965,25,theme::kTextDim,Align::Center);
+    else if(!more_&&n&&first+5>=n)r.draw_text("End of history",960,965,25,theme::kTextDim,Align::Center);
+
 }
 
 }  // namespace screens

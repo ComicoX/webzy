@@ -54,6 +54,10 @@ public:
     util::Result<TimelineReply> report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
                                        int64_t duration_ms, const std::string& session = {},
                                        int audio_stream_id = -1, int subtitle_stream_id = -1);
+    util::Result<bool> rate_item(const std::string& key,int rating); // -1 clears a rating
+    util::Result<bool> remove_continue_watching(const std::string& key);
+    struct HistoryPage { std::vector<MediaItem> items; int next=0; bool more=false; };
+    util::Result<HistoryPage> watch_history(int64_t account_id,int start,int size);
     util::Result<bool> mark_watched(const std::string& rating_key);
     util::Result<bool> mark_unwatched(const std::string& rating_key);
 

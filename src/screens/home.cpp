@@ -231,7 +231,7 @@ void HomeScreen::on_key(Key k) {
         case Key::Back: ctx_.quit = true; break;
         case Key::Ok:
             if (row_ == 0 && cw_col_ < static_cast<int>(cw_.size())) {
-                ctx_.nav.push(std::make_unique<DetailScreen>(ctx_, cw_[cw_col_]));
+                ctx_.nav.push(std::make_unique<DetailScreen>(ctx_, cw_[cw_col_],std::nullopt,std::string{},true));
             } else if(row_>=2 && col<count) {
                 if(is_cloud(discovery_[row_-2]))ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,discovery_[row_-2].items[col]));
                 else ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,discovery_[row_-2].items[col]));

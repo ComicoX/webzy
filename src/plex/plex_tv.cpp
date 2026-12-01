@@ -2,6 +2,7 @@
 
 #include "plex/parse.h"
 #include <algorithm>
+#include <charconv>
 #include "util/strutil.h"
 
 namespace plex {
@@ -64,6 +65,28 @@ util::Result<std::vector<ServerInfo>> PlexTv::servers(const std::string& token, 
     auto j = util::parse_json(r.body);
     if (!j || !j->is_array()) return util::Result<std::vector<ServerInfo>>::fail("unexpected resources response");
     return util::Result<std::vector<ServerInfo>>::ok(parse_resources(*j));
+}
+
+util::Result<int64_t> PlexTv::history_account(const std::string& token,const std::string& server_id,const std::string& profile_uuid){
+    using R=util::Result<int64_t>;
+    if(token.empty()||server_id.empty())return R::fail("No active account or server");
+    auto list=servers(token);if(!list)return R::fail(list.error,list.http_status);
+    auto server=std::find_if(list->begin(),list->end(),[&](const auto& s){return s.client_identifier==server_id;});
+    if(server==list->end())return R::fail("Cannot verify history server");
+    // The local owner ID is 1, but only after verifying ownership with the active token.
+    if(server->owned&&profile_uuid.empty())return R::ok(1);
+    net::HttpRequest rq;rq.url=std::string(kApi)+"/user";rq.headers=common_headers(id_,token);rq.follow_redirects=false;rq.max_body_bytes=512*1024;
+    auto response=http_.send(rq);if(!response.ok())return http_fail<int64_t>(response);
+    auto j=util::parse_json(response.body);if(!j)return R::fail("Cannot verify history account");
+    if(!profile_uuid.empty()&&j->get("uuid").as_string()!=profile_uuid)return R::fail("Cannot verify active history profile");
+    if(server->owned){
+        if(j->get("restricted").as_bool())return R::fail("Cannot verify history owner");
+        return R::ok(1);
+    }
+    const auto raw=flex_string(j->get("id"));int64_t account=0;
+    auto [end,ec]=std::from_chars(raw.data(),raw.data()+raw.size(),account);
+    if(ec!=std::errc{}||end!=raw.data()+raw.size()||account<=1)return R::fail("Cannot verify history account");
+    return R::ok(account);
 }
 
 util::Result<std::vector<HomeUser>> PlexTv::home_users(const std::string& account_token) {
