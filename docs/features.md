@@ -1,73 +1,62 @@
 # Supported features and limitations
 
-Webzy targets Plex Media Server, including tuner-based Live TV. Jellyfin and Emby are outside the current scope.
+Webzy supports Plex on compatible rooted LG webOS 25 TVs and Linux x86-64. Emby and Jellyfin are not supported in this build.
 
-| Feature | Status |
+## Browsing
+
+- Plex sign-in, managed profiles, libraries, search, Discover and Watchlist.
+- Home recommendations, Continue Watching and Recently Added. Customize shelves in Interface settings.
+- Poster grid and list views with combined library filters and sorting. Available filters depend on the server.
+- Series and episode browsing, Cast & Crew, extras and related titles where Plex supplies them.
+- Personal half-star ratings, watched status and watch history for the selected account. Removing an item from Continue Watching does not mark it unwatched.
+- Existing collections and video playlists. Enable either in Settings → Interface (both off by default). Creating or editing collections and playlists is not supported.
+
+Discover filters browse available catalog pages. If Plex does not expose a browsable catalog, results are limited to available recommendations. Cloud-only titles may not have local playback or extras.
+
+## Playback
+
+| Feature | Notes |
 |---|---|
-| Account sign-in, managed profiles, libraries, search, VOD progress | Implemented |
-| Plex administrator playback termination | Stop on a termination response to the two-second timeline heartbeat (JSON/XML; actual network latency may vary); display the supplied reason until acknowledged, with UTF-8 validation and bounded multiline wrapping. Direct Play, transcoded VOD and Live TV; real PMS acceptance pending. |
-| Desktop playback and track controls | libmpv, optional hardware decoding (copy-back); optional server conversion after sustained software video decoding, outside Watch Together |
-| Discover and Watchlist | Cloud catalog browsing, unified search, metadata hydration, automatic local match and state-aware Watchlist action; live account verification pending |
-| Home recommendations | Promoted server and Discover shelves, deduplicated Recently Added; visibility settings under Interface; Watchlist stays in its own tab and Followers’ Favorites is excluded |
-| LG native video | Starfish buffer-feed; H.264, HEVC, VP9 and AV1 exercised on webOS 25 |
-| Native audio | AC3, E-AC3, AAC and PCM exercised; unsupported formats and boost above 100% may use stereo PCM conversion |
-| Live TV | Navigation entry appears only when the connected server reports an accessible DVR; Plex HLS, guide filters, pause/resume, time-shift, reorderable favorites and adjacent channel switching (Red/Blue or F1/F4) |
-| DVR | Recording destination and server-advertised preferences, rule editing, priorities, reported conflicts, history and date-grouped calendar agenda; completed local recordings can be played when Plex supplies a matching key; missing historical data cannot be recovered |
-| Watch Together | Host/join, library matching, room controls and synchronized playback; hardware edge cases need further validation |
-| Local details | Cast & Crew, playable Extras and local Related titles where supplied by Plex; selected-person credit filtering across accessible libraries; series overview with Seasons shelf; dedicated episode browser shared by season selection and Continue Watching, top season tabs and episode row reserved from initial draw, focus-driven episode synopsis, direct playback, and green episode watched badges; no whole-series watched action; season-wide watched action only on the series overview, episode-only watched action in the browser, and content-specific watched confirmations |
-| Movie and episode versions, movie editions | Select a supported movie or episode version from local details; show available resolution, HDR, codecs and bitrate. Preserve exact Plex media/part identity for playback, resume and transcoding. Edition names appear in local cards and details; separate Plex edition items keep their own metadata and progress. Explicit selections persist locally per connected server, active profile and exact movie/episode, including across app restarts while signed in. Details, autoplay and queue navigation restore an unambiguous available preference; otherwise use the normal destination default. Sign-out clears preferences. Watch Together does not use or save local preferences. No automatic edition discovery. |
-| Multipart playback | Play ordered files of one movie or episode version with a combined timeline, automatic transitions, cross-file seeking and resume. Each file requires a known positive duration. Plex progress is title-relative; direct-play and transcode sessions and track IDs are file-specific. No intermediate post-play or explicit watched marking. Multipart pre-play tracks and Watch Together are not supported. |
-| Episode switching | Previous/Next during standalone episode playback, including season boundaries, when the server returns ordered episode neighbors; fresh playback from zero, no room changes |
-| Play queue and autoplay | Same-show ordered episode queue, or ordered video playlist snapshot with movies and episodes; Up Next on natural completion or final credit skip, optional autoplay with Instant, 5, 10, 15 or 30-second countdown (default 10); no wrap at end or room media changes. Queues are local to the player, not Plex-managed play queues. |
-| Sleep timer | Optional dedicated clock control before Info, enabled via Settings → Playback → Allow sleep timer (Off by default). Off, 15/30/45/60/90/120 minutes or end of current movie/episode; real elapsed time, carries across automatic playback transitions, prevents autoplay on expiry and retires playback sessions. Timed durations also available in Live TV. Standalone playback only. webOS optionally requests TV standby after cleanup; firmware permissions and actual power-off remain unverified. |
-| Cinema and post-play | Optional Plex cinema mode (Off by default) with indented trailer count 0–5 (default 2) and server pre-rolls (Off by default), manual Watch Trailer in More, and independent post-play related movies or shows (On by default). Trailer sources follow server Extras and library settings. Cinema prefix applies only to standalone movies started at zero; recommendations follow standalone movie completion or a confirmed regular series finale, not intermediate episodes, playlist playback or rooms. Availability depends on server-provided playable clips and related titles. |
-| Collections and video playlists | Browse existing Plex collections in each movie/TV library and open their titles in standard details. Playlists in the drawer lists existing video playlists for the active profile; Play all or select an entry to start from zero in server order, preserving repeated entries. Settings → Interface offers independent Show Collections and Show Playlists toggles (both Off by default, stored on the device). Hiding either removes its navigation entry without modifying Plex data. Both regular and smart lists are browsed as returned by the server; list creation, editing, reordering and audio/photo playlists are not supported. |
-| Intro and credits skipping | Valid Plex metadata markers for movies/episodes; independent Off, Manual and Automatic compact translucent five-second prompts with integrated countdown, plus an intro season-premiere exception; non-final credit scenes preserved, final credits complete playback; standalone only, requires available server markers |
-| Seek thumbnails and chapters | Plex-advertised SD/HD previews for the selected part, asynchronous cached images during held-key preview and pointer hover, with a bounded BIF index prefetched when advertised and a one-second post-commit or idle-pointer preview. No preview requests for unindexed files; a direct-image 404 disables further direct probes for the affected file. The preview card sits immediately above the timeline and retains the last cached frame during replacement loading; with no image, only the timestamp is drawn there. Horizontal chapter shelf below playback controls and timeline ticks for more than two usable chapters, with direct chapter images or indexed previews and the existing seek route. Standalone chapter controls only; ambiguous chapter data is not reused across versions. Server-generated artwork required; no automatic thumbnail generation; multipart seek previews use the target file’s local offset when artwork is available. |
-| Playback information | Source metadata and server preparation response when available; active VOD session polling when information panel is open; XML-only responses and live-TV session polling remain limitations |
-| Library browsing | Combined server-side genre, watched/in-progress status, year, decade, content rating, personal rating, studio, resolution, HDR/SDR, edition, audio/subtitle language and title-prefix filters; expanded sorting, active filter count, staged Apply/Reset, and saved server/profile/library preferences for poster grid or list. Filter choices depend on the connected server and library type. Page and artwork prefetch, persistent artwork cache. Discover offers Type, Genre and Sort immediately; active filters open a continuous poster grid, attempt provider-advertised movie/show catalog sections with genre IDs and sorting, and prefetch additional pages alongside recommendation results. If section browsing is unavailable, recommendation pages remain the fallback; full global coverage is not guaranteed. Genres reported by the provider supplement the built-in common choices. |
-| Personal ratings and history | Edit or clear Plex personal ratings with a five-star, half-star selector in the compact More actions menu. Saved ratings appear as a smaller unlabeled star row below provider ratings on title details; local library titles also use More for adding to or removing from Watchlist. Cloud-only titles retain their primary Watchlist action. Account settings offer continuously scrolling, date-grouped watch history for the selected server and verified active account, with automatic loading of older records, movie/episode filters and title details. History availability depends on server permissions and account mapping. Continue Watching removal does not change watched status. |
-| Pre-play tracks | Audio and subtitle menus in local movie/episode More, with exact selected-part Plex stream IDs, subtitle Off and online search/download. Acknowledged choices survive the next playback metadata refresh. Single-part media only; server-rendered subtitles require transcoding permission and are unavailable in rooms. |
-| Native advanced playback | Plex subtitle search/download, native local SRT/WebVTT/MOV_TEXT and styled ASS/SSA, Plex server rendering for PGS/VobSub/DVB/XSUB bitmap tracks; native multichannel output remains incomplete |
+| Direct Play and transcoding | Depends on the media, server and playback device. Server transcoding can be disabled. |
+| Versions and editions | Choose a movie or episode version; the choice is remembered on this device for that server/profile until sign-out. Editions retain separate progress. |
+| Multipart titles | Combined timeline and automatic file transitions. Requires known file durations; transitions may buffer. |
+| Queue and autoplay | Previous/Next, play queue and Up Next for episodes and video playlists. No wrap at the end. |
+| Intro, credit and commercial skipping | Uses Plex markers; Off, Manual or Automatic. Intro skipping can exclude season premieres. |
+| Seek thumbnails and chapters | Requires available Plex preview images or chapter metadata. No local thumbnail generation. |
+| Cinema | Optional trailers and pre-rolls for movies started from zero; manual trailers and post-play recommendations when available. |
+| Sleep timer | Timed stop or end of current title. Optional TV standby on webOS; firmware support varies. |
+| Remote stop | Plex administrators can stop playback; the supplied reason is displayed until dismissed. |
 
-The native engine uses private firmware interfaces and cannot guarantee compatibility with other webOS versions or models. Successfully retired native sessions release their player resources and do not have a fixed session-count limit. An unconfirmed firmware teardown blocks new sessions until the application is restarted. Native HLS support is limited to the implemented MPEG-TS playlist path. Desktop supports additional media formats through libmpv.
+Most standalone playback features, including autoplay, marker skipping, cinema, sleep timer, chapter navigation and multipart playback, are unavailable in Watch Together. See [controls](controls.md) and [Watch Together](watch-together.md).
 
-## Compatibility and outstanding acceptance
+## Video and audio
 
-Validate DVR completion history and channel switching on real servers, native track/subtitle controls, HDR and audio output, resource lifecycle and long-session testing. Validate playback and room interoperability on supported hardware, then complete release compliance and packaging checks.
-
-### Subtitle limitations
-
-Local text subtitles are composited independently of video; ASS/SSA uses libass when available, with bounded embedded fonts. Bitmap subtitles (PGS/SUP, VobSub, DVB and recognized XSUB) use Plex server burn-in on TV; desktop libmpv renders embedded bitmap subtitles locally. External bitmap files still require server burn-in. Allow server side transcoding defaults On; when Off, only subtitles requiring server burn-in are unavailable. Direct-only Watch Together supports desktop embedded bitmap subtitles but cannot use server burn-in. Server-rendered subtitles cannot be shifted locally. Video transcoding can increase server load and affect HDR/quality.
+Linux uses libmpv, with hardware decoding and software fallback. webOS uses Starfish; H.264, HEVC, VP9 and AV1 have been exercised on compatible webOS 25 hardware. Native HLS is limited to the supported MPEG-TS playlist path. Full HDR/Dolby Vision, codec and multichannel compatibility is not guaranteed. A failed native teardown may require restarting Webzy.
 
 ### Audio routing and gain
 
-Audio boost offers 100–400% in Settings. When native PCM fallback or explicit boost is used with downmix allowed, effective digital gain can range from 400–800% with peak limiting. Supported compressed audio at 100% is preferred instead of forced PCM. This is not a measured loudness guarantee and does not change system volume or desktop gain. Local PCM and server gain are mutually exclusive.
-Settings > Audio > Allow app audio downmix (On by default) allows TV stereo fallback for unsupported multichannel codecs; Off refuses that fallback and disables local TV gain. At 100%, supported AC3, E-AC3, AAC and DTS inputs are attempted natively regardless of downmix permission. On permits a single stereo PCM retry on native load refusal, startup timeout/error or audio feed refusal, after proven teardown; unsupported codecs use PCM directly. Above 100%, On requests software boost using PCM. Off refuses multichannel PCM fallback and disables local gain. Silent native output without a signalled failure cannot be detected by this API. Desktop uses decoded PCM without automatic compressed passthrough. Off prefers the original layout but libmpv and the OS/device can still negotiate fewer channels. Info distinguishes compressed native input from decoded PCM, channel counts where known, and effective gain. Actual hardware support, including TrueHD/DTS and E-AC3 multichannel, must be verified; no multichannel PCM Starfish ABI is established.
+- At 100% boost, webOS attempts supported compressed AC3, E-AC3, AAC and DTS input. Unsupported audio, or a signalled native audio failure, can fall back to stereo PCM when permitted.
+- Settings → Audio → Allow app audio downmix defaults to On. Off refuses multichannel PCM fallback and disables TV software boost. Boost above 100% (up to 400% in settings) uses PCM on TV when allowed.
+- Native PCM uses peak-limited gain; it does not change TV system volume. Silent native output without a reported error cannot be detected automatically.
+- TrueHD uses PCM; native DTS/DTS-HD and lossless multichannel output are not guaranteed. DTS Restore Plus modifies LG's GStreamer stack, not Webzy's Starfish backend.
+- Linux uses decoded PCM without automatic compressed passthrough. Disabling downmix prefers the original layout, but the audio device may negotiate fewer channels.
 
-DTS Restore Plus compatibility: the webOS 25 modification provides DTS/TrueHD decoding in LG’s GStreamer stack (including discrete multichannel output), but Webzy uses the Starfish elementary-stream API. Its historical native DTS probe failed; there is no verified TrueHD input contract. Webzy attempts DTS/DTS-HD through the existing DTS input name with guarded PCM recovery. TrueHD still requires PCM when allowed. Native DTS-HD lossless output is not established. The modification is neither installed nor changed by Webzy. Native compatibility needs a separate on-device probe.
+Open playback Info to see the actual audio path, channels when known, and gain.
 
-Readable media labels: prefer Plex metadata titles and matched stream display titles to raw filenames. Subtitle search prioritizes Plex display titles; missing readable labels fall back to episode numbers, language/codec or neutral track/title labels. Canonical matching identities and playback sources are unchanged.
+### Subtitle limitations
 
-Plex track selections: explicit audio and subtitle choices (including Off and external subtitles) are written to the selected part using the active profile. On reopening, current server flags are refreshed for the same part. A track without a reliable container index cannot be matched to a player track automatically.
+Text subtitles (SRT, WebVTT, MOV_TEXT and ASS/SSA) render locally. ASS/SSA uses libass where available, with plain-text fallback. Adjust font, size, colors, background, position and timing in Subtitle appearance and Subtitle timing.
 
-Subtitle timing: choose Subtitle timing in the playback subtitle menu to open the live overlay and adjust client-rendered subtitles by 250 ms, up to ±10 seconds; Reset restores original timing. Positive values display subtitles later. Offsets are per playback session. Server-burned subtitles are not adjustable locally.
+On webOS, bitmap subtitles such as PGS and VobSub require Plex server burn-in. Linux renders embedded bitmap subtitles locally; external bitmap subtitles still require server rendering. Burn-in requires transcoding permission, is unavailable in direct-only rooms and cannot be restyled or shifted locally.
 
-### Software updates
+Pre-play audio and subtitle selection and online subtitle search are available through More for single-part movies and episodes. For multipart titles, choose tracks during playback.
 
-Both platforms check the official [ComicoX/webzy releases](https://github.com/ComicoX/webzy/releases). Startup checks default On and can be disabled. Manual checks remain available. Confirmed updates download and verify the matching platform binary and request installation and relaunch. Installation failures are reported in the update screen. Source-only releases cannot be installed. Real installation and relaunch remain subject to platform acceptance. See [releases](releases.md).
+## Live TV and DVR
 
-### Playback session reporting
+Live TV appears when Plex reports an accessible DVR. It supports the guide, channel favorites and ordering, time-shift, watch from start where available, recording rules, priorities, conflict actions, history and calendar.
 
-VOD and Live TV report playing, paused and buffering transitions without waiting for the periodic heartbeat. Normal VOD exit and stream replacement explicitly retire the transcoder. Live TV retains stopped-timeline tuner release. Real PMS Dashboard accuracy and cleanup under network loss remain to be verified.
+Guide filters and recording choices depend on server metadata. History only contains events reported by Plex. Direct playback of unfinished recording files and multiple-DVR source selection are not supported.
 
-VOD reports selected audio and subtitle tracks, including locally rendered external subtitles and subtitle Off, to the active Plex timeline without a reporting-only stream restart. Actual Dashboard display requires real PMS acceptance.
+## Software updates
 
-Direct Play additionally refreshes the Plex media decision when known audio/subtitle selections change, without requesting a new media source. Real Dashboard acceptance remains pending.
-
-Direct Play registers the initial known track selection before opening the file. Subtitle selection writes carry the active session identity. Each subtitle change sends one fresh metadata decision with a separate decision identifier and an explicit soft-subtitle target for text. Normal playback does not read back Dashboard sessions or retry decisions. This is metadata-only; it does not change rendering or reload media. Dashboard correctness still requires real-server verification.
-
-### DVR boundaries
-Recording options depend on the visible settings returned by the connected Plex server. Conflict actions change rule priority or cancel an identified operation; the client does not infer tuner assignments. History and the calendar agenda show reported operations, not a permanent archive. Watch from start or live is offered when Plex exposes a usable active capture buffer, including active recordings; the user confirmed this working. Direct growing-file playback from the Recordings list and multiple-DVR source selection are not implemented. Guide filters use loaded guide metadata (all, favorites, HD, movies, TV shows, sports, news, kids, live, scheduled recordings), so availability depends on the guide provider. Favorite-channel order is local to the active server/profile and applies to the guide, What’s On and adjacent channel navigation; filters affect the guide only. Commercial skipping uses Plex VOD commercial markers only (Off / Manual / Automatic); it does not detect or remove commercials locally.
-
-Subtitle appearance: Settings → Subtitles → Subtitle appearance, or the playback subtitle menu (immediately below Subtitle timing in VOD), opens a live text preview with persistent size, font, weight, text/background colors, opacity, outline, shadow, position, vertical offset and original ASS/SSA styling. Respect original ASS/SSA is enabled by default; disabling it permits custom text styling but can remove authored positioning and effects. Local text changes do not reload the media. Bitmap and server-burned subtitles are not restyled. Older libmpv versions may couple background, outline and shadow; unavailable fonts fall back to an installed face.
+Startup and manual update checks use the official GitHub releases. Installation requires confirmation and a compatible platform binary. See [update behavior](releases.md#update-behavior).

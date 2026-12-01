@@ -15,6 +15,41 @@ util::Result<T> http_fail(const net::HttpResponse& r) {
     if (!r.error.empty()) return util::Result<T>::fail("network: " + r.error);
     return util::Result<T>::fail("HTTP " + std::to_string(r.status), r.status);
 }
+// Only retain browse parameters advertised by the fixed Discover provider. Paging
+// and authentication are controlled by the client, not by an embedded hub key.
+std::optional<std::string> decode_query_field(std::string_view value) {
+    std::string out;
+    auto hex=[](char c){if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='f')return c-'a'+10;if(c>='A'&&c<='F')return c-'A'+10;return -1;};
+    for(size_t n=0;n<value.size();++n){
+        unsigned char c=value[n];
+        if(c=='%'){
+            if(n+2>=value.size())return std::nullopt;
+            const int a=hex(value[n+1]),b=hex(value[n+2]);if(a<0||b<0)return std::nullopt;
+            c=static_cast<unsigned char>(a*16+b);n+=2;
+        }else if(c=='+')c=' ';
+        if(c<32||c==127)return std::nullopt;
+        out.push_back(char(c));
+    }
+    return out;
+}
+util::Params split_discover_key(std::string& path){
+    util::Params out;
+    const auto q=path.find('?');if(q==std::string::npos)return out;
+    const auto query=path.substr(q+1);path.resize(q);
+    if(query.size()>8192)return out;
+    static constexpr std::string_view allowed[]={"type","genre","sort","year","decade","contentRating","studio","country","collection","filter","pivot","context","hubIdentifier","sectionId","source","provider","category","language","includeAdvanced","includeExternalMedia","includeRelated","includeMetadata","excludeElements","includeFields","excludeFields","unwatched","viewGroup"};
+    size_t start=0;
+    while(start<query.size()&&out.size()<32){
+        auto end=query.find('&',start);if(end==std::string::npos)end=query.size();
+        auto field=std::string_view(query).substr(start,end-start);auto eq=field.find('=');
+        if(eq!=std::string_view::npos){
+            auto k=decode_query_field(field.substr(0,eq)),v=decode_query_field(field.substr(eq+1));
+            if(k&&v&&v->size()<=512&&std::find(std::begin(allowed),std::end(allowed),*k)!=std::end(allowed))out.emplace_back(std::move(*k),std::move(*v));
+        }
+        start=end+1;
+    }
+    return out;
+}
 }  // namespace
 
 net::Headers common_headers(const ClientIdentity& id, const std::string& token) {
@@ -175,14 +210,25 @@ util::Result<std::vector<Hub>> PlexTv::discover_sources(const std::string& token
     for(const auto& section:parse_libraries(*j)){
         if((section.type!="movie"&&section.type!="show")||(type==1&&section.type!="movie")||(type==2&&section.type!="show"))continue;
         // Only provider-advertised section identifiers, never arbitrary URLs or PMS IDs.
-        if(section.id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")!=std::string::npos)continue;
-        const auto base="/library/sections/"+section.id;
-        Hub h;h.title=section.title;h.identifier="catalog:"+section.id;h.page_path=base+"/all";h.page_more=true;
+        auto section_id=section.id;
+        constexpr std::string_view prefix="/library/sections/";
+        if(section_id.starts_with(prefix)){section_id.erase(0,prefix.size());if(section_id.ends_with("/all"))section_id.resize(section_id.size()-4);}
+        if(section_id.empty()||section_id=="watchlist"||section_id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")!=std::string::npos)continue;
+        const auto base="/library/sections/"+section_id;
+        Hub h;h.title=section.title;h.identifier="catalog:"+section_id;h.page_path=base+"/all";h.page_more=true;
         if(!genre.empty()){
             auto g=cloud_request(token,base+"/genre");
             if(g){
                 const auto& dirs=g->get("MediaContainer").get("Directory");
-                auto add=[&](const util::Json& d){auto key=flex_string(d.get("key"));if(flex_string(d.get("title"))==genre&&!key.empty()&&key.find_first_not_of("0123456789")==std::string::npos)h.page_params.emplace_back("genre",key);};
+                auto add=[&](const util::Json& d){
+                    if(flex_string(d.get("title"))!=genre)return;
+                    auto key=flex_string(d.get("key"));
+                    // Directory keys can be IDs or advertised relative filter paths.
+                    if(!key.empty()&&key.size()<=128&&key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==std::string::npos){h.page_params.emplace_back("genre",key);return;}
+                    if(key.empty()||key.find('?')==std::string::npos)key=flex_string(d.get("fastKey"));
+                    auto params=split_discover_key(key);if(key!=h.page_path)return;
+                    for(auto& param:params)if(param.first=="genre"&&!param.second.empty()){h.page_params.push_back(std::move(param));break;}
+                };
                 if(dirs.is_object())add(dirs);else for(const auto& d:dirs.items())add(d);
             }
             // If no usable genre key is advertised, page the section and filter metadata locally.
@@ -197,24 +243,24 @@ util::Result<std::vector<Hub>> PlexTv::discover(const std::string& token,bool ea
     using R=util::Result<std::vector<Hub>>;
     auto j=cloud_request(token,"/hubs/sections/home",{{"includeMeta","1"}});if(!j)return R::fail(j.error,j.http_status);
     std::vector<Hub> hubs;std::string error;int attempts=0;
-    for(const auto& h:j->get("MediaContainer").get("Hub").items()){
-        auto type=h.get("type").as_string();if(type=="directory"||type=="clip")continue;
+    const auto& entries=j->get("MediaContainer").get("Hub");
+    auto add=[&](const util::Json& h){
+        auto type=h.get("type").as_string();if(type=="directory"||type=="clip")return;
         Hub hub;hub.title=h.get("title").as_string();hub.identifier=h.get("hubIdentifier").as_string();
         auto key=h.get("key").as_string();if(key.empty())key=h.get("hubKey").as_string();
+        auto browse_params=split_discover_key(key);
+        if(key.empty()||key.front()!='/'||key.starts_with("//")||key.find_first_of("\\?#\r\n")!=std::string::npos)key.clear();
         const auto& metadata=h.get("Metadata");
         if(metadata.is_object())hub.items.push_back(parse_item(metadata));else for(const auto& m:metadata.items())hub.items.push_back(parse_item(m));
         if(eager&&hub.items.empty()&&!key.empty()&&attempts++<12){
-            // Provider keys may carry query parameters. Only the path is needed; never forward arbitrary URLs.
-            auto q=key.find('?');if(q!=std::string::npos)key.resize(q);
-            auto page=cloud_request(token,key,{{"limit","25"},{"includeGuids","1"},{"includeUserState","1"},{"excludeElements","Media,Image"}});
-            if(!page){error=page.error;continue;}hub.items=parse_page(*page).items;
-            if(hub.items.empty())for(const auto& nested:parse_hubs(*page))hub.items.insert(hub.items.end(),nested.items.begin(),nested.items.end());
+            auto page=discover_page(token,key,0,browse_params);
+            if(!page){error=page.error;return;}hub.items=std::move(page->items);
         }
-        auto q=key.find('?');if(q!=std::string::npos)key.resize(q);
-        hub.page_path=key;hub.page_offset=int(hub.items.size());hub.page_more=!key.empty()&&(!eager||!hub.items.empty());
+        hub.page_path=key;hub.page_params=std::move(browse_params);hub.page_offset=int(hub.items.size());hub.page_more=!key.empty()&&(!eager||!hub.items.empty());
         hub.items.erase(std::remove_if(hub.items.begin(),hub.items.end(),[](const auto& i){return i.rating_key.empty()||(i.type!="movie"&&i.type!="show");}),hub.items.end());
         if(!hub.items.empty()||(!eager&&hub.page_more))hubs.push_back(std::move(hub));
-    }
+    };
+    if(entries.is_object())add(entries);else for(const auto& h:entries.items())add(h);
     return hubs.empty()&&!error.empty()?R::fail(error):R::ok(std::move(hubs));
 }
 util::Result<bool> PlexTv::set_watchlist(const std::string& token,const std::string& cloud_key,bool add){

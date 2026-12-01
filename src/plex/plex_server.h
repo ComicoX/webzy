@@ -57,7 +57,9 @@ public:
                                        int64_t duration_ms, const std::string& session = {},
                                        int audio_stream_id = -1, int subtitle_stream_id = -1);
     util::Result<bool> rate_item(const std::string& key,int rating); // -1 clears a rating
-    util::Result<bool> remove_continue_watching(const std::string& key);
+    util::Result<bool> remove_continue_watching(const std::string& key, const std::string& series_key = {});
+    // Owner-thread shelf reconciliation, scoped to this authenticated server instance.
+    void reconcile_continue(std::vector<MediaItem>& items, bool authoritative);
     struct HistoryPage { std::vector<MediaItem> items; int next=0; bool more=false; };
     util::Result<HistoryPage> watch_history(int64_t account_id,int start,int size);
     util::Result<bool> mark_watched(const std::string& rating_key);
@@ -127,6 +129,9 @@ private:
     util::Result<util::Json> get_json(const std::string& path, const util::Params& q = {}, net::Cancelled cancelled = {},size_t max_body_bytes=0);
     struct CachedPage { Page page; std::chrono::steady_clock::time_point fetched; };
     std::mutex stream_queue_mutex_, stream_send_mutex_;
+    std::mutex continue_mutex_;
+    struct ContinueRemoval { std::string series_key; std::chrono::steady_clock::time_point expires; };
+    std::map<std::string,ContinueRemoval> continue_removals_;
     struct StreamSelection { int id; std::string playback_session; };
     std::map<std::pair<int,bool>,StreamSelection> pending_stream_selections_;
     mutable std::mutex library_cache_mutex_;

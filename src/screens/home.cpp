@@ -84,16 +84,29 @@ void HomeScreen::load_libraries() {
         life_);
 }
 
+void HomeScreen::reconcile_continue_focus(){
+    cw_col_=std::clamp(cw_col_,0,std::max(0,int(cw_.size())-1));
+    if(cw_.empty()){if(row_==0)row_=1;if(drawer_return_row_==0)drawer_return_row_=1;}
+}
 void HomeScreen::load_continue() {
     auto srv = ctx_.server;
+    const auto generation=++cw_generation_;
+    if(!srv)return;
+    const auto prior_size=cw_.size();
+    srv->reconcile_continue(cw_,false);
+    if(cw_.size()!=prior_size){reconcile_continue_focus();publish_glasshouse();}
     ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>(
         [srv] { return srv->continue_watching(); },
-        [this](util::Result<std::vector<plex::MediaItem>> r) {
+        [this,srv,generation](util::Result<std::vector<plex::MediaItem>> r) {
+            if(generation!=cw_generation_||srv!=ctx_.server)return;
             cw_loaded_ = true;
             if (r) {
-                cw_ = *r;glasshouse_cw_ready_=true;
-                cw_col_ = std::min(cw_col_, std::max(0, static_cast<int>(cw_.size()) - 1));
-                if (cw_.empty() && row_==0) row_ = 1;
+                srv->reconcile_continue(*r,true);
+                const auto selected=cw_.empty()?std::string{}:cw_[cw_col_].rating_key;
+                cw_ = std::move(*r);glasshouse_cw_ready_=true;
+                auto match=std::find_if(cw_.begin(),cw_.end(),[&](const auto& item){return item.rating_key==selected;});
+                if(match!=cw_.end())cw_col_=int(match-cw_.begin());
+                reconcile_continue_focus();
                 publish_glasshouse();
             } else handle_error(r.error, r.unauthorized());
         },
@@ -382,7 +395,7 @@ void CatalogScreen::update(int dt_ms){
     if(single_||busy_||details_||catalog_filters_.is_open())return;
     if(catalog_dirty_)refresh_catalog_results();
     if(!watchlist_&&(!catalog_filtered()||hubs_.empty()||row_+2>=int(hubs_.size())))more_catalog();
-    if(hubs_.empty()||catalog_filter_focus_)return;
+    if(hubs_.empty()||catalog_filter_focus_||catalog_filtered())return;
     const auto& item=hubs_[row_].items[col_];
     if(preview_key_!=item.rating_key){preview_key_=item.rating_key;preview_delay_=350;}
     if(hydrated_.contains(preview_key_)||preview_busy_)return;
@@ -462,7 +475,7 @@ void CatalogScreen::action(int){
 }
 void CatalogScreen::collect_catalog_genres(){
     for(const auto* collection:{&all_hubs_,&catalog_sources_})for(const auto& h:*collection)for(const auto& i:h.items)for(const auto& g:i.genres)
-        if(std::find(catalog_genres_.begin(),catalog_genres_.end(),g)==catalog_genres_.end())catalog_genres_.push_back(g);
+        if(std::none_of(catalog_genres_.begin(),catalog_genres_.end(),[&](const auto& old){return lower(old)==lower(g);}))catalog_genres_.push_back(g);
 }
 void CatalogScreen::open_catalog_filters(){
     ui::OptionsMenu::Columns c;
@@ -479,7 +492,7 @@ void CatalogScreen::choose_catalog_filter(int c,int v){
     if(c==0&&v>=0&&v<3)catalog_type_=v;
     if(c==1&&v>=0&&v<=int(catalog_genres_.size()))catalog_genre_=v;
     if(c==2&&v>=0&&v<3)catalog_sort_=v;
-    ++catalog_generation_;catalog_sources_requested_=false;catalog_sources_.clear();catalog_next_source_=0;
+    ++catalog_generation_;catalog_sources_requested_=false;catalog_limited_=false;catalog_page_failed_=false;catalog_sources_.clear();catalog_order_.clear();catalog_next_source_=0;catalog_first_row_=0;catalog_focus_results_=true;
     apply_catalog_filters();
 }
 bool CatalogScreen::on_pointer_click(int x,int y){
@@ -488,22 +501,38 @@ bool CatalogScreen::on_pointer_click(int x,int y){
 }
 void CatalogScreen::apply_catalog_filters(){
     catalog_dirty_=false;
-    hubs_=all_hubs_;
-    if(catalog_filtered())hubs_.insert(hubs_.end(),catalog_sources_.begin(),catalog_sources_.end());
+    // A filtered catalog is a separate result set, never recommendation shelves.
+    // If catalog enumeration is unavailable, explicitly label the paged shelf fallback.
+    hubs_=catalog_filtered()&&!catalog_limited_?catalog_sources_:all_hubs_;
+    const auto genre=catalog_genre_>0?lower(catalog_genres_[catalog_genre_-1]):std::string{};
     for(auto& h:hubs_){
-        std::erase_if(h.items,[&](const auto& i){return (catalog_type_==1&&i.type!="movie")||(catalog_type_==2&&i.type!="show")||(catalog_genre_>0&&std::find(i.genres.begin(),i.genres.end(),catalog_genres_[catalog_genre_-1])==i.genres.end());});
-        if(catalog_sort_==1)std::stable_sort(h.items.begin(),h.items.end(),[](const auto& a,const auto& b){return a.title<b.title;});
-        if(catalog_sort_==2)std::stable_sort(h.items.begin(),h.items.end(),[](const auto& a,const auto& b){return a.year>b.year;});
+        const bool server_genre=catalog_filtered()&&!catalog_limited_&&std::any_of(h.page_params.begin(),h.page_params.end(),[](const auto& q){return q.first=="genre";});
+        std::erase_if(h.items,[&](const auto& i){
+            if(i.rating_key.empty()||(catalog_type_==1&&i.type!="movie")||(catalog_type_==2&&i.type!="show"))return true;
+            if(genre.empty()||(server_genre&&i.genres.empty()))return false;
+            return std::none_of(i.genres.begin(),i.genres.end(),[&](const auto& g){return lower(g)==genre;});
+        });
     }
     std::erase_if(hubs_,[](const auto& h){return h.items.empty();});
     if(catalog_type_||catalog_genre_||catalog_sort_){
         std::vector<plex::MediaItem> items;std::unordered_set<std::string> seen;
         for(auto& h:hubs_)for(auto& i:h.items)if(seen.insert(i.rating_key).second)items.push_back(std::move(i));
+        if(catalog_sort_==0){
+            for(const auto& item:items)if(!catalog_order_.contains(item.rating_key))catalog_order_.emplace(item.rating_key,catalog_order_.size());
+            std::stable_sort(items.begin(),items.end(),[&](const auto& a,const auto& b){return catalog_order_.at(a.rating_key)<catalog_order_.at(b.rating_key);});
+        }
         if(catalog_sort_==1)std::stable_sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.title<b.title;});
         if(catalog_sort_==2)std::stable_sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.year>b.year;});
         hubs_.clear();for(size_t n=0;n<items.size();n+=7){plex::Hub h{"Results","filtered",{}};for(size_t j=n;j<std::min(n+7,items.size());++j)h.items.push_back(std::move(items[j]));hubs_.push_back(std::move(h));}
     }
-    row_=col_=0;status_=hubs_.empty()?(busy_?"Loading…":catalog_filtered()&&(!catalog_sources_requested_||catalog_page_busy_||std::any_of(all_hubs_.begin(),all_hubs_.end(),[](const auto& h){return h.page_more;})||std::any_of(catalog_sources_.begin(),catalog_sources_.end(),[](const auto& h){return h.page_more;}))?"Searching catalog…":"No matching titles"):"";
+    row_=col_=0;
+    if(!watchlist_&&!single_){
+        if(hubs_.empty())catalog_filter_focus_=true;
+        else if(catalog_focus_results_){catalog_filter_focus_=false;catalog_focus_results_=false;}
+    }
+    const auto& sources=catalog_limited_?all_hubs_:catalog_sources_;
+    bool pending=catalog_filtered()&&(!catalog_sources_requested_||catalog_page_busy_||std::any_of(sources.begin(),sources.end(),[](const auto& h){return h.page_more;}));
+    status_=hubs_.empty()?(busy_?"Loading…":pending?"Searching catalog…":catalog_page_failed_?"Catalog page unavailable — change or reapply filters":catalog_limited_&&catalog_filtered()?"No matches in available recommendations":"No matching titles"):"";
 }
 void CatalogScreen::more_catalog(){
     if(catalog_page_busy_)return;
@@ -514,29 +543,37 @@ void CatalogScreen::more_catalog(){
         auto genre=catalog_genre_?catalog_genres_[catalog_genre_-1]:std::string{};
         ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token,type,genre,sort]()mutable{return tv.discover_sources(token,type,genre,sort);},[this,generation](auto result){
             catalog_page_busy_=false;if(generation!=catalog_generation_)return;
-            if(result)catalog_sources_=std::move(*result);
+            if(result&&!result->empty())catalog_sources_=std::move(*result);
+            else catalog_limited_=true;
             catalog_dirty_=true;
         },life_);return;
     }
     // Round-robin across available catalog and recommendation sources, so one large
     // section cannot starve other media types. Unfiltered mode only hydrates shelves.
-    size_t count=all_hubs_.size()+(catalog_filtered()?catalog_sources_.size():0);
+    const bool browse=catalog_filtered()&&!catalog_limited_;
+    auto& sources=browse?catalog_sources_:all_hubs_;
+    size_t count=sources.size();
     if(!count)return;
     for(size_t n=0;n<count;++n){
-        size_t slot=(catalog_next_source_+n)%count;bool browse=slot< (catalog_filtered()?catalog_sources_.size():0);
-        size_t index=browse?slot:slot-(catalog_filtered()?catalog_sources_.size():0);
-        auto& hub=browse?catalog_sources_[index]:all_hubs_[index];
+        size_t slot=(catalog_next_source_+n)%count;
+        size_t index=slot;
+        auto& hub=sources[index];
         if(!hub.page_more||(!catalog_filtered()&&!hub.items.empty()))continue;
         catalog_next_source_=(slot+1)%count;
         auto path=hub.page_path;auto params=hub.page_params;int offset=hub.page_offset;auto generation=catalog_generation_;
         catalog_page_busy_=true;
         ctx_.exec.async<util::Result<plex::Page>>([tv,token,path,offset,params]()mutable{return tv.discover_page(token,path,offset,params);},[this,index,offset,browse,generation](auto page){
             catalog_page_busy_=false;if(browse&&generation!=catalog_generation_)return;
-            auto& hub=browse?catalog_sources_[index]:all_hubs_[index];
-            if(!page){hub.page_more=false;catalog_dirty_=true;return;}
+            auto& sources=browse?catalog_sources_:all_hubs_;
+            if(index>=sources.size())return;
+            auto& hub=sources[index];
+            if(!page){hub.page_more=false;if(generation==catalog_generation_&&catalog_filtered())catalog_page_failed_=true;catalog_dirty_=true;return;}
             int added=0;for(auto& i:page->items)if(!i.rating_key.empty()&&(i.type=="movie"||i.type=="show")&&std::none_of(hub.items.begin(),hub.items.end(),[&](const auto& old){return old.rating_key==i.rating_key;})){hub.items.push_back(std::move(i));++added;}
             collect_catalog_genres();
-            hub.page_offset=offset+int(page->items.size());hub.page_more=added>0&&hub.page_offset<page->total;
+            hub.page_offset=offset+int(page->items.size());hub.page_more=!page->items.empty()&&hub.page_offset<page->total;
+            // Stop a provider that ignores offsets rather than requesting forever.
+            if(added==0&&++hub.empty_page_streak>=3&&hub.page_more){hub.page_more=false;if(generation==catalog_generation_&&catalog_filtered())catalog_page_failed_=true;}
+            if(added>0)hub.empty_page_streak=0;
             catalog_dirty_=true;
             if(!details_&&!busy_&&!catalog_filters_.is_open())refresh_catalog_results();
         },life_);return;
@@ -546,7 +583,7 @@ void CatalogScreen::more_catalog(){
 void CatalogScreen::refresh_catalog_results(){
     catalog_dirty_=false;
     std::string selected, shelf;
-    if(!hubs_.empty()){selected=hubs_[row_].items[col_].rating_key;shelf=hubs_[row_].identifier;}
+    if(!hubs_.empty()&&row_<int(hubs_.size())&&col_<int(hubs_[row_].items.size())){selected=hubs_[row_].items[col_].rating_key;shelf=hubs_[row_].identifier;}
     apply_catalog_filters();
     if(selected.empty())return;
     for(size_t r=0;r<hubs_.size();++r)if(hubs_[r].identifier==shelf)
@@ -556,9 +593,10 @@ void CatalogScreen::refresh_catalog_results(){
 void CatalogScreen::on_key(Key k){
     if(catalog_filters_.is_open()){int c=0,v=0;if(catalog_filters_.on_key(k,&c,&v))choose_catalog_filter(c,v);return;}
     if(!resolving_&&!details_&&!watchlist_&&!single_){
+        if(hubs_.empty())catalog_filter_focus_=true;
         if(k==Key::Yellow){open_catalog_filters();return;}
-        if(catalog_filter_focus_){if(k==Key::Ok){open_catalog_filters();return;}if(k==Key::Down){catalog_filter_focus_=false;return;}if(k!=Key::Back)return;}
-        if(k==Key::Up&&row_==0){catalog_filter_focus_=true;return;}
+        if(catalog_filter_focus_){if(k==Key::Ok){open_catalog_filters();return;}if(k==Key::Down){if(!hubs_.empty())catalog_filter_focus_=false;return;}if(k!=Key::Back)return;}
+        if(k==Key::Up&&row_==0){catalog_filter_focus_=true;catalog_focus_results_=false;return;}
     }
 
     if(k==Key::Back){if(single_){ctx_.nav.pop();return;}if(busy_){ctx_.nav.pop();return;}if(details_){details_=false;status_.clear();}else ctx_.nav.pop();return;}
@@ -575,11 +613,12 @@ void CatalogScreen::on_key(Key k){
 }
 void CatalogScreen::focus_hit(int id){
     if(catalog_filters_.is_open()){catalog_filters_.hover(id-100000);return;}
-    if(id==9900&&!details_&&!watchlist_&&!single_){catalog_filter_focus_=true;return;}
+    if(id==9900&&!details_&&!watchlist_&&!single_){catalog_filter_focus_=true;catalog_focus_results_=false;return;}
     if(busy_)return;
     if(!details_)catalog_filter_focus_=false;
     if(details_&&id>=9000&&id<9001)action_=id-9000;
-    else if(!details_&&((id>=0&&id<9000)||id>=200000)){if(id>=200000)id-=200000;int row=id/100,col=id%100;if(row<int(hubs_.size())&&col<int(hubs_[row].items.size())){row_=row;col_=col;}}
+    else if(!details_&&id>=200000){int index=id-200000;int row=index/7,col=index%7;if(row<int(hubs_.size())&&col<int(hubs_[row].items.size())){row_=row;col_=col;}}
+    else if(!details_&&id>=0&&id<9000){int row=id/100,col=id%100;if(row<int(hubs_.size())&&col<int(hubs_[row].items.size())){row_=row;col_=col;}}
 }
 void CatalogScreen::draw(IRenderer& r){
     draw_background(r);draw_header(r,single_?"Title details":watchlist_?"Watchlist":"Discover",ctx_.auth.profile_name);
@@ -596,13 +635,15 @@ void CatalogScreen::draw(IRenderer& r){
             r.draw_text("Not available for playback",500,585,25,theme::kTextDim);Rect rc{500,620,500,80};draw_button(r,rc,!item.watchlist_known?"Watchlist status unavailable":item.watchlisted?"Remove from Watchlist":"Add to Watchlist",true);add_hit(rc,9000);
         }else if(catalog_filtered()&&!watchlist_&&!single_){
             constexpr int w=220,h=330,gap=24, pitch=420, left=(kScreenW-7*w-6*gap)/2;
-            const int first=std::max(0,row_-1);
-            r.draw_text("Results",kMargin,120,32,theme::kText);
+            catalog_first_row_=std::clamp(catalog_first_row_,std::max(0,row_-1),row_);
+            catalog_first_row_=std::min(catalog_first_row_,std::max(0,int(hubs_.size())-2));
+            const int first=catalog_first_row_;
+            
             for(int rr=first;rr<std::min(first+2,int(hubs_.size()));++rr){
                 for(int cc=0;cc<int(hubs_[rr].items.size());++cc){
                     const auto& it=hubs_[rr].items[cc];Rect rc{left+cc*(w+gap),180+(rr-first)*pitch,w,h};
                     draw_card(r,rc,ctx_.images.get(plex::cloud_artwork(it.thumb.empty()?it.art:it.thumb,ctx_.auth.token),512),it.pretty_title(),item_subtitle(it),!catalog_filter_focus_&&rr==row_&&cc==col_,item_progress(it),{it.watched(),it.unwatched_count()});
-                    add_hit({rc.x,rc.y,rc.w,rc.h+70},200000+rr*100+cc);
+                    add_hit({rc.x,rc.y,rc.w,rc.h+70},200000+rr*7+cc);
                 }
             }
         }else{
@@ -618,8 +659,13 @@ void CatalogScreen::draw(IRenderer& r){
             if(watchlist_&&(offset_||more_))r.draw_text("Page "+std::to_string(offset_/25+1)+"   Rewind / Forward: change page",kMargin,970,25,theme::kTextDim);
         }
     }
-    if(catalog_page_busy_)r.draw_text("Loading more titles…",kMargin,990,24,theme::kTextDim);
-    if(!details_&&!watchlist_&&!single_&&!resolving_){Rect rc{1500,112,330,62};draw_button(r,rc,"Filters / Sort",catalog_filter_focus_);add_hit(rc,9900);}
+    if(catalog_filtered()&&!details_&&!resolving_&&!watchlist_&&!single_){
+        r.draw_text("Results",kMargin,120,32,theme::kText);
+        if(catalog_limited_)r.draw_text("Limited catalog — available recommendations only",kMargin+150,125,23,theme::kTextDim);
+    }
+    if(catalog_page_busy_&&!details_&&!resolving_)r.draw_text("Loading more titles…",kMargin,990,24,theme::kTextDim);
+    else if(catalog_filtered()&&catalog_page_failed_&&!hubs_.empty()&&!details_)r.draw_text("Some catalog pages unavailable — reapply filters to retry",kMargin,990,24,theme::kTextDim);
+    if(!details_&&!watchlist_&&!single_&&!resolving_){Rect rc{1500,112,330,62};draw_button(r,rc,catalog_filtered()?"Filters / Sort (active)":"Filters / Sort",catalog_filter_focus_);add_hit(rc,9900);}
     if(!status_.empty())r.draw_text(status_,kMargin,1020,27,theme::kAccent,Align::Left,1740);
     if(catalog_filters_.is_open())catalog_filters_.draw(r,[this](Rect rc,int id){add_hit(rc,id+100000);});
 }

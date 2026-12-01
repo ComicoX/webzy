@@ -23,6 +23,7 @@ public:
     ~SdlRenderer() override;
 
     void clear(ui::Color c) override;
+    void set_clip(const ui::Rect* rect) override;
     void fill_rect(ui::Rect r, ui::Color c) override;
     void stroke_rect(ui::Rect r, ui::Color c, int thickness) override;
     void fill_round_rect(ui::Rect r, int radius, ui::Color c) override;

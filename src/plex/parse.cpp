@@ -205,13 +205,15 @@ MediaItem parse_item(const Json& m){return parse_item_impl(m,true);}
 
 std::vector<Library> parse_libraries(const Json& root) {
     std::vector<Library> out;
-    for (const Json& d : root.get("MediaContainer").get("Directory").items()) {
+    const auto& dirs=root.get("MediaContainer").get("Directory");
+    auto add=[&](const Json& d){
         Library l;
         l.id = flex_string(d.get("key"));
         l.title = d.get("title").as_string();
         l.type = d.get("type").as_string();
         if (!l.id.empty()) out.push_back(std::move(l));
-    }
+    };
+    if(dirs.is_object())add(dirs);else for(const auto& d:dirs.items())add(d);
     return out;
 }
 
@@ -226,13 +228,15 @@ Page parse_page(const Json& root) {
 
 std::vector<Hub> parse_hubs(const Json& root) {
     std::vector<Hub> out;
-    for (const Json& h : root.get("MediaContainer").get("Hub").items()) {
+    const auto& entries=root.get("MediaContainer").get("Hub");
+    auto add=[&](const Json& h){
         Hub hub;
         hub.title = h.get("title").as_string();
         hub.identifier = h.get("hubIdentifier").as_string();
         const auto& entries=h.get("Metadata");if(entries.is_object())hub.items.push_back(parse_item(entries));else for (const Json& m : entries.items()) hub.items.push_back(parse_item(m));
         if (!hub.items.empty()) out.push_back(std::move(hub));
-    }
+    };
+    if(entries.is_object())add(entries);else for(const auto& h:entries.items())add(h);
     return out;
 }
 

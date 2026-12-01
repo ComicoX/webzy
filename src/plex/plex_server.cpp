@@ -504,6 +504,7 @@ Result<PlexServer::TimelineReply> PlexServer::report_timeline(const std::string&
     auto r = http_.send(rq);
     if(r.error.empty()){auto reply=parse_timeline_reply(r.body);if(reply.terminated)return Result<TimelineReply>::ok(std::move(reply));}
     if (!r.ok()) return http_fail<TimelineReply>(r);
+    if(state=="playing"&&time_ms>0){std::lock_guard lock(continue_mutex_);continue_removals_.erase(rating_key);}
     return Result<TimelineReply>::ok({});
 }
 
@@ -515,11 +516,26 @@ Result<bool> PlexServer::rate_item(const std::string& key,int rating){
     {std::lock_guard lock(library_cache_mutex_);library_cache_.clear();}
     return Result<bool>::ok(true);
 }
-Result<bool> PlexServer::remove_continue_watching(const std::string& key){
+Result<bool> PlexServer::remove_continue_watching(const std::string& key,const std::string& series_key){
     if(key.empty())return Result<bool>::fail("Missing item identity");
     net::HttpRequest rq;rq.method="PUT";rq.follow_redirects=false;rq.headers=common_headers(id_,token_);
     rq.url=util::with_query(base_+"/actions/removeFromContinueWatching",{{"ratingKey",key}});
-    auto r=http_.send(rq);return r.ok()?Result<bool>::ok(true):http_fail<bool>(r);
+    auto r=http_.send(rq);if(!r.ok())return http_fail<bool>(r);
+    {std::lock_guard lock(continue_mutex_);
+        const auto now=std::chrono::steady_clock::now();
+        std::erase_if(continue_removals_,[&](const auto& entry){return entry.second.expires<=now;});
+        if(continue_removals_.size()>=128)continue_removals_.erase(std::min_element(continue_removals_.begin(),continue_removals_.end(),[](const auto& a,const auto& b){return a.second.expires<b.second.expires;}));
+        continue_removals_[key]={series_key,now+std::chrono::seconds(60)};
+    }
+    return Result<bool>::ok(true);
+}
+void PlexServer::reconcile_continue(std::vector<MediaItem>& items,bool authoritative){
+    std::lock_guard lock(continue_mutex_);
+    const auto now=std::chrono::steady_clock::now();
+    auto matches=[](const MediaItem& item,const auto& entry){return item.rating_key==entry.first||(!entry.second.series_key.empty()&&item.type=="episode"&&item.grandparent_rating_key==entry.second.series_key);};
+    // Once a fresh server response confirms absence, allow future legitimate reappearance.
+    std::erase_if(continue_removals_,[&](const auto& entry){return entry.second.expires<=now||(authoritative&&std::none_of(items.begin(),items.end(),[&](const auto& item){return matches(item,entry);}));});
+    std::erase_if(items,[&](const auto& item){return std::any_of(continue_removals_.begin(),continue_removals_.end(),[&](const auto& entry){return matches(item,entry);});});
 }
 Result<PlexServer::HistoryPage> PlexServer::watch_history(int64_t account_id,int start,int size){
     using R=Result<HistoryPage>;

@@ -119,6 +119,12 @@ void SdlRenderer::clear(ui::Color c) {
     SDL_RenderClear(r_);
 }
 
+void SdlRenderer::set_clip(const ui::Rect* rect) {
+    if (!rect) { SDL_RenderSetClipRect(r_, nullptr); return; }
+    const SDL_Rect clip{rect->x, rect->y, rect->w, rect->h};
+    SDL_RenderSetClipRect(r_, &clip);
+}
+
 void SdlRenderer::fill_rect(ui::Rect rc, ui::Color c) {
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(r_, c.r, c.g, c.b, c.a);

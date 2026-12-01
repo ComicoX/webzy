@@ -2,6 +2,12 @@
 
 ## 1.0.6
 
+- Improved Watch History layout and scrolling.
+- Episode detail shelves and improved card layouts.
+- Redesigned Settings and the Watch Together URL editor.
+- Fixed Discover filtering and pagination.
+- Improved personal ratings and Continue Watching removal.
+- Fixed various navigation and focus issues.
 - Bound artwork cache records as well as textures, remove evicted entries and avoid allocating records for deferred requests. Track resident texture count and bytes, release textures when the cache is destroyed, and retain bounded failure backoff.
 - Avoid unnecessary unfocused card text measurements and obsolete seek-preview fetches after artwork eviction.
 

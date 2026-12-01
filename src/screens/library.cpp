@@ -92,7 +92,7 @@ void LibraryScreen::filter_key(Key k){
     if(k==Key::Green){apply_filters();return;}
     if(k==Key::Red){draft_filters_.clear();select_filter_category(filter_category_);return;}
     if(k==Key::Left){if(filter_pane_==1)filter_pane_=0;else if(filter_pane_==3)filter_pane_=2;return;}
-    if(k==Key::Right){if(filter_pane_==0){filter_pane_=1;select_filter_category(filter_category_);}else if(filter_pane_>=1)filter_pane_=3;return;}
+    if(k==Key::Right){if(filter_pane_==0){filter_pane_=1;select_filter_category(filter_category_);}else if(filter_pane_==2)filter_pane_=3;return;}
     if(k==Key::Up){if(filter_pane_>=2)filter_pane_=1;else if(filter_pane_==0)select_filter_category(filter_category_-1);else filter_value_=std::max(0,filter_value_-1);return;}
     if(k==Key::Down){if(filter_pane_==0){if(filter_category_+1<int(filter_fields_.size()))select_filter_category(filter_category_+1);else filter_pane_=2;}else if(filter_pane_==1){if(filter_value_+1<int(filter_fields_[filter_category_].choices.size()))++filter_value_;else filter_pane_=3;}return;}
     if(k!=Key::Ok)return;
@@ -202,12 +202,13 @@ void LibraryScreen::load_more() {
             loading_ = false;
             if (!r) {
                 if (r.unauthorized()) { ctx_.sign_out(); ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_)); }
-                else error_ = r.error;
+                else {error_ = r.error;if(items_.empty())filter_focus_=true;}
                 return;
             }
             items_.insert(items_.end(), r->items.begin(), r->items.end());
             total_ = r->items.empty() ? static_cast<int>(items_.size()) : r->total;  // empty page: stop paging
             grid_.set_count(static_cast<int>(items_.size()));
+            if(items_.empty())filter_focus_=true;
             ensure_visible();
         },
         life_);
@@ -229,6 +230,7 @@ void LibraryScreen::refresh() {
             items_ = r->items;
             total_ = r->total;
             grid_.set_count(static_cast<int>(items_.size()));
+            if(items_.empty())filter_focus_=true;
             ensure_visible();
         },
         life_);
@@ -247,9 +249,10 @@ void LibraryScreen::on_key(Key k) {
     const bool playlist=group_==plex::PlexServer::Group::PlaylistItems;
     if(!ctx_.settings.show_collections)collections_focus_=false;
     if(!group_&&k==Key::Yellow){open_filters();return;}
+    if(!group_&&items_.empty())filter_focus_=true;
     if(filter_focus_){
         if(k==Key::Back)ctx_.nav.pop();
-        else if(k==Key::Down)filter_focus_=false;
+        else if(k==Key::Down){if(!items_.empty())filter_focus_=false;}
         else if(playlist){if(k==Key::Ok){grid_.set_index(0);ensure_visible();activate_item();}}
         else if(k==Key::Left)collections_focus_=ctx_.settings.show_collections;
         else if(k==Key::Right)collections_focus_=false;

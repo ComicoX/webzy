@@ -138,18 +138,18 @@ void test_update_screen(){
     c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,710);t.frame();
     CHECK(t.shows("Webzy 1.0.1-g123456789abc-dirty"),"settings shows full installed build ID");
     CHECK(t.shows("Software update")&&t.shows("Not configured"),"TV settings exposes unconfigured updater");
-    t.app->on_pointer_click(700,520);t.tick();t.tick();CHECK(t.shows("No update repository configured"),"disabled update screen is explicit");
+    t.app->on_pointer_click(700,t.r.text_y("Software update")+8);t.tick();t.tick();CHECK(t.shows("No update repository configured"),"disabled update screen is explicit");
     CHECK(t.http.count("api.github.com")==0&&installs==0,"disabled update screen does not request or install");t.key(Key::Back);
     c.update_repository="owner/webzy";
     t.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"Test release"})");
     t.http.on("GET",".manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.1\",\"ipkUrl\":\"webzy.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
-    t.frame();t.app->on_pointer_click(700,520);t.tick();t.tick();
+    t.frame();t.app->on_pointer_click(700,t.r.text_y("Software update")+8);t.tick();t.tick();
     CHECK(t.shows("Webzy 1.0.1 is available")&&t.shows("Test release"),"update screen checks release and displays notes");
     CHECK(t.shows("Yes")&&installs==0,"update install needs a separate confirmation");
     t.key(Key::Back);CHECK(installs==0&&t.http.count(".manifest.json")==0,"Back cancels update confirmation");
     t.key(Key::Right);t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();
     CHECK(installs==1&&t.shows_part("Installer helper started"),"confirmed update performs one verified handoff, not fake installed status");
-    t.key(Key::Back);t.frame();t.app->on_pointer_click(700,520);t.tick();t.tick();
+    t.key(Key::Back);t.frame();t.app->on_pointer_click(700,t.r.text_y("Software update")+8);t.tick();t.tick();
     CHECK(t.shows_part("Update request already submitted")&&installs==1,"same process cannot submit another install");
     Rig disabled;auto& off=disabled.app->context();off.identity.version="1.0.1";off.update_repository="ComicoX/webzy";off.settings.auto_check_updates=false;off.save_settings();
     disabled.sign_in();CHECK(!app::load_settings(disabled.storage).auto_check_updates&&disabled.http.count("api.github.com")==0,"startup update opt-out persists and skips network");
@@ -249,6 +249,38 @@ void test_new_detail_shelves(){
     t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);CHECK(t.shows("Shelf synopsis"),"Up returns to movie overview");
 }
 
+void test_episode_secondary_shelves(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    auto page=[](const std::string& list){return R"({"MediaContainer":{"Metadata":[)"+list+"]}}";};
+    std::string people,extras,related,episodes;
+    for(int i=1;i<=12;++i){
+        const auto n=std::to_string(i),key=std::to_string(7800+i);
+        if(i>1){people+=",";extras+=",";related+=",";episodes+=",";}
+        people+=R"({"id":)"+n+R"(,"tag":"Actor )"+n+R"("})";
+        extras+=R"({"ratingKey":")"+std::to_string(7900+i)+R"(","type":"clip","title":"Extra )"+n+R"("})";
+        related+=R"({"ratingKey":")"+std::to_string(8000+i)+R"(","type":"movie","title":"Related )"+n+R"("})";
+        auto ep=R"({"ratingKey":")"+key+R"(","type":"episode","title":"Episode )"+n+R"(","grandparentRatingKey":"7770","parentRatingKey":"7771","parentIndex":1,"index":)"+n+R"(,"duration":1200000})";
+        episodes+=ep;t.http.on("GET","/library/metadata/"+key+"?",200,page(ep));
+    }
+    t.http.on("GET","/library/metadata/7770?",200,page(R"({"ratingKey":"7770","type":"show","title":"Shelf show","Role":[)"+people+R"(],"Extras":{"Metadata":[)"+extras+"]}}"));
+    t.http.on("GET","/library/metadata/7770/children",200,page(R"({"ratingKey":"7771","type":"season","title":"Season 1","index":1})"));
+    t.http.on("GET","/library/metadata/7770/allLeaves",200,page(episodes));
+    t.http.on("GET","/library/metadata/7770/related",200,R"({"MediaContainer":{"Hub":[{"Metadata":[)"+related+"]}]}}");
+    plex::MediaItem preview;preview.type="episode";preview.rating_key="7801";preview.grandparent_rating_key="7770";preview.parent_rating_key="7771";
+    ctx.nav.push(std::make_unique<screens::DetailScreen>(ctx,preview));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.shows("E5  Episode 5")&&!t.shows("E6  Episode 6"),"episode row fits five landscape cards");
+    t.key(Key::Down);
+    for(int i=0;i<5;++i)t.key(Key::Right);
+    CHECK(t.shows("E6  Episode 6")&&!t.shows("E1  Episode 1"),"episode row scrolls when focus crosses its visible edge");
+    t.key(Key::Left);CHECK(t.shows("E6  Episode 6")&&!t.shows("E1  Episode 1"),"moving within visible episode row does not shift viewport");
+    for(int i=0;i<4;++i)t.key(Key::Left);
+    t.key(Key::Down);
+    CHECK(t.shows("Cast & Crew")&&t.shows("Actor 10")&&!t.shows("Actor 11"),"episode browser fits ten cast cards using series fallback");
+    t.key(Key::Down);CHECK(t.shows("Extras")&&t.shows("Extra 5")&&!t.shows("Extra 6"),"episode browser fits five extras");
+    t.key(Key::Down);CHECK(t.shows("Related Movies & TV Shows")&&t.shows("Related 10")&&!t.shows("Related 11"),"episode browser fits ten related posters");
+    t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);CHECK(t.shows("Episodes")&&t.r.text_y("Episodes")==705,"Up returns to fixed episode overview");
+}
+
 void test_show_resume_selection(){
     Rig t;t.sign_in();auto& ctx=t.app->context();
     t.http.on("GET","/library/metadata/800?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"800","type":"show","title":"Resume series","summary":"Series synopsis","leafCount":4,"Role":[{"id":"1","tag":"Lead actor"}]}]}})");
@@ -272,10 +304,10 @@ void test_show_resume_selection(){
     CHECK(t.http.count("/:/scrobble")==before+1&&t.http.count("key=820")>=1,"confirming season marks season by its own rating key");
     t.http.on("PUT","/:/rate",200,"");
     t.key(Key::Right);t.key(Key::Ok);t.key(Key::Ok);CHECK(t.shows("Your rating — show"),"overview offers series rating separately from season watched action");
-    for(int i=0;i<6;++i)t.key(Key::Right);t.key(Key::Ok);t.tick();
+    for(int i=0;i<6;++i)t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.http.count("key=800&rating=7")==1,"series rating targets exact show key");
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Your rating — season"),"selected season has its own rating action");
-    for(int i=0;i<5;++i)t.key(Key::Right);t.key(Key::Ok);t.tick();
+    for(int i=0;i<5;++i)t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.http.count("key=820&rating=6")==1,"season rating targets highlighted season key");
     t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();t.tick();
     CHECK(t.shows("Season 2")&&t.shows("E2  Started episode"),"entering preferred season opens top tabs and episode cards");
@@ -285,7 +317,7 @@ void test_show_resume_selection(){
     t.key(Key::Back);t.key(Key::Right);
     CHECK(t.shows("More")&&!t.shows("Mark season watched"),"episode browser adds rating without adding a season watched action");
     t.key(Key::Ok);t.key(Key::Ok);CHECK(t.shows("Your rating — episode"),"episode rating picker is available");
-    for(int i=0;i<8;++i)t.key(Key::Right);t.key(Key::Ok);t.tick();
+    for(int i=0;i<8;++i)t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.http.count("key=822&rating=9")==1,"episode rating targets selected episode key");
     t.key(Key::Left);CHECK(t.shows("Mark episode watched")&&!t.shows("Mark season watched"),"watched action remains episode-only");
     t.key(Key::Ok);CHECK(t.shows("Are you sure you want to mark this episode as watched?"),"watched action still confirms episode type");t.key(Key::Back);
@@ -914,6 +946,24 @@ void test_desktop_instance(){
 #endif
 }
 
+void test_settings_contextual_help(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
+    CHECK(t.shows_part("Original plays the file")&&!t.shows_part("OK: Change"),"focused setting shows description without navigation footer");
+    t.key(Key::Left);
+    CHECK(!t.shows_part("Original plays the file")&&!t.shows_part("Open category"),"category focus hides setting description and navigation footer");
+    t.key(Key::Down);
+    CHECK(!t.shows_part("Preferred audio track")&&t.shows("Audio language"),"changing category keeps option descriptions hidden");
+    t.key(Key::Ok);
+    CHECK(t.shows_part("Preferred audio track"),"entering category restores focused option description");
+    t.key(Key::Down);
+    CHECK(t.shows_part("Adjust software PCM volume amplification")&&!t.shows_part("Preferred audio track"),"description follows focused option");
+    t.frame();t.app->on_pointer_move(200,280);
+    CHECK(!t.shows_part("Adjust software PCM volume amplification"),"pointer category focus hides retained setting description");
+    t.app->on_pointer_move(800,280);
+    CHECK(t.shows_part("Preferred audio track"),"pointer option focus restores its description");
+}
+
 void test_audio_boost_dropdown(){
     Rig t;t.sign_in();auto& ctx=t.app->context();ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
     t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
@@ -955,15 +1005,24 @@ void test_cloud_catalog_and_relay(){
     t.key(Key::Left);for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Right);
     t.key(Key::Ok);
     CHECK(t.app->top()->wants_text_input(),"relay editor supports desktop text input");
-    t.app->top()->on_text("wss://relay.example/v1/ws");t.key(Key::Green);
-    CHECK(ctx.party_relay=="wss://relay.example/v1/ws"&&app::load_settings(t.storage).relay_configured,"relay editor persists valid address");
+    t.app->top()->on_text("relay.example");t.key(Key::Green);
+    CHECK(ctx.party_relay=="wss://relay.example/v1/ws"&&app::load_settings(t.storage).relay_configured,"bare host normalizes and persists");
     t.key(Key::Back);t.key(Key::Ok);CHECK(t.shows("Watch Together"),"configured relay enables navigation");t.key(Key::Back);
-    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Right);
-    t.key(Key::Ok);
-    t.app->top()->on_text(std::string(ctx.party_relay.size(),'\b'));t.app->top()->on_text("http://invalid");t.key(Key::Green);
-    CHECK(t.app->top()->wants_text_input()&&ctx.party_relay=="wss://relay.example/v1/ws","invalid relay rejected");
-    t.app->top()->on_text(std::string(14,'\b'));t.key(Key::Green);t.key(Key::Back);
-    t.key(Key::Ok);CHECK(ctx.party_relay.empty()&&!t.shows("Watch Together"),"clear relay disables room access");t.key(Key::Back);
+    ctx.set_desktop_fullscreen=[](bool){return true;};ctx.settings.desktop_onscreen_keyboard=false;
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("relay.example")&&!t.shows("q")&&t.shows("Save")&&t.shows("Clear"),"saved relay is simplified and keyboard preference respected");
+    t.app->top()->on_text("https://replacement.example/base/");t.key(Key::Green);
+    CHECK(ctx.party_relay=="wss://replacement.example/base/v1/ws","typing replaces existing address and HTTPS normalizes");
+    t.key(Key::Ok);t.app->top()->on_text(std::string(513,'a'));t.key(Key::Green);
+    CHECK(t.app->top()->wants_text_input()&&ctx.party_relay=="wss://replacement.example/base/v1/ws","oversized paste cannot silently save a truncated relay");
+    t.app->top()->on_text("http://invalid");t.key(Key::Green);
+    CHECK(t.app->top()->wants_text_input()&&ctx.party_relay=="wss://replacement.example/base/v1/ws","invalid relay rejected");
+    t.key(Key::Back);t.key(Key::Ok);t.app->top()->on_text("another.example");t.key(Key::Back);
+    CHECK(ctx.party_relay=="wss://replacement.example/base/v1/ws","Back discards relay edits");
+    ctx.settings.desktop_onscreen_keyboard=true;t.key(Key::Ok);
+    CHECK(t.shows("q")&&t.shows("Delete")&&t.shows("Save"),"enabled keyboard shows QWERTY and editing actions");
+    t.frame();t.app->on_pointer_click(960,820);t.key(Key::Green);t.key(Key::Back);
+    CHECK(ctx.party_relay.empty()&&!t.shows("Watch Together"),"clear and save disables room access");
     t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"Trending now","Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud title","Guid":[{"id":"imdb://tt123"}]}]}]}})");
     t.http.on("GET","discover.provider.plex.tv/library/metadata/cloud-a",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud title","Summary":[{"tag":"Cloud description"}],"contentRating":"PG-13","year":2024,"duration":6000000,"Genre":[{"tag":"Drama"}],"watchlisted":false,"Guid":[{"id":"imdb://tt123"}]}]}})");
     t.http.on("PUT","/actions/addToWatchlist",200,"");
@@ -990,11 +1049,11 @@ void test_discover_filters(){
     t.key(Key::Yellow);CHECK(t.shows("Genre")&&t.shows_part("Comedy"),"initial genre choices independent of shelf hydration");t.key(Key::Back);t.tick();t.tick();
     CHECK(t.shows("Movie Z")&&t.shows("Series A"),"unfiltered Discover displays both types");
     t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows("Type")&&t.shows_part("TV shows")&&t.shows_part("Comedy"),"Discover filters accessible from keyboard");
-    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
     CHECK(t.shows("Results")&&t.shows("Series A")&&!t.shows("Movie Z")&&!t.shows("Recommended"),"Discover type filter replaces shelves with poster results");
-    t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
+    t.key(Key::Yellow);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
     CHECK(t.shows("Movie Z")&&t.shows("Series A"),"reset restores original catalog");
-    t.key(Key::Ok);t.key(Key::Right);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok);
+    t.key(Key::Yellow);t.key(Key::Right);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
     CHECK(t.shows("Series A")&&!t.shows("Movie Z"),"Discover genre filter applies to returned metadata");
 }
 
@@ -1016,7 +1075,7 @@ void test_discover_catalog_genre_pages(){
     t.http.on("GET","discover.provider.plex.tv/library/sections",200,R"({"MediaContainer":{"Directory":[{"key":"movies","type":"movie","title":"Movies"}]}})");
     t.http.on("GET","/library/sections/movies/genre",200,R"({"MediaContainer":{"Directory":[{"key":"42","title":"Crime"}]}})");
     auto page=[](int start,int end){auto root=util::Json::object(),mc=util::Json::object(),items=util::Json::array();
-        for(int i=start;i<end;++i){auto item=util::Json::object(),genres=util::Json::array(),genre=util::Json::object();genre.set("tag",util::Json::string("Crime"));genres.push(std::move(genre));item.set("Genre",std::move(genres));item.set("ratingKey",util::Json::string("crime-"+std::to_string(i)));item.set("title",util::Json::string("Crime film "+std::to_string(i)));item.set("type",util::Json::string("movie"));items.push(std::move(item));}mc.set("Metadata",std::move(items));mc.set("totalSize",util::Json::integer(40));root.set("MediaContainer",std::move(mc));return root.dump();};
+        for(int i=start;i<end;++i){auto item=util::Json::object(),genres=util::Json::array(),genre=util::Json::object();genre.set("tag",util::Json::string("Crime"));genres.push(std::move(genre));if(i!=35)item.set("Genre",std::move(genres));item.set("ratingKey",util::Json::string("crime-"+std::to_string(i)));item.set("title",util::Json::string("Crime film "+std::to_string(i)));item.set("type",util::Json::string("movie"));items.push(std::move(item));}mc.set("Metadata",std::move(items));mc.set("totalSize",util::Json::integer(40));root.set("MediaContainer",std::move(mc));return root.dump();};
     t.http.on("GET","/library/sections/movies/all?X-Plex-Container-Start=0&",200,page(0,25));
     t.http.on("GET","/library/sections/movies/all?X-Plex-Container-Start=25&",200,page(25,40));
     ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();t.tick();
@@ -1025,10 +1084,31 @@ void test_discover_catalog_genre_pages(){
     CHECK(t.shows("Crime film 0"),"genre browse finds catalog titles outside recommendation shelves");
     CHECK(t.http.count("genre=42")==1,"Crime filter uses provider-advertised genre ID");
     for(int i=0;i<5;++i){t.key(Key::Down);t.tick();t.tick();}
-    CHECK(t.shows("Crime film 35"),"scrolling reaches second catalog page");
+    CHECK(t.shows("Crime film 35"),"scrolling reaches second catalog page and keeps server-filtered titles with thin genre metadata");
     CHECK(t.http.count("/library/sections/movies/all?X-Plex-Container-Start=25&")==1,"genre catalog prefetches next page once");
     for(int i=0;i<5;++i)t.tick();
     CHECK(t.http.count("/library/sections/movies/all?X-Plex-Container-Start=40&")==0,"catalog stops at advertised total");
+}
+
+void test_discover_filtered_catalog_isolation(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"Recommended","Metadata":[{"ratingKey":"rec","type":"movie","title":"Recommendation only"}]}]}})");
+    t.http.on("GET","discover.provider.plex.tv/library/sections",200,R"({"MediaContainer":{"Directory":{"key":"movies","type":"movie","title":"Movies"}}})");
+    t.http.on("GET","/library/sections/movies/all?X-Plex-Container-Start=0&",200,R"({"MediaContainer":{"totalSize":3,"Metadata":[{"ratingKey":"a","title":"Catalog A","type":"movie"}]}})");
+    t.http.on("GET","/library/sections/movies/all?X-Plex-Container-Start=1&",200,R"({"MediaContainer":{"totalSize":3,"Metadata":[{"ratingKey":"a","title":"Catalog A","type":"movie"}]}})");
+    t.http.on("GET","/library/sections/movies/all?X-Plex-Container-Start=2&",200,R"({"MediaContainer":{"totalSize":3,"Metadata":[{"ratingKey":"b","title":"Catalog B","type":"movie"}]}})");
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();t.tick();
+    CHECK(t.shows("Recommended")&&t.shows("Recommendation only"),"unfiltered Discover preserves recommendation shelves");
+    t.key(Key::Yellow);t.key(Key::Down);t.key(Key::Ok);for(int i=0;i<10;++i)t.tick();
+    CHECK(t.shows("Results")&&t.shows("Catalog A")&&t.shows("Catalog B")&&!t.shows("Recommended")&&!t.shows("Recommendation only"),"filtered Discover uses only authoritative paged catalog when available");
+    CHECK(t.http.count("/library/sections/movies/all?X-Plex-Container-Start=2&")==1,"duplicate-only page does not end catalog pagination early");
+    CHECK(std::count(t.r.texts.begin(),t.r.texts.end(),"Catalog A")==1,"duplicate-only page does not add another card");
+    t.http.on("GET","/library/sections/movies/all?X-Plex-Container-Start=0&",200,R"({"MediaContainer":{"totalSize":0,"Metadata":[]}})");
+    t.key(Key::Yellow);t.key(Key::Ok);for(int i=0;i<8;++i)t.tick();
+    CHECK(t.shows("Results")&&t.shows("No matching titles")&&!t.shows("Recommendation only"),"empty authoritative catalog does not substitute recommendations");
+    t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Type")&&t.shows("Genre"),"empty catalog retains filter focus");
+    t.key(Key::Up);t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
+    CHECK(t.shows("Recommended")&&t.shows("Recommendation only")&&!t.shows("Results"),"clearing last filter restores original recommendation view");
 }
 
 void test_catalog_local_match(){
@@ -1373,6 +1453,31 @@ void test_video_frames_and_resume_guard() {
     CHECK(u.player.duration_ms() == 9000000 && u.player.position_ms() == 7200000, "Media duration used when the item has none");
 }
 
+void test_continue_removal_refresh(){
+    Rig t;auto& c=t.app->context();c.glasshouse_bridge=true;t.sign_in();
+    auto snapshot=[&]{return util::parse_json(t.storage.read("glasshouse-home.json").value_or("{}"));};
+    auto count=[&]{auto j=snapshot();return j?j->get("continueWatching").size():0;};
+    CHECK(count()==3,"initial Continue Watching snapshot has three cards");
+    t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);t.tick();t.tick();
+    t.http.on("PUT","/actions/removeFromContinueWatching",503,"unavailable");
+    t.key(Key::Right);t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.shows_part("Could not remove from Continue Watching")&&count()==3,"failed removal leaves shelf unchanged");
+    t.http.on("PUT","/actions/removeFromContinueWatching",200,"");
+    t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&count()==2,"successful removal updates shelf despite stale hub response");
+    auto* home=dynamic_cast<screens::HomeScreen*>(t.app->top());if(!home)return;
+    home->glasshouse_refresh();t.tick();t.tick();
+    CHECK(count()==2,"stale refresh cannot restore removed card");
+    CHECK(c.server->remove_continue_watching("202","90"),"episode removal succeeds");
+    home->glasshouse_refresh();t.tick();t.tick();CHECK(count()==1,"episode removal hides deduplicated show card");
+    CHECK(c.server->remove_continue_watching("301","91"),"last card removal succeeds");
+    home->glasshouse_refresh();t.tick();t.tick();CHECK(count()==0,"empty Continue Watching removes shelf and safely restores focus");
+    t.http.on("GET","/hubs?",200,R"({"MediaContainer":{"Hub":[]}})");
+    home->glasshouse_refresh();t.tick();t.tick();
+    t.http.on("GET","/hubs?",200,kHubs);
+    home->glasshouse_refresh();t.tick();t.tick();CHECK(count()==3,"confirmed absence permits legitimate later reappearance");
+}
+
 void test_personal_ratings_history(){
     Rig t;t.sign_in();auto& c=t.app->context();
     t.http.on("GET","/library/metadata/991",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"991","type":"movie","title":"Rating test","rating":9.1,"ratingImage":"rottentomatoes://image.rating.ripe","audienceRating":8.4,"audienceRatingImage":"rottentomatoes://image.rating.upright","userRating":7,"duration":120000,"Media":[{"Part":[{"key":"/part/file"}]}]}]}})");
@@ -1395,14 +1500,17 @@ void test_personal_ratings_history(){
     CHECK(initial[0]>0&&t.r.text_y("Rotten Tomatoes Critic 91%   |   Rotten Tomatoes Audience 84%")>=0,"personal stars appear beneath the provider ratings");
     CHECK(initial[0]>0&&initial[0]==initial[1]&&initial[1]==initial[2]&&initial[3]>0&&initial[3]<initial[2]&&initial[4]==0,"7/10 draws three full stars, one half star and one empty star");
     t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Ok);
-    CHECK(t.shows_part("Your rating —"),"remote opens rating picker");t.key(Key::Right);t.key(Key::Ok);t.tick();
+    CHECK(t.shows_part("Your rating —")&&t.shows("Save rating"),"remote opens rating picker with explicit Save");t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.http.count("/:/rate")==0&&t.shows("4.0 / 5"),"OK on stars moves to Save without writing");t.key(Key::Ok);t.tick();
     CHECK(star_areas()[3]==initial[0]&&t.http.count("rating=8")==1,"remote saves selected personal rating");
     t.key(Key::Ok);t.key(Key::Ok);CHECK(t.shows("4.0 / 5"),"rating opens on existing four-star selection");
     t.key(Key::Left);CHECK(t.shows("3.5 / 5"),"left adjusts rating by half a star");t.key(Key::Back);
     CHECK(t.http.count("/:/rate")==1&&star_areas()[3]==initial[0],"Back cancels draft without saving");
     t.key(Key::Ok);t.key(Key::Ok);t.frame();t.app->on_pointer_click(1060,530);t.tick();
+    CHECK(t.http.count("/:/rate")==1&&t.shows("3.5 / 5"),"pointer selects draft without writing");
+    t.frame();t.app->on_pointer_click(640,690);t.tick();
     CHECK(t.http.count("rating=7")==1&&star_areas()==initial,"pointer selects left half of fourth star");
-    t.key(Key::Ok);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    t.key(Key::Ok);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Right);t.key(Key::Right);t.key(Key::Left);t.key(Key::Ok);t.tick();
     CHECK((star_areas()==std::array<int,5>{})&&t.http.count("rating=-1")==1,"remote removes personal rating");
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.http.count("removeFromContinueWatching")==1&&t.http.count("scrobble")==0,"remove from Continue Watching preserves watched state");
@@ -1423,9 +1531,11 @@ void test_watch_history_scroll(){
     c.nav.push(std::make_unique<screens::WatchHistoryScreen>(c));for(int i=0;i<5;++i)t.tick();
     CHECK(t.shows("History row 0")&&!t.shows("Next page")&&!t.shows("Previous page"),"history is a continuous list, not page controls");
     CHECK(t.http.count("/status/sessions/history/all")==1,"history waits for scrolling before loading more rows");
+    CHECK(t.shows("History row 7")&&t.r.text_y("History row 7")+78<=ui::kScreenH-ui::kMargin&&t.r.text_y("History row 7")>900,"same-day history fills the safe area with eight complete rows");
     t.http.on("GET","/status/sessions/history/all",200,R"({"MediaContainer":{"offset":8,"totalSize":11,"Metadata":[{"ratingKey":"600","type":"episode","title":"Older episode","viewedAt":1699999991,"accountID":1},{"ratingKey":"601","type":"movie","title":"Older movie","viewedAt":1699999990,"accountID":1},{"ratingKey":"602","type":"movie","title":"Private foreign row","viewedAt":1699999989,"accountID":2}]}})");
     for(int i=0;i<10;++i){t.app->on_scroll(-1);t.tick();t.frame();}
     CHECK(t.shows("Older episode")&&t.shows("Older movie")&&!t.shows("Private foreign row"),"wheel scroll appends next server batch and excludes other accounts");
+    CHECK(t.shows("History row 2")&&t.shows("End of history")&&t.r.text_y("Older movie")>900&&t.r.text_y("End of history")<250,"end of history backfills the viewport and keeps status above the rows");
     CHECK(t.http.count("/status/sessions/history/all")==2,"scroll prefetches next batch exactly once");
     bool offset_ok=false;for(const auto& req:t.http.log)if(req.url.find("/status/sessions/history/all")!=std::string::npos&&FakeHttp::header(req,"X-Plex-Container-Start")=="8")offset_ok=true;
     CHECK(offset_ok,"scroll advances by raw server record count");
@@ -1434,6 +1544,74 @@ void test_watch_history_scroll(){
     t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);
     CHECK(t.shows("Older episode")&&!t.shows("History row 0"),"episode filter searches across all accumulated batches");
     CHECK(t.http.count("/status/sessions/history/all")==2,"end of history does not repeatedly request exhausted batches");
+}
+
+void test_watch_history_initial_fill(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    std::string page=R"({"MediaContainer":{"offset":0,"totalSize":9,"Metadata":[)";
+    for(int i=0;i<7;++i){if(i)page+=",";page+="{\"ratingKey\":\""+std::to_string(800+i)+"\",\"type\":\"movie\",\"title\":\"Initial row "+std::to_string(i)+"\",\"viewedAt\":"+std::to_string(1700000000-i)+",\"accountID\":1}";}
+    page+="]}}";
+    t.http.on("GET","/status/sessions/history/all",200,page);
+    c.nav.push(std::make_unique<screens::WatchHistoryScreen>(c));
+    for(int i=0;i<5&&t.http.count("/status/sessions/history/all")==0;++i)t.tick();
+    t.http.on("GET","/status/sessions/history/all",200,R"({"MediaContainer":{"offset":7,"totalSize":9,"Metadata":[{"ratingKey":"807","type":"movie","title":"Initial row 7","viewedAt":1699999993,"accountID":1},{"ratingKey":"808","type":"episode","title":"Initial row 8","viewedAt":1699999992,"accountID":1}]}})");
+    for(int i=0;i<5;++i)t.tick();
+    CHECK(t.http.count("/status/sessions/history/all")==2&&t.shows("Initial row 7")&&t.r.text_y("Initial row 7")>900,"initial history fetch fills the viewport without input");
+    CHECK(t.shows("Initial row 0")&&!t.shows("Initial row 8"),"initial auto-fill keeps first viewport at the beginning");
+}
+
+void test_watch_history_date_layout(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    std::string page=R"({"MediaContainer":{"offset":0,"totalSize":9,"Metadata":[)";
+    for(int i=0;i<9;++i){if(i)page+=",";page+="{\"ratingKey\":\""+std::to_string(700+i)+"\",\"type\":\"movie\",\"title\":\"Daily row "+std::to_string(i)+"\",\"viewedAt\":"+std::to_string(1700000000-i*86400)+",\"accountID\":1}";}
+    page+="]}}";
+    t.http.on("GET","/status/sessions/history/all",200,page);
+    c.nav.push(std::make_unique<screens::WatchHistoryScreen>(c));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.shows("Daily row 5")&&!t.shows("Daily row 6")&&t.r.text_y("Daily row 5")+78<=ui::kScreenH-ui::kMargin,"date headings consume layout space without clipping rows");
+    const int row_y=t.r.text_y("Daily row 4");
+    t.app->on_pointer_move(800,row_y+10);t.frame();
+    CHECK(t.r.text_y("Daily row 4")==row_y,"hovering an already visible history row does not scroll it");
+    for(int i=0;i<9;++i){t.key(Key::Down);t.frame();}
+    CHECK(t.shows("Daily row 3")&&t.shows("Daily row 8")&&!t.shows("Daily row 2"),"last multi-date viewport backfills without clipping");
+    for(int i=0;i<9;++i){t.key(Key::Up);t.frame();}
+    CHECK(t.shows("Daily row 0")&&t.shows("Daily row 5"),"scrolling back restores the full first viewport");
+}
+
+void test_watch_history_mixed_dates_fixed_viewport(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    std::string page=R"({"MediaContainer":{"offset":0,"totalSize":12,"Metadata":[)";
+    for(int i=0;i<12;++i){
+        if(i)page+=",";
+        const auto day=i<8?0:i<10?1:2;
+        page+="{\"ratingKey\":\""+std::to_string(900+i)+"\",\"type\":\"movie\",\"title\":\"Mixed row "+std::to_string(i)+"\",\"viewedAt\":"+std::to_string(1700000000-day*86400-i)+",\"accountID\":1}";
+    }
+    page+="]}}";
+    t.http.on("GET","/status/sessions/history/all",200,page);
+    c.nav.push(std::make_unique<screens::WatchHistoryScreen>(c));for(int i=0;i<5;++i)t.tick();
+    t.frame();
+    const int first_y=t.r.text_y("Mixed row 3"),second_y=t.r.text_y("Mixed row 4");
+    CHECK(first_y>=250&&second_y-first_y==91,"same-day rows use a fixed stride");
+    for(int i=0;i<9;++i)t.key(Key::Down);
+    t.frame();
+    const int after_y=t.r.text_y("Mixed row 3"),delta=first_y-after_y;
+    CHECK(after_y>=250&&delta==120&&second_y-t.r.text_y("Mixed row 4")==delta,"crossing a date boundary translates existing rows by the same offset");
+    CHECK(!t.r.clipped_rows.empty()&&t.r.clipped_rows.front().y==250&&t.r.clipped_rows.back().y+t.r.clipped_rows.back().h==1000&&!t.r.clipping,"partial rows fill a fixed clipped viewport and clipping is restored");
+    // The next date boundary lands inside the first group's fourth row.
+    t.key(Key::Down);t.key(Key::Down);t.frame();
+    if(t.r.clipped_rows.empty())return;
+    const auto top=t.r.clipped_rows.front();
+    CHECK(top.y==250&&top.h<84,"a partial leading row is retained instead of repacking the viewport");
+    const int stable=t.r.text_y("Mixed row 4");
+    t.app->on_pointer_move(800,top.y+1);t.frame();
+    CHECK(t.r.text_y("Mixed row 4")==stable,"hovering a clipped row does not shift the list");
+    auto* history=t.app->top();t.app->on_pointer_click(800,249);
+    CHECK(t.app->top()==history,"a clipped row cannot be activated outside the viewport");
+    for(int i=0;i<12;++i)t.key(Key::Down);
+    t.frame();
+    CHECK(t.r.has("Mixed row 11")&&!t.r.clipped_rows.empty()&&t.r.clipped_rows.back().y+t.r.clipped_rows.back().h==1000,"last record aligns with fixed bottom edge");
+    for(int i=0;i<13;++i)t.key(Key::Up);
+    t.frame();
+    CHECK(t.r.text_y("Mixed row 3")==first_y&&t.r.text_y("Mixed row 4")==second_y,"returning to the beginning restores original document positions");
 }
 
 void test_multipart_playback(){
@@ -2527,6 +2705,7 @@ void run_app_tests() {
     test_home_layout_and_profiles();
     test_desktop_instance();
     test_new_detail_shelves();
+    test_episode_secondary_shelves();
     test_show_resume_selection();
     test_continue_watching_episode_navigation();
     test_episode_queue_and_autoplay();
@@ -2538,17 +2717,23 @@ void run_app_tests() {
     test_stop_notice_layout();
     test_plex_server_stop();
     test_plex_session_lifecycle();
+    test_settings_contextual_help();
     test_audio_boost_dropdown();
     test_cloud_home_shelves();
     test_cloud_catalog_and_relay();
     test_discover_filters();
     test_discover_pagination();
     test_discover_catalog_genre_pages();
+    test_discover_filtered_catalog_isolation();
     test_catalog_local_match();
     test_catalog_guid_fallback();
     test_detail_and_playback();
     test_personal_ratings_history();
+    test_continue_removal_refresh();
     test_watch_history_scroll();
+    test_watch_history_date_layout();
+    test_watch_history_initial_fill();
+    test_watch_history_mixed_dates_fixed_viewport();
     test_multipart_playback();
     test_preplay_tracks();
     test_preplay_subtitle_download();

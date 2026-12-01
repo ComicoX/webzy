@@ -115,7 +115,8 @@ private:
     std::vector<plex::Library> libs_;
     std::vector<plex::MediaItem> cw_;
     bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false;
-    unsigned dvr_generation_ = 0;
+    unsigned dvr_generation_ = 0, cw_generation_ = 0;
+    void reconcile_continue_focus();
     bool glasshouse_cw_ready_=false,glasshouse_recent_ready_=false;
     std::vector<plex::MediaItem> glasshouse_recent_;
     std::string error_;
@@ -143,10 +144,12 @@ private:
     void apply_catalog_filters();
     void more_catalog();
     bool catalog_page_busy_=false,catalog_dirty_=false;
-    bool catalog_sources_requested_=false;
+    bool catalog_sources_requested_=false, catalog_limited_=false, catalog_page_failed_=false;
+    int catalog_first_row_=0;
     unsigned catalog_generation_=0;
     size_t catalog_next_source_=0;
     std::vector<plex::Hub> catalog_sources_;
+    std::unordered_map<std::string,size_t> catalog_order_;
     void refresh_catalog_results();
     ui::OptionsMenu catalog_filters_;
     std::vector<plex::Hub> all_hubs_;
@@ -154,7 +157,7 @@ private:
     bool catalog_filtered() const { return catalog_type_||catalog_genre_||catalog_sort_; }
     void collect_catalog_genres();
     int catalog_type_=0, catalog_genre_=0, catalog_sort_=0;
-    bool catalog_filter_focus_=false;
+    bool catalog_filter_focus_=false, catalog_focus_results_=true;
     std::unordered_set<std::string> hydrated_;
     std::string preview_key_;
     int preview_delay_=0;
@@ -220,7 +223,7 @@ private:
 class DetailScreen final : public ui::Screen {
 public:
     DetailScreen(AppContext& c, plex::MediaItem preview,std::optional<plex::MediaItem> cloud={},std::string preferred_episode={},bool from_continue=false) : Screen(c), item_(std::move(preview)), kids_(1000, 0),preferred_episode_(std::move(preferred_episode)) {
-        from_continue_=from_continue;if(from_continue_)continue_key_=item_.rating_key;
+        from_continue_=from_continue;if(from_continue_){continue_key_=item_.rating_key;continue_series_key_=item_.grandparent_rating_key;}
         if(cloud){cloud_key_=cloud->rating_key;watchlist_known_=cloud->watchlist_known;watchlisted_=cloud->watchlisted;}
     }
     DetailScreen(AppContext& c, plex::Person person):Screen(c),kids_(1000,0),person_(std::move(person)){}
@@ -230,6 +233,7 @@ public:
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
     void focus_hit(int id) override;
+    void on_pointer_move(int x,int y) override;
 private:
     bool on_pointer_click(int x,int y) override;
     struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool season_watched=false; bool version=false; bool more=false; };
@@ -257,7 +261,7 @@ private:
     void draw_more(ui::IRenderer&);
     void draw_rating(ui::IRenderer&);
     bool rating_menu_=false,rating_busy_=false,from_continue_=false,continue_busy_=false;
-    std::string continue_key_;
+    std::string continue_key_,continue_series_key_;
     std::optional<plex::MediaItem> rating_target_;
     void open_rating(bool season);
     void choose_detail_option(int value);
@@ -297,9 +301,12 @@ private:
     std::vector<plex::MediaItem> related_;
     int shelf_=0; bool related_loaded_=false,extras_loaded_=false,kids_pending_=false;
     int shelf_indices_[4]={0,0,0,0};
+    int shelf_first_[4]={0,0,0,0};
     bool shelf_interacted_=false;
     void draw_shelf(ui::IRenderer&,int section,int y);
     std::vector<int> shelves() const;
+    const std::vector<plex::Person>& shelf_people() const;
+    const std::vector<plex::MediaItem>& shelf_extras() const;
     int shelf_count() const;
     void select_shelf(int);
     void open_selected();
@@ -694,13 +701,16 @@ private:
     void load(int start);
     void fetch(int start,int64_t account);
     int64_t account_=0;
-    int next_=0,filter_=0,focus_=0,first_=0;
+    int next_=0,filter_=0,focus_=0,scroll_=0,content_height_=0;
     void update(int) override;
     std::vector<std::pair<std::string,int64_t>> last_page_;
     bool more_=false,busy_=false;
     std::vector<plex::MediaItem> items_;
     std::string error_;
-    std::vector<int> visible() const;
+    struct Row { int item, top; bool heading; std::string date, clock; };
+    std::vector<Row> rows_;
+    void rebuild_rows();
+    void reveal_focus();
 };
 
 class SettingsScreen final : public ui::Screen {
@@ -717,7 +727,7 @@ private:
     int row_count() const { return 11 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec) + bool(ctx_.set_desktop_fullscreen); }
     std::vector<int> group_rows() const;
     void select_group(int group);
-    int group_=0,language_choice_=-1;
+    int group_=0,language_choice_=-1,setting_first_=0;
     int signout_choice_=-1;
     int shelf_setting_=-1;
     int profile_setting_=-1;bool profiles_loading_=false;std::string profile_error_;std::vector<plex::HomeUser> profiles_;
@@ -725,6 +735,9 @@ private:
     bool editing_relay_=false;
     std::string relay_edit_, relay_error_;
     int relay_key_=0;
+    bool relay_shift_=false,relay_replace_=false,relay_input_rejected_=false;
+    size_t relay_cursor_=0;
+    bool relay_keyboard_visible() const { return !ctx_.set_desktop_fullscreen || ctx_.settings.desktop_onscreen_keyboard; }
     int marker_row() const { return relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater()); }
     bool marker_setting() const { return row_==marker_row()||row_==marker_row()+1||row_==marker_row()+6; }
     int relay_row() const { return 5 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec); }

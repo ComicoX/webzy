@@ -56,6 +56,11 @@ void run_matching_tests(const std::string& dir) {
         else { J a = J::array(); for (const auto& r : *list) { J x = J::object(); x.set("id", J::string(r.id)); x.set("name", J::string(r.name)); x.set("url", J::string(r.url)); x.set("prefixes", J::string(r.prefixes)); a.push(x); } out.set("relays", a); }
         CHECK(out.dump() == e.dump(), "relay-list: " + c.get("name").as_string());
     }
+    CHECK(normalize_relay_address(" relay.example/ ")==std::optional<std::string>("wss://relay.example/v1/ws"),"relay UI supplies secure endpoint");
+    CHECK(normalize_relay_address("https://relay.example:8443/base/v1/ws/")==std::optional<std::string>("wss://relay.example:8443/base/v1/ws"),"HTTPS, port and path normalize");
+    CHECK(normalize_relay_address("wss://relay.example/v1/ws")==std::optional<std::string>("wss://relay.example/v1/ws"),"canonical endpoint round trips");
+    CHECK(normalize_relay_address("")==std::optional<std::string>(""),"empty UI address disables relay");
+    for(auto invalid:{"http://relay.example","ws://relay.example","https:///v1/ws","relay.example?token=secret","relay.example#fragment","user@relay.example","relay.example:bad","relay.example:65536","relay.example:1x","relay.example/with space"})CHECK(!normalize_relay_address(invalid),"invalid relay UI address rejected");
     CHECK(relay_url_from_base("https://relay.example/path/").value_or("") == "wss://relay.example/path/v1/ws", "custom relay base with path");
     CHECK(relay_url_from_base("http://localhost:8080").value_or("") == "ws://localhost:8080/v1/ws", "custom relay HTTP");
     CHECK(!relay_url_from_base("https:///v1/ws") && !relay_url_from_base("https://relay.example?q=1"), "invalid relay base");

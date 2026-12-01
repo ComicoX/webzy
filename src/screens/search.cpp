@@ -21,7 +21,7 @@ std::string SearchScreen::key_label(int i) {
 
 void SearchScreen::changed(){
     if(search_cancel_)search_cancel_->store(true);
-    ++seq_;pending_ms_=600;results_.clear();remote_.clear();local_.clear();cloud_.clear();result_idx_=0;error_.clear();searching_=!query_.empty();
+    ++seq_;pending_ms_=600;results_.clear();remote_.clear();local_.clear();cloud_.clear();result_idx_=0;error_.clear();searching_=!query_.empty();if(keyboard_visible())in_results_=false;
 }
 void SearchScreen::on_text(const std::string& text){
     auto before=query_;
@@ -58,7 +58,7 @@ void SearchScreen::update(int dt_ms) {
 
 void SearchScreen::on_key(Key k) {
     if (k == Key::Back) { ctx_.nav.pop(); return; }
-    if(k==Key::Green){if(pending_ms_>=0){run_search();in_results_=true;return;}if(!in_results_){in_results_=true;return;}k=Key::Ok;}
+    if(k==Key::Green){if(pending_ms_>=0){run_search();in_results_=!keyboard_visible();return;}if(!in_results_){in_results_=!results_.empty()||!keyboard_visible();return;}k=Key::Ok;}
     if (!keyboard_visible()) in_results_=true;
     if (in_results_) {
         if (k == Key::Up) result_idx_ = std::max(0, result_idx_ - 1);

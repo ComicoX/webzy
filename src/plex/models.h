@@ -162,7 +162,7 @@ struct MediaItem {
     const std::string& card_image() const { return (type == "episode" && !grandparent_thumb.empty()) ? grandparent_thumb : thumb; }
 };
 
-struct Hub { std::string title, identifier; std::vector<MediaItem> items; std::string page_path; int page_offset=0; bool page_more=false; std::vector<std::pair<std::string,std::string>> page_params; };
+struct Hub { std::string title, identifier; std::vector<MediaItem> items; std::string page_path; int page_offset=0; bool page_more=false; std::vector<std::pair<std::string,std::string>> page_params; int empty_page_streak=0; };
 struct Page { std::vector<MediaItem> items; int total = 0; };
 
 }  // namespace plex

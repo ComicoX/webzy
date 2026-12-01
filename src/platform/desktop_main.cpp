@@ -322,6 +322,7 @@ int main(int argc,char** argv) {
                         if(application.top()&&application.top()->wants_text_input()){
                             const auto sym=e.key.keysym.sym;
                             if(e.type==SDL_KEYDOWN&&sym==SDLK_BACKSPACE){application.top()->on_text("\b");continue;}
+                            if(e.type==SDL_KEYDOWN&&sym==SDLK_a&&(e.key.keysym.mod&KMOD_CTRL)){application.top()->on_text("\x01");continue;}
                             if(e.type==SDL_KEYDOWN&&sym==SDLK_v&&(e.key.keysym.mod&KMOD_CTRL)){
                                 if(char* clip=SDL_GetClipboardText()){application.top()->on_text(clip);SDL_free(clip);}continue;
                             }

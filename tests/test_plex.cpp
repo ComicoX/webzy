@@ -267,6 +267,16 @@ void run_plex_tests() {
         http.on("GET","/hubs/trending",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-1","title":"Cloud movie","type":"movie"}]}})");
         auto h=tv.discover("profile-token");CHECK(h&&h->size()==1&&h->front().title=="Trending","discover hydrates placeholder hub");
         CHECK(http.count("other.example")==0,"absolute cloud hub URLs rejected");
+        http.on("GET","/hubs/sections/home",200,R"({"MediaContainer":{"Hub":{"title":"Filtered hub","key":"/hubs/trending?type=1&genre=Science%20Fiction&X-Plex-Token=bogus&X-Plex-Container-Start=999"}}})");
+        auto one=tv.discover("profile-token",false);
+        CHECK(one&&one->size()==1&&one->front().page_path=="/hubs/trending","singleton cloud hub retains its relative page path");
+        if(one&&!one->empty()){
+            auto paged=tv.discover_page("profile-token",one->front().page_path,25,one->front().page_params);
+            auto url=http.log.back().url;
+            CHECK(paged&&url.find("type=1")!=std::string::npos&&url.find("genre=Science%20Fiction")!=std::string::npos,"cloud pagination preserves provider-advertised filter parameters");
+            CHECK(url.find("bogus")==std::string::npos&&url.find("Start=999")==std::string::npos&&url.find("Start=25")!=std::string::npos&&FakeHttp::header(http.log.back(),"X-Plex-Token")=="profile-token","hub key cannot override credentials or paging offsets");
+        }
+
         http.on("GET","/library/metadata/matches",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-1","type":"movie","Guid":[{"id":"imdb://tt123"}]}]}})");
         plex::MediaItem local;local.rating_key="101";local.type="movie";local.guids={"imdb://tt123"};
         auto match=tv.discover_match("profile-token",local);CHECK(match&&match->rating_key=="cloud-1","local title resolved by external id");

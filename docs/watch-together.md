@@ -1,13 +1,21 @@
 # Watch Together
 
-Webzy implements Open Watch Party. All participants need compatible clients, the same trusted relay infrastructure, and access to matching media through their own Plex account.
+Webzy uses Open Watch Party. Everyone needs a compatible client, the same trusted relay and access to a matching movie or episode through their own Plex account.
 
 ## Configure a relay
 
-On the first interactive desktop or webOS source build, enter a secure relay address such as `wss://relay.example/v1/ws`. Leave the prompt empty to disable Watch Together. The build preference is stored in `${XDG_CONFIG_HOME:-$HOME/.config}/webzy/party-relay`. For automation, set `WEBZY_PARTY_RELAY` explicitly (an empty value disables it). Unattended builds without a saved address disable Watch Together.
+Open Settings → Watch Together → Watch Together relay. Enter the host, for example `relay.example.com`. You can also enter an HTTPS address or an existing `wss://` endpoint. Webzy adds `wss://` and `/v1/ws` if needed. Ports and deployment paths are supported.
 
-Published release builds set an empty default relay. Configure a trusted relay in the application to enable the feature.
+The current address is selected when the editor opens. Type or paste to replace it, then Save. On desktop, Ctrl+A selects the address and the Interface → On-screen keyboard setting controls the virtual keyboard. On TV, use the QWERTY keyboard or Green to save. Back or Cancel discards changes. Clear and Save disables the feature. Leave any active room before changing the relay.
 
-In the application, open Settings → Watch Together relay to change or clear the address. The saved application setting takes precedence over the build default. On desktop, type or paste the URL, then press Enter to save. On TV, use the on-screen keyboard and Save (or Green). Leave any active room before changing it. The home entry is hidden if no relay is configured.
+Only secure relay addresses are accepted; do not include credentials, query strings or fragments.
 
-Create a room and share the six-symbol code, displayed with a hyphen. The code sent over the protocol is unchanged. Browse your libraries to choose a movie or episode. Participants resolve the shared media descriptor against their own library; the relay does not receive Plex access tokens or media URLs. Other participants and the relay can see shared media identifiers and room metadata.
+## Host or join
+
+Open Watch Together from the drawer. Create a room and share its six-symbol code, or enter a friend's code to join. Choose a matching movie or episode through your own library. Blue/F4/W opens room controls during playback.
+
+Rooms use direct playback. Server burn-in, multipart playback, autoplay and other standalone-only features are not available. The relay receives shared media identifiers and room metadata, not Plex access tokens or authenticated playback URLs.
+
+## Source builds
+
+The first interactive build asks for a full secure relay URL (`wss://relay.example.com/v1/ws`). Leave it empty to disable Watch Together by default. The answer is stored in `${XDG_CONFIG_HOME:-$HOME/.config}/webzy/party-relay`; `WEBZY_PARTY_RELAY` overrides it (empty disables). Published releases start without a relay. The application setting takes precedence over the build default.

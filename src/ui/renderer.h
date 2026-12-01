@@ -20,6 +20,8 @@ class IRenderer {
 public:
     virtual ~IRenderer() = default;
     virtual void clear(Color c) = 0;
+    // Clip subsequent drawing to a logical-canvas rectangle; nullptr removes the clip.
+    virtual void set_clip(const Rect* rect) = 0;
     virtual void fill_rect(Rect r, Color c) = 0;
     virtual void stroke_rect(Rect r, Color c, int thickness) = 0;
     virtual void fill_round_rect(Rect r, int radius, Color c) = 0;
