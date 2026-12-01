@@ -37,6 +37,8 @@ struct PlaybackSettings {
     bool auto_check_updates = true;
     bool allow_audio_downmix = true;
     // 0 = Off, 1 = Manual, 2 = Automatic, 3= Automatic execpt first episode in season
+    bool autoplay_next = true;
+    int autoplay_countdown = 10;
     int skip_intro = 1;
     int skip_credits = 1;
     bool allow_hevc = true;          // let the transcoder use HEVC when it re-encodes

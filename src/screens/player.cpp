@@ -163,7 +163,7 @@ void PlayerScreen::start_party(){
 }
 
 void PlayerScreen::start(int64_t start_ms) {
-    if(server_stopped_||finished_)return;
+    if(server_stopped_||finished_||up_next_||completion_pending_||completion_waiting_for_queue_)return;
     start_ms_=start_ms;stream_started_=false;last_timeline_state_.clear();
     offset_ms_ = 0;
     if(mode_==Mode::Transcode&&!ctx_.settings.allow_server_transcoding){error_=playback_error("Server side transcoding is disabled in Settings");return;}
@@ -283,12 +283,12 @@ void PlayerScreen::accept_skip_prompt(){
 void PlayerScreen::skip_marker(){
     if(auto marker=active_skip_marker()){
         const auto& m=item_.markers[*marker];skip_focus_=false;skip_remaining_ms_=0;
-        if(m.kind==plex::PlaybackMarker::Kind::Credits&&(m.final||m.end_ms==duration())){finish({},true);return;}
+        if(m.kind==plex::PlaybackMarker::Kind::Credits&&(m.final||m.end_ms==duration())){complete_episode(true);return;}
         seek_to(m.end_ms);
     }
 }
 void PlayerScreen::seek_to(int64_t abs) {
-    if(server_stopped_||finished_||terminal_pending_)return;
+    if(server_stopped_||finished_||terminal_pending_||up_next_||completion_pending_||completion_waiting_for_queue_)return;
     abs = std::max<int64_t>(0, abs);
     if (duration() > 0) abs = std::min(abs, duration());
     // A held remote key must not enqueue stale seeks while an asynchronous seek lands.
@@ -371,14 +371,17 @@ void PlayerScreen::report(const char* state, bool terminal) {
             if(result&&result->terminated){server_stop(std::move(result->reason));return;}
             if(!terminal)return;
             if(ctx_.player.state()==webzy::PlaybackState::Error){
+                completion_pending_=false;completion_waiting_for_queue_=false;queue_open_=false;
                 error_=playback_error(ctx_.player.error_message());WLOG_E("player: engine reported an error");
                 detach_party();if(stream_started_){report("stopped");stream_started_=false;}ctx_.player.stop();
-            }else if(ctx_.player.state()==webzy::PlaybackState::Ended)finish();
+            }else if(completion_pending_){completion_pending_=false;begin_up_next(credits_completion_);}
+            else if(ctx_.player.state()==webzy::PlaybackState::Ended)complete_episode();
         },life_);
 }
 
 void PlayerScreen::server_stop(std::string reason) {
     server_stopped_=true;
+    up_next_=false;queue_open_=false;completion_pending_=false;completion_waiting_for_queue_=false;
     *publish_cancel_=true;
     if(party_playback_&&ctx_.watch){
         auto& p=ctx_.watch->party();
@@ -394,6 +397,13 @@ void PlayerScreen::server_stop(std::string reason) {
 
 void PlayerScreen::update(int dt_ms) {
     if (finished_ || server_stopped_) return;
+    if(up_next_){
+        if(ctx_.watch&&ctx_.watch->active()){finish();return;}
+        if(!up_next_cleanup_pending_&&!episode_switch_pending_){up_next_ms_=std::max(0,up_next_ms_-std::max(0,dt_ms));if(up_next_ms_==0)switch_episode(next_episode_);}
+        return;
+    }
+    if(completion_waiting_for_queue_){if(!queue_loading_){completion_waiting_for_queue_=false;begin_up_next(credits_completion_);}return;}
+    if(completion_pending_){if(!timeline_gate_->pending)report("playing",true);return;}
     // A room can end during metadata lookup, loading, or a playback error.
     if (party_playback_ && (!ctx_.watch || !ctx_.watch->active())) { finish(); return; }
     if (!error_.empty() || starting_) return;
@@ -434,7 +444,7 @@ void PlayerScreen::update(int dt_ms) {
         else overlay_ms_=4000;
     }
     const auto marker=active_skip_marker();
-    if(marker && !menu_.is_open() && !subtitle_timing_open_ && !controls_.info){
+    if(marker && !queue_open_ && !menu_.is_open() && !subtitle_timing_open_ && !controls_.info){
         if(marker!=shown_marker_ && std::find(auto_skipped_markers_.begin(),auto_skipped_markers_.end(),*marker)==auto_skipped_markers_.end()){
             shown_marker_=marker;auto_skipped_markers_.push_back(*marker);skip_remaining_ms_=5000;skip_focus_=true;
         }else if(marker==shown_marker_ && skip_remaining_ms_>0 && ctx_.player.state()==webzy::PlaybackState::Playing){
@@ -467,36 +477,64 @@ void PlayerScreen::update(int dt_ms) {
 
 void PlayerScreen::load_adjacent_episodes(){
     if(item_.type!="episode"||item_.grandparent_rating_key.empty())return;
+    queue_loading_=true;
     auto srv=server_;auto show=item_.grandparent_rating_key;auto current=item_.rating_key;
     ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,show]{return srv->episodes(show);},[this,current,show](auto result){
-        if(finished_||!result)return;
+        queue_loading_=false;
+        if(finished_||server_stopped_||!result)return;
         auto& items=*result;
         std::erase_if(items,[&](const auto& e){return e.type!="episode"||e.rating_key.empty()||!e.index_known||!e.parent_index_known||(!e.grandparent_rating_key.empty()&&e.grandparent_rating_key!=show);});
         std::stable_sort(items.begin(),items.end(),[](const auto& a,const auto& b){return std::tie(a.parent_index,a.index)<std::tie(b.parent_index,b.index);});
         std::set<std::string> seen;std::erase_if(items,[&](const auto& e){return !seen.insert(e.rating_key).second;});
         auto it=std::find_if(items.begin(),items.end(),[&](const auto& e){return e.rating_key==current;});
         if(it==items.end())return;
+        queue_index_=int(it-items.begin());
         if(it!=items.begin())previous_episode_=*std::prev(it);
         if(std::next(it)!=items.end())next_episode_=*std::next(it);
+        episode_queue_=std::move(items);
     },life_);
 }
 void PlayerScreen::switch_episode(const std::optional<plex::MediaItem>& target){
-    if(!target||finished_||episode_switch_pending_||party_playback_||(ctx_.watch&&ctx_.watch->active()))return;
-    episode_switch_pending_=true;episode_notice_="Loading episode…";auto srv=server_;auto preview=*target;
-    ctx_.exec.async<util::Result<plex::MediaItem>>([srv,preview]{return srv->metadata(preview.rating_key);},[this,preview](auto result){
-        episode_switch_pending_=false;if(finished_||server_stopped_)return;
-        if(!result||result->rating_key!=preview.rating_key||result->type!="episode"||result->parts.empty()) {episode_notice_="Could not load episode";overlay_ms_=4000;return;}
+    if(!target||finished_||server_stopped_||terminal_pending_||completion_pending_||completion_waiting_for_queue_||episode_switch_pending_||party_playback_||(ctx_.watch&&ctx_.watch->active()))return;
+    if(up_next_cleanup_pending_){up_next_ms_=0;return;}
+    episode_switch_pending_=true;episode_notice_="Loading episode…";auto srv=server_;auto preview=*target;auto generation=++episode_switch_generation_;
+    ctx_.exec.async<util::Result<plex::MediaItem>>([srv,preview]{return srv->metadata(preview.rating_key);},[this,preview,generation](auto result){
+        if(generation!=episode_switch_generation_)return;
+        episode_switch_pending_=false;
+        if(finished_||server_stopped_||terminal_pending_||completion_pending_||completion_waiting_for_queue_)return;
+        if(!up_next_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error))return;
+        if(!result||result->rating_key!=preview.rating_key||result->type!="episode"||result->parts.empty()) {episode_notice_="Could not load episode";overlay_ms_=4000;if(up_next_){up_next_=false;error_=episode_notice_;}return;}
         if(ctx_.watch&&ctx_.watch->active()){episode_notice_.clear();return;}
         if(result->grandparent_rating_key.empty())result->grandparent_rating_key=item_.grandparent_rating_key;
         if(result->grandparent_title.empty())result->grandparent_title=preview.grandparent_title;
         if(!result->parent_index_known){result->parent_index=preview.parent_index;result->parent_index_known=preview.parent_index_known;}
         if(!result->index_known){result->index=preview.index;result->index_known=preview.index_known;}
         result->episode_numbers_known=result->index_known&&result->parent_index_known;
-        if(result->grandparent_rating_key!=item_.grandparent_rating_key){episode_notice_="Episode belongs to another show";return;}
+        if(result->grandparent_rating_key!=item_.grandparent_rating_key){episode_notice_="Episode belongs to another show";if(up_next_){up_next_=false;error_=episode_notice_;}return;}
         finish(std::move(*result));
     },life_);
 }
-void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_credits) {
+void PlayerScreen::complete_episode(bool credits){
+    if(credits&&stream_started_&&!party_playback_&&ctx_.settings.autoplay_next&&(next_episode_||queue_loading_)){
+        completion_pending_=true;credits_completion_=true;
+        if(!timeline_gate_->pending)report("playing",true);
+        return;
+    }
+    begin_up_next(credits);
+}
+void PlayerScreen::begin_up_next(bool credits){
+    if(!ctx_.settings.autoplay_next||party_playback_||(ctx_.watch&&ctx_.watch->active())){finish({},credits);return;}
+    if(queue_loading_){completion_waiting_for_queue_=true;credits_completion_=credits;return;}
+    if(!next_episode_){finish({},credits);return;}
+    // Any manual switch in flight was requested for the outgoing stream; do not
+    // let that hydration override the completion decision.
+    ++episode_switch_generation_;episode_switch_pending_=false;
+    up_next_=true;queue_open_=false;up_next_focus_=0;
+    preview_.cancel();committed_seek_.reset();menu_.close();controls_.timeline();controls_.info=false;subtitle_timing_open_=false;
+    up_next_ms_=up_next_total_=ctx_.settings.autoplay_countdown*1000;
+    finish({},credits,true);
+}
+void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_credits, bool retain) {
     if (finished_) return;
     finished_ = true;
     *publish_cancel_=true;
@@ -514,16 +552,29 @@ void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_cr
         auto transcode=server_decision_.transcode_session;
         WLOG_I("player: stopping at %lldms of %lldms", (long long)p, (long long)dur);
         auto gate=timeline_gate_;
-        ctx_.exec.submit([srv, key, sess, p, dur, completed_credits,gate,valid,transcode] {
+        auto retire=[srv, key, sess, p, dur, completed_credits,gate,valid,transcode]() -> plex::PlexServer::TimelineReply {
             std::lock_guard<std::mutex> lock(gate->mutex);
-            if(gate->stopped)return;
+            if(gate->stopped)return {};
             gate->stopped=true;
             auto reply=srv->report_timeline(key, p, "stopped", dur, sess);
             if(!transcode.empty())srv->stop_transcode(transcode);
             if (valid&&!gate->terminated&&!(reply&&reply->terminated)&&(completed_credits || (dur > 0 && p >= dur * 9 / 10))) srv->mark_watched(key);  // watched to the end
-        });
+            if(reply&&reply->terminated){gate->terminated=true;return *reply;}
+            return {};
+        };
+        if(retain){
+            up_next_cleanup_pending_=true;
+            ctx_.exec.async<plex::PlexServer::TimelineReply>(std::move(retire),[this](auto reply){
+                up_next_cleanup_pending_=false;
+                if(finished_||server_stopped_||!up_next_)return;
+                if(reply.terminated)server_stop(std::move(reply.reason));
+            },life_);
+        }else ctx_.exec.submit([retire=std::move(retire)]{(void)retire();});
     }
     if(stream_started_||party_playback_)ctx_.player.stop();
+    stream_started_=false;server_decision_.transcode_session.clear();
+    if(retain){finished_=false;return;}
+    up_next_=false;
     if(next)ctx_.nav.replace(std::make_unique<PlayerScreen>(ctx_,std::move(*next),0,server_));
     else ctx_.nav.pop();
 }
@@ -613,7 +664,7 @@ void PlayerScreen::subtitle_search_select(int value){
         if(value<0||value>=15)return;
         std::string lang=codes[value];subtitle_busy_=true;subtitle_notice_="Searching Plex for subtitles...";
         ctx_.exec.async<util::Result<std::vector<plex::PlexServer::SubtitleResult>>>([srv,key,lang]{return srv->search_subtitles(key,lang);},[this](auto r){
-            subtitle_busy_=false;if(finished_||server_stopped_)return;
+            subtitle_busy_=false;if(finished_||server_stopped_||up_next_||completion_pending_||completion_waiting_for_queue_)return;
             if(!r||r->empty()){subtitle_search_stage_=0;subtitle_notice_=r?"No subtitles found":"Subtitle search failed: "+r.error;return;}
             subtitle_results_=std::move(*r);
             if(subtitle_results_.empty()){subtitle_search_stage_=0;subtitle_notice_="No supported subtitles found";return;}
@@ -632,7 +683,7 @@ void PlayerScreen::subtitle_search_select(int value){
                 std::vector<int> candidates;for(auto s:m->subtitle_streams())if(s->id>0&&!known.count(s->id)&&s->codec==selected.codec)candidates.push_back(s->id);
                 if(candidates.size()==1)return Download::ok({*m,candidates.front()});}
             return Download::fail("Downloaded; new stream not yet identified. Reopen the title to refresh tracks.");
-        },[this](Download r){subtitle_busy_=false;subtitle_search_stage_=0;if(finished_||server_stopped_)return;
+        },[this](Download r){subtitle_busy_=false;subtitle_search_stage_=0;if(finished_||server_stopped_||up_next_||completion_pending_||completion_waiting_for_queue_)return;
             if(!r){subtitle_notice_=r.error;return;}const auto at=pos();
             // Keep the selected media version intact; only refresh its subtitle metadata when the part matches.
             if(!item_.parts.empty()&&!r->first.parts.empty()&&item_.parts.front().key==r->first.parts.front().key)item_.parts.front().streams=r->first.parts.front().streams;
@@ -642,7 +693,7 @@ void PlayerScreen::subtitle_search_select(int value){
     }
 }
 void PlayerScreen::activate_external_subtitle(int id,bool persist){
-    if(server_stopped_||finished_)return;
+    if(server_stopped_||finished_||up_next_||completion_pending_||completion_waiting_for_queue_)return;
     if(select_server_bitmap(id,pos()))return;
     for(auto* s:item_.subtitle_streams())if(s->id==id && !s->key.empty()){
         const auto codec=s->codec;
@@ -655,7 +706,7 @@ void PlayerScreen::activate_external_subtitle(int id,bool persist){
             Download out;
             {out.text=styled?media::parse_ass_text(*r):media::parse_srt(*r);if(!styled&&out.text.empty())return util::Result<Download>::fail("No valid subtitle cues");if(styled)out.script=std::move(*r);}
             return util::Result<Download>::ok(std::move(out));
-        },[this,id,styled,persist](auto r){subtitle_busy_=false;if(finished_||server_stopped_)return;if(!r){subtitle_notice_=r.error;return;}
+        },[this,id,styled,persist](auto r){subtitle_busy_=false;if(finished_||server_stopped_||up_next_||completion_pending_||completion_waiting_for_queue_)return;if(!r){subtitle_notice_=r.error;return;}
             if(styled){if(!external_ass_.load(r->script,true)&&r->text.empty()){subtitle_notice_="No valid ASS subtitle cues";return;}}
             else external_ass_.reset();
             const bool restart=mode_==Mode::Transcode&&sub_id_>0;
@@ -788,7 +839,7 @@ void PlayerScreen::draw_party_panel(IRenderer& r){
 
 // ------------------------------------------------------------------ input
 void PlayerScreen::on_key_down(Key k, bool repeat) {
-    if(server_stopped_){if(!repeat)on_key(k);return;}
+    if(server_stopped_||up_next_||queue_open_||completion_pending_||completion_waiting_for_queue_){if(!repeat||k==Key::Up||k==Key::Down)on_key(k);return;}
     if(subtitle_timing_open_){if(!repeat||k==Key::Left||k==Key::Right)on_key(k);return;}
     if(!menu_.is_open()&&!party_panel_&&ui::SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)) {
         if(finished_||starting_||!error_.empty()||!stream_started_)return;
@@ -804,6 +855,9 @@ void PlayerScreen::on_key_down(Key k, bool repeat) {
 void PlayerScreen::on_key_up(Key k) { if(auto target=preview_.release(k))seek_to(*target); }
 void PlayerScreen::on_key(Key k) {
     if(server_stopped_){if(k==Key::Ok||k==Key::Back)finish();return;}
+    if(up_next_){if(k==Key::Back){finish();return;}if(k==Key::Left||k==Key::Right)up_next_focus_=1-up_next_focus_;if(k==Key::Ok){if(up_next_focus_==1)finish();else switch_episode(next_episode_);}return;}
+    if(completion_pending_||completion_waiting_for_queue_||terminal_pending_)return;
+    if(queue_open_){if(k==Key::Back){queue_open_=false;return;}if(k==Key::Up)queue_index_=std::max(0,queue_index_-1);if(k==Key::Down)queue_index_=std::min(int(episode_queue_.size())-1,queue_index_+1);if(k==Key::Ok&&queue_index_>=0&&queue_index_<int(episode_queue_.size())){auto target=episode_queue_[queue_index_];queue_open_=false;if(target.rating_key!=item_.rating_key)switch_episode(target);}return;}
     if(terminal_pending_||(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return;
     if(subtitle_timing_open_){
         const bool unavailable=mode_==Mode::Transcode&&!external_sub_id_;
@@ -853,9 +907,9 @@ void PlayerScreen::on_key(Key k) {
             if (ctx_.player.state() == webzy::PlaybackState::Playing) { ctx_.player.pause(); }
             else { ctx_.player.play(); }
             break;
-        case Key::Left: if(controls_.focus>=0){controls_.move(-1,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value());break;} [[fallthrough]];
+        case Key::Left: if(controls_.focus>=0){controls_.move(-1,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value(),!party_playback_&&!episode_queue_.empty());break;} [[fallthrough]];
         case Key::Rewind: seek_to(pos() - 10000); break;
-        case Key::Right: if(controls_.focus>=0){controls_.move(1,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value());break;} [[fallthrough]];
+        case Key::Right: if(controls_.focus>=0){controls_.move(1,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value(),!party_playback_&&!episode_queue_.empty());break;} [[fallthrough]];
         case Key::Forward: seek_to(pos() + 30000); break;
         case Key::Up: controls_.timeline(); break;
         case Key::Down: controls_.down(); break;
@@ -866,7 +920,7 @@ void PlayerScreen::on_key(Key k) {
 }
 
 void PlayerScreen::activate_control() {
-    switch(controls_.vod_action(party_playback_,previous_episode_.has_value(),next_episode_.has_value())){
+    switch(controls_.vod_action(party_playback_,previous_episode_.has_value(),next_episode_.has_value(),!party_playback_&&!episode_queue_.empty())){
         case PlayerControls::Play: on_key(Key::PlayPause);break;
         case PlayerControls::Subtitles: open_menu(2);break;
         case PlayerControls::Audio: open_menu(1);break;
@@ -875,21 +929,26 @@ void PlayerScreen::activate_control() {
         case PlayerControls::Room: on_key(Key::Blue);break;
         case PlayerControls::Previous: switch_episode(previous_episode_);break;
         case PlayerControls::Next: switch_episode(next_episode_);break;
+        case PlayerControls::Queue: skip_focus_=false;preview_.cancel();controls_.info=false;queue_open_=true;queue_index_=int(std::find_if(episode_queue_.begin(),episode_queue_.end(),[&](const auto& e){return e.rating_key==item_.rating_key;})-episode_queue_.begin());break;
         default:break;
     }
 }
 
 void PlayerScreen::focus_hit(int id) {
     if(server_stopped_)return;
+    if(up_next_){if(id==4100||id==4101)up_next_focus_=id-4100;return;}
+    if(queue_open_){if(id>=4200&&id<4200+int(episode_queue_.size()))queue_index_=id-4200;return;}
     if(subtitle_timing_open_){if(id>=2110&&id<=2113)subtitle_timing_focus_=id-2110;return;}
     if(party_panel_){if(id>=kPartyActionHit)party_focus_=id-kPartyActionHit;return;}
     if (menu_.is_open()) { menu_.hover(id); return; }
     if(id==kSkipHit&&skip_prompt_visible()){skip_focus_=true;controls_.timeline();return;}
-    skip_focus_=false;controls_.hidden=false;controls_.hit(id,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value()); overlay_ms_ = 4000;  // pointer movement reveals the controls
+    skip_focus_=false;controls_.hidden=false;controls_.hit(id,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value(),!party_playback_&&!episode_queue_.empty()); overlay_ms_ = 4000;  // pointer movement reveals the controls
 }
 
 bool PlayerScreen::on_pointer_click(int x, int y) {
     if(server_stopped_){if(hit_at(x,y)==903)finish();return true;}
+    if(up_next_||queue_open_){const int hit=hit_at(x,y);if((up_next_&&(hit==4100||hit==4101))||(queue_open_&&hit>=4200&&hit<4200+int(episode_queue_.size()))){focus_hit(hit);on_key(Key::Ok);}return true;}
+    if(completion_pending_||completion_waiting_for_queue_||terminal_pending_)return true;
     if(terminal_pending_||(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return true;
     preview_.cancel();
     const int id = hit_at(x, y);
@@ -905,7 +964,7 @@ bool PlayerScreen::on_pointer_click(int x, int y) {
     if (!error_.empty() || starting_) return false;
     if(id==kSkipHit){accept_skip_prompt();return true;}
     skip_focus_=false;
-    if (controls_.hit(id,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value())) { activate_control(); return true; }
+    if (controls_.hit(id,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value(),!party_playback_&&!episode_queue_.empty())) { activate_control(); return true; }
     const int64_t dur = duration();
     if (overlay_ms_ > 0 && dur > 0 && y >= kBarY - 24 && y <= kBarY + 40 && x >= kBarX && x <= kBarX + kBarW) {
         controls_.timeline();
@@ -919,6 +978,7 @@ bool PlayerScreen::on_pointer_click(int x, int y) {
 
 // ------------------------------------------------------------------ drawing
 void PlayerScreen::draw(IRenderer& r) {
+    if(up_next_){draw_up_next(r);return;}
     r.clear({0, 0, 0, static_cast<uint8_t>(!server_stopped_&&ctx_.player.hardware_video_plane()?0:255)});
     if(!menu_.is_open()) add_hit({0, 0, kScreenW, kScreenH}, 999);
     if (!error_.empty()) {
@@ -996,7 +1056,7 @@ void PlayerScreen::draw(IRenderer& r) {
         r.draw_text(util::format_clock(p), kBarX, kBarY + 24, 30, theme::kText);
         r.draw_text(util::format_clock(dur), kBarX + kBarW, kBarY + 24, 30, theme::kTextDim, Align::Right);
     }
-    if(!subtitle_timing_open_&&(menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0)))) controls_.draw(r,paused,party_playback_,[this](Rect rc,int id){add_hit(rc,id);},false,previous_episode_.has_value(),next_episode_.has_value());
+    if(!subtitle_timing_open_&&(menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0)))) controls_.draw(r,paused,party_playback_,[this](Rect rc,int id){add_hit(rc,id);},false,previous_episode_.has_value(),next_episode_.has_value(),!party_playback_&&!episode_queue_.empty());
     if(!episode_notice_.empty()&&overlay_ms_>0)r.draw_text(episode_notice_,kScreenW/2,850,28,theme::kText,Align::Center);
     if(controls_.info&&!menu_.is_open()) {
         if(diagnostic_ms_<=0){diagnostic_lines_=ctx_.player.playback_details();diagnostic_ms_=1000;}
@@ -1035,6 +1095,44 @@ void PlayerScreen::draw(IRenderer& r) {
         Rect close{1170,240,240,64};draw_button(r,close,"Done",subtitle_timing_focus_==3|| (mode_==Mode::Transcode&&!external_sub_id_));add_hit(close,2113);return;
     }
     menu_.draw(r, [this](Rect rc, int id) { add_hit(rc, id); });
+    if(queue_open_)draw_episode_queue(r);
+}
+
+void PlayerScreen::draw_up_next(IRenderer& r){
+    r.clear({0,0,0,255});
+    if(!next_episode_)return;
+    if(up_next_total_==0){r.draw_text("Starting next episode…",kScreenW/2,500,40,theme::kText,Align::Center);return;}
+    const auto& e=*next_episode_;
+    if(auto tex=ctx_.images.get(server_->image_url(e.landscape_image(),1280,720),1280))r.draw_texture_cover(tex,{850,110,980,550});
+    r.fill_rect({0,0,850,1080},{10,13,18,255});
+    r.draw_text("UP NEXT",100,170,32,theme::kAccent);
+    r.draw_text(e.grandparent_title,100,235,38,theme::kTextDim,Align::Left,740);
+    r.draw_text(e.pretty_title(),100,300,52,theme::kText,Align::Left,760);
+    r.draw_text("Season "+std::to_string(e.parent_index)+" · Episode "+std::to_string(e.index),100,380,30,theme::kTextDim);
+    int y=440;for(const auto& line:wrap_text(r,e.summary,30,720,5)){r.draw_text(line,100,y,30,theme::kText);y+=40;}
+    r.draw_text((episode_switch_pending_||up_next_ms_==0)?"Loading episode…":up_next_cleanup_pending_?"Preparing next episode…":"Playing in "+std::to_string((up_next_ms_+999)/1000)+" seconds",100,720,34,theme::kText);
+    r.fill_round_rect({100,790,720,8},4,theme::kPanelLight);
+    if(up_next_total_>0&&up_next_ms_>0)r.fill_round_rect({100,790,std::max(1,720*up_next_ms_/up_next_total_),8},4,theme::kAccent);
+    Rect play{100,850,340,80},cancel{460,850,340,80};
+    draw_button(r,play,"Play now",up_next_focus_==0);add_hit(play,4100);
+    draw_button(r,cancel,"Cancel",up_next_focus_==1);add_hit(cancel,4101);
+}
+void PlayerScreen::draw_episode_queue(IRenderer& r){
+    r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,180});
+    r.fill_round_rect({860,75,980,930},22,theme::kPanel);
+    r.draw_text("Play queue",900,105,44,theme::kText);
+    r.draw_text(item_.grandparent_title,900,165,27,theme::kTextDim,Align::Left,850);
+    int first=std::max(0,std::min(queue_index_-3,int(episode_queue_.size())-6));
+    for(int i=first;i<std::min(first+6,int(episode_queue_.size()));++i){
+        const auto& e=episode_queue_[i];Rect row{890,215+(i-first)*120,920,108};
+        r.fill_round_rect(row,12,i==queue_index_?theme::kPanelLight:theme::kPanel);
+        if(i==queue_index_)r.fill_round_rect({row.x,row.y+10,5,88},2,theme::kAccent);
+        if(auto tex=ctx_.images.get(server_->image_url(e.landscape_image(),320,180),320))r.draw_texture_cover(tex,{row.x+12,row.y+9,160,90});
+        r.draw_text(e.pretty_title(),row.x+190,row.y+12,30,theme::kText,Align::Left,710);
+        r.draw_text("S"+std::to_string(e.parent_index)+" E"+std::to_string(e.index)+(e.rating_key==item_.rating_key?" · Now playing":""),row.x+190,row.y+56,25,theme::kTextDim);
+        add_hit(row,4200+i);
+    }
+    r.draw_text("Back: close",900,955,25,theme::kTextDim);
 }
 
 }  // namespace screens

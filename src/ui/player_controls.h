@@ -7,29 +7,30 @@ namespace ui {
 // Timeline is focus -1; Down moves to actions, Up returns to timeline.
 class PlayerControls {
 public:
-    enum Action { Play=0, Subtitles, Audio, Quality, Info, Room, Guide, Previous, Next };
+    enum Action { Play=0, Subtitles, Audio, Quality, Info, Room, Guide, Previous, Next, Queue };
     static constexpr int HitBase=3000;
     int focus=-1;
-    std::vector<int> actions(bool room,bool guide=false,bool previous=false,bool next=false) const {
+    std::vector<int> actions(bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false) const {
         std::vector<int> a{Play,Subtitles,Audio,Quality};
         if(guide)a.push_back(Guide);
         a.push_back(Info);if(room)a.push_back(Room);
         if(previous)a.push_back(Previous);
         if(next)a.push_back(Next);
+        if(queue)a.push_back(Queue);
         return a;
     }
     int selected_action(bool guide=false) const {return guide?(focus==Info?int(Guide):focus==Room?int(Info):focus):focus;}
-    int vod_action(bool room,bool previous,bool next) const {auto a=actions(room,false,previous,next);return focus>=0&&focus<int(a.size())?a[focus]:-1;}
+    int vod_action(bool room,bool previous,bool next,bool queue=false) const {auto a=actions(room,false,previous,next,queue);return focus>=0&&focus<int(a.size())?a[focus]:-1;}
     bool info=false;
     bool hidden=false;
     void timeline(){focus=-1;}
     void down(){if(focus<0)focus=Play;}
-    void move(int dir,bool room,bool guide=false,bool previous=false,bool next=false){focus=std::clamp(focus+dir,0,int(actions(room,guide,previous,next).size())-1);}
-    bool hit(int id,bool room,bool guide=false,bool previous=false,bool next=false){if(id<HitBase||id>=HitBase+int(actions(room,guide,previous,next).size()))return false;focus=id-HitBase;hidden=false;return true;}
-    void draw(IRenderer& r,bool paused,bool room,const std::function<void(Rect,int)>& hit,bool guide=false,bool previous=false,bool next=false) const {
-        const char* labels[]={paused?"Play":"Pause","Subtitles","Audio","Quality","Info","Room","Guide","Previous episode","Next episode"};
-        auto a=actions(room,guide,previous,next);int count=int(a.size()), gap=14;
-        int expanded=focus>=0&&focus<count&&(a[focus]==Previous||a[focus]==Next)?320:212;
+    void move(int dir,bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false){focus=std::clamp(focus+dir,0,int(actions(room,guide,previous,next,queue).size())-1);}
+    bool hit(int id,bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false){if(id<HitBase||id>=HitBase+int(actions(room,guide,previous,next,queue).size()))return false;focus=id-HitBase;hidden=false;return true;}
+    void draw(IRenderer& r,bool paused,bool room,const std::function<void(Rect,int)>& hit,bool guide=false,bool previous=false,bool next=false,bool queue=false) const {
+        const char* labels[]={paused?"Play":"Pause","Subtitles","Audio","Quality","Info","Room","Guide","Previous episode","Next episode","Play queue"};
+        auto a=actions(room,guide,previous,next,queue);int count=int(a.size()), gap=14;
+        int expanded=focus>=0&&focus<count&&(a[focus]==Previous||a[focus]==Next||a[focus]==Queue)?320:212;
         int x=(kScreenW-count*72-(count-1)*gap-(focus>=0?expanded-72:0))/2;
         for(int i=0;i<count;++i){
             const int action=a[i];
@@ -45,6 +46,7 @@ public:
             else if(action==Quality){r.stroke_rect({ix,iy,32,23},ink,2);r.fill_rect({ix+7,iy+27,18,2},ink);}
             else if(action==Info){r.stroke_rect({ix,iy,25,26},ink,2);r.draw_text("i",ix+12,iy-2,23,ink,Align::Center);}
             else if(action==Guide){r.stroke_rect({ix,iy,30,26},ink,2);for(int j=1;j<3;++j){r.fill_rect({ix,iy+8*j,30,2},ink);r.fill_rect({ix+10*j,iy,2,26},ink);}}
+            else if(action==Queue){for(int j=0;j<3;++j){r.fill_rect({ix,iy+8*j,4,4},ink);r.fill_rect({ix+8,iy+8*j,23,3},ink);}}
             else if(action==Previous||action==Next){int bar=action==Previous?ix:ix+23; r.fill_rect({bar,iy,4,26},ink);for(int j=0;j<20;++j){int h=action==Previous?j:19-j;r.fill_rect({ix+(action==Previous?5:0)+j,iy+13-h/2,1,h+1},ink);}}
             else {r.fill_round_rect({ix,iy,13,13},6,ink);r.fill_round_rect({ix+16,iy,13,13},6,ink);r.fill_round_rect({ix,iy+17,29,9},4,ink);}
             if(focus==i)r.draw_text(labels[action],rc.x+64,rc.y+15,27,ink,Align::Left,rc.w-74);

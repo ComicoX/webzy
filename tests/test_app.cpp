@@ -318,17 +318,90 @@ void test_continue_watching_episode_navigation(){
     t.frame();t.app->on_pointer_click(1120,1010);t.tick();t.tick();
     CHECK(t.player.last_url.find("/203/")!=std::string::npos&&t.player.position_ms()==0,"pointer next crosses season boundary and starts at zero");
     CHECK(t.http.count("state=stopped")==stopped+1&&t.http.count("/:/scrobble")==0,"switch reports old episode stopped without marking it watched early");
-    t.key(Key::Down);for(int i=0;i<8;++i)t.key(Key::Right);
-    CHECK(t.shows("Previous episode"),"last episode has no next action");
+    t.key(Key::Down);for(int i=0;i<5;++i)t.key(Key::Right);
+    CHECK(t.shows("Previous episode"),"last episode has previous action");
+    t.key(Key::Right);CHECK(t.shows("Play queue")&&!t.shows("Next episode"),"last episode has queue but no next action");t.key(Key::Left);
     t.key(Key::Ok);t.tick();t.tick();CHECK(t.player.last_url.find("/202/")!=std::string::npos,"previous crosses back to earlier season");
     t.key(Key::Down);for(int i=0;i<5;++i)t.key(Key::Right);t.key(Key::Ok);t.tick();t.tick();
     CHECK(t.player.last_url.find("/201/")!=std::string::npos,"previous selects preceding episode within season");
-    t.key(Key::Down);for(int i=0;i<8;++i)t.key(Key::Right);CHECK(t.shows("Next episode"),"first episode has no previous action");
+    t.key(Key::Down);for(int i=0;i<5;++i)t.key(Key::Right);CHECK(t.shows("Next episode"),"first episode has no previous action before next");
+    t.key(Key::Right);CHECK(t.shows("Play queue"),"queue is remote focusable after next");
     t.key(Key::Back);CHECK(!t.shows("Seasons"),"first Back dismisses focused player controls");
     t.key(Key::Back);t.tick();CHECK(t.shows("Seasons"),"episode switches replace player instead of stacking screens");
     t.frame();t.app->on_pointer_move(100,820);CHECK(t.shows("Episode 201"),"pointer hover changes episode synopsis in place");
     t.frame();t.app->on_pointer_click(460,820);t.tick();t.tick();
     CHECK(t.player.last_url.find("/202/")!=std::string::npos,"single click on another episode starts the selected episode without opening another details view");
+}
+
+void test_episode_queue_and_autoplay(){
+    const std::string first=R"({"ratingKey":"901","type":"episode","title":"First in queue","grandparentTitle":"Queue show","grandparentRatingKey":"900","parentIndex":1,"index":8,"duration":120000,"Media":[{"Part":[{"key":"/library/parts/901/file.mkv"}]}],"Marker":[{"type":"credits","startTimeOffset":110000,"endTimeOffset":120000,"final":1}]})";
+    const std::string next=R"({"ratingKey":"902","type":"episode","title":"Next season","grandparentTitle":"Queue show","grandparentRatingKey":"900","parentIndex":2,"index":1,"duration":120000,"viewOffset":42000,"Media":[{"Part":[{"key":"/library/parts/902/file.mkv"}]}]})";
+    const auto item=plex::parse_item(*util::parse_json(first));
+    const auto last=plex::parse_item(*util::parse_json(next));
+    auto page=[](const std::string& items){return R"({"MediaContainer":{"Metadata":[)"+items+"]}}";};
+    auto open=[&](Rig& t,bool enabled,int seconds,bool end=false,int64_t at=0){
+        t.sign_in();auto& c=t.app->context();c.settings.autoplay_next=enabled;c.settings.autoplay_countdown=seconds;
+        t.http.on("GET","/library/metadata/900/allLeaves",200,page(next+","+first+","+next));
+        t.http.on("GET","/library/metadata/901",200,page(first));t.http.on("GET","/library/metadata/902",200,page(next));
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,end?last:item,at));for(int i=0;i<6;++i)t.tick();
+    };
+    auto eof=[](Rig& t){t.player.seek_ms(t.player.duration_ms()-1);t.tick(1);for(int i=0;i<5;++i)t.tick();};
+    for(int seconds:{0,5,10,15,30}){
+        Rig t;open(t,true,seconds);eof(t);
+        if(seconds){
+            CHECK(t.shows("UP NEXT")&&t.shows("Next season")&&t.shows("Playing in "+std::to_string(seconds)+" seconds"),"Up Next shows selected countdown and cross-season episode");
+            CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.http.count("state=stopped")==1&&t.http.count("/:/scrobble")==1,"outgoing session stops and is marked watched once before countdown");
+            t.tick(seconds*1000-1);CHECK(t.player.last_url.find("/901/")!=std::string::npos,"countdown does not advance early");
+            t.tick(1);for(int i=0;i<5;++i)t.tick();
+        }else CHECK(!t.shows("UP NEXT"),"instant setting bypasses countdown");
+        CHECK(t.player.last_url.find("/902/")!=std::string::npos&&t.player.position_ms()==0&&t.player.state()==webzy::PlaybackState::Playing,"autoplay starts next episode at zero, not saved offset");
+        CHECK(t.http.count("state=stopped")==1,"autoplay retires old session exactly once");
+        eof(t);CHECK(!t.shows("UP NEXT")&&t.player.state()==webzy::PlaybackState::Idle,"queue end does not autoplay or wrap");
+    }
+    {
+        Rig t;open(t,true,30);eof(t);t.key(Key::Right);t.key(Key::Ok);t.tick(31000);
+        CHECK(!t.shows("UP NEXT")&&t.player.last_url.find("/901/")!=std::string::npos&&t.player.state()==webzy::PlaybackState::Idle,"remote Cancel prevents autoplay");
+    }
+    {
+        Rig t;open(t,true,30);eof(t);t.frame();t.app->on_pointer_click(270,890);for(int i=0;i<5;++i)t.tick();
+        CHECK(t.player.last_url.find("/902/")!=std::string::npos,"pointer Play now bypasses remaining countdown");
+    }
+    {
+        Rig t;open(t,false,0);eof(t);t.tick(31000);
+        CHECK(!t.shows("UP NEXT")&&t.player.state()==webzy::PlaybackState::Idle&&t.player.last_url.find("/901/")!=std::string::npos,"disabled autoplay never advances");
+    }
+    {
+        Rig t;open(t,true,0);t.http.on("POST","/:/timeline",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Stop before next"}})");eof(t);
+        CHECK(t.shows("Stop before next")&&!t.shows("UP NEXT")&&t.player.last_url.find("/901/")!=std::string::npos&&t.http.count("/:/scrobble")==0,"termination at EOF wins over instant autoplay");
+    }
+    {
+        Rig t;open(t,true,0);t.http.on("POST","state=stopped",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Stop on retirement"}})");eof(t);
+        CHECK(t.shows("Stop on retirement")&&t.player.last_url.find("/901/")!=std::string::npos&&t.http.count("/:/scrobble")==0,"termination on retired timeline also prevents autoplay");
+    }
+    {
+        Rig t;open(t,true,5,false,110000);t.tick();CHECK(t.shows("Skip credits"),"final credit marker is available");t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+        CHECK(t.shows("UP NEXT")&&t.http.count("/:/scrobble")==1,"final credits completion enters Up Next");
+        t.http.on("GET","/library/metadata/902",503,"unavailable");t.tick(5000);t.tick();t.tick();
+        CHECK(t.shows("Could not load episode")&&t.player.state()==webzy::PlaybackState::Idle,"failed autoplay hydration shows error without retry loop");
+        auto requests=t.http.count("/library/metadata/902");t.tick(30000);CHECK(t.http.count("/library/metadata/902")==requests,"failed autoplay does not retry automatically");t.key(Key::Back);
+    }
+    {
+        Rig t;open(t,true,10);t.key(Key::Down);for(int i=0;i<6;++i)t.key(Key::Right);t.key(Key::Ok);
+        CHECK(t.shows("Play queue")&&t.shows("First in queue")&&t.shows("Next season")&&t.shows_part("Now playing"),"queue shows sorted deduplicated show episodes and current identity");
+        t.key(Key::Back);CHECK(!t.shows_part("Now playing"),"Back closes queue without interrupting playback");
+        t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+        CHECK(t.player.last_url.find("/902/")!=std::string::npos&&t.player.position_ms()==0,"queue selection plays chosen episode across seasons");
+    }
+    {
+        Rig t;t.sign_in();auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+        for(int i=0;i<7;++i)t.key(Key::Down);CHECK(t.shows("Autoplay next episode"),"autoplay toggle in Playback settings");t.key(Key::Ok);
+        CHECK(!app::load_settings(t.storage).autoplay_next,"autoplay toggle persists");t.key(Key::Down);t.key(Key::Ok);
+        CHECK(t.shows("Instant")&&t.shows("5 seconds")&&t.shows("10 seconds")&&t.shows("15 seconds")&&t.shows("30 seconds"),"all countdown options exposed");
+        t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(app::load_settings(t.storage).autoplay_countdown==30,"countdown persists selection");
+        t.key(Key::Ok);t.key(Key::Up);t.key(Key::Back);CHECK(app::load_settings(t.storage).autoplay_countdown==30,"cancel retains saved countdown");
+        for(int seconds:{0,5,10,15,30}){c.settings.autoplay_countdown=seconds;c.save_settings();CHECK(app::load_settings(t.storage).autoplay_countdown==seconds,"all supported countdowns round-trip");}
+        c.settings.autoplay_countdown=17;c.save_settings();CHECK(app::load_settings(t.storage).autoplay_countdown==10,"invalid stored countdown falls back to default");
+    }
 }
 
 void test_stop_notice_layout(){
@@ -1537,6 +1610,7 @@ void run_app_tests() {
     test_new_detail_shelves();
     test_show_resume_selection();
     test_continue_watching_episode_navigation();
+    test_episode_queue_and_autoplay();
     test_plex_skip_markers();
     test_stop_notice_layout();
     test_plex_server_stop();
