@@ -3,6 +3,7 @@
 // the LG Starfish adapter (see docs/00-audit.md section 4).
 #pragma once
 #include <cstdint>
+#include "playback/subtitle_style.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -84,6 +85,7 @@ public:
     // app falls back to asking the server for a different stream.
     virtual std::vector<std::string> playback_details() { return {}; }
     virtual void set_subtitle_delay_ms(int) {}
+    virtual void set_subtitle_style(const SubtitleStyle&, int /*size*/) {}
     virtual std::string subtitle_text() { return {}; }
     virtual std::string subtitle_rendering_method() { return {}; }
     // Stateless, worker-thread safe external subtitle decoding. Returns a reason on failure.

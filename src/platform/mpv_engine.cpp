@@ -62,6 +62,41 @@ void MpvPlaybackEngine::set_presentation_preferences(int subtitle_size,int audio
     mpv_set_property(h_,"sub-scale",MPV_FORMAT_DOUBLE,&scale);
     mpv_set_property(h_,"volume",MPV_FORMAT_DOUBLE,&volume);
 }
+void MpvPlaybackEngine::set_subtitle_style(const webzy::SubtitleStyle& style,int size){
+    if(!h_)return;
+    const auto s=webzy::normalize_subtitle_style(style);
+    auto option=[this](const char* key,const std::string& value){
+        if(mpv_set_property_string(h_,key,value.c_str())>=0)return true;
+        const std::string name=std::string("options/")+key;
+        return mpv_set_property_string(h_,name.c_str(),value.c_str())>=0;
+    };
+    auto color=[](uint32_t rgb,int alpha){char b[10];std::snprintf(b,sizeof(b),"#%02X%06X",unsigned(alpha),unsigned(rgb));return std::string(b);};
+    const char* fonts[]={"sans-serif","serif","monospace"};
+    const char* align[]={"bottom","center","top"};
+    option("sub-scale",std::to_string(std::clamp(size,50,200)/100.0));
+    option("sub-font",fonts[s.font]);option("sub-bold",s.bold?"yes":"no");
+    option("sub-color",color(webzy::subtitle_colors[s.color],255));
+    option("sub-border-color",color(s.color==4?0xffffff:0,255));
+    option("sub-border-size",std::to_string(s.outline));
+    // Current mpv supports explicit background styles; older releases enable
+    // a box implicitly when sub-back-color is nontransparent.
+    const auto background=color(webzy::subtitle_backgrounds[s.background],s.opacity*255/100);
+    if(s.opacity>0&&option("sub-border-style","background-box")){
+        option("sub-back-color",background);
+    }else if(s.opacity>0&&option("sub-border-style","opaque-box")){
+        option("sub-border-color",background);
+        option("sub-back-color",color(0,190));
+    }else if(option("sub-border-style","outline-and-shadow")){
+        option("sub-back-color",color(0,190));
+    }else{
+        option("sub-shadow-color",color(0,190));
+        option("sub-back-color",background);
+    }
+    option("sub-shadow-offset",std::to_string(s.shadow));
+    option("sub-align-y",align[s.position]);
+    option("sub-margin-y",std::to_string(34+(s.position==1?0:s.offset*720/100)));
+    option("sub-ass-override",s.respect_ass?"no":"strip");
+}
 void MpvPlaybackEngine::set_hwdec(bool enabled) {
     if (h_) mpv_set_property_string(h_, "hwdec", enabled ? "auto-copy" : "no");
 }

@@ -95,3 +95,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Please keep Plex credentials, personal m
 ## License
 
 Webzy is GPL-3.0-or-later; see [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md). Plex, LG and other marks belong to their respective owners.
+
+Subtitle appearance is configurable in Settings → Subtitles and from the player subtitle menu, with a live preview and persistent local text styling. Original ASS/SSA styling is preserved by default. Bitmap and burned-in subtitles cannot be restyled locally.

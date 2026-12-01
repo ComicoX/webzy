@@ -12,6 +12,14 @@ ca="${WEBZY_TV_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}"
 if grep -q -- 'PRIVATE KEY-----' "$ca"; then die "CA bundle contains a private key"; fi
 cp "$font" "$stage/appfont.ttf"
 cp "$license" "$stage/font-license.txt"
+# Optional alternative subtitle faces, retaining their own distribution notice.
+rm -f "$stage/DejaVuSerif.ttf" "$stage/DejaVuSansMono.ttf" "$stage/dejavu-subtitle-license.txt"
+for face in DejaVuSerif DejaVuSansMono; do
+  if [ -s "/usr/share/fonts/truetype/dejavu/$face.ttf" ] && [ -s /usr/share/doc/fonts-dejavu-core/copyright ]; then
+    cp "/usr/share/fonts/truetype/dejavu/$face.ttf" "$stage/"
+    cp /usr/share/doc/fonts-dejavu-core/copyright "$stage/dejavu-subtitle-license.txt"
+  fi
+done
 # Use locally installed Noto families for script fallback. Preserve their distribution notices.
 rm -f "$stage"/NotoSans*-Regular.ttf "$stage"/NotoSansCJK-Regular.ttc "$stage"/noto-*-license.txt
 for family in Arabic Hebrew Devanagari Thai Bengali Tamil Georgian Armenian '' Telugu Kannada Malayalam Gujarati Gurmukhi Sinhala Myanmar Khmer Lao Ethiopic; do

@@ -323,6 +323,7 @@ struct StarfishEngine::Impl {
     bool subtitles_on=false;
     int next_audio_track=0, next_subtitle_track=-1;
     int subtitle_delay_ms=0;
+    bool respect_ass=true;
     webzy::PlaybackSource active_source;
     // Owned and called only on the UI thread. No libass calls on the demux worker.
     media::AssOverlay ass_overlay;
@@ -419,11 +420,14 @@ void StarfishEngine::set_allow_audio_downmix(bool allow){p_->allow_audio_downmix
 void StarfishEngine::set_presentation_preferences(int,int boost){p_->audio_boost=std::clamp(boost,100,400);}
 void StarfishEngine::set_preferences(const std::string& lang,bool on,const std::string& sub){p_->audio_language=lang;p_->subtitles_on=on;p_->subtitle_language=sub;}
 void StarfishEngine::set_subtitle_delay_ms(int ms){p_->subtitle_delay_ms=std::clamp(ms,-10000,10000);}
+void StarfishEngine::set_subtitle_style(const webzy::SubtitleStyle& style,int){
+    if(p_->respect_ass!=style.respect_ass){p_->respect_ass=style.respect_ass;p_->reset_ass();}
+}
 std::string StarfishEngine::subtitle_text(){
     if(!p_->s||p_->s->seeking||!p_->s->first_frame||p_->s->failed)return {};
     auto& s=*p_->s;std::lock_guard<std::mutex> lock(s.control);auto now=s.position_ns.load()-int64_t(p_->subtitle_delay_ms)*1000000;std::string out;
     for(const auto& cue:s.cues)if(cue.id==s.subtitle_id&&cue.start<=now&&now<cue.end){
-        if(cue.styled&&p_->ass_track==s.subtitle_id&&p_->ass_generation==s.seek_generation&&p_->ass_overlay.loaded())continue;
+        if(cue.styled&&p_->respect_ass&&p_->ass_track==s.subtitle_id&&p_->ass_generation==s.seek_generation&&p_->ass_overlay.loaded())continue;
         auto text=cue.styled?media::ass_packet_text(cue.text):cue.text;
         if(!text.empty()){if(!out.empty())out+='\n';out+=text;}
     }
@@ -432,11 +436,12 @@ std::string StarfishEngine::subtitle_text(){
 std::string StarfishEngine::subtitle_rendering_method(){
     if(!p_->s)return {};auto& s=*p_->s;std::lock_guard<std::mutex> lock(s.control);
     for(const auto& t:s.tracks)if(t.type=="sub"&&t.selected){
-        if(webzy::native_ass_codec(t.codec))return p_->ass_overlay.loaded()&&p_->ass_track==t.id&&p_->ass_generation==s.seek_generation?"local styled libass":"local plain-text fallback";
+        if(webzy::native_ass_codec(t.codec))return p_->respect_ass&&p_->ass_overlay.loaded()&&p_->ass_track==t.id&&p_->ass_generation==s.seek_generation?"local styled libass":"local plain-text fallback";
         if(webzy::native_text_codec(t.codec))return "local text";
     }return {};
 }
 std::shared_ptr<const webzy::SubtitleBitmap> StarfishEngine::subtitle_bitmap(){
+    if(!p_->respect_ass)return {};
     if(!p_->s||p_->s->seeking||!p_->s->first_frame||p_->s->failed)return {};
     auto& s=*p_->s;
     std::vector<Session::Cue> events;std::string header;std::vector<webzy::SubtitleFont> fonts;

@@ -19,6 +19,7 @@
 #include "ui/focus.h"
 #include "ui/options_menu.h"
 #include "ui/sleep_timer.h"
+#include "ui/subtitle_appearance.h"
 #include "ui/screen.h"
 #include "watch_together/player_adapter.h"
 
@@ -427,6 +428,7 @@ public:
 private:
     ui::SleepStop sleep_stop_;
     bool sleep_menu_=false;
+    ui::SubtitleAppearance subtitle_appearance_;
     void expire_sleep_timer();
 
     ui::SeekPreview preview_;
@@ -497,6 +499,7 @@ public:
 private:
     ui::SleepStop sleep_stop_;
     bool sleep_menu_=false;
+    ui::SubtitleAppearance subtitle_appearance_;
     void expire_sleep_timer(bool credits=false);
 
     ui::SeekPreview preview_;
@@ -682,8 +685,9 @@ public:
     bool wants_text_input() const override { return editing_relay_; }
     void on_text(const std::string& text) override;
     void focus_hit(int id) override;
-    bool on_pointer_click(int x,int y) override {if(profile_setting_>=0&&hit_at(x,y)<600)return true;if(shelf_setting_>=0&&hit_at(x,y)<500)return true;if(signout_choice_>=0&&hit_at(x,y)<400)return true;if(language_choice_>=0&&hit_at(x,y)<300)return true;if(editing_relay_&&hit_at(x,y)<100)return true;return Screen::on_pointer_click(x,y);}
+    bool on_pointer_click(int x,int y) override {if(subtitle_appearance_.is_open()){if(subtitle_appearance_.click(hit_at(x,y),ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}return true;}if(profile_setting_>=0&&hit_at(x,y)<600)return true;if(shelf_setting_>=0&&hit_at(x,y)<500)return true;if(signout_choice_>=0&&hit_at(x,y)<400)return true;if(language_choice_>=0&&hit_at(x,y)<300)return true;if(editing_relay_&&hit_at(x,y)<100)return true;return Screen::on_pointer_click(x,y);}
 private:
+    ui::SubtitleAppearance subtitle_appearance_;
     int row_count() const { return 11 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec) + bool(ctx_.set_desktop_fullscreen); }
     std::vector<int> group_rows() const;
     void select_group(int group);

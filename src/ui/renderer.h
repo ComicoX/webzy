@@ -27,6 +27,8 @@ public:
     // y is the top of the text line. If max_w > 0 the text is cut with an ellipsis to fit.
     virtual void draw_text(std::string_view text, int x, int y, int px, Color c, Align a = Align::Left, int max_w = 0) = 0;
     virtual void draw_marquee(std::string_view text, Rect rc, int px, Color c, int offset) { (void)offset; draw_text(text,rc.x,rc.y,px,c,Align::Left,rc.w); }
+    // Scoped subtitle font preference; reset to default after drawing the subtitle.
+    virtual void set_text_style(int /*family*/,bool /*bold*/) {}
     virtual int text_width(std::string_view text, int px) = 0;
     // Encoded image bytes (JPEG/PNG). Returns a texture id > 0, or 0 if it cannot be decoded.
     virtual int create_texture(const uint8_t* data, size_t size) = 0;

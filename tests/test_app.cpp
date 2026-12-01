@@ -41,12 +41,14 @@ struct FrameEngine : webzy::MockPlaybackEngine {
     std::vector<std::string> playback_details() override {return details;}
     bool handles_transcoded_audio_gain() const override {return local_gain;}
     void set_presentation_preferences(int,int value) override {boost=value;}
+    webzy::SubtitleStyle appearance;int appearance_size=100,appearance_calls=0,loads=0;
+    void set_subtitle_style(const webzy::SubtitleStyle& s,int size) override {appearance=s;appearance_size=size;++appearance_calls;}
     bool using_software_video_decode() const override {return software_decode;}
     int seek_calls=0;
     void seek_ms(int64_t p) override { ++seek_calls; MockPlaybackEngine::seek_ms(p); }
     bool seek_pending() const override { return pending_seek; }
     std::string last_url;
-    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; return webzy::MockPlaybackEngine::load(src); }
+    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; ++loads; return webzy::MockPlaybackEngine::load(src); }
     std::vector<uint8_t> px = std::vector<uint8_t>(16 * 9 * 4, 0);
     bool video_frame(webzy::VideoFrame& f) override {
         if (!frames) return false;
@@ -2066,6 +2068,53 @@ void test_seek_preview() {
     CHECK(t.player.seek_calls==before+2,"Back cancels preview without seeking");
 }
 
+void test_subtitle_appearance(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    CHECK(c.settings.subtitle_style==webzy::SubtitleStyle{}&&c.settings.subtitle_size==100,"appearance defaults preserve ASS and 100% scale");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Down);t.key(Key::Right);
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Subtitle appearance")&&t.shows("This is a subtitle preview.")&&t.shows("Reset defaults"),"appearance editor has a live sample and reset action");
+    int bottom=t.r.text_y("This is a subtitle preview.");
+    t.key(Key::Right);CHECK(c.settings.subtitle_size==125&&t.player.appearance_size==125,"size changes apply immediately and persist");
+    t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Right);
+    CHECK(c.settings.subtitle_style.font==1&&c.settings.subtitle_style.bold&&c.settings.subtitle_style.color==1,"remote changes family weight and color");
+    t.frame();t.app->on_pointer_click(865,205+5*65+29);t.tick();
+    CHECK(c.settings.subtitle_style.opacity==50,"pointer appearance adjustment");
+    for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Right);
+    t.frame();CHECK(c.settings.subtitle_style.position==2&&t.r.text_y("This is a subtitle preview.")<bottom,"top setting moves preview upward");
+    t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(!c.settings.subtitle_style.respect_ass&&c.settings.subtitle_style.offset==5,"custom text and vertical inset persist");
+    auto saved=app::load_settings(t.storage);
+    CHECK(saved.subtitle_size==125&&saved.subtitle_style==c.settings.subtitle_style,"appearance settings round trip");
+    t.key(Key::Back);CHECK(!t.shows("This is a subtitle preview."),"Back closes editor without leaving settings");
+    t.key(Key::Back);open_alpha_player(t);t.tick();
+    CHECK(t.player.appearance==saved.subtitle_style&&t.player.appearance_size==125,"saved appearance applied to new playback");
+    const auto source=t.player.last_url;const int loads=t.player.loads,seeks=t.player.seek_calls;
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);
+    CHECK(t.shows_part("Subtitle appearance"),"subtitle menu exposes appearance");
+    const int timing_y=t.r.text_y("  Subtitle timing: 0 ms");
+    CHECK(timing_y>=0&&t.r.text_y("  Subtitle appearance")==timing_y+62,"appearance immediately follows timing in the subtitle menu");
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("This is a subtitle preview."),"player opens shared appearance editor");
+    t.key(Key::Left);CHECK(c.settings.subtitle_size==100,"in-player size updates");
+    t.frame();t.app->on_pointer_click(300,965);t.tick();
+    CHECK(c.settings.subtitle_style==webzy::SubtitleStyle{}&&c.settings.subtitle_size==100,"reset restores all appearance defaults");
+    CHECK(t.player.appearance==webzy::SubtitleStyle{}&&t.player.last_url==source&&t.player.loads==loads&&t.player.seek_calls==seeks,"styling changes do not reload or seek the media");
+    // Footer buttons are horizontally adjacent. Navigation must not activate either.
+    t.key(Key::Right);t.key(Key::Up);t.key(Key::Left);
+    CHECK(!c.settings.subtitle_style.respect_ass,"Up from Done returns to the last appearance setting");
+    t.key(Key::Down);t.key(Key::Right);t.key(Key::Left);
+    CHECK(!c.settings.subtitle_style.respect_ass&&t.shows("This is a subtitle preview."),"footer Left/Right changes focus without activating Reset or Done");
+    t.key(Key::Ok);
+    CHECK(c.settings.subtitle_style==webzy::SubtitleStyle{}&&t.shows("This is a subtitle preview."),"Left from Done selects Reset and OK resets without closing");
+    t.key(Key::Right);t.key(Key::Ok);
+    CHECK(!t.shows("This is a subtitle preview."),"Right from Reset selects Done and OK closes the editor");
+    t.storage.write("settings.json",R"({"subtitleSize":1000,"subtitleStyleFont":999,"subtitleStyleOpacity":-20,"subtitleStyleOutline":900,"subtitleStylePosition":-4})");
+    auto malformed=app::load_settings(t.storage);
+    CHECK(malformed.subtitle_size==200&&malformed.subtitle_style.font==2&&malformed.subtitle_style.opacity==0&&malformed.subtitle_style.outline==4&&malformed.subtitle_style.position==0,"appearance persistence bounds malformed preferences");
+}
+
 void test_subtitle_search_flow(){
     Rig t;t.sign_in();open_alpha_player(t);
     t.http.on("GET","/library/metadata/101/subtitles",200,R"({"MediaContainer":{"Stream":[{"key":"online123","codec":"srt","languageCode":"eng","displayTitle":"Alpha subtitle","fileName":"Alpha.release.group.srt","providerTitle":"OpenSubtitles"}]}})");
@@ -2104,7 +2153,7 @@ void test_saved_tracks_and_subtitle_timing(){
     CHECK(t.player.track_list[0].selected&&t.http.count("/library/parts/55?audioStreamID=20")==1,"audio switch persists matching Plex stream ID");
     t.tick();t.tick();CHECK(last_report().find("audioStreamID=20")!=std::string::npos&&last_report().find("subtitleStreamID=30")!=std::string::npos&&t.player.last_url==source,"local audio switch updates timeline without restarting source");
     CHECK(last_decision().find("audioStreamID=20")!=std::string::npos&&last_decision().find("subtitleStreamID=30")!=std::string::npos,"audio switch refreshes direct play decision");
-    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);CHECK(t.shows_part("English SDH")&&t.shows_part("Forced"),"subtitle menu preserves engine title and forced flag alongside Plex display title");t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);CHECK(t.shows_part("English SDH")&&t.shows_part("Forced"),"subtitle menu preserves engine title and forced flag alongside Plex display title");t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
     CHECK(!t.player.track_list[2].selected&&t.http.count("/library/parts/55?subtitleStreamID=0")==1,"subtitles off persists across clients");
     t.tick();t.tick();CHECK(last_report().find("audioStreamID=20")!=std::string::npos&&last_report().find("subtitleStreamID=0")!=std::string::npos&&t.player.last_url==source,"subtitle Off updates timeline without restarting source");
     CHECK(last_decision().find("subtitleStreamID=0")!=std::string::npos&&last_decision().find("audioStreamID=20")!=std::string::npos,"subtitle Off refreshes direct play decision");
@@ -2213,7 +2262,7 @@ void test_player_menu() {
         CHECK(second, "audio track switched inside the file");
         CHECK(t.player.last_url.find("start.m3u8") == std::string::npos, "no restart for an in-file track switch");
         t.key(Key::Yellow);
-        t.key(Key::Right); t.key(Key::Right); t.key(Key::Down); t.key(Key::Down); t.key(Key::Ok);   // subtitles: first track
+        t.key(Key::Right); t.key(Key::Right); t.key(Key::Down); t.key(Key::Down); t.key(Key::Down); t.key(Key::Ok);   // subtitles: first track
         bool sub_on = false;
         for (auto& tr : t.player.track_list) if (tr.type == "sub" && tr.selected) sub_on = true;
         CHECK(sub_on, "subtitle track enabled");
@@ -2241,10 +2290,10 @@ void test_player_menu() {
         t.key(Key::Right); t.key(Key::Down); t.key(Key::Ok);                   // Romanian audio
         CHECK(t.player.last_url.find("audioStreamID=3") != std::string::npos && t.player.last_url.find("start.m3u8") != std::string::npos, "audio choice restarts through the transcoder");
         t.key(Key::Yellow);
-        t.key(Key::Right); t.key(Key::Right); t.key(Key::Down); t.key(Key::Down); t.key(Key::Down); t.key(Key::Ok);   // subtitles: Romanian
+        t.key(Key::Right); t.key(Key::Right); t.key(Key::Down); t.key(Key::Down); t.key(Key::Down); t.key(Key::Down); t.key(Key::Ok);   // subtitles: Romanian
         CHECK(t.player.last_url.find("subtitleStreamID=5") != std::string::npos && t.player.last_url.find("audioStreamID=3") != std::string::npos, "subtitle choice keeps the audio choice");
         t.key(Key::Yellow); t.key(Key::Right); t.key(Key::Right);
-        t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);  // Off above timing and both tracks
+        t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);  // Off above timing, appearance and both tracks
         CHECK(t.player.last_url.find("subtitleStreamID=0")!=std::string::npos||t.player.last_url.find("subtitles=none")!=std::string::npos,"server subtitle Off remains accessible");
         t.key(Key::Back);
         CHECK(t.shows("Alpha"), "Back leaves the player");
@@ -2379,6 +2428,7 @@ void run_app_tests() {
     test_saved_tracks_and_subtitle_timing();
     test_dashboard_subtitle_reporting();
     test_subtitle_search_flow();
+    test_subtitle_appearance();
     test_seek_preview();
     test_chapters_and_thumbnails();
     test_live_tv_visibility();

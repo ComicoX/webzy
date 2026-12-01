@@ -65,6 +65,7 @@ void PlayerScreen::apply_initial_choices() {
     }
     ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
     ctx_.player.set_presentation_preferences(st.subtitle_size,(mode_==Mode::Direct||ctx_.player.handles_transcoded_audio_gain())?st.audio_boost:100);
+    ctx_.player.set_subtitle_style(st.subtitle_style,st.subtitle_size);
 
     ctx_.player.set_preferences(st.audio_lang, st.subtitles_on, st.subtitle_lang);  // used when the engine picks tracks itself
     if (mode_ == Mode::Transcode) {  // the server picks streams, so choose by language here
@@ -201,6 +202,7 @@ void PlayerScreen::start(int64_t start_ms) {
     if(mode_==Mode::Transcode&&!ctx_.settings.allow_server_transcoding){error_=playback_error("Server side transcoding is disabled in Settings");return;}
     ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
     ctx_.player.set_presentation_preferences(ctx_.settings.subtitle_size,(mode_==Mode::Direct||ctx_.player.handles_transcoded_audio_gain())?ctx_.settings.audio_boost:100);
+    ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);
     server_decision_={}; playback_request_.clear(); session_poll_ms_=0;
     if(ctx_.sleep_timer.due(ctx_.sleep_now())){expire_sleep_timer();return;}
     if (mode_ == Mode::Direct) {
@@ -432,7 +434,7 @@ void PlayerScreen::server_stop(std::string reason) {
     if(stream_started_)report("stopped");
     stream_started_=false;
     ctx_.player.stop();
-    preview_.cancel();hover_preview_.reset();released_preview_.reset();committed_seek_.reset();menu_.close();party_panel_=false;subtitle_timing_open_=false;
+    preview_.cancel();hover_preview_.reset();released_preview_.reset();committed_seek_.reset();menu_.close();subtitle_appearance_.close();party_panel_=false;subtitle_timing_open_=false;
     error_=std::move(reason);
 }
 
@@ -442,7 +444,7 @@ void PlayerScreen::expire_sleep_timer(bool credits){
     // Fence every continuation before retiring this stream. No post-play or Up Next.
     ++episode_switch_generation_;episode_switch_pending_=false;completion_pending_=false;completion_waiting_for_queue_=false;
     up_next_=false;post_play_=false;cinema_transition_=false;queue_open_=false;chapters_open_=false;
-    preview_.cancel();hover_preview_.reset();released_preview_.reset();last_seek_preview_key_.clear();menu_.close();controls_.timeline();controls_.info=false;subtitle_timing_open_=false;
+    preview_.cancel();hover_preview_.reset();released_preview_.reset();last_seek_preview_key_.clear();menu_.close();subtitle_appearance_.close();controls_.timeline();controls_.info=false;subtitle_timing_open_=false;
     finish({},credits,true);
 }
 void PlayerScreen::update(int dt_ms) {
@@ -512,7 +514,7 @@ void PlayerScreen::update(int dt_ms) {
         else overlay_ms_=4000;
     }
     const auto marker=active_skip_marker();
-    if(marker && !queue_open_ && !chapters_open_ && !menu_.is_open() && !subtitle_timing_open_ && !controls_.info){
+    if(marker && !queue_open_ && !chapters_open_ && !menu_.is_open() && !subtitle_appearance_.is_open() && !subtitle_timing_open_ && !controls_.info){
         if(marker!=shown_marker_ && std::find(auto_skipped_markers_.begin(),auto_skipped_markers_.end(),*marker)==auto_skipped_markers_.end()){
             shown_marker_=marker;auto_skipped_markers_.push_back(*marker);skip_remaining_ms_=5000;skip_focus_=true;
         }else if(marker==shown_marker_ && skip_remaining_ms_>0 && ctx_.player.state()==webzy::PlaybackState::Playing){
@@ -623,7 +625,7 @@ void PlayerScreen::begin_up_next(bool credits){
     // let that hydration override the completion decision.
     ++episode_switch_generation_;episode_switch_pending_=false;
     up_next_=true;queue_open_=false;chapters_open_=false;up_next_focus_=0;
-    preview_.cancel();hover_preview_.reset();released_preview_.reset();committed_seek_.reset();menu_.close();controls_.timeline();controls_.info=false;subtitle_timing_open_=false;
+    preview_.cancel();hover_preview_.reset();released_preview_.reset();committed_seek_.reset();menu_.close();subtitle_appearance_.close();controls_.timeline();controls_.info=false;subtitle_timing_open_=false;
     up_next_ms_=up_next_total_=ctx_.settings.autoplay_countdown*1000;
     finish({},credits,true);
 }
@@ -632,7 +634,7 @@ void PlayerScreen::begin_post_play(bool credits,const std::string& key){
     if(key.empty()){finish({},credits);return;}
     ++episode_switch_generation_;episode_switch_pending_=false;
     post_play_=true;post_play_loading_=true;up_next_=true;recommendation_focus_=0;recommendation_done_focus_=false;
-    queue_open_=false;chapters_open_=false;preview_.cancel();hover_preview_.reset();released_preview_.reset();menu_.close();controls_.timeline();controls_.info=false;subtitle_timing_open_=false;
+    queue_open_=false;chapters_open_=false;preview_.cancel();hover_preview_.reset();released_preview_.reset();menu_.close();subtitle_appearance_.close();controls_.timeline();controls_.info=false;subtitle_timing_open_=false;
     finish({},credits,true);
     auto srv=server_;auto type=item_.type=="episode"?std::string("show"):std::string("movie");
     ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,key]{return srv->related(key);},[this,key,type](auto result){
@@ -653,7 +655,7 @@ bool PlayerScreen::cinema_skip_visible() const {
         !terminal_pending_&&!completion_pending_&&!completion_waiting_for_queue_&&!up_next_&&
         state!=webzy::PlaybackState::Ended&&state!=webzy::PlaybackState::Error&&
         !controls_.hidden&&(overlay_ms_>0||controls_.focus>=0||state==webzy::PlaybackState::Paused)&&
-        !menu_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!chapters_open_&&!queue_open_&&!party_panel_;
+        !menu_.is_open()&&!subtitle_appearance_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!chapters_open_&&!queue_open_&&!party_panel_;
 }
 void PlayerScreen::skip_cinema(){
     if(cinema_remaining_.empty()||finished_||server_stopped_||starting_||!stream_started_||terminal_pending_||completion_pending_||up_next_)return;
@@ -772,6 +774,7 @@ void PlayerScreen::open_menu(int column) {
     cols[2][0].current = !any_sub;
     subtitle_search_stage_=0;
     cols[2].insert(cols[2].begin()+1,{mode_==Mode::Direct||external_sub_id_?"Subtitle timing: "+std::to_string(subtitle_delay_ms_)+" ms":"Subtitle timing (server-rendered unavailable)",-110,false});
+    cols[2].insert(cols[2].begin()+2,{"Subtitle appearance",-111,false});
     if(!party_playback_ && ctx_.player.supports_hls() && !subtitle_busy_)cols[2].insert(cols[2].begin(),{"Search subtitles online",-100,false});
     if(subtitle_busy_)cols[2].insert(cols[2].begin(),{"Subtitle request in progress",-101,false});
     menu_.open(cols,column);
@@ -881,6 +884,7 @@ void PlayerScreen::menu_select(int col, int value) {
     const bool allow_end=item_.type=="movie"||item_.type=="episode"||!cinema_remaining_.empty();
     if(sleep_menu_){if(sleep_timer_allowed(ctx_,party_playback_))select_sleep_timer(menu_,ctx_,allow_end,col,value);return;}
     if(col==3)return;
+    if(col==2&&!subtitle_search_stage_&&value==-111){menu_.close();preview_.cancel();subtitle_appearance_.open();controls_.info=false;skip_focus_=false;return;}
     if(col==2&&!subtitle_search_stage_&&value==-110){timing_menu();return;}
     if(col==2&&value==-100){subtitle_search_menu();return;}
     if(value==-101)return;
@@ -979,6 +983,7 @@ void PlayerScreen::on_key_down(Key k, bool repeat) {
     hover_preview_.reset();released_preview_.reset();
     if(chapters_open_){if(!repeat||k==Key::Left||k==Key::Right)on_key(k);return;}
     if(server_stopped_||up_next_||queue_open_||completion_pending_||completion_waiting_for_queue_){if(!repeat||k==Key::Up||k==Key::Down)on_key(k);return;}
+    if(subtitle_appearance_.is_open()){if(!repeat||Screen::accepts_repeat(k))on_key(k);return;}
     if(subtitle_timing_open_){if(!repeat||k==Key::Left||k==Key::Right)on_key(k);return;}
     if(!menu_.is_open()&&!party_panel_&&ui::SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)) {
         if(finished_||starting_||!error_.empty()||!stream_started_)return;
@@ -1029,6 +1034,7 @@ void PlayerScreen::on_key(Key k) {
     }
     if(queue_open_){if(k==Key::Back){queue_open_=false;return;}if(k==Key::Up)queue_index_=std::max(0,queue_index_-1);if(k==Key::Down)queue_index_=std::min(int(episode_queue_.size())-1,queue_index_+1);if(k==Key::Ok&&queue_index_>=0&&queue_index_<int(episode_queue_.size())){auto target=episode_queue_[queue_index_];queue_open_=false;if(playlist_position_>=0?queue_index_!=playlist_position_:target.rating_key!=item_.rating_key)switch_episode(target,queue_index_);}return;}
     if(terminal_pending_||(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return;
+    if(subtitle_appearance_.is_open()){if(subtitle_appearance_.key(k,ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}overlay_ms_=4000;return;}
     if(subtitle_timing_open_){
         const bool unavailable=mode_==Mode::Transcode&&!external_sub_id_;
         if(k==Key::Back){subtitle_timing_open_=false;overlay_ms_=0;return;}
@@ -1125,6 +1131,7 @@ void PlayerScreen::focus_hit(int id) {
     if(chapters_open_){if(id>=kChapterHit&&id<kChapterHit+int(item_.chapters.size()))chapter_focus_=id-kChapterHit;return;}
     if(id==kChapterShelf&&has_chapters()){controls_.down();controls_.hidden=false;overlay_ms_=4000;return;}
     if(queue_open_){if(id>=4200&&id<4200+int(episode_queue_.size()))queue_index_=id-4200;return;}
+    if(subtitle_appearance_.is_open()){subtitle_appearance_.hover(id);return;}
     if(subtitle_timing_open_){if(id>=2110&&id<=2113)subtitle_timing_focus_=id-2110;return;}
     if(party_panel_){if(id>=kPartyActionHit)party_focus_=id-kPartyActionHit;return;}
     if (menu_.is_open()) { menu_.hover(id); return; }
@@ -1136,6 +1143,7 @@ void PlayerScreen::focus_hit(int id) {
 
 void PlayerScreen::on_pointer_move(int x,int y){
     if(sleep_stop_.active())return;
+    if(subtitle_appearance_.is_open()){Screen::on_pointer_move(x,y);return;}
     if(!preview_.target()&&!hover_preview_&&!released_preview_)last_seek_preview_key_.clear();
     hover_preview_.reset();
     if(!server_stopped_&&!finished_&&!starting_&&!up_next_&&!queue_open_&&!chapters_open_&&!menu_.is_open()&&!party_panel_&&!subtitle_timing_open_&&!controls_.info&&!terminal_pending_&&!completion_pending_&&!completion_waiting_for_queue_&&error_.empty()&&stream_started_&&duration()>0&&x>=kBarX&&x<=kBarX+kBarW&&y>=kBarY-chapter_lift()-18&&y<=kBarY-chapter_lift()+18){
@@ -1167,6 +1175,7 @@ bool PlayerScreen::on_pointer_click(int x, int y) {
     if(terminal_pending_||(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return true;
     preview_.cancel();
     const int id = hit_at(x, y);
+    if(subtitle_appearance_.is_open()){if(subtitle_appearance_.click(id,ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}overlay_ms_=4000;return true;}
     if(subtitle_timing_open_){if(id>=2110&&id<=2113){subtitle_timing_focus_=id-2110;on_key(Key::Ok);}return true;}
     if(party_panel_){if(id>=kPartyActionHit){party_focus_=id-kPartyActionHit;on_key(Key::Ok);}return true;}
     if(id==kPartyHit){on_key(Key::Blue);return true;}
@@ -1297,7 +1306,7 @@ void PlayerScreen::draw(IRenderer& r) {
     std::shared_ptr<const webzy::SubtitleBitmap> bitmap;
     if(!external_sub_id_)bitmap=ctx_.player.subtitle_bitmap();
     else if(ctx_.player.progress_valid()&&!ctx_.player.seek_pending()){
-        if(external_ass_.loaded())bitmap=external_ass_.render(pos()-subtitle_delay_ms_,item_.width>0?item_.width:1920,item_.height>0?item_.height:1080);
+        if(ctx_.settings.subtitle_style.respect_ass&&external_ass_.loaded())bitmap=external_ass_.render(pos()-subtitle_delay_ms_,item_.width>0?item_.width:1920,item_.height>0?item_.height:1080);
     }
     if(bitmap&&bitmap->canvas_w>0&&bitmap->canvas_h>0){
         Rect fit{0,0,kScreenW,kScreenH};
@@ -1306,12 +1315,12 @@ void PlayerScreen::draw(IRenderer& r) {
         for(const auto& rect:bitmap->rects)r.draw_bitmap_overlay(rect.rgba.data(),rect.w,rect.h,{fit.x+int(int64_t(rect.x)*fit.w/bitmap->canvas_w),fit.y+int(int64_t(rect.y)*fit.h/bitmap->canvas_h),int(int64_t(rect.w)*fit.w/bitmap->canvas_w),int(int64_t(rect.h)*fit.h/bitmap->canvas_h)});
     }
     auto subtitle_text=ctx_.player.subtitle_text();
-    if(external_sub_id_){subtitle_text.clear();if(!external_ass_.loaded()&&ctx_.player.progress_valid()&&!ctx_.player.seek_pending()){auto now=pos()-subtitle_delay_ms_;for(const auto& cue:external_cues_)if(cue.start<=now&&now<cue.end){if(!subtitle_text.empty())subtitle_text+='\n';subtitle_text+=cue.text;}}}
-    if(auto text=subtitle_text;!text.empty()){
-        std::vector<std::string> lines;size_t a=0;while(a<text.size()&&lines.size()<5){auto b=text.find('\n',a);lines.push_back(text.substr(a,b-a));if(b==std::string::npos)break;a=b+1;}
-        int px=std::clamp(ctx_.settings.subtitle_size*42/100,24,84),y=(overlay_ms_>0?730-chapter_lift():980)-static_cast<int>(lines.size())*(px+8);
-        for(const auto& line:lines){int w=std::min(1700,r.text_width(line,px)+32);r.fill_round_rect({(kScreenW-w)/2,y-3,w,px+12},6,{0,0,0,190});r.draw_text(line,kScreenW/2,y,px,{255,255,255,255},Align::Center,1668);y+=px+8;}
+    if(external_sub_id_){subtitle_text.clear();if((!ctx_.settings.subtitle_style.respect_ass||!external_ass_.loaded())&&ctx_.player.progress_valid()&&!ctx_.player.seek_pending()){auto now=pos()-subtitle_delay_ms_;for(const auto& cue:external_cues_)if(cue.start<=now&&now<cue.end){if(!subtitle_text.empty())subtitle_text+='\n';subtitle_text+=cue.text;}}}
+    if(!subtitle_text.empty()){
+        const int bottom=(!controls_.hidden&&(overlay_ms_>0||controls_.focus>=0||ctx_.player.state()==webzy::PlaybackState::Paused))?std::max(350,730-chapter_lift()):980;
+        draw_styled_subtitle(r,subtitle_text,ctx_.settings.subtitle_style,ctx_.settings.subtitle_size,{80,100,1760,bottom-100});
     }
+    if(subtitle_appearance_.is_open()){subtitle_appearance_.draw(r,ctx_.settings,[this](Rect rc,int id){add_hit(rc,id);});return;}
     if(!subtitle_notice_.empty()){r.fill_round_rect({160,65,1600,72},18,{13,15,19,235});r.draw_text(subtitle_notice_,kScreenW/2,82,30,theme::kText,Align::Center,1540);}
     if(party_playback_&&ctx_.watch){
         auto& p=ctx_.watch->party();
@@ -1320,7 +1329,7 @@ void PlayerScreen::draw(IRenderer& r) {
         Rect button{1550,20,285,65};draw_button(r,button,"Room (Blue)",false);add_hit(button,kPartyHit);
         if(party_panel_){draw_party_panel(r);return;}
     }
-    if(!menu_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!chapters_open_&&!queue_open_){
+    if(!menu_.is_open()&&!subtitle_appearance_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!chapters_open_&&!queue_open_){
         if(skip_prompt_visible()){
             auto marker=shown_marker_;
             Rect rc{kScreenW-kMargin-330,kScreenH-535,330,72};
@@ -1345,7 +1354,7 @@ void PlayerScreen::draw(IRenderer& r) {
     const bool paused = ctx_.player.state() == webzy::PlaybackState::Paused;
     const int lift=chapter_lift(),bar_y=kBarY-lift;
     const auto thumb_at=preview_.target()?preview_.target():hover_preview_?hover_preview_:released_preview_;
-    const bool show_preview=thumb_at&&!chapters_open_&&!menu_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!party_panel_&&!queue_open_&&!terminal_pending_&&!completion_pending_&&!completion_waiting_for_queue_&&server_;
+    const bool show_preview=thumb_at&&!chapters_open_&&!menu_.is_open()&&!subtitle_appearance_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!party_panel_&&!queue_open_&&!terminal_pending_&&!completion_pending_&&!completion_waiting_for_queue_&&server_;
     if(!show_preview)last_seek_preview_key_.clear();
     if (menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
         r.fill_gradient({0, kScreenH - 440-lift, kScreenW, 440+lift}, {0, 0, 0, 0}, {0, 0, 0, 235});
@@ -1423,7 +1432,7 @@ void PlayerScreen::draw(IRenderer& r) {
         if(!server_decision_.reason.empty())lines.insert(lines.begin()+2,"Plex reason: "+server_decision_.reason);
         else if(mode_==Mode::Transcode)lines.insert(lines.begin()+2,"Plex reason: not supplied by server");
         std::string sub="Off";
-        if(external_sub_id_){for(auto* s:item_.subtitle_streams())if(s->id==external_sub_id_)sub=s->codec+" / "+s->language_code+" / external, "+(external_ass_.loaded()?"local styled libass":external_styled_?"local plain-text fallback":"local text");}
+        if(external_sub_id_){for(auto* s:item_.subtitle_streams())if(s->id==external_sub_id_)sub=s->codec+" / "+s->language_code+" / external, "+(external_ass_.loaded()&&ctx_.settings.subtitle_style.respect_ass?"local styled libass":external_styled_?"local plain-text fallback":"local text");}
         else if(mode_==Mode::Transcode&&sub_id_){for(auto* s:item_.subtitle_streams())if(s->id==sub_id_)sub=s->codec+" / "+s->language_code+" / ServerRender (burn-in requested)";}
         else for(const auto& t:ctx_.player.tracks())if(t.type=="sub"&&t.selected){sub=t.codec+" / "+t.lang+" / embedded";auto method=ctx_.player.subtitle_rendering_method();if(!method.empty())sub+=" / "+method;}
         lines.insert(lines.begin()+1,"Subtitle: "+sub);

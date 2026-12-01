@@ -28,3 +28,5 @@ The release asset `webzy-VERSION-webos-build-materials.tar.gz` collects fetched 
 - Complete these checks before tagging. The tagged release workflow requires successful builds for both platforms; the separate webOS validation workflow does not publish IPKs.
 
 Upstream references: [FFmpeg legal](https://ffmpeg.org/legal.html), [OpenSSL license](https://www.openssl-library.org/source/license/), [GNU license list](https://www.gnu.org/licenses/license-list.html), [libass](https://github.com/libass/libass), [mpv](https://github.com/mpv-player/mpv), [curl](https://curl.se/docs/copyright.html).
+
+Optional DejaVu Serif and DejaVu Sans Mono subtitle fonts are staged from the host distribution with its copyright notice when available; the packager includes that notice alongside the optional faces. Missing faces use the existing font fallback.

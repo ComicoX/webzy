@@ -48,6 +48,7 @@ public:
     std::vector<webzy::Track> tracks() override;
     void select_track(const std::string& type, int id) override;
     void set_subtitle_delay_ms(int ms) override;
+    void set_subtitle_style(const webzy::SubtitleStyle&,int size) override;
     void set_preferences(const std::string& audio_lang, bool subtitles_on, const std::string& subtitle_lang) override;
 
 private:

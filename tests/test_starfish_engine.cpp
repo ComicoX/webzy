@@ -125,6 +125,9 @@ int main(){
     check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Paused;}),"subtitle fixture preroll");
     check(p.tracks().size()==4&&p.subtitle_text().empty(),"embedded subtitle discovered but off");
     p.select_track("sub",4);check(p.subtitle_text()=="Hi","subtitle text visible without native reload");
+    webzy::SubtitleStyle style;style.respect_ass=false;style.bold=true;p.set_subtitle_style(style,150);
+    check(p.subtitle_text()=="Hi"&&windows==1,"custom subtitle style retains native text and active session");
+    p.set_subtitle_style(webzy::SubtitleStyle{},100);
     p.set_subtitle_delay_ms(10000);check(p.subtitle_text().empty(),"positive subtitle delay suppresses cue before adjusted start");
     p.set_subtitle_delay_ms(0);check(p.subtitle_text()=="Hi","reset returns text cue without restarting");
     p.select_track("sub",0);check(p.subtitle_text().empty()&&windows==1,"subtitle off retains video plane");

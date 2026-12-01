@@ -45,6 +45,16 @@ SdlRenderer::SdlRenderer(SDL_Renderer* r, const std::string& font_path) : r_(r),
     for(const auto* name:names)for(const auto& root:{parent,std::filesystem::path("/usr/share/fonts/truetype/noto"),std::filesystem::path("/usr/share/fonts/opentype/noto")}){
         auto path=(root/name).string();if(std::filesystem::is_regular_file(path)&&std::find(font_paths_.begin(),font_paths_.end(),path)==font_paths_.end()){font_paths_.push_back(path);break;}
     }
+    // Optional locally installed / packaged faces. Do not fetch fonts or replace the UI face.
+    for(int family=1;family<=2;++family){
+        const char* name=family==1?"DejaVuSerif.ttf":"DejaVuSansMono.ttf";
+        for(const auto& root:{parent,std::filesystem::path("/usr/share/fonts/truetype/dejavu"),std::filesystem::path("/usr/share/fonts/TTF")}){
+            auto path=(root/name).string();if(!std::filesystem::is_regular_file(path))continue;
+            auto it=std::find(font_paths_.begin(),font_paths_.end(),path);
+            if(it==font_paths_.end()){subtitle_faces_[family]=font_paths_.size();font_paths_.push_back(path);}else subtitle_faces_[family]=size_t(it-font_paths_.begin());
+            break;
+        }
+    }
     refresh_density();
     if (!font(32)) throw std::runtime_error("cannot open font '" + font_path + "' (" + TTF_GetError() + ")");
 }
@@ -69,11 +79,15 @@ void SdlRenderer::refresh_density() {
 }
 
 TTF_Font* SdlRenderer::font(int px,size_t face) {
-    const auto key=std::make_pair(px,face);
+    const auto key=std::make_pair(px*2+int(text_bold_),face);
     auto it=fonts_.find(key);if(it!=fonts_.end())return it->second;
     if(face>=font_paths_.size())return nullptr;
     auto* f=TTF_OpenFontIndex(font_paths_[face].c_str(),std::max(1,int(std::lround(px*density_))),font_indices_.count(face)?font_indices_.at(face):0);
+    if(f&&text_bold_)TTF_SetFontStyle(f,TTF_STYLE_BOLD);
     fonts_[key]=f;return f;
+}
+void SdlRenderer::set_text_style(int family,bool bold){
+    preferred_face_=subtitle_faces_[std::clamp(family,0,2)];text_bold_=bold;
 }
 std::vector<SdlRenderer::FontRun> SdlRenderer::font_runs(std::string_view text,int px){
     struct Unit{size_t begin,end;uint32_t cp;};std::vector<Unit> units;
@@ -90,10 +104,11 @@ std::vector<SdlRenderer::FontRun> SdlRenderer::font_runs(std::string_view text,i
         size_t i=0;for(;i<font_paths_.size();++i)if(font_paths_[i]==match.path&&(font_indices_.count(i)?font_indices_.at(i):0)==match.index)break;
         if(i==font_paths_.size()){font_paths_.push_back(match.path);font_indices_[i]=match.index;}
     }
-    // Prefer one face for the entire string to preserve shaping and kerning.
+    // Prefer the selected subtitle face, then a single fallback face for shaping.
+    if(auto* f=font(px,preferred_face_);f&&std::all_of(units.begin(),units.end(),[&](const Unit& u){return supports(f,u.cp);}))return {{f,std::string(text)}};
     for(size_t i=0;i<font_paths_.size();++i){auto* f=font(px,i);if(f&&std::all_of(units.begin(),units.end(),[&](const Unit& u){return supports(f,u.cp);}))return {{f,std::string(text)}};}
-    std::vector<FontRun> out;auto* primary=font(px);
-    for(auto u:units){auto* f=primary;if(!supports(f,u.cp)){for(size_t i=1;i<font_paths_.size();++i){auto* candidate=font(px,i);if(supports(candidate,u.cp)){f=candidate;break;}}}
+    std::vector<FontRun> out;auto* primary=font(px,preferred_face_);if(!primary)primary=font(px);
+    for(auto u:units){auto* f=primary;if(!supports(f,u.cp)){for(size_t i=0;i<font_paths_.size();++i){auto* candidate=font(px,i);if(supports(candidate,u.cp)){f=candidate;break;}}}
         if(!f)continue;if(out.empty()||out.back().face!=f)out.push_back({f,{}});out.back().text.append(text.substr(u.begin,u.end-u.begin));}
     return out;
 }
@@ -147,7 +162,7 @@ void SdlRenderer::fill_gradient(ui::Rect rc, ui::Color top, ui::Color bottom) {
 int SdlRenderer::text_width(std::string_view text, int px) {
     TTF_Font* f = font(px);
     if (!f || text.empty()) return 0;
-    auto key=std::to_string(px)+"|"+std::string(text);
+    auto key=std::to_string(preferred_face_)+"|"+std::to_string(text_bold_)+"|"+std::to_string(px)+"|"+std::string(text);
     if(auto found=width_cache_.find(key);found!=width_cache_.end())return found->second;
     int w=0;for(auto& run:font_runs(text,px)){int rw=0,rh=0;if(TTF_SizeUTF8(run.face,run.text.c_str(),&rw,&rh)==0)w+=rw;}
     if(width_cache_.size()>=4096)width_cache_.clear();
@@ -158,7 +173,7 @@ int SdlRenderer::text_width(std::string_view text, int px) {
 std::string SdlRenderer::fit(std::string_view text, int px, int max_w) {
     std::string s(text);
     if(max_w<=0)return s;
-    auto key=std::to_string(px)+"|"+std::to_string(max_w)+"|"+s;
+    auto key=std::to_string(preferred_face_)+"|"+std::to_string(text_bold_)+"|"+std::to_string(px)+"|"+std::to_string(max_w)+"|"+s;
     if(auto found=fit_cache_.find(key);found!=fit_cache_.end())return found->second;
     if(text_width(s,px)>max_w){
         std::vector<size_t> boundaries{0};
@@ -177,7 +192,7 @@ void SdlRenderer::draw_text(std::string_view text, int x, int y, int px, ui::Col
     TTF_Font* f = font(px);
     if (!f) return;
     const std::string shown = fit(text, px, max_w);
-    const std::string key = std::to_string(px) + '|' + std::to_string(c.r) + ',' + std::to_string(c.g) + ',' +
+    const std::string key = std::to_string(preferred_face_)+"|"+std::to_string(text_bold_)+"|"+std::to_string(px) + '|' + std::to_string(c.r) + ',' + std::to_string(c.g) + ',' +
                             std::to_string(c.b) + ',' + std::to_string(c.a) + '|' + shown;
     auto it = text_cache_.find(key);
     if (it == text_cache_.end()) {

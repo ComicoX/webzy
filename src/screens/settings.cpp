@@ -5,6 +5,45 @@
 #include "ui/widgets.h"
 #include "owp/relay_list.h"
 
+namespace ui {
+void SubtitleAppearance::draw(IRenderer& r,const app::PlaybackSettings& st,const std::function<void(Rect,int)>& hit)const{
+    const auto s=webzy::normalize_subtitle_style(st.subtitle_style);
+    const char* labels[]={"Text size","Font family","Font weight","Text color","Background color","Background opacity","Outline thickness","Shadow","Position","Vertical offset","Original ASS / SSA styling"};
+    const char* fonts[]={"Default sans","Serif","Monospace"};
+    const char* colors[]={"White","Yellow","Cyan","Green","Black"};
+    const char* backgrounds[]={"Black","Slate","White"};
+    const char* positions[]={"Bottom","Middle","Top"};
+    std::string values[]={std::to_string(st.subtitle_size)+"%",fonts[s.font],s.bold?"Bold":"Regular",colors[s.color],backgrounds[s.background],std::to_string(s.opacity)+"%",s.outline?std::to_string(s.outline):"Off",s.shadow?std::to_string(s.shadow):"Off",positions[s.position],s.position==1?"Not used":std::to_string(s.offset)+"%",s.respect_ass?"Respect original":"Use custom text"};
+    r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,210});
+    r.fill_round_rect({80,60,1760,960},24,theme::kPanel);
+    r.draw_text("Subtitle appearance",120,89,44,theme::kText);
+    r.draw_text("Changes are saved automatically",120,145,27,theme::kTextDim);
+    for(int i=0;i<11;++i){
+        Rect row{120,205+i*65,770,58};const bool foc=focus_==i;
+        r.fill_round_rect(row,10,foc?theme::kPanelLight:theme::kPanel);
+        if(foc)r.fill_round_rect({row.x,row.y+7,5,row.h-14},2,theme::kAccent);
+        r.draw_text(labels[i],row.x+20,row.y+12,27,theme::kText,Align::Left,385);
+        r.draw_text(values[i],row.x+row.w-57,row.y+13,26,foc?theme::kAccent:theme::kText,Align::Right,300);
+        const Rect minus{row.x+390,row.y+5,45,48},plus{row.x+row.w-48,row.y+5,45,48};
+        r.draw_text("‹",minus.x+22,minus.y+3,34,theme::kTextDim,Align::Center);
+        r.draw_text("›",plus.x+22,plus.y+3,34,theme::kTextDim,Align::Center);
+        hit(row,Hit+i*3);hit(minus,Hit+i*3+1);hit(plus,Hit+i*3+2);
+    }
+    r.draw_text("Preview",930,205,32,theme::kText);
+    const Rect sample{930,258,870,490};
+    r.fill_gradient(sample,{36,54,76,255},{166,145,111,255});
+    r.fill_round_rect({1550,305,110,110},55,{220,199,148,255});
+    r.fill_rect({sample.x,sample.y+320,sample.w,170},{35,54,58,255});
+    r.fill_gradient({sample.x,sample.y+290,sample.w,100},{74,93,90,255},{35,54,58,255});
+    draw_styled_subtitle(r,"This is a subtitle preview.\nChoose an appearance that suits you.",s,st.subtitle_size,{sample.x+18,sample.y+12,sample.w-36,sample.h-24});
+    r.draw_text("Local text subtitles",930,776,28,theme::kText);
+    int y=816;for(const auto& line:wrap_text(r,"Bitmap and server-burned subtitles cannot be restyled locally. Original ASS / SSA styles are preserved unless you choose custom text. Fonts and effects depend on the playback backend.",25,850,4)){r.draw_text(line,930,y,25,theme::kTextDim);y+=32;}
+    Rect reset{120,940,365,54},done{505,940,385,54};
+    draw_button(r,reset,"Reset defaults",focus_==11);hit(reset,Hit+33);
+    draw_button(r,done,"Done",focus_==12);hit(done,Hit+36);
+}
+} // namespace ui
+
 namespace screens {
 using namespace ui;
 
@@ -25,6 +64,7 @@ size_t lang_index(const std::string& code) {
 
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
+    if(row_==this->marker_row()+13){subtitle_appearance_.open();return;}
     const int marker_row=relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater());
     if(row_==marker_row+8){st.cinema_trailers=!st.cinema_trailers;ctx_.save_settings();return;}
     if(row_==marker_row+9){language_choice_=st.cinema_trailer_count;return;}
@@ -90,7 +130,7 @@ std::vector<int> SettingsScreen::group_rows() const {
     switch(group_){
         case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+12);rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
-        case 2:return {2,3,rr+3};
+        case 2:return {2,3,marker_row()+13};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
         case 4:return {rr};
         case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(marker_row()+7);return rows;}
@@ -99,6 +139,7 @@ std::vector<int> SettingsScreen::group_rows() const {
 }
 void SettingsScreen::select_group(int group){group_=std::clamp(group,0,5);auto rows=group_rows();row_=rows.empty()?-1:rows.front();}
 void SettingsScreen::focus_hit(int id){
+    if(subtitle_appearance_.is_open()){subtitle_appearance_.hover(id);return;}
     if(profile_setting_>=0){if(id>=600&&id<=600+int(profiles_.size()))profile_setting_=id-600;return;}
     if(shelf_setting_>=0){if(id>=500&&id<=500+int(ctx_.home_shelves.size()))shelf_setting_=id-500;return;}
     if(editing_relay_){if(id>=100&&id<200)relay_key_=id-100;return;}
@@ -108,6 +149,7 @@ void SettingsScreen::focus_hit(int id){
     auto rows=group_rows();if(std::find(rows.begin(),rows.end(),id)!=rows.end()){row_=id;group_focus_=false;}
 }
 void SettingsScreen::on_key(Key k) {
+    if(subtitle_appearance_.is_open()){if(subtitle_appearance_.key(k,ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}return;}
     if(profile_setting_>=0){if(k==Key::Back){profile_setting_=-1;return;}if(profiles_loading_)return;int n=int(profiles_.size());if(k==Key::Up)profile_setting_=std::max(0,profile_setting_-1);if(k==Key::Down)profile_setting_=std::min(n,profile_setting_+1);if(k==Key::Ok){auto& hidden=ctx_.settings.hidden_profiles;if(profile_setting_==n)hidden.clear();else{auto id=profiles_[profile_setting_].uuid;if(!id.empty()&&id!=ctx_.auth.profile_uuid){auto it=std::find(hidden.begin(),hidden.end(),id);if(it==hidden.end()){if(std::count_if(profiles_.begin(),profiles_.end(),[&](const auto& p){return std::find(hidden.begin(),hidden.end(),p.uuid)==hidden.end();})>1)hidden.push_back(id);}else hidden.erase(it);}}ctx_.save_settings();}return;}
 
     if(shelf_setting_>=0){auto& hidden=ctx_.settings.hidden_home_hubs;int n=int(ctx_.home_shelves.size());if(k==Key::Back){shelf_setting_=-1;return;}if(k==Key::Up)shelf_setting_=std::max(0,shelf_setting_-1);if(k==Key::Down)shelf_setting_=std::min(n,shelf_setting_+1);if(k==Key::Ok){if(shelf_setting_==n)hidden.clear();else {auto id=ctx_.home_shelves[shelf_setting_].first;auto it=std::find(hidden.begin(),hidden.end(),id);if(it==hidden.end())hidden.push_back(id);else hidden.erase(it);}ctx_.save_settings();}return;}
@@ -167,6 +209,7 @@ void SettingsScreen::on_key(Key k) {
 void SettingsScreen::draw(IRenderer& r) {
     draw_background(r);
     draw_header(r, "Settings", ctx_.auth.profile_name);
+    if(subtitle_appearance_.is_open()){subtitle_appearance_.draw(r,ctx_.settings,[this](Rect rc,int id){add_hit(rc,id);});return;}
     r.draw_text("Webzy " + ctx_.installed_version(), kMargin, 1010, 26, theme::kTextDim);
     if(editing_relay_){
         r.draw_text("Watch Together relay",kMargin,150,44,theme::kText);
@@ -220,6 +263,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Cinema pre-rolls",st.cinema_prerolls?"On":"Off","Play server-configured pre-rolls before a new movie."});
     rows.push_back({"Post-play recommendations",st.post_play_recommendations?"On":"Off","Show related titles after a movie or the final episode of a series."});
     rows.push_back({"Allow sleep timer",st.allow_sleep_timer?"On":"Off","Show the sleep timer button in playback controls. When Off, sleep timers are unavailable."});
+    rows.push_back({"Subtitle appearance","Customize","Text size, fonts, colors, background, outline, shadow and positioning with a live preview."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
     for(int i=0;i<(6);++i){

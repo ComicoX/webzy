@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "app/storage.h"
+#include "playback/subtitle_style.h"
 
 namespace app {
 
@@ -35,6 +36,7 @@ struct PlaybackSettings {
     bool allow_direct_play = true;
     bool allow_direct_stream = true;
     int subtitle_size = 100;
+    webzy::SubtitleStyle subtitle_style;
     int audio_boost = 100;
     bool auto_check_updates = true;
     bool allow_audio_downmix = true;

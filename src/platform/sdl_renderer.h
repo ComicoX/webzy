@@ -2,6 +2,7 @@
 // the TV ships libSDL2, libSDL2_ttf and libSDL2_image. Main thread only.
 #pragma once
 #include <map>
+#include <array>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,6 +30,7 @@ public:
     void draw_text(std::string_view text, int x, int y, int px, ui::Color c, ui::Align a, int max_w) override;
     void draw_marquee(std::string_view text, ui::Rect rc, int px, ui::Color c, int offset) override;
     int text_width(std::string_view text, int px) override;
+    void set_text_style(int family,bool bold) override;
     int create_texture(const uint8_t* data, size_t size) override;
     int create_texture_sized(const uint8_t* data,size_t size,int max_side) override;
     ImageDecoder image_decoder() const override;
@@ -56,6 +58,9 @@ private:
     std::string font_path_;
     std::map<std::pair<int,size_t>, TTF_Font*> fonts_;
     std::vector<std::string> font_paths_;
+    std::array<size_t,3> subtitle_faces_{{0,0,0}};
+    size_t preferred_face_=0;
+    bool text_bold_=false;
     std::map<size_t,long> font_indices_;
     std::unordered_set<uint32_t> queried_glyphs_;
     std::unordered_map<std::string, TextTex> text_cache_;

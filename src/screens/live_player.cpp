@@ -21,6 +21,7 @@ void LivePlayerScreen::on_enter() {
     quality_ = std::clamp(ctx_.settings.quality, 0, static_cast<int>(app::quality_options().size()) - 1);
     ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
     ctx_.player.set_presentation_preferences(ctx_.settings.subtitle_size,ctx_.player.handles_transcoded_audio_gain()?ctx_.settings.audio_boost:100);
+    ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);
     ctx_.player.set_preferences(ctx_.settings.audio_lang, ctx_.settings.subtitles_on, ctx_.settings.subtitle_lang);
     request_stream(offset_);
 }
@@ -78,12 +79,14 @@ void LivePlayerScreen::open_menu(int column) {
         if (t.type == "audio") cols[1].push_back({label, t.id, t.selected});
         else if (t.type == "sub") { cols[2].push_back({label, t.id, t.selected}); if (t.selected) cols[2][0].current = false; }
     }
+    cols[2].push_back({"Subtitle appearance",-111,false});
     menu_.open(cols,column);
 }
 
 void LivePlayerScreen::menu_select(int col, int value) {
     if(sleep_menu_){select_sleep_timer(menu_,ctx_,false,col,value);return;}
     if(col==3)return;
+    if(col==2&&value==-111){menu_.close();preview_.cancel();subtitle_appearance_.open();controls_.info=false;return;}
     if (col == 0) {
         if (value == quality_) return;
         quality_ = value;
@@ -137,7 +140,7 @@ void LivePlayerScreen::server_stop(std::string reason) {
 void LivePlayerScreen::expire_sleep_timer(){
     if(sleep_stop_.active()||server_stopped_||finished_)return;
     sleep_stop_.begin(ctx_);
-    close_guide();preview_.cancel();committed_seek_.reset();menu_.close();controls_.timeline();controls_.info=false;
+    close_guide();preview_.cancel();committed_seek_.reset();menu_.close();subtitle_appearance_.close();controls_.timeline();controls_.info=false;
     release_tuner(true);ctx_.player.stop();started_=false;
 }
 void LivePlayerScreen::update(int dt_ms) {
@@ -215,6 +218,7 @@ void LivePlayerScreen::seek_relative(int64_t delta_ms){
 void LivePlayerScreen::on_key_down(Key k, bool repeat) {
     if(sleep_stop_.active()){if(!repeat)on_key(k);return;}
     if(server_stopped_){if(!repeat)on_key(k);return;}
+    if(subtitle_appearance_.is_open()){if(!repeat||Screen::accepts_repeat(k))on_key(k);return;}
     if(guide_){if(!repeat||guide_->accepts_repeat(k))on_key(k);return;}
     if(!menu_.is_open()&&ui::SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)) {
         if(!started_||finished_||!error_.empty()||(!tune_.buffer&&!ctx_.player.supports_hls_seek()))return;
@@ -280,6 +284,7 @@ void LivePlayerScreen::on_key(Key k) {
     if(sleep_stop_.active()){if(sleep_stop_.failed()&&(k==Key::Ok||k==Key::Back))finish();return;}
     if(server_stopped_){if(k==Key::Ok||k==Key::Back)finish();return;}
     if(terminal_pending_||(started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return;
+    if(subtitle_appearance_.is_open()){if(subtitle_appearance_.key(k,ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}overlay_ms_=5000;return;}
     if(guide_){if((k==Key::Back||k==Key::Guide)&&!guide_->has_sheet()){close_guide();return;}guide_->on_key(k);apply_guide_selection();return;}
     if(k==Key::Guide){open_guide();return;}
     if (menu_.is_open()) {
@@ -329,6 +334,7 @@ void LivePlayerScreen::activate_control() {
 
 void LivePlayerScreen::focus_hit(int id) {
     if(server_stopped_||sleep_stop_.active())return;
+    if(subtitle_appearance_.is_open()){subtitle_appearance_.hover(id);return;}
     if (menu_.is_open()) { menu_.hover(id); return; }
     controls_.hidden=false;controls_.hit(id,false,true,false,false,false,false,sleep_timer_allowed(ctx_)); overlay_ms_ = 5000;
 }
@@ -340,6 +346,7 @@ bool LivePlayerScreen::on_pointer_click(int x, int y) {
     if(guide_){guide_->on_pointer_click(x,y);apply_guide_selection();return true;}
     preview_.cancel();
     const int id = hit_at(x, y);
+    if(subtitle_appearance_.is_open()){if(subtitle_appearance_.click(id,ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}overlay_ms_=5000;return true;}
     if (menu_.is_open()) {
         int col = 0, value = 0;
         if (menu_.choose_hit(id, &col, &value)) menu_select(col, value);
@@ -382,6 +389,13 @@ void LivePlayerScreen::draw(IRenderer& r) {
     webzy::VideoFrame frame;
     if (ctx_.player.video_frame(frame)) r.draw_video(frame.rgba, frame.w, frame.h, frame.stride, {0, 0, kScreenW, kScreenH});
     const bool paused = ctx_.player.state() == webzy::PlaybackState::Paused;
+    if(subtitle_appearance_.is_open()){subtitle_appearance_.draw(r,ctx_.settings,[this](Rect rc,int id){add_hit(rc,id);});return;}
+    if(auto bitmap=ctx_.player.subtitle_bitmap();bitmap&&bitmap->canvas_w>0&&bitmap->canvas_h>0){
+        Rect fit{0,0,kScreenW,kScreenH};const int w=bitmap->canvas_w,h=bitmap->canvas_h;
+        if(int64_t(w)*fit.h>int64_t(h)*fit.w){fit.h=int(int64_t(fit.w)*h/w);fit.y=(kScreenH-fit.h)/2;}else{fit.w=int(int64_t(fit.h)*w/h);fit.x=(kScreenW-fit.w)/2;}
+        for(const auto& rect:bitmap->rects)r.draw_bitmap_overlay(rect.rgba.data(),rect.w,rect.h,{fit.x+int(int64_t(rect.x)*fit.w/w),fit.y+int(int64_t(rect.y)*fit.h/h),int(int64_t(rect.w)*fit.w/w),int(int64_t(rect.h)*fit.h/h)});
+    }
+    if(auto text=ctx_.player.subtitle_text();!text.empty())draw_styled_subtitle(r,text,ctx_.settings.subtitle_style,ctx_.settings.subtitle_size,{80,100,1760,(!controls_.hidden&&(paused||overlay_ms_>0||controls_.focus>=0))?610:880});
     if (menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
         r.fill_gradient({0, kScreenH - 440, kScreenW, 440}, {0, 0, 0, 0}, {0, 0, 0, 220});
         r.draw_text(chan_.number + "  " + chan_.title, kMargin, kScreenH - 360, 30, theme::kAccent);

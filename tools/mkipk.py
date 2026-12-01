@@ -31,6 +31,12 @@ if len(sys.argv) > 4:
     stage = Path(sys.argv[4])
     for f in ("appfont.ttf", "font-license.txt", "ca-bundle.crt", "relay.txt", "libraries.txt"):
         files.append((f"{appdir}/{f}", (stage / f).read_bytes(), 0o644))
+    subtitle_fonts = [stage / name for name in ("DejaVuSerif.ttf", "DejaVuSansMono.ttf") if (stage / name).is_file()]
+    if subtitle_fonts:
+        notice = stage / "dejavu-subtitle-license.txt"
+        if not notice.is_file(): raise ValueError("Missing subtitle font license")
+        for f in subtitle_fonts + [notice]:
+            files.append((f"{appdir}/{f.name}", f.read_bytes(), 0o644))
     for f in sorted(list(stage.glob("NotoSans*-Regular.ttf"))+list(stage.glob("NotoSansCJK-Regular.ttc"))+list(stage.glob("noto-*-license.txt"))):
         if f.is_file(): files.append((f"{appdir}/{f.name}", f.read_bytes(), 0o644))
     if (stage / "demux-fixture.mkv").is_file():
