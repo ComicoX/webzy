@@ -284,10 +284,11 @@ struct PartyAppRig {
         http.on("GET","/library/metadata/101",200,kMetadata);
         http.on("POST","/:/timeline",200,"");
         auto& c=app.context();
-        c.server=std::make_shared<plex::PlexServer>(http,c.identity,"https://pms.test","private-token");
         c.auth.server_id="srv-1";c.auth.profile_name="Webzy Tester";
+        c.auth.token="profile-token";c.auth.account_scope=app::random_client_id();
+        c.settings.plex_local_only=!multi;
+        c.bind_plex(std::make_shared<plex::PlexServer>(http,c.identity,"https://pms.test","private-token","Test server",c.auth.scope()));
         if(multi){
-            c.auth.token="profile-token";
             http.on("GET","/resources",200,R"([{"name":"First","provides":"server","clientIdentifier":"srv-1","accessToken":"private-token","connections":[{"uri":"https://pms.test","local":true}]},{"name":"Second","provides":"server","clientIdentifier":"srv-2","accessToken":"second-token","connections":[{"uri":"https://pms2.test","local":true}]}])");
             http.on("GET","pms2.test/identity",200,"{}");
             http.on("GET","pms2.test/library/metadata/101",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha","year":1999,"duration":6000000,"Media":[{"id":"exact","duration":6000000,"Part":[{"key":"/library/parts/2/file.mkv"}]}]}]}})");

@@ -18,7 +18,7 @@ inline std::string version_label(const MediaVersion& v, size_t index) {
     return label;
 }
 inline bool supports_version_selection(const MediaItem& item) {
-    return item.type=="movie"||item.type=="episode";
+    return item.source.kind==provider::Kind::Plex&&(item.type=="movie"||item.type=="episode");
 }
 inline std::optional<MediaItem> select_media_version(const MediaItem& item,size_t index) {
     if(!supports_version_selection(item)||index>=item.versions.size()||!selectable_version(item.versions[index]))return {};
@@ -35,7 +35,7 @@ inline std::optional<MediaItem> select_media_version(const MediaItem& item,size_
 }
 // Match the exact source, never a resolution, filename, or stale array index.
 inline std::optional<size_t> find_media_version(const MediaItem& fresh,const MediaItem& selected) {
-    if(!supports_version_selection(fresh)||fresh.type!=selected.type||fresh.rating_key!=selected.rating_key||selected.media_index>=selected.versions.size()||selected.parts.empty())return {};
+    if(!supports_version_selection(fresh)||!supports_version_selection(selected)||(!fresh.source.legacy_plex()&&!selected.source.legacy_plex()&&fresh.source!=selected.source)||fresh.type!=selected.type||fresh.rating_key!=selected.rating_key||selected.media_index>=selected.versions.size()||selected.parts.empty())return {};
     const auto& old=selected.versions[selected.media_index];
     std::optional<size_t> found;
     for(size_t i=0;i<fresh.versions.size();++i){const auto& v=fresh.versions[i];if(!selectable_version(v))continue;

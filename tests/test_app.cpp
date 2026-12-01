@@ -96,6 +96,54 @@ struct Rig {
     }
 };
 
+// A second catalog with colliding IDs is sufficient to exercise isolation; no Emby API yet.
+struct OtherCatalog : provider::Catalog {
+    provider::Scope identity;std::string title="Other provider";
+    explicit OtherCatalog(provider::Scope s):identity(std::move(s)){}
+    const provider::Scope& scope()const override{return identity;}
+    provider::Capabilities capabilities()const override{return 0;}
+    const std::string& name()const override{return title;}
+    util::Result<std::vector<provider::Library>> libraries()override{return util::Result<std::vector<provider::Library>>::ok({{"1","Other","movie",identity}});}
+    util::Result<provider::Page> library_page(const provider::Ref&,int,int,const util::Params&)override{return util::Result<provider::Page>::fail("not implemented");}
+    std::optional<provider::Page> cached_page(const provider::Ref&,int,const util::Params&)const override{return {};}
+    util::Result<provider::MediaItem> item(const provider::Ref&,net::Cancelled)override{return util::Result<provider::MediaItem>::fail("not implemented");}
+    util::Result<std::vector<provider::MediaItem>> child_items(const provider::Ref&,net::Cancelled)override{return util::Result<std::vector<provider::MediaItem>>::ok({});}
+    util::Result<std::vector<provider::Hub>> home_hubs(int)override{return util::Result<std::vector<provider::Hub>>::ok({});}
+    util::Result<std::vector<provider::MediaItem>> continue_watching(int)override{return util::Result<std::vector<provider::MediaItem>>::ok({});}
+    util::Result<std::vector<provider::Hub>> search(const std::string&,int,net::Cancelled)override{return util::Result<std::vector<provider::Hub>>::ok({});}
+    std::string artwork_url(const provider::Ref&,const std::string&,int,int)const override{return {};}
+};
+void test_provider_isolation(){
+    Rig t;t.sign_in();auto& c=t.app->context();auto plex=c.catalog();
+    CHECK(plex&&plex->scope().valid()&&plex->scope()==c.auth.scope(),"Plex catalog bound to saved account/server");if(!plex)return;
+    auto own=plex->scope();auto other=own;other.kind=provider::Kind::Emby;auto user=own;user.user+="-other";auto server=own;server.server+="-other";
+    auto emby=std::make_shared<OtherCatalog>(other);CHECK(c.providers.connect(emby)&&c.catalog()==plex&&c.catalog(provider::Kind::Emby)==emby,"provider slots coexist");
+    CHECK(!emby->supports(provider::Capability::WatchTogether)&&plex->supports(provider::Capability::WatchTogether),"capabilities independent");
+    auto libs=plex->libraries();CHECK(libs&&!libs->empty()&&libs->front().source==own,"libraries carry origin");if(!libs||libs->empty())return;
+    auto ref=libs->front().ref();auto page=plex->library_page(ref,0,50);CHECK(page&&!page->items.empty()&&page->items.front().source==own&&plex->cached_page(ref,50),"scoped page and cache");if(!page||page->items.empty())return;
+    auto item=plex->item(page->items.front().ref());CHECK(item&&item->source==own,"metadata carries origin");if(!item)return;
+    for(auto scope:{other,user,server}){
+        auto bad=ref;bad.scope=scope;auto foreign=*item;foreign.source=scope;auto before=t.http.log.size();
+        CHECK(bad.key()!=ref.key()&&!plex->library_page(bad,0,50)&&!plex->cached_page(bad,50),"foreign library denied before cache lookup");
+        CHECK(!plex->item(foreign.ref())&&!plex->child_items(foreign.ref())&&plex->artwork_url(foreign.ref(),foreign.thumb,200,300).empty(),"foreign metadata and artwork refused");
+        CHECK(c.server->direct_play_url(foreign).empty()&&!c.server->transcode_decision(foreign,{})&&t.http.log.size()==before,"foreign media cannot generate Plex requests");
+    }
+    auto foreign=*item;foreign.source=other;watch_together::Copy copy{own.server,foreign,{}};
+    CHECK(!copy.playback_item()&&!watch_together::describe(copy),"foreign media excluded from Plex rooms");
+    auto n=t.player.loads;t.app->context().nav.push(std::make_unique<screens::PlayerScreen>(c,foreign,0));t.tick();CHECK(t.player.loads==n,"foreign media rejected before engine load");c.nav.pop();
+    auto legacy=util::Json::array();legacy.push(util::Json::string(own.server));legacy.push(util::Json::string(c.auth.profile_uuid));legacy.push(util::Json::string(ref.id));
+    auto root=util::Json::object(),values=util::Json::object();values.set("layout",util::Json::string("list"));root.set(legacy.dump(),values);app::write_library_preferences(t.storage,root);
+    CHECK(app::load_library_preferences(t.storage,ref,c.auth.profile_uuid).get("layout").as_string()=="list"&&!app::library_preferences(t.storage).find(legacy.dump()),"legacy Plex library preference migrated");
+    auto bad=ref;bad.scope=other;CHECK(app::load_library_preferences(t.storage,bad,c.auth.profile_uuid).is_null(),"other provider cannot inherit library preferences");
+    auto replacement=std::make_shared<OtherCatalog>(other);c.providers.connect(replacement);CHECK(!c.providers.current(emby)&&c.providers.current(replacement),"old worker handle not current after replacement");
+    t.storage.write("emby-auth.json","independent");CHECK(app::load_auth(t.storage).scope()==own,"Plex scope persists across restart");c.sign_out_plex();
+    CHECK(!c.catalog()&&c.catalog(provider::Kind::Emby)==replacement&&t.storage.read("emby-auth.json").value_or("")=="independent","Plex sign-out preserves independent provider");
+    FakeHttp http;NullRenderer renderer;util::Executor exec(0);ui::ImageCache cache(exec,http,renderer);http.on("GET","image",200,"IMG");
+    const std::string url="http://local/image";cache.get_scoped(own,url);exec.drain_main();cache.get_scoped(other,url);exec.drain_main();
+    CHECK(cache.get_scoped(own,url)!=cache.get_scoped(other,url)&&http.log.size()==2&&!http.log.back().follow_redirects,"same artwork URL isolated by provider");
+    CHECK(ui::ImageCache::disk_artwork_key(own,url)!=ui::ImageCache::disk_artwork_key(other,url)&&ui::ImageCache::disk_artwork_key(own,url)!=ui::ImageCache::disk_artwork_key(user,url),"disk artwork scoped by provider and user");
+}
+
 void test_glasshouse_bridge(){
     Rig t;auto& c=t.app->context();c.glasshouse_bridge=true;c.glasshouse_pid=123;
     c.now_epoch=[] {return int64_t(1700000000);};
@@ -1217,7 +1265,9 @@ void test_library_paging() {
 }
 
 void test_advanced_library_filters() {
-    Rig t;t.sign_in();auto& c=t.app->context();c.auth.profile_uuid="profile-a";
+    Rig t;t.sign_in();auto& c=t.app->context();
+    auto select_profile=[&](const std::string& profile){c.auth.profile_uuid=profile;auto old=c.server;c.bind_plex(std::make_shared<plex::PlexServer>(t.http,c.identity,old->base_url(),"srvtok",old->name(),c.auth.scope()));};
+    select_profile("profile-a");
     t.http.on("GET","/library/sections/1/genre",200,R"({"MediaContainer":{"Directory":[{"key":"57","title":"Comedy"}]}})");
     t.http.on("GET","/library/sections/1/year",200,R"({"MediaContainer":{"Directory":[{"key":2024,"title":"2024"}]}})");
     t.http.on("GET","/library/sections/1/all?",200,R"({"MediaContainer":{"size":1,"totalSize":1,"Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha"}]}})");
@@ -1248,8 +1298,8 @@ void test_advanced_library_filters() {
     t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);t.tick();
     t.frame();CHECK(t.r.text_y("Alpha")==192,"list view draws a compact first row");
     t.key(Key::Back);enter();t.frame();CHECK(t.r.text_y("Alpha")==192&&t.shows("Filters / sort (3)"),"library re-entry restores filters and list view");
-    t.key(Key::Back);c.auth.profile_uuid="profile-b";enter();CHECK(t.shows("Filters / sort")&&!t.shows("Filters / sort (3)"),"other profile has independent defaults");
-    t.key(Key::Back);c.auth.profile_uuid="profile-a";enter("2");CHECK(t.shows("Filters / sort")&&!t.shows("Filters / sort (3)"),"another library has independent defaults");
+    t.key(Key::Back);select_profile("profile-b");enter();CHECK(t.shows("Filters / sort")&&!t.shows("Filters / sort (3)"),"other profile has independent defaults");
+    t.key(Key::Back);select_profile("profile-a");enter("2");CHECK(t.shows("Filters / sort")&&!t.shows("Filters / sort (3)"),"another library has independent defaults");
     t.key(Key::Back);enter();t.key(Key::Yellow);t.key(Key::Red);t.key(Key::Green);t.tick();CHECK(t.shows("Filters / sort"),"applying reset clears persisted filters");
 }
 
@@ -1309,7 +1359,7 @@ void test_offline_plex_restart(){
     t.key(Key::Ok);t.app->top()->on_text("192.168.1.9");
     t.http.on("GET","http://192.168.1.9:32400/identity",200,R"({"MediaContainer":{"machineIdentifier":"srv-1"}})");t.http.on("GET","http://192.168.1.9:32400/library/sections",200,kSections);
     t.key(Key::Green);for(int i=0;i<5;++i)t.tick();CHECK(offline.auth.manual_endpoint=="http://192.168.1.9:32400"&&offline.server&&offline.server->base_url()==offline.auth.manual_endpoint,"manual endpoint saves and reconnects locally");
-    offline.sign_out();CHECK(!app::load_auth(t.storage).known_server,"sign out removes cached PMS token");
+    offline.sign_out_plex();CHECK(!app::load_auth(t.storage).known_server,"sign out removes cached PMS token");
 }
 
 void test_expired_token_and_signout() {
@@ -2717,6 +2767,7 @@ void test_threaded_home() {
 }  // namespace
 
 void run_app_tests() {
+    test_provider_isolation();
     test_threaded_home();
     test_sign_in_and_home();
     test_update_screen();

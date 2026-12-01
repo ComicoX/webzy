@@ -2,6 +2,7 @@
 
 ## 1.0.6
 
+- Prepared shared provider architecture for Emby.
 - Prefer local Plex connections and support offline startup, LAN discovery and manual server addresses.
 - Added connection status, reconnect and local-only mode.
 - Simplified documentation.

@@ -196,7 +196,7 @@ void SettingsScreen::on_key(Key k) {
         if(k==Key::Back){signout_choice_=-1;return;}
         if(k==Key::Left||k==Key::Up)signout_choice_=0;
         if(k==Key::Right||k==Key::Down)signout_choice_=1;
-        if(k==Key::Ok){bool yes=signout_choice_==1;signout_choice_=-1;if(yes){ctx_.sign_out();ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));}}return;
+        if(k==Key::Ok){bool yes=signout_choice_==1;signout_choice_=-1;if(yes){ctx_.sign_out_plex();ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));}}return;
     }
     if(editing_relay_){
         const bool keyboard=relay_keyboard_visible();
@@ -545,7 +545,7 @@ void WatchHistoryScreen::draw(IRenderer& r){
         const auto& item=items_[row.item];
         Rect rc{kMargin,y,viewport.w,history_row_h};bool focused=focus_==i+3;
         r.fill_round_rect(rc,14,focused?theme::kPanelLight:theme::kPanel);if(focused)r.fill_round_rect({rc.x+5,rc.y+12,5,rc.h-24},2,theme::kAccent);
-        auto tex=ctx_.images.get(ctx_.server->image_url(item.card_image(),96,144));if(tex)r.draw_texture_cover(tex,{rc.x+20,rc.y+6,48,72});
+        auto tex=ctx_.artwork(item,item.card_image(),96,144);if(tex)r.draw_texture_cover(tex,{rc.x+20,rc.y+6,48,72});
         r.draw_text(item_title(item),rc.x+98,rc.y+6,30,theme::kText,Align::Left,1100);
         auto subtitle=item_subtitle(item);if(item.type=="movie")subtitle=subtitle.empty()?"Movie":"Movie · "+subtitle;
         r.draw_text(subtitle,rc.x+98,rc.y+45,24,theme::kTextDim,Align::Left,1100);

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "app/auth_state.h"
+#include "app/library_preferences.h"
 #include "app/settings.h"
 #include "app/sleep_timer.h"
 #include "app/update.h"
@@ -76,7 +77,32 @@ struct AppContext {
     bool glasshouse_bridge=false; // webOS only; private local file protocol
     bool update_check_started=false,update_install_submitted=false;
     bool startup_update_prompt=false, update_prompt_handled=false, restart_after_update=false;
-    std::shared_ptr<plex::PlexServer> server;  // set once a connection has been verified
+    // Plex-specific operations retain their typed handle. Common catalog callers
+    // use the independent provider registry, never the last connected server.
+    std::shared_ptr<plex::PlexServer> server;
+    provider::Registry providers;
+    std::shared_ptr<provider::Catalog> catalog(provider::Kind kind=provider::Kind::Plex) const { return providers.get(kind); }
+    bool supports(provider::Capability feature,provider::Kind kind=provider::Kind::Plex) const {
+        auto c=catalog(kind);return c&&c->supports(feature);
+    }
+    bool bind_plex(std::shared_ptr<plex::PlexServer> next) {
+        if(!next||next->scope()!=auth.scope()||!providers.connect(next))return false;
+        server=std::move(next);return true;
+    }
+    void disconnect_plex() { providers.disconnect(provider::Kind::Plex);server.reset(); }
+    bool accepts_plex(const provider::Scope& source) const { return server&&server->accepts(source); }
+    int artwork(const provider::MediaItem& item,const std::string& path,int width,int height,int max_side=1600) {
+        auto c=providers.find(item.source);
+        if(!c)return item.source.legacy_plex()?plex_artwork(path,width,height,max_side):0;
+        return images.get_scoped(c->scope(),c->artwork_url(item.ref(),path,width,height),max_side);
+    }
+    int plex_artwork(const std::string& path,int width,int height,int max_side=1600,std::shared_ptr<plex::PlexServer> selected={}) {
+        auto srv=selected?std::move(selected):server;
+        if(!srv)return 0;
+        auto url=srv->image_url(path,width,height);
+        return srv->scope().valid()?images.get_scoped(srv->scope(),url,max_side):images.get(url,max_side);
+    }
+
     plex::LanDiscovery lan_discovery;
     std::string plex_route;
     enum class CloudStatus { Unknown, Available, Unavailable };
@@ -92,16 +118,17 @@ struct AppContext {
     void save_auth() { app::save_auth(storage, auth); }
     void save_settings() { app::save_settings(storage, settings); }
     // Forget the account entirely (keeps only the client id) and persist.
-    void sign_out() {
+    void sign_out_plex() {
         watch.reset();
         images.prefetch_disk({});
         storage.remove("glasshouse-home.json");
         storage.remove("last-live-channel.json");
         storage.remove("preferred-versions.json");
+        app::clear_legacy_default_library_preferences(storage);
         auth.token.clear(); auth.account_token.clear(); auth.server_id.clear();
-        auth.profile_uuid.clear(); auth.profile_name.clear(); auth.forget_server();
+        auth.profile_uuid.clear(); auth.profile_name.clear(); auth.account_scope.clear(); auth.forget_server();
         plex_route.clear();cloud_status=CloudStatus::Unknown;
-        server.reset();
+        disconnect_plex();
         save_auth();
     }
 };

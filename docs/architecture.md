@@ -7,6 +7,7 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 | Directory | Purpose |
 |---|---|
 | `src/app`, `src/screens`, `src/ui` | App state, navigation, screens, rendering and artwork |
+| `src/provider` | Shared catalog, media models and provider identities |
 | `src/plex` | Plex authentication, libraries, metadata, playback and Live TV APIs |
 | `src/net` | HTTP, TLS and WebSocket transport |
 | `src/owp`, `src/watch_together` | Open Watch Party protocol, matching and synchronization |
@@ -23,6 +24,10 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 - Share remote, pointer and keyboard navigation. Restore focus when returning to a screen; avoid moving visible cards on hover.
 - Keep the platform playback interface separate from Plex and room logic. Playback test doubles belong in tests only.
 
+## Providers
+
+Each catalog is bound to a provider, server and user. The registry keeps independent connections; workers capture a connection rather than following changes to the registry. Media and library references include that scope. Artwork and library preferences use scoped keys. Plex-specific features and playback retain their typed Plex connection. Plex is currently the only implemented provider.
+
 ## Plex connections
 
 `src/plex/connectivity.*` selects local, remote direct or Relay endpoints. Saved server details are scoped to the current account/profile and stored in owner-only auth state. Match PMS identity and verify library access before creating a client. LAN replies are hints, not authorization. Reconnect replaces the screen stack; existing playback sources are never redirected mid-session.
@@ -31,7 +36,7 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 
 `ui::ImageCache` bounds textures (160 / 48 MiB by default), failed records (512), concurrent requests and the disk cache (128 MiB). Texture creation and destruction run on the rendering thread. Visible artwork has priority over prefetch.
 
-Library and Discover results are paged. Changing filters invalidates pending requests. Library preferences and preferred versions are device-local and scoped by server and profile. Watch history resolves the active account before requesting records and fetches more pages when the viewport is not full; pagination advances by the raw server count, not the filtered count.
+Library and Discover results are paged. Changing filters invalidates pending requests. Library preferences are device-local and scoped by provider, server and user. Preferred versions remain Plex-specific. Watch history resolves the active account before requesting records and fetches more pages when the viewport is not full; pagination advances by the raw server count, not the filtered count.
 
 The series overview and episode browser share detail components. Season and episode positions remain stable while metadata loads. Episode selection updates the preview and OK starts playback directly. Explicit watched actions use a confirmation dialog.
 

@@ -42,9 +42,10 @@ void SearchScreen::run_search(){
     pending_ms_=-1;const unsigned my=seq_;if(query_.empty()){searching_=false;return;}
     search_cancel_=std::make_shared<std::atomic_bool>(false);
     auto cancelled=[flag=search_cancel_]{return flag->load();};
-    auto srv=ctx_.server;auto tv=ctx_.tv;auto token=ctx_.auth.token;auto q=query_;local_pending_=cloud_pending_=true;
-    ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([srv,q,cancelled]{if(cancelled())return util::Result<std::vector<plex::Hub>>::fail("Cancelled");return srv->search(q,20,cancelled); },[this,my](auto r){if(my!=seq_)return;local_pending_=false;if(r){for(auto& h:*r)for(auto& i:h.items)if(i.type=="movie"||i.type=="show"||i.type=="episode")local_.push_back(std::move(i));}else error_=r.error;merge_results();},life_);
-    ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([tv,token,q,cancelled]()mutable{if(cancelled())return util::Result<std::vector<plex::MediaItem>>::fail("Cancelled");return tv.cloud_search(token,q,cancelled); },[this,my](auto r){if(my!=seq_)return;cloud_pending_=false;if(r)cloud_=std::move(*r);else error_="Discover search unavailable";merge_results();},life_);
+    auto srv=ctx_.catalog();auto tv=ctx_.tv;auto token=ctx_.auth.token;auto q=query_;local_pending_=bool(srv);cloud_pending_=ctx_.supports(provider::Capability::Discover);
+    if(srv)ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([srv,q,cancelled]{if(cancelled())return util::Result<std::vector<plex::Hub>>::fail("Cancelled");return srv->search(q,20,cancelled); },[this,my,srv](auto r){if(my!=seq_||!ctx_.providers.current(srv))return;local_pending_=false;if(r){for(auto& h:*r)for(auto& i:h.items)if(i.type=="movie"||i.type=="show"||i.type=="episode")local_.push_back(std::move(i));}else error_=r.error;merge_results();},life_);
+    if(cloud_pending_)ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([tv,token,q,cancelled]()mutable{if(cancelled())return util::Result<std::vector<plex::MediaItem>>::fail("Cancelled");return tv.cloud_search(token,q,cancelled); },[this,my](auto r){if(my!=seq_)return;cloud_pending_=false;if(r)cloud_=std::move(*r);else error_="Discover search unavailable";merge_results();},life_);
+    if(!local_pending_&&!cloud_pending_)merge_results();
 }
 
 void SearchScreen::focus_hit(int id) {
@@ -119,8 +120,7 @@ void SearchScreen::draw(IRenderer& r) {
         r.fill_round_rect({kResX, y, kScreenW-kResX-kMargin, kResRowH-10},12,foc?theme::kText:theme::kPanel);
         add_hit({kResX, y, kScreenW - kResX - kMargin, kResRowH - 10}, 1000 + i);
         const auto path=it.card_image();
-        const auto url=remote_[i]?plex::cloud_artwork(path,ctx_.auth.token):ctx_.server->image_url(path,120,180);
-        const int tex = ctx_.images.get(url,256);
+        const int tex = remote_[i]?ctx_.images.get(plex::cloud_artwork(path,ctx_.auth.token),256):ctx_.artwork(it,path,120,180,256);
         if (tex) r.draw_texture_cover(tex, {kResX + 10, y + 5, 60, 90});
         else r.fill_rect({kResX + 10, y + 5, 60, 90}, theme::kPanelLight);
         r.draw_text(item_title(it), kResX + 90, y + 14, 32, foc ? theme::kAccentText : theme::kText, Align::Left, kScreenW-kResX-120-kMargin);

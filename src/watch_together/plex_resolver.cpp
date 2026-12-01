@@ -159,6 +159,7 @@ owp::Candidate Copy::candidate() const {
     return c;
 }
 std::optional<plex::MediaItem> Copy::playback_item() const {
+    if(!item.source.legacy_plex()&&(item.source.kind!=provider::Kind::Plex||!item.source.valid()||item.source.server!=server_id))return {};
     auto selected = item;
     auto v = version_of(*this);
     if (!v) {
@@ -176,6 +177,8 @@ std::optional<plex::MediaItem> Copy::playback_item() const {
     return selected;
 }
 std::optional<owp::Media> describe(const Copy& c, const std::optional<plex::MediaItem>& show, std::optional<int64_t> player_duration) {
+    if(!c.item.source.legacy_plex()&&(c.item.source.kind!=provider::Kind::Plex||!c.item.source.valid()||c.item.source.server!=c.server_id))return {};
+    if(show&&!show->source.legacy_plex()&&show->source!=c.item.source)return {};
     if (!c.item.playable() || c.server_id.empty() || !safe_key(c.item.rating_key) || (c.version && !version_of(c)) || (!c.version && c.item.versions.size() > 1)) return {};
     owp::Media m;
     m.kind = c.item.type == "movie" ? "movie" : c.item.type == "episode" ? "episode" : "video";
@@ -302,7 +305,7 @@ util::Result<std::vector<Copy>> PlexResolver::resolve(const owp::Media& m, Cance
 }
 std::optional<int64_t> PlexResolver::probe(const Copy& copy, Cancelled cancelled) const {
     if (!safe_key(copy.item.rating_key)) return {};
-    for (auto& s : servers_) if (s.client && s.id == copy.server_id) {
+    for (auto& s : servers_) if (s.client && s.id == copy.server_id && s.client->accepts(copy.item.source)) {
         if (stopped(cancelled)) return {};
         auto fresh = s.client->metadata(copy.item.rating_key,cancelled);
         if (!fresh || stopped(cancelled)) return {};
@@ -314,9 +317,10 @@ std::optional<int64_t> PlexResolver::probe(const Copy& copy, Cancelled cancelled
 }
 std::optional<owp::Media> PlexResolver::describe_copy(const Copy& copy, std::optional<int64_t> player_duration, Cancelled cancelled) const {
     if (stopped(cancelled)) return {};
+    if(!copy.item.source.legacy_plex()&&std::none_of(servers_.begin(),servers_.end(),[&](const auto& s){return s.client&&s.id==copy.server_id&&s.client->accepts(copy.item.source);}))return {};
     std::optional<plex::MediaItem> series;
     if (copy.item.type == "episode" && safe_key(copy.item.grandparent_rating_key)) {
-        for (auto& s : servers_) if (s.client && s.id == copy.server_id) {
+        for (auto& s : servers_) if (s.client && s.id == copy.server_id && s.client->accepts(copy.item.source)) {
             auto r = s.client->metadata(copy.item.grandparent_rating_key,cancelled);
             if (r && r->type == "show") series = std::move(*r);
             break;

@@ -42,6 +42,7 @@ private:
         return util::Json::array();
     }
     static std::string scope(const AuthState& auth,const plex::MediaItem& item) {
+        if(!item.source.legacy_plex()&&item.source!=auth.scope())return {};
         if(auth.token.empty()||auth.server_id.empty()||!plex::supports_version_selection(item)||item.rating_key.empty())return {};
         auto key=util::Json::array();for(const auto* s:{&auth.server_id,&auth.profile_uuid,&item.type,&item.rating_key}){if(s->size()>256)return {};key.push(util::Json::string(*s));}return key.dump();
     }

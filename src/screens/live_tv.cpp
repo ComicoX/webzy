@@ -639,7 +639,7 @@ void LiveTvScreen::draw_whats_on(IRenderer& r) {
         const plex::Program* p = current_program(row);
         if (!p) continue;
         const Rect rc{left + (i % kWoCols) * (kWoW + kWoGapX), kBodyY + 20 + (i / kWoCols - wo_first_row_) * kWoRowH, kWoW, kWoH};
-        const int tex = ctx_.images.get(ctx_.server->image_url(p->art.empty() ? p->thumb : p->art, kWoW*2, kWoH*2));
+        const int tex = ctx_.plex_artwork(p->art.empty()?p->thumb:p->art,kWoW*2,kWoH*2);
         const int mins_left = static_cast<int>((p->ends_at - now + 59) / 60);
         const std::string sub = (p->display_subtitle().empty() ? clock_range(*p) : p->display_subtitle()) + "  |  " + std::to_string(mins_left) + " min left";
         draw_wide_card(r, rc, tex, p->display_title(), sub, !tab_focus_ && i == whats_on_.index(), p->progress_at(now));
@@ -658,7 +658,7 @@ void LiveTvScreen::draw_whats_on(IRenderer& r) {
         if(const auto* p=current_program(row)){
             const Rect panel{kMargin,785,kScreenW-2*kMargin,250};
             r.fill_round_rect(panel,20,theme::kPanel);r.fill_round_rect({panel.x+8,panel.y+28,5,panel.h-56},2,theme::kAccent);
-            const int logo=ctx_.images.get(ctx_.server->image_url(row.ch.thumb,120,120),120);
+            const int logo=ctx_.plex_artwork(row.ch.thumb,120,120,120);
             if(logo)r.draw_texture_cover(logo,{panel.x+28,panel.y+28,92,92});
             const int tx=panel.x+(logo?144:28);
             r.draw_text(row.ch.number+"  "+row.ch.title,tx,panel.y+18,25,theme::kTextDim,Align::Left,1200);
@@ -689,7 +689,7 @@ void LiveTvScreen::draw_guide(IRenderer& r) {
         const Row& rw = guide_rows_[row];
         const bool row_focus = !tab_focus_ && !guide_filter_focus_ && row == g_row_;
         r.fill_round_rect({kMargin, y, kGuideX0 - kMargin - 8, kGuideRowH - 8}, 12, row_focus ? theme::kPanelLight : theme::kPanel);
-        const int logo = rw.ch.thumb.empty() ? 0 : ctx_.images.get(ctx_.server->image_url(rw.ch.thumb, 64, 64));
+        const int logo = rw.ch.thumb.empty() ? 0 : ctx_.plex_artwork(rw.ch.thumb,64,64);
         if (logo) r.draw_texture(logo, {kMargin + 10, y + 8, 56, 56});
         const int tx = kMargin + (logo ? 76 : 16);
         r.draw_text((favorites_.contains(rw.ch.key)?"* ":"")+rw.ch.number, tx, y + 6, 28, theme::kAccent, Align::Left, 110);
@@ -725,7 +725,7 @@ void LiveTvScreen::draw_guide(IRenderer& r) {
     if (sel) {
         const std::string rec = sel->subscription_id.empty() ? "" : "   |   Recording scheduled";
         const auto art=sel->art.empty()?sel->thumb:sel->art;
-        const int preview=ctx_.images.get(ctx_.server->image_url(art,360,202),360);
+        const int preview=ctx_.plex_artwork(art,360,202,360);
         if(preview)r.draw_texture_cover(preview,{kScreenW-kMargin-350,py+15,320,180});
         r.draw_text(sel->display_title(), kMargin + 28, py + 14, 38, theme::kText, Align::Left, 1250);
         std::string meta = (g_row_ < static_cast<int>(guide_rows_.size()) ? guide_rows_[g_row_].ch.number + " " + guide_rows_[g_row_].ch.title + "   |   " : std::string()) +

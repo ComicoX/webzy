@@ -46,7 +46,7 @@ void HomeScreen::on_resume() {
 void HomeScreen::load_dvr_availability() {
     auto srv = ctx_.server;
     const auto generation = ++dvr_generation_;
-    if (!srv) { has_dvr_ = false; return; }
+    if (!srv || !ctx_.supports(provider::Capability::LiveTv)) { has_dvr_ = false; return; }
     ctx_.exec.async<util::Result<std::vector<plex::Dvr>>>(
         [srv] { return srv->dvrs(); },
         [this, srv, generation](util::Result<std::vector<plex::Dvr>> r) {
@@ -69,10 +69,11 @@ void HomeScreen::handle_error(const std::string& err, bool unauthorized) {
 }
 
 void HomeScreen::load_libraries() {
-    auto srv = ctx_.server;
+    auto srv = ctx_.catalog();if(!srv)return;
     ctx_.exec.async<util::Result<std::vector<plex::Library>>>(
         [srv] { return srv->libraries(); },
-        [this](util::Result<std::vector<plex::Library>> r) {
+        [this,srv](util::Result<std::vector<plex::Library>> r) {
+            if(!ctx_.providers.current(srv))return;
             libs_loaded_ = true;
             if (r) libs_ = *r; else handle_error(r.error, r.unauthorized());
         },
@@ -156,7 +157,7 @@ void HomeScreen::replace_shelf_group(std::vector<plex::Hub> hubs,int group){
     if(row_>=2){row_=1;for(size_t i=0;i<discovery_.size();++i)if(discovery_[i].identifier==selected){row_=2+int(i);discovery_cols_[i]=std::clamp(old_col,0,int(discovery_[i].items.size())-1);break;}}
 }
 void HomeScreen::load_discovery() {
-    auto srv=ctx_.server;
+    auto srv=ctx_.catalog();if(!srv)return;
     ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([srv]{
         auto result=srv->home_hubs();
         auto libs=srv->libraries();
@@ -164,13 +165,13 @@ void HomeScreen::load_discovery() {
             std::vector<plex::Hub> hubs;if(result)hubs=std::move(*result);
             for(const auto& lib:*libs){if(lib.type!="movie"&&lib.type!="show")continue;
                 if(std::any_of(hubs.begin(),hubs.end(),[&](const auto& h){const auto prefix=lib.type=="show"?std::string("tv.recentlyadded"):std::string("movie.recentlyadded");return h.identifier==prefix||h.identifier==prefix+"."+lib.id;}))continue;
-                auto page=srv->library_items(lib.id,0,25,{{"sort","addedAt:desc"}});
-                if(page&&!page->items.empty())hubs.push_back({ "Recently Added · "+lib.title,"recent:"+lib.id,std::move(page->items)});
+                auto page=srv->library_page(lib.ref(),0,25,{{"sort","addedAt:desc"}});
+                if(page&&!page->items.empty()){plex::Hub hub;hub.title="Recently Added · "+lib.title;hub.identifier="recent:"+lib.id;hub.items=std::move(page->items);hub.source=srv->scope();hubs.push_back(std::move(hub));}
             }
             return util::Result<std::vector<plex::Hub>>::ok(std::move(hubs));
         }
         return result;
-    },[this](auto r){if(r){
+    },[this,srv](auto r){if(!ctx_.providers.current(srv))return;if(r){
         // External Home is independent of Webzy's hidden/merged shelf preferences.
         glasshouse_recent_.clear();
         for(const auto& h:*r)if(recent(h))for(const auto& i:h.items)glasshouse_recent_.push_back(i);
@@ -182,12 +183,12 @@ void HomeScreen::publish_glasshouse(){
     if(!ctx_.glasshouse_bridge||(!glasshouse_cw_ready_&&!glasshouse_recent_ready_)||!ctx_.server)return;
     auto items=glasshouse_recent_;
     auto url=[this](const auto& item){return ctx_.server->image_url(item.landscape_image(),kCardW*2,kCardH*2);};
-    app::publish_glasshouse_home(ctx_.storage,ctx_.auth,cw_,items,ctx_.now_epoch(),[&](const auto& item){return ui::ImageCache::disk_artwork_key(url(item));},glasshouse_cw_ready_,glasshouse_recent_ready_);
+    app::publish_glasshouse_home(ctx_.storage,ctx_.auth,cw_,items,ctx_.now_epoch(),[&](const auto& item){return ui::ImageCache::disk_artwork_key(ctx_.server->scope(),url(item));},glasshouse_cw_ready_,glasshouse_recent_ready_);
     {
         std::stable_sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.added_at>b.added_at;});
         std::vector<std::string> urls;for(size_t i=0;i<std::min<size_t>(25,cw_.size());++i)urls.push_back(url(cw_[i]));
         for(size_t i=0;i<std::min<size_t>(25,items.size());++i)urls.push_back(url(items[i]));
-        ctx_.images.prefetch_disk(std::move(urls));
+        ctx_.images.prefetch_disk(ctx_.server->scope(),std::move(urls));
     }
 }
 std::optional<plex::MediaItem> HomeScreen::glasshouse_item(const std::string& id) const {
@@ -197,19 +198,20 @@ std::optional<plex::MediaItem> HomeScreen::glasshouse_item(const std::string& id
     return {};
 }
 void HomeScreen::load_cloud_shelves(){
+    if(!ctx_.supports(provider::Capability::Discover))return;
     auto tv=ctx_.tv;auto token=ctx_.auth.token;
     ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token]()mutable{return tv.discover(token);},[this](auto r){ctx_.cloud_status=r?AppContext::CloudStatus::Available:AppContext::CloudStatus::Unavailable;if(r)replace_shelf_group(std::move(*r),0);else replace_shelf_group({},0);},life_);
 }
 std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     std::vector<Tile> t;
     t.push_back({"Search", 0, {}});
-    t.push_back({"Discover", 7, {}});
-    t.push_back({"Watchlist", 8, {}});
+    if(ctx_.supports(provider::Capability::Discover))t.push_back({"Discover", 7, {}});
+    if(ctx_.supports(provider::Capability::Watchlist))t.push_back({"Watchlist", 8, {}});
     for (const auto& l : libs_) t.push_back({l.title, 1, l});
     if (has_dvr_) t.push_back({"Live TV", 4, {}});
-    if(ctx_.settings.show_playlists)t.push_back({"Playlists", 9, {}});
-    if (ctx_.party_transport && !ctx_.party_relay.empty()) t.push_back({"Watch Together", 6, {}});
-    if (!ctx_.auth.account_token.empty()) t.push_back({"Switch profile", 3, {}});
+    if(ctx_.settings.show_playlists&&ctx_.supports(provider::Capability::Playlists))t.push_back({"Playlists", 9, {}});
+    if (ctx_.supports(provider::Capability::WatchTogether)&&ctx_.party_transport && !ctx_.party_relay.empty()) t.push_back({"Watch Together", 6, {}});
+    if (ctx_.supports(provider::Capability::Profiles)&&!ctx_.auth.account_token.empty()) t.push_back({"Switch profile", 3, {}});
     t.push_back({"Settings", 5, {}});
 
     return t;
@@ -254,7 +256,7 @@ void HomeScreen::on_key(Key k) {
                 else if (t.kind == 1) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_, t.lib));
                 else if (t.kind == 3) { ctx_.watch.reset(); ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_, false)); }
                 else {
-                    ctx_.sign_out();
+                    ctx_.sign_out_plex();
                     ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));
                 }
             }
@@ -290,7 +292,7 @@ void HomeScreen::draw(IRenderer& r) {
     if(featured&&visible_rows<3){
         const auto art=featured->art.empty()?featured->landscape_image():featured->art;
         const bool cloud=row_>=2?is_cloud(discovery_[row_-2]):cw_.empty()&&!discovery_.empty()&&is_cloud(discovery_[0]);
-        if(const auto tex=ctx_.images.get(cloud?plex::cloud_artwork(art,ctx_.auth.token):ctx_.server->image_url(art,1600,900),1280))r.draw_texture_cover(tex,{320,-120,1600,900});
+        if(const auto tex=(cloud?ctx_.images.get(plex::cloud_artwork(art,ctx_.auth.token),1280):ctx_.artwork(*featured,art,1600,900,1280)))r.draw_texture_cover(tex,{320,-120,1600,900});
         for(int x=0;x<1450;x+=8){double t=std::clamp((x-400)/1050.0,0.0,1.0);r.fill_rect({x,0,8,790},{9,10,12,static_cast<uint8_t>(255*(1-t)*(1-t))});}
         r.fill_gradient({0,390,kScreenW,390},{9,10,12,0},theme::kBg);
     }
@@ -322,10 +324,10 @@ void HomeScreen::draw(IRenderer& r) {
         const int first=std::max(0,selected-visible+1);
         for(int i=first;i<std::min(int(items.size()),first+visible)&&i<100;++i){
             const auto& it=items[i];Rect rc{kMargin+(i-first)*(kCardW+kGap),y+53,kCardW,kCardH};
-            const auto tex=ctx_.images.get(cloud?plex::cloud_artwork(it.landscape_image(),ctx_.auth.token):ctx_.server->image_url(it.landscape_image(),kCardW*2,kCardH*2),660);
+            const auto tex=(cloud?ctx_.images.get(plex::cloud_artwork(it.landscape_image(),ctx_.auth.token),660):ctx_.artwork(it,it.landscape_image(),kCardW*2,kCardH*2,660));
             draw_wide_card(r,rc,tex,item_title(it),item_subtitle(it),focused&&i==selected,item_progress(it),{it.type=="episode"&&it.watched(),0});add_hit(rc,base+i);
         }
-        for(int i=first+visible;i<std::min(int(items.size()),first+visible+3);++i){const auto& it=items[i];ctx_.images.get(cloud?plex::cloud_artwork(it.landscape_image(),ctx_.auth.token):ctx_.server->image_url(it.landscape_image(),kCardW*2,kCardH*2),660);}
+        for(int i=first+visible;i<std::min(int(items.size()),first+visible+3);++i){const auto& it=items[i];(cloud?ctx_.images.get(plex::cloud_artwork(it.landscape_image(),ctx_.auth.token),660):ctx_.artwork(it,it.landscape_image(),kCardW*2,kCardH*2,660));}
     };
     // Keep the chosen number of shelves visible; shift only when focus leaves the viewport.
     const int cw_count=cw_.empty()?0:1;

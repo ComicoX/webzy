@@ -103,7 +103,7 @@ Result<std::vector<MediaItem>> PlexServer::completed_recordings(const std::vecto
         seen.push_back(g.rating_key);auto m=metadata(g.rating_key);
         if(m&&m->rating_key==g.rating_key&&m->playable()&&!m->parts.empty()&&!m->parts.front().key.empty())out.push_back(std::move(*m));
     }
-    return Result<std::vector<MediaItem>>::ok(std::move(out));
+    tag(out);return Result<std::vector<MediaItem>>::ok(std::move(out));
 }
 Result<bool> PlexServer::identity(net::Cancelled cancelled) {
     net::HttpRequest rq;
@@ -119,7 +119,8 @@ Result<bool> PlexServer::identity(net::Cancelled cancelled) {
 Result<std::vector<Library>> PlexServer::libraries() {
     auto j = get_json("/library/sections");
     if (!j) return Result<std::vector<Library>>::fail(j.error, j.http_status);
-    return Result<std::vector<Library>>::ok(parse_libraries(*j));
+    auto libraries=parse_libraries(*j);for(auto& lib:libraries)lib.source=scope_;
+    return Result<std::vector<Library>>::ok(std::move(libraries));
 }
 
 Result<std::vector<std::pair<std::string,std::string>>> PlexServer::library_genres(const std::string& id) {
@@ -161,7 +162,7 @@ Result<Page> PlexServer::library_items(const std::string& section_id, int start,
     auto q=filters;q.emplace_back("X-Plex-Container-Start",std::to_string(start));q.emplace_back("X-Plex-Container-Size",std::to_string(size));
     auto j = get_json("/library/sections/" + util::url_encode(section_id) + "/all",q);
     if (!j) return Result<Page>::fail(j.error, j.http_status);
-    auto page=parse_page(*j);
+    auto page=parse_page(*j);tag(page.items);
     if(start==0&&size>0&&size<=120){
         const auto key=util::with_query(section_id+":"+std::to_string(size),filters);
         std::lock_guard lock(library_cache_mutex_);
@@ -212,7 +213,7 @@ Result<std::vector<MediaItem>> PlexServer::group_items(Group group,const std::st
         if(!j)return R::fail(j.error,j.http_status);
         const auto& mc=j->get("MediaContainer");
         if(!mc.is_object())return R::fail("Invalid Plex group response");
-        auto page=parse_page(*j);int n=int(page.items.size());
+        auto page=parse_page(*j);tag(page.items);int n=int(page.items.size());
         if(!mc.get("totalSize").is_null()){
             auto total=flex_int(mc.get("totalSize"),-1);
             if(total<0)return R::fail("Invalid Plex list size");
@@ -256,7 +257,7 @@ Result<std::vector<Hub>> PlexServer::home_hubs(int count) {
     auto j=get_json("/hubs/promoted", {{"count",std::to_string(count)},{"includeGuids","1"}});
     if(!j||parse_hubs(*j).empty())j=get_json("/hubs", {{"count",std::to_string(count)}});
     if(!j) return Result<std::vector<Hub>>::fail(j.error,j.http_status);
-    auto hubs=parse_hubs(*j);
+    auto hubs=parse_hubs(*j);tag(hubs);
     hubs.erase(std::remove_if(hubs.begin(),hubs.end(),[](const Hub& h){return h.identifier=="home.continue"||h.identifier=="home.ondeck";}),hubs.end());
     return Result<std::vector<Hub>>::ok(std::move(hubs));
 }
@@ -278,7 +279,7 @@ Result<std::vector<MediaItem>> PlexServer::continue_watching(int count) {
             }
             out.push_back(it);
         }
-    return Result<std::vector<MediaItem>>::ok(std::move(out));
+    tag(out);return Result<std::vector<MediaItem>>::ok(std::move(out));
 }
 
 Result<MediaItem> PlexServer::metadata(const std::string& rating_key, net::Cancelled cancelled, bool include_extras) {
@@ -289,14 +290,14 @@ Result<MediaItem> PlexServer::metadata(const std::string& rating_key, net::Cance
     if (!j) return Result<MediaItem>::fail(j.error, j.http_status);
     const Json& list = j->get("MediaContainer").get("Metadata");
     if (list.size() == 0) return Result<MediaItem>::fail("item not found", 404);
-    return Result<MediaItem>::ok(parse_item(list.is_object()?list:list[0]));
+    auto item=parse_item(list.is_object()?list:list[0]);tag(item);return Result<MediaItem>::ok(std::move(item));
 }
 
 Result<std::vector<MediaItem>> PlexServer::episodes(const std::string& key,bool* complete){
     if(complete)*complete=false;
     auto j=get_json("/library/metadata/"+util::url_encode(key)+"/allLeaves");
     if(!j)return Result<std::vector<MediaItem>>::fail(j.error,j.http_status);
-    auto page=parse_page(*j);
+    auto page=parse_page(*j);tag(page.items);
     if(complete)*complete=page.total>=0&&size_t(page.total)<=page.items.size()&&flex_int(j->get("MediaContainer").get("offset"))==0;
     return Result<std::vector<MediaItem>>::ok(std::move(page.items));
 }
@@ -312,7 +313,7 @@ Result<std::vector<MediaItem>> PlexServer::cinema_prefix(const std::string& serv
     if(rq.cancelled&&rq.cancelled())return R::fail("cancelled");
     auto response=http_.send(rq);if(!response.ok()){WLOG_W("cinema queue: HTTP %d",response.status);return http_fail<std::vector<MediaItem>>(response);}
     auto j=util::parse_json(response.body);if(!j){WLOG_W("cinema queue: invalid JSON");return R::fail("Invalid cinema queue");}
-    auto items=parse_page(*j).items;std::vector<MediaItem> out;int used=0,rejected=0;
+    auto items=parse_page(*j).items;tag(items);std::vector<MediaItem> out;int used=0,rejected=0;
     WLOG_I("cinema queue: %zu items received; requested %d trailers, pre-rolls %s",items.size(),trailers,prerolls?"On":"Off");
     for(auto& i:items){
         if(i.rating_key==key&&i.type=="movie"){WLOG_I("cinema queue: %zu playable prefix clips, %d rejected",out.size(),rejected);return R::ok(std::move(out));}
@@ -329,7 +330,7 @@ Result<std::vector<MediaItem>> PlexServer::cinema_prefix(const std::string& serv
 Result<std::vector<MediaItem>> PlexServer::extras(const std::string& key){
     auto j=get_json("/library/metadata/"+util::url_encode(key)+"/extras");
     if(!j)return Result<std::vector<MediaItem>>::fail(j.error,j.http_status);
-    auto items=parse_page(*j).items;
+    auto items=parse_page(*j).items;tag(items);
     std::erase_if(items,[&](const auto& i){return !i.playable()||i.rating_key.empty()||i.rating_key==key||i.rating_key.find_first_not_of("0123456789")!=std::string::npos;});
     return Result<std::vector<MediaItem>>::ok(std::move(items));
 }
@@ -346,12 +347,12 @@ Result<std::vector<MediaItem>> PlexServer::related(const std::string& key){
         if(i.rating_key.find_first_not_of("0123456789")!=std::string::npos)continue;
         if(out.size()<100&&std::none_of(out.begin(),out.end(),[&](const auto& x){return x.rating_key==i.rating_key;}))out.push_back(std::move(i));
     }
-    return Result<std::vector<MediaItem>>::ok(std::move(out));
+    tag(out);return Result<std::vector<MediaItem>>::ok(std::move(out));
 }
 
 Result<std::vector<MediaItem>> PlexServer::person_items(const Person& p){
     std::vector<MediaItem> out;
-    if(p.id.empty()||p.id.find_first_not_of("0123456789")!=std::string::npos)return Result<std::vector<MediaItem>>::fail("Plex did not provide a local person identifier");
+    if(!accepts(p.source)||p.id.empty()||p.id.find_first_not_of("0123456789")!=std::string::npos)return Result<std::vector<MediaItem>>::fail("Plex did not provide a local person identifier");
     auto libs=libraries();if(!libs)return Result<std::vector<MediaItem>>::fail(libs.error,libs.http_status);
     const std::string field=p.filter=="Role"?"actor":p.filter=="Director"?"director":p.filter=="Writer"?"writer":"producer";
     bool any=false;std::string error;
@@ -371,24 +372,24 @@ Result<std::vector<MediaItem>> PlexServer::person_items(const Person& p){
         }
     }
     if(!any&&!error.empty())return Result<std::vector<MediaItem>>::fail(error);
-    return Result<std::vector<MediaItem>>::ok(std::move(out));
+    tag(out);return Result<std::vector<MediaItem>>::ok(std::move(out));
 }
 Result<std::vector<MediaItem>> PlexServer::children(const std::string& rating_key, net::Cancelled cancelled) {
     auto j = get_json("/library/metadata/" + util::url_encode(rating_key) + "/children", {}, std::move(cancelled));
     if (!j) return Result<std::vector<MediaItem>>::fail(j.error, j.http_status);
-    return Result<std::vector<MediaItem>>::ok(parse_page(*j).items);
+    auto items=parse_page(*j).items;tag(items);return Result<std::vector<MediaItem>>::ok(std::move(items));
 }
 
 Result<std::vector<MediaItem>> PlexServer::lookup_guids(const std::string& guids, bool show, net::Cancelled cancelled) {
     auto j = get_json("/library/all", {{"guid", guids}, {"type", show ? "2" : "1"}, {"includeGuids", "1"}}, std::move(cancelled));
     if (!j) return Result<std::vector<MediaItem>>::fail(j.error, j.http_status);
-    return Result<std::vector<MediaItem>>::ok(parse_page(*j).items);
+    auto items=parse_page(*j).items;tag(items);return Result<std::vector<MediaItem>>::ok(std::move(items));
 }
 
 Result<std::vector<Hub>> PlexServer::search(const std::string& query, int limit, net::Cancelled cancelled) {
     auto j = get_json("/hubs/search", {{"query", query}, {"limit", std::to_string(limit)}, {"includeGuids", "1"}}, std::move(cancelled));
     if (!j) return Result<std::vector<Hub>>::fail(j.error, j.http_status);
-    return Result<std::vector<Hub>>::ok(parse_hubs(*j));
+    auto hubs=parse_hubs(*j);tag(hubs);return Result<std::vector<Hub>>::ok(std::move(hubs));
 }
 
 namespace {
@@ -557,7 +558,7 @@ Result<PlexServer::HistoryPage> PlexServer::watch_history(int64_t account_id,int
     const auto account=std::to_string(account_id);
     auto append=[&](const Json& row){
         ++received;if(flex_string(row.get("accountID"))!=account)return;
-        auto item=parse_item(row);item.last_viewed_at=integer(row.get("viewedAt"),0);
+        auto item=parse_item(row);tag(item);item.last_viewed_at=integer(row.get("viewedAt"),0);
         if(item.last_viewed_at>0&&item.last_viewed_at<=253402300799LL&&!item.rating_key.empty()&&(item.type=="movie"||item.type=="episode"))page.items.push_back(std::move(item));
     };
     if(rows.is_object())append(rows);else if(rows.is_array())for(const auto& row:rows.items())append(row);
@@ -607,6 +608,7 @@ std::string preview_index_type(const MediaItem& item){
 }
 }
 std::string PlexServer::seek_thumbnail_url(const MediaItem& item,int64_t ms) const {
+    if(!accepts(item.source))return {};
     const int part=preview_part_id(item);const auto type=preview_index_type(item);
     if(part<=0||ms<0||type.empty())return {};
     if(item.duration_ms>0)ms=std::min(ms,item.duration_ms-1);
@@ -614,6 +616,7 @@ std::string PlexServer::seek_thumbnail_url(const MediaItem& item,int64_t ms) con
     return util::with_query(base_+"/library/parts/"+std::to_string(part)+"/indexes/"+type+"/"+std::to_string(ms/2000*2000),{{"X-Plex-Token",token_}});
 }
 std::string PlexServer::preview_index_url(const MediaItem& item) const {
+    if(!accepts(item.source))return {};
     const int part=preview_part_id(item);const auto type=preview_index_type(item);
     if(part<=0||type.empty())return {};
     return util::with_query(base_+"/library/parts/"+std::to_string(part)+"/indexes/"+type,{{"X-Plex-Token",token_}});
@@ -653,7 +656,7 @@ std::string PlexServer::image_url(const std::string& path, int width, int height
 }
 
 std::string PlexServer::direct_play_url(const MediaItem& item, const std::string& session) const {
-    if (item.parts.empty()) return {};
+    if (!accepts(item.source) || item.parts.empty()) return {};
     auto url=util::with_query(base_ + item.parts.front().key, {{"X-Plex-Token", token_}});
     if(!session.empty())url=util::with_query(std::move(url),{{"X-Plex-Client-Identifier",id_.client_id},{"X-Plex-Session-Identifier",session}});
     return url;

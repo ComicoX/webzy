@@ -115,7 +115,7 @@ void Controller::resolve(int id,const owp::Media& m){
                     if(existing!=servers.end()){current.push_back(*existing);continue;}
                     if(r.access_token.empty())r.access_token=discovery->profile_token;
                     auto url=plex::pick_connection(*h,discovery->identity,r,cancelled);
-                    current.push_back({r.client_identifier,url?std::make_shared<plex::PlexServer>(*h,discovery->identity,*url,r.access_token,r.name):nullptr});
+                    current.push_back({r.client_identifier,url?std::make_shared<plex::PlexServer>(*h,discovery->identity,*url,r.access_token,r.name,discovery->user_scope.empty()?provider::Scope{}:provider::Scope{provider::Kind::Plex,r.client_identifier,discovery->user_scope}):nullptr});
                 }
                 servers=std::move(current);
             }else discovery_failed=true;

@@ -38,7 +38,7 @@ static const util::Json* decision_media(const util::Json& media,int part_id){
 
 // Metadata-only decision for the original file already loaded by the player.
 Result<bool> PlexServer::direct_play_decision(const MediaItem& item, const std::string& session, int audio, int subtitle, int64_t position, const std::string& decision_id) {
-    if(item.rating_key.empty()||item.parts.empty()||session.empty()||audio<=0||subtitle<0)
+    if(!accepts(item.source)||item.rating_key.empty()||item.parts.empty()||session.empty()||audio<=0||subtitle<0)
         return Result<bool>::fail("Incomplete direct play identity");
     // The preference PUT and decision must be ordered even on different workers.
     flush_stream_selections();
@@ -124,6 +124,7 @@ Result<bool> PlexServer::direct_play_decision(const MediaItem& item, const std::
 }
 
 Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaItem& item, const TranscodeOptions& o) {
+    if (!accepts(item.source)) return Result<PlaybackDecision>::fail("Item belongs to another connection");
     flush_stream_selections();
     if (item.rating_key.empty() || item.parts.empty()) return Result<PlaybackDecision>::fail("nothing to play");
     const bool fmp4=o.prefer_hevc_fmp4&&o.allow_hevc;

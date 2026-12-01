@@ -18,7 +18,7 @@ void BootScreen::connect() {
     busy_ = true;
     error_.clear();
     auto* http=&ctx_.http;auto id=ctx_.identity;auto auth=ctx_.auth;auto discover=ctx_.lan_discovery;bool local_only=ctx_.settings.plex_local_only;
-    ctx_.server.reset();ctx_.cloud_status=AppContext::CloudStatus::Unknown;
+    ctx_.disconnect_plex();ctx_.cloud_status=AppContext::CloudStatus::Unknown;
     struct Attempt {util::Result<plex::ConnectedPms> result;std::optional<plex::ServerInfo> learned;};
     ctx_.exec.async<Attempt>(
         [http,id,auth,discover,local_only]{Attempt a;a.result=plex::connect_pms(*http,id,auth.token,auth.server_id,auth.known_server,auth.manual_endpoint,local_only,discover,&a.learned);return a;},
@@ -28,11 +28,14 @@ void BootScreen::connect() {
                 auto& s=result->server;auto& route=result->route;
                 if(ctx_.auth.server_id!=s.client_identifier){ctx_.storage.remove("glasshouse-home.json");ctx_.auth.forget_server();}
                 ctx_.auth.server_id=s.client_identifier;ctx_.auth.known_server=s;
-                ctx_.server=std::make_shared<plex::PlexServer>(ctx_.http,ctx_.identity,route.uri,s.access_token,s.name);
+                if(ctx_.auth.account_scope.empty())ctx_.auth.account_scope=app::random_client_id();
+                if(!ctx_.bind_plex(std::make_shared<plex::PlexServer>(ctx_.http,ctx_.identity,route.uri,s.access_token,s.name,ctx_.auth.scope()))){
+                    error_="Invalid Plex server or user identity";return;
+                }
                 ctx_.plex_route=route.relay?"Relay":route.local?"Local":"Remote direct";
                 ctx_.save_auth();ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));
             }else if(result.unauthorized()){
-                ctx_.sign_out();ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_));
+                ctx_.sign_out_plex();ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_));
             }else{
                 if(attempt.learned){if(ctx_.auth.server_id!=attempt.learned->client_identifier)ctx_.auth.forget_server();ctx_.auth.server_id=attempt.learned->client_identifier;ctx_.auth.known_server=std::move(attempt.learned);ctx_.save_auth();}
                 error_=result.error;
@@ -90,7 +93,8 @@ void LoginScreen::update(int dt_ms) {
                     if (r->state == plex::PinState::Claimed) {
                         ctx_.storage.remove("glasshouse-home.json");
                         ctx_.storage.remove("preferred-versions.json");
-                        ctx_.auth.forget_server();ctx_.auth.server_id.clear();
+                        app::clear_legacy_default_library_preferences(ctx_.storage);
+                        ctx_.auth.forget_server();ctx_.auth.server_id.clear();ctx_.auth.account_scope.clear();
                         ctx_.auth.token = r->token;
                         ctx_.auth.account_token = r->token;
                         ctx_.auth.profile_uuid.clear();

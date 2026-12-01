@@ -9,13 +9,18 @@
 
 namespace app {
 
-// Persistent account state. The token is never logged or hardcoded; it lives only in Storage.
+// Persistent Plex account state. Other providers use separate auth files. The token is never logged or hardcoded; it lives only in Storage.
 struct AuthState {
     std::string client_id;
     std::string token;          // token in use: the active profile's
     std::string account_token;  // the signing-in account's token; needed to switch profiles
     std::string server_id;
     std::string profile_uuid, profile_name;
+    std::string account_scope; // opaque device-local namespace for an account without a profile UUID
+    provider::Scope scope() const {
+        if(token.empty())return {};
+        return {provider::Kind::Plex,server_id,profile_uuid.empty()?(account_scope.empty()?std::string{}:"account:"+account_scope):"profile:"+profile_uuid};
+    }
     std::optional<plex::ServerInfo> known_server;
     std::string manual_endpoint;
     int64_t history_account=0;
@@ -39,6 +44,8 @@ inline AuthState load_auth(Storage& st) {
             a.account_token = j->get("accountToken").as_string();
             a.profile_uuid = j->get("profileUuid").as_string();
             a.profile_name = j->get("profileName").as_string();
+            a.account_scope = j->get("accountScope").as_string();
+            if(a.account_scope.size()!=32||a.account_scope.find_first_not_of("0123456789abcdef")!=std::string::npos)a.account_scope.clear();
             a.server_id = j->get("serverId").as_string();
             // Old auth files have no verified endpoint. Never share records across profiles.
             const auto& k=j->get("knownServer");
@@ -54,7 +61,10 @@ inline AuthState load_auth(Storage& st) {
 
 inline void save_auth(Storage& st, AuthState& a) {
     if (a.client_id.empty()) a.client_id = random_client_id();
+    if (!a.token.empty() && a.account_scope.empty()) a.account_scope=random_client_id();
+    if (a.token.empty()) a.account_scope.clear();
     util::Json j = util::Json::object();
+    j.set("accountScope",util::Json::string(a.account_scope));
     j.set("clientId", util::Json::string(a.client_id));
     j.set("token", util::Json::string(a.token));
     j.set("serverId", util::Json::string(a.server_id));

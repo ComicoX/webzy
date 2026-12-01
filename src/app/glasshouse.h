@@ -39,7 +39,7 @@ inline void publish_glasshouse_home(Storage& st,const AuthState& auth,const std:
     auto root=util::Json::object();root.set("version",util::Json::integer(kGlasshouseVersion));root.set("updated",util::Json::integer(now));root.set("scope",util::Json::string(glasshouse_scope(auth)));
     std::stable_sort(recent.begin(),recent.end(),[](const auto& a,const auto& b){return a.added_at>b.added_at;});
     auto row=[&](const std::vector<plex::MediaItem>& items,bool recent_row){auto list=util::Json::array();std::set<std::string> seen;std::vector<const plex::MediaItem*> included;
-        for(const auto& i:items){if(list.size()>=50)break;if(!glasshouse_media_id(i.rating_key)||(i.type!="movie"&&i.type!="show"&&i.type!="episode"&&i.type!="season"))continue;
+        for(const auto& i:items){if(list.size()>=50)break;if((!i.source.legacy_plex()&&i.source!=auth.scope())||!glasshouse_media_id(i.rating_key)||(i.type!="movie"&&i.type!="show"&&i.type!="episode"&&i.type!="season"))continue;
             const auto key=recent_row&&i.type=="episode"&&!i.grandparent_rating_key.empty()?i.grandparent_rating_key:recent_row&&i.type=="season"&&!i.parent_rating_key.empty()?i.parent_rating_key:i.rating_key;
             if(seen.contains(key))continue;
             if(recent_row&&std::any_of(included.begin(),included.end(),[&](auto prior){return plex::same_catalog_identity(i,*prior);}))continue;

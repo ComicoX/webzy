@@ -12,6 +12,7 @@
 #include "net/http.h"
 #include "plex/livetv.h"
 #include "plex/models.h"
+#include "provider/catalog.h"
 #include "plex/preview_images.h"
 #include "util/json.h"
 #include "util/result.h"
@@ -19,24 +20,53 @@
 
 namespace plex {
 
-class PlexServer {
+class PlexServer : public provider::Catalog {
 public:
-    PlexServer(net::IHttpClient& http, ClientIdentity id, std::string base_url, std::string token, std::string name = {})
-        : http_(http), id_(std::move(id)), base_(std::move(base_url)), token_(std::move(token)), name_(std::move(name)) {}
+    PlexServer(net::IHttpClient& http, ClientIdentity id, std::string base_url, std::string token, std::string name = {}, provider::Scope scope = {})
+        : http_(http), id_(std::move(id)), base_(std::move(base_url)), token_(std::move(token)), name_(std::move(name)), scope_(scope.kind==provider::Kind::Plex?std::move(scope):provider::Scope{}) {}
 
-    const std::string& name() const { return name_; }
+    const std::string& name() const override { return name_; }
     const std::string& base_url() const { return base_; }
 
+    const provider::Scope& scope() const override { return scope_; }
+    provider::Capabilities capabilities() const override { return provider::plex_capabilities; }
+    // Legacy Plex-only paths (including room resolution) may use unscoped parsed
+    // metadata. Scoped data must match exactly; never accept another provider.
+    bool accepts(const provider::Scope& source) const {
+        return source.legacy_plex() || (scope_.valid() && scope_.kind==provider::Kind::Plex && source==scope_);
+    }
+    util::Result<Page> library_page(const provider::Ref& ref,int start,int size,const util::Params& filters={}) override {
+        if(!owns(ref,provider::Resource::Library))return util::Result<Page>::fail("Library belongs to another connection");
+        return library_items(ref.id,start,size,filters);
+    }
+    std::optional<Page> cached_page(const provider::Ref& ref,int size,const util::Params& filters={}) const override {
+        if(!owns(ref,provider::Resource::Library))return {};
+        return cached_library_page(ref.id,size,filters);
+    }
+    util::Result<MediaItem> item(const provider::Ref& ref,net::Cancelled cancelled={}) override {
+        if(!owns(ref,provider::Resource::Item))return util::Result<MediaItem>::fail("Item belongs to another connection");
+        auto result=metadata(ref.id,std::move(cancelled),true);
+        if(result && result->rating_key!=ref.id)return util::Result<MediaItem>::fail("Unexpected item identity");
+        return result;
+    }
+    util::Result<std::vector<MediaItem>> child_items(const provider::Ref& ref,net::Cancelled cancelled={}) override {
+        if(!owns(ref,provider::Resource::Item))return util::Result<std::vector<MediaItem>>::fail("Item belongs to another connection");
+        return children(ref.id,std::move(cancelled));
+    }
+    std::string artwork_url(const provider::Ref& ref,const std::string& path,int width,int height) const override {
+        return owns(ref,provider::Resource::Item)?image_url(path,width,height):std::string{};
+    }
+
     util::Result<bool> identity(net::Cancelled cancelled = {});  // GET /identity, used to probe a connection
-    util::Result<std::vector<Library>> libraries();
+    util::Result<std::vector<Library>> libraries() override;
     util::Result<std::vector<std::pair<std::string,std::string>>> library_genres(const std::string& section_id);
     util::Result<std::vector<std::pair<std::string,std::string>>> library_filter_choices(const std::string& section_id,const std::string& field,net::Cancelled cancelled={});
     std::optional<Page> cached_library_page(const std::string& section_id, int size, const util::Params& filters = {}) const;
     util::Result<Page> library_items(const std::string& section_id, int start, int size, const util::Params& filters = {});
     enum class Group { Collections, CollectionItems, Playlists, PlaylistItems };
     util::Result<std::vector<MediaItem>> group_items(Group group,const std::string& id={},net::Cancelled cancelled={});
-    util::Result<std::vector<Hub>> home_hubs(int count = 12);
-    util::Result<std::vector<MediaItem>> continue_watching(int count = 20);
+    util::Result<std::vector<Hub>> home_hubs(int count = 12) override;
+    util::Result<std::vector<MediaItem>> continue_watching(int count = 20) override;
     util::Result<MediaItem> metadata(const std::string& rating_key, net::Cancelled cancelled = {}, bool include_extras=false);
     util::Result<std::vector<MediaItem>> cinema_prefix(const std::string& server_id,const std::string& movie_key,int trailers,bool prerolls,net::Cancelled cancelled={});
     util::Result<std::vector<MediaItem>> extras(const std::string& rating_key);
@@ -45,7 +75,7 @@ public:
     util::Result<std::vector<MediaItem>> person_items(const Person& person);
     util::Result<std::vector<MediaItem>> children(const std::string& rating_key, net::Cancelled cancelled = {});
     util::Result<std::vector<MediaItem>> lookup_guids(const std::string& guids, bool show, net::Cancelled cancelled = {});
-    util::Result<std::vector<Hub>> search(const std::string& query, int limit = 20, net::Cancelled cancelled = {});
+    util::Result<std::vector<Hub>> search(const std::string& query, int limit = 20, net::Cancelled cancelled = {}) override;
 
     util::Result<bool> select_stream(int part_id, bool audio, int stream_id, const std::string& playback_session = {},bool all_parts=true);
     bool queue_stream_selection(int part_id,bool audio,int stream_id,const std::string& playback_session = {});
@@ -139,6 +169,15 @@ private:
     net::IHttpClient& http_;
     ClientIdentity id_;
     std::string base_, token_, name_;
+    const provider::Scope scope_;
+    void tag(MediaItem& item) const {
+        item.source=scope_;
+        for(auto& person:item.people)person.source=scope_;
+        for(auto& extra:item.extras)tag(extra);
+    }
+    void tag(std::vector<MediaItem>& items) const { for(auto& item:items)tag(item); }
+    void tag(std::vector<Hub>& hubs) const { for(auto& hub:hubs){hub.source=scope_;tag(hub.items);} }
+
 };
 
 // Pick the first reachable connection: local direct, then remote direct, then relay.

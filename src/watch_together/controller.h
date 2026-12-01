@@ -12,7 +12,7 @@ namespace watch_together {
 // and cancellation tokens prevent old searches from mutating a newer room.
 class Controller final : public owp::IPartyHost, public owp::IPartyResolver {
 public:
-    struct Discovery { plex::ClientIdentity identity; std::string profile_token; };
+    struct Discovery { plex::ClientIdentity identity; std::string profile_token; std::string user_scope; };
     Controller(util::Executor&, net::IHttpClient&, net::WebSocketClient::TransportFactory,
                std::vector<Server>, std::string name, std::optional<Discovery> discovery = {});
     ~Controller();

@@ -125,30 +125,50 @@ ImageCache::~ImageCache(){
     for(const auto& [_, e]:map_) if(e.tex) r_.destroy_texture(e.tex);
 }
 
+namespace {
+std::string scoped_cache_id(const std::string& scope_key,const std::string& url){
+    return scope_key.empty()?url:"provider:"+scope_key+":"+url;
+}
+}
 std::string ImageCache::disk_artwork_key(const std::string& url){return url.empty()?std::string{}:disk_key(url);}
-
-void ImageCache::prefetch_disk(std::vector<std::string> urls){
+std::string ImageCache::disk_artwork_key(const provider::Scope& scope,const std::string& url){
+    return !scope.valid()||url.empty()?std::string{}:disk_key(scoped_cache_id(scope.key(),url));
+}
+void ImageCache::prefetch_disk(std::vector<std::string> urls){queue_prefetch(std::move(urls),{},true);}
+void ImageCache::prefetch_disk(const provider::Scope& scope,std::vector<std::string> urls){
+    if(scope.valid())queue_prefetch(std::move(urls),scope.key(),scope.kind==provider::Kind::Plex);
+}
+void ImageCache::queue_prefetch(std::vector<std::string> urls,const std::string& scope_key,bool redirects){
     if(disk_.empty())return;
     disk_prefetch_.clear();
-    for(auto& url:urls){if(disk_prefetch_.size()>=50)break;if(!url.empty()&&std::find(disk_prefetch_.begin(),disk_prefetch_.end(),url)==disk_prefetch_.end())disk_prefetch_.push_back(std::move(url));}
+    for(auto& url:urls){
+        if(disk_prefetch_.size()>=50)break;
+        if(url.empty()||std::any_of(disk_prefetch_.begin(),disk_prefetch_.end(),[&](const auto& entry){return entry.url==url;}))continue;
+        auto id=scoped_cache_id(scope_key,url);
+        disk_prefetch_.push_back({std::move(url),std::move(id),redirects});
+    }
 }
 void ImageCache::pump_disk_prefetch(){
     if(disk_.empty()||disk_prefetch_busy_||disk_prefetch_.empty()||pending_>=parallel_)return;
-    auto url=std::move(disk_prefetch_.front());disk_prefetch_.pop_front();disk_prefetch_busy_=true;
+    auto entry=std::move(disk_prefetch_.front());disk_prefetch_.pop_front();disk_prefetch_busy_=true;
     auto* http=&http_;
-    exec_.async<bool>([http,url=std::move(url),disk=disk_]{
-        if(!read_disk(disk,url).empty())return true;
-        net::HttpRequest rq;rq.url=url;rq.timeout_ms=5000;rq.max_body_bytes=12*1024*1024;
+    exec_.async<bool>([http,entry=std::move(entry),disk=disk_]{
+        if(!read_disk(disk,entry.cache_id).empty())return true;
+        net::HttpRequest rq;rq.url=entry.url;rq.timeout_ms=5000;rq.max_body_bytes=12*1024*1024;rq.follow_redirects=entry.redirects;
         auto r=http->send(rq);if(!r.ok())return false;
         // The server's photo endpoint should return compressed JPEG or PNG, not an HTML error page.
         const auto& b=r.body;
         if(!(b.size()>=3&&static_cast<unsigned char>(b[0])==0xff&&static_cast<unsigned char>(b[1])==0xd8&&static_cast<unsigned char>(b[2])==0xff)&&!(b.size()>=8&&b.compare(0,8,"\x89PNG\r\n\x1a\n",8)==0))return false;
-        write_disk(disk,url,b);return true;
+        write_disk(disk,entry.cache_id,b);return true;
     },[this](bool){disk_prefetch_busy_=false;},life_);
 }
-int ImageCache::get(const std::string& url,int max_side) {return get_impl(url,max_side,{});}
+int ImageCache::get(const std::string& url,int max_side) {return get_impl(url,max_side,{},url);}
+int ImageCache::get_scoped(const provider::Scope& scope,const std::string& url,int max_side){
+    if(!scope.valid())return 0;
+    return get_impl(url,max_side,{},scoped_cache_id(scope.key(),url),scope.kind==provider::Kind::Plex);
+}
 int ImageCache::get_encoded(const std::string& key,std::string_view bytes,int max_side){
-    return bytes.empty()?0:get_impl(key,max_side,bytes);
+    return bytes.empty()?0:get_impl(key,max_side,bytes,key);
 }
 bool ImageCache::failed(const std::string& url,int max_side) const {
     auto it=map_.find(std::to_string(max_side)+":"+url);return it!=map_.end()&&it->second.failed;
@@ -171,9 +191,9 @@ void ImageCache::forget_missing(const std::string& url,int max_side){
     auto it=map_.find(std::to_string(max_side)+":"+url);
     if(it!=map_.end()&&!it->second.loading&&it->second.failed&&it->second.status==404)map_.erase(it);
 }
-int ImageCache::get_impl(const std::string& url,int max_side,std::string_view encoded) {
+int ImageCache::get_impl(const std::string& url,int max_side,std::string_view encoded,const std::string& cache_id,bool redirects) {
     if (url.empty() || !max_) return 0;
-    const std::string key=std::to_string(max_side)+":"+url;
+    const std::string key=std::to_string(max_side)+":"+cache_id;
     auto found=map_.find(key);
     if(found!=map_.end()){
         auto& current=found->second;
@@ -192,15 +212,15 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
     struct Loaded {net::HttpResponse response;IRenderer::PreparedImage image;bool prepared=false,preview=false;size_t bytes=0;};
     const auto decoder=r_.image_decoder();
     exec_.async<Loaded>(
-        [http,url,max_side,decoder,disk=disk_,encoded=std::string(encoded)]() mutable {
-            net::HttpRequest rq;rq.url=url;rq.timeout_ms=12000;rq.follow_redirects=!url.starts_with("https://discover.provider.plex.tv/");rq.max_body_bytes=12*1024*1024;
+        [http,url,cache_id,redirects,max_side,decoder,disk=disk_,encoded=std::string(encoded)]() mutable {
+            net::HttpRequest rq;rq.url=url;rq.timeout_ms=12000;rq.follow_redirects=redirects&&!url.starts_with("https://discover.provider.plex.tv/");rq.max_body_bytes=12*1024*1024;
             const bool preview=url.find("/indexes/sd/")!=std::string::npos||url.find("/indexes/sd?")!=std::string::npos||url.find("/indexes/hd/")!=std::string::npos||url.find("/indexes/hd?")!=std::string::npos||url.find("/chapterImages/")!=std::string::npos||url.find("/chapter/")!=std::string::npos;
             if(preview){rq.follow_redirects=false;rq.headers={{"Accept","image/jpeg,image/png,*/*"}};rq.timeout_ms=5000;}
             Loaded out;out.preview=preview;
             if(!encoded.empty())out.response={200,std::move(encoded),{}};
-            else {auto cached=read_disk(disk,url);if(!cached.empty())out.response={200,std::move(cached),{}};else {out.response=http->send(rq);if(out.response.ok())write_disk(disk,url,out.response.body);}}
+            else {auto cached=read_disk(disk,cache_id);if(!cached.empty())out.response={200,std::move(cached),{}};else {out.response=http->send(rq);if(out.response.ok())write_disk(disk,cache_id,out.response.body);}}
             out.bytes=out.response.body.size();
-            if(out.response.ok()&&decoder){out.prepared=true;out.image=decoder(reinterpret_cast<const uint8_t*>(out.response.body.data()),out.response.body.size(),max_side);if(!out.image)remove_disk(disk,url);std::string{}.swap(out.response.body);}
+            if(out.response.ok()&&decoder){out.prepared=true;out.image=decoder(reinterpret_cast<const uint8_t*>(out.response.body.data()),out.response.body.size(),max_side);if(!out.image)remove_disk(disk,cache_id);std::string{}.swap(out.response.body);}
             return out;
         },
         [this,key,max_side](Loaded loaded){
