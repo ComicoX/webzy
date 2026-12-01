@@ -42,14 +42,15 @@ public:
     util::Result<std::vector<MediaItem>> lookup_guids(const std::string& guids, bool show, net::Cancelled cancelled = {});
     util::Result<std::vector<Hub>> search(const std::string& query, int limit = 20, net::Cancelled cancelled = {});
 
-    util::Result<bool> select_stream(int part_id, bool audio, int stream_id);
-    bool queue_stream_selection(int part_id,bool audio,int stream_id);
+    util::Result<bool> select_stream(int part_id, bool audio, int stream_id, const std::string& playback_session = {});
+    bool queue_stream_selection(int part_id,bool audio,int stream_id,const std::string& playback_session = {});
     void flush_stream_selections();
     // state: "playing" | "paused" | "stopped" | "buffering"
     struct TimelineReply { bool terminated = false; std::string reason; };
     static TimelineReply parse_timeline_reply(const std::string& body);
     util::Result<TimelineReply> report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
-                                       int64_t duration_ms, const std::string& session = {});
+                                       int64_t duration_ms, const std::string& session = {},
+                                       int audio_stream_id = -1, int subtitle_stream_id = -1);
     util::Result<bool> mark_watched(const std::string& rating_key);
     util::Result<bool> mark_unwatched(const std::string& rating_key);
 
@@ -59,7 +60,9 @@ public:
     util::Result<std::vector<Channel>> channels(const std::vector<EpgProvider>& providers);
     util::Result<std::vector<Program>> guide(const std::vector<EpgProvider>& providers, int64_t from_epoch, int64_t to_epoch);
     util::Result<TuneResult> tune(const std::string& dvr_key, const std::string& channel_identifier);
-    struct PlaybackDecision { std::string url, mode, video, audio, reason, output, transcode_session, container; };
+    struct PlaybackDecision {
+        std::string url, mode, video, audio, reason, output, transcode_session, container;
+    };
     util::Result<PlaybackDecision> active_playback(const std::string& rating_key, const std::string& session);
     static PlaybackDecision parse_playback_decision(const std::string& body);
     util::Result<PlaybackDecision> live_stream_decision(const TuneResult& tune, std::optional<int> offset_seconds, bool allow_hevc = true,
@@ -96,6 +99,7 @@ public:
         std::string session;              // X-Plex-Session-Identifier (same id as timeline reports)
     };
     // Asks the server's transcoder to prepare the stream (decision call), then returns the HLS URL.
+    util::Result<bool> direct_play_decision(const MediaItem& item, const std::string& session, int audio, int subtitle, int64_t position, const std::string& decision_id={});
     util::Result<PlaybackDecision> transcode_decision(const MediaItem& item, const TranscodeOptions& opts);
     util::Result<std::string> transcode_url(const MediaItem& item, const TranscodeOptions& opts);
 
@@ -107,7 +111,8 @@ private:
     util::Result<util::Json> get_json(const std::string& path, const util::Params& q = {}, net::Cancelled cancelled = {});
     struct CachedPage { Page page; std::chrono::steady_clock::time_point fetched; };
     std::mutex stream_queue_mutex_, stream_send_mutex_;
-    std::map<std::pair<int,bool>,int> pending_stream_selections_;
+    struct StreamSelection { int id; std::string playback_session; };
+    std::map<std::pair<int,bool>,StreamSelection> pending_stream_selections_;
     mutable std::mutex library_cache_mutex_;
     std::map<std::string,CachedPage> library_cache_;
     net::IHttpClient& http_;

@@ -47,3 +47,13 @@ Subtitle timing: choose Subtitle timing in the playback subtitle menu to open th
 ### Software updates
 
 Both platforms check the official [ComicoX/webzy releases](https://github.com/ComicoX/webzy/releases). Startup checks default On and can be disabled. Manual checks remain available. Confirmed updates download and verify the matching platform binary and request installation and relaunch. Installation failures are reported in the update screen. Source-only releases cannot be installed. Real installation and relaunch remain subject to platform acceptance. See [releases](releases.md).
+
+### Playback session reporting
+
+VOD and Live TV report playing, paused and buffering transitions without waiting for the periodic heartbeat. Normal VOD exit and stream replacement explicitly retire the transcoder. Live TV retains stopped-timeline tuner release. Real PMS Dashboard accuracy and cleanup under network loss remain to be verified.
+
+VOD reports selected audio and subtitle tracks, including locally rendered external subtitles and subtitle Off, to the active Plex timeline without a reporting-only stream restart. Actual Dashboard display requires real PMS acceptance.
+
+Direct Play additionally refreshes the Plex media decision when known audio/subtitle selections change, without requesting a new media source. Real Dashboard acceptance remains pending.
+
+Direct Play registers the initial known track selection before opening the file. Subtitle selection writes carry the active session identity. Each subtitle change sends one fresh metadata decision with a separate decision identifier and an explicit soft-subtitle target for text. Normal playback does not read back Dashboard sessions or retry decisions. This is metadata-only; it does not change rendering or reload media. Dashboard correctness still requires real-server verification.

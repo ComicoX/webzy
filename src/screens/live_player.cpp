@@ -34,6 +34,7 @@ void LivePlayerScreen::request_stream(std::optional<int> off) {
     else if (tune_.buffer) stream_start_epoch_ = tune_.buffer->started_at + tune_.buffer->seek_end_s;
     else stream_start_epoch_ = static_cast<double>(now);
     started_ = false;
+    last_timeline_state_.clear();last_live_pos_=0;
     server_decision_={};
     auto srv = ctx_.server;
     const plex::TuneResult t = tune_;
@@ -95,11 +96,12 @@ void LivePlayerScreen::menu_select(int col, int value) {
 void LivePlayerScreen::heartbeat(const char* state, bool terminal) {
     auto srv = ctx_.server;
     const plex::TuneResult t = tune_;
-    const int64_t pos = ctx_.player.position_ms();
+    if(started_&&ctx_.player.progress_valid())last_live_pos_=ctx_.player.position_ms();
+    const int64_t pos = last_live_pos_;
     const std::string st = state;
     auto gate=tuner_gate_;
     if(gate->pending)return;
-    gate->pending=true;terminal_pending_=terminal;beat_ms_=0;
+    gate->pending=true;terminal_pending_=terminal;beat_ms_=0;last_timeline_state_=st;
     ctx_.exec.async<util::Result<plex::PlexServer::TimelineReply>>(
         [srv,t,st,pos,gate]{std::lock_guard<std::mutex> lock(gate->mutex);if(gate->stopped||gate->terminated)return util::Result<plex::PlexServer::TimelineReply>::ok({});auto result=srv->live_timeline(t,st,pos,pos);if(result&&result->terminated)gate->terminated=true;return result;},
         [this,gate,terminal](auto result){
@@ -123,7 +125,7 @@ void LivePlayerScreen::server_stop(std::string reason) {
 
 void LivePlayerScreen::update(int dt_ms) {
     if (finished_ || switching_ || !error_.empty()) return;
-    if(started_)ctx_.player.update(dt_ms);
+    if(started_){ctx_.player.update(dt_ms);if(ctx_.player.progress_valid())last_live_pos_=ctx_.player.position_ms();}
     if(started_&&(ctx_.player.state()==webzy::PlaybackState::Error||ctx_.player.state()==webzy::PlaybackState::Ended)){
         if(!tuner_gate_->pending)heartbeat("playing",true);
         return;
@@ -140,8 +142,8 @@ void LivePlayerScreen::update(int dt_ms) {
     diagnostic_ms_=std::max(0,diagnostic_ms_-std::max(0,dt_ms));
     if (overlay_ms_ > 0 && !menu_.is_open() && controls_.focus<0) overlay_ms_ -= dt_ms;
     beat_ms_=std::min(2000,beat_ms_+std::max(0,dt_ms));
-    if(beat_ms_>=2000&&!tuner_gate_->pending)
-        heartbeat(!started_||ctx_.player.buffering()?"buffering":ctx_.player.state()==webzy::PlaybackState::Paused?"paused":"playing");
+    const char* state=!started_||ctx_.player.buffering()||!ctx_.player.progress_valid()?"buffering":ctx_.player.state()==webzy::PlaybackState::Paused?"paused":"playing";
+    if(!tuner_gate_->pending&&(beat_ms_>=2000||last_timeline_state_!=state))heartbeat(state);
 }
 
 void LivePlayerScreen::release_tuner() {
@@ -149,7 +151,8 @@ void LivePlayerScreen::release_tuner() {
     tuner_released_=true;
     auto srv = ctx_.server;
     const plex::TuneResult t = tune_;
-    const int64_t pos = ctx_.player.position_ms();
+    if(started_&&ctx_.player.progress_valid())last_live_pos_=ctx_.player.position_ms();
+    const int64_t pos = last_live_pos_;
     auto gate=tuner_gate_;
     ctx_.exec.submit([srv, t, pos, gate] { std::lock_guard<std::mutex> lock(gate->mutex);gate->stopped=true;srv->live_timeline(t, "stopped", pos, pos); });  // releases the tuner
 }
@@ -201,7 +204,7 @@ void LivePlayerScreen::switch_channel(int direction){
 }
 void LivePlayerScreen::switch_to(std::pair<plex::Channel,plex::Program> target){
     if(switching_||!started_||!error_.empty()||dvr_.empty()||target.first.key==chan_.key)return;
-    auto srv=ctx_.server;auto dvr=dvr_;auto old=tune_;auto pos=ctx_.player.position_ms();
+    auto srv=ctx_.server;auto dvr=dvr_;auto old=tune_;auto pos=ctx_.player.progress_valid()?ctx_.player.position_ms():last_live_pos_;
     switching_title_=target.first.title;switching_=true;started_=false;tuner_released_=true;preview_.cancel();committed_seek_.reset();ctx_.player.stop();
     auto token=life_.token();auto* exec=&ctx_.exec;auto gate=tuner_gate_;server_decision_={};
     exec->submit([this,exec,token,srv,dvr,old,pos,target,gate]{
@@ -256,8 +259,8 @@ void LivePlayerScreen::on_key(Key k) {
     switch (k) {
         case Key::Ok: if(controls_.focus>=0){activate_control();break;} [[fallthrough]];
         case Key::PlayPause:
-            if (ctx_.player.state() == webzy::PlaybackState::Playing) { ctx_.player.pause(); heartbeat("paused"); }
-            else { ctx_.player.play(); heartbeat("playing"); }
+            if (ctx_.player.state() == webzy::PlaybackState::Playing) { ctx_.player.pause(); }
+            else { ctx_.player.play(); }
             break;
         case Key::Left: if(controls_.focus>=0){controls_.move(-1,false,true);break;} [[fallthrough]];
         case Key::Rewind: seek_relative(-10000); break;

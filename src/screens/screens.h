@@ -401,6 +401,8 @@ private:
     std::unique_ptr<LiveTvScreen> guide_;
     std::optional<std::pair<plex::Channel,plex::Program>> guide_selection_;
     bool guide_plane_=false,guide_plane_attempted_=false;
+    std::string last_timeline_state_;
+    int64_t last_live_pos_=0;
     int beat_ms_ = 0, overlay_ms_ = 5000, quality_ = 0;
     ui::OptionsMenu menu_;
 };
@@ -453,6 +455,7 @@ private:
     std::vector<std::string> diagnostic_lines_;
     int diagnostic_ms_=0;
     void menu_select(int col, int value);
+    std::pair<int,int> timeline_streams();
     void report(const char* state, bool terminal=false);
     void server_stop(std::string reason);
     bool server_stopped_=false, terminal_pending_=false;
@@ -465,7 +468,11 @@ private:
     plex::MediaItem item_;
     int64_t start_ms_;
     std::string session_, error_;
-    struct TimelineGate { std::mutex mutex; bool stopped=false, terminated=false; bool pending=false; };
+    struct TimelineGate {
+        std::mutex mutex; bool stopped=false, terminated=false; bool pending=false;
+        std::pair<int,int> decision_tracks{-1,-1};
+        std::string decision_id; // distinct from stable playback session after subtitle changes
+    };
     std::shared_ptr<TimelineGate> timeline_gate_=std::make_shared<TimelineGate>();
     std::shared_ptr<plex::PlexServer> server_;
     std::string party_ref_;
@@ -484,6 +491,7 @@ private:
     void draw_party_panel(ui::IRenderer&);
     bool party_panel_=false;
     int party_focus_=0;
+    std::string last_timeline_state_;
     int report_ms_ = 0, overlay_ms_ = 4000;
     std::optional<int64_t> last_report_pos_;
     bool finished_ = false, starting_ = false;

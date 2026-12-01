@@ -153,7 +153,7 @@ Result<std::string> PlexServer::live_stream_url(const TuneResult& tune,std::opti
 Result<bool> PlexServer::stop_transcode(const std::string& session){
     if(session.empty())return Result<bool>::ok(true);
     net::HttpRequest rq;rq.url=util::with_query(base_+"/video/:/transcode/universal/stop",{{"session",session}});
-    rq.headers=common_headers(id_,token_);auto r=http_.send(rq);
+    rq.headers=common_headers(id_,token_);rq.timeout_ms=5000;rq.follow_redirects=false;auto r=http_.send(rq);
     if(!r.ok())return fail_of<bool>(r);return Result<bool>::ok(true);
 }
 

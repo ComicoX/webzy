@@ -3,6 +3,7 @@
 ## 1.0.4
 
 - Added support for stopping playback remotely from the Plex Dashboard, including displaying the administrator's message.
+- Improved playback status, audio/subtitle reporting and session cleanup in the Plex Dashboard.
 
 ## 1.0.3
 

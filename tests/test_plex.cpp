@@ -91,6 +91,9 @@ void run_plex_tests() {
         srv.flush_stream_selections();
         CHECK(http.count("audioStreamID=20")==0&&http.count("audioStreamID=21")==1&&http.count("subtitleStreamID=0")==1,"latest audio choice and subtitles off persisted");
         CHECK(http.log.size()==2&&FakeHttp::header(http.log[0],"X-Plex-Token")=="profile-token"&&http.log[0].url.find("allParts=1")!=std::string::npos&&!http.log[0].follow_redirects,"selection writes use current Plex profile and part endpoint");
+        CHECK(srv.queue_stream_selection(55,false,30,"old-session")&&srv.queue_stream_selection(55,false,31,"active-session"),"subtitle session context coalesces with latest selected stream");
+        srv.flush_stream_selections();
+        CHECK(http.log.back().url.find("subtitleStreamID=31")!=std::string::npos&&FakeHttp::header(http.log.back(),"X-Plex-Session-Identifier")=="active-session","subtitle selection targets active playback session context");
     }
     // Native PCM gain is exercised as a pure helper, without claiming FFmpeg/TV playback.
     {
@@ -298,8 +301,9 @@ void run_plex_tests() {
         CHECK(http.log.back().url.find("query=alp%20%26%20beta") != std::string::npos, "search query encoded");
 
         http.on("POST", "/:/timeline", 200, "");
-        auto tl = srv.report_timeline("101", 65000, "playing", 6000000, "sess-1");
+        auto tl = srv.report_timeline("101", 65000, "playing", 6000000, "sess-1", 21, 0);
         CHECK(tl, "timeline ok");
+        CHECK(http.log.back().url.find("audioStreamID=21")!=std::string::npos&&http.log.back().url.find("subtitleStreamID=0")!=std::string::npos,"timeline includes Plex audio and explicit subtitle Off IDs");
         const auto& rq = http.log.back();
         CHECK(rq.method == "POST" && rq.url.find("state=playing") != std::string::npos &&
               rq.url.find("time=65000") != std::string::npos && rq.url.find("ratingKey=101") != std::string::npos &&
@@ -378,6 +382,30 @@ void run_plex_tests() {
         CHECK(md && md->audio_streams()[1]->language_code == "rum" && md->subtitle_streams()[1]->id == 5, "stream ids and language codes");
         CHECK(md && md->video_resolution == "1080" && md->video_codec == "hevc" && md->bitrate_kbps == 12000 && md->container == "mkv", "media info");
 
+        {
+            auto item=*md;
+            auto& streams=item.parts.front().streams;
+            plex::MediaStream alternate;alternate.id=99;alternate.type=3;alternate.index=9;alternate.codec="ass";streams.push_back(alternate);
+            alternate.id=100;alternate.index=-1;alternate.codec="srt";alternate.key="/library/streams/100";streams.push_back(alternate);
+            auto response=[](int id){return std::string(R"({"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"decision":"directplay","Stream":[)")+(id?std::string(R"({"streamType":3,"selected":true,"decision":"copy","id":)")+std::to_string(id)+"}":"")+R"(]}]}]}]}})";};
+            http.on("GET", "/transcode/universal/decision", 200, response(4));
+            CHECK(srv.direct_play_decision(item,"subtitle-session",3,4,0),"initial subtitle decision");
+            auto first=http.log.back().url;
+            http.on("GET", "subtitleStreamID=99", 200, response(99));
+            CHECK(srv.direct_play_decision(item,"subtitle-session",3,99,1000),"alternate embedded subtitle decision");
+            auto second=http.log.back().url;
+            CHECK(first.find("subtitles=sidecar")!=std::string::npos&&second.find("subtitles=sidecar")!=std::string::npos&&second.find("subtitleStreamID=99")!=std::string::npos&&second.find("add-transcode-target")!=std::string::npos&&second.find("subtitleCodec%3Dass")!=std::string::npos,"embedded text uses selected soft-subtitle metadata target");
+            http.on("GET", "subtitleStreamID=100", 200, response(100));
+            CHECK(srv.direct_play_decision(item,"subtitle-session",3,100,2000)&&http.log.back().url.find("subtitles=sidecar")!=std::string::npos&&http.log.back().url.find("subtitleProfile")!=std::string::npos,"external subtitle decision advertises sidecar profile");
+            http.on("GET", "subtitleStreamID=0", 200, response(0));
+            CHECK(srv.direct_play_decision(item,"subtitle-session",3,0,3000)&&http.log.back().url.find("subtitles=none")!=std::string::npos,"subtitle off uses explicit none");
+            http.on("GET", "subtitleStreamID=99", 200, response(4));
+            CHECK(!srv.direct_play_decision(item,"subtitle-session",3,99,4000),"stale initial subtitle is not confirmation");
+            const auto decisions=http.count("/transcode/universal/decision");
+            CHECK(!srv.direct_play_decision(item,"subtitle-session",3,99,5000,"fresh-decision")&&http.count("/transcode/universal/decision")==decisions+1&&http.log.back().url.find("session=fresh-decision&")!=std::string::npos&&http.log.back().url.find("X-Plex-Session-Identifier=subtitle-session")!=std::string::npos,"one fresh metadata decision retains stable playback identity even when PMS disagrees");
+            CHECK(http.count("/transcode/universal/start")==0,"subtitle metadata decisions never start media streams");
+            http.log.clear();
+        }
         http.on("GET", "/transcode/universal/decision", 200, "<MediaContainer/>");
         plex::PlexServer::TranscodeOptions o;
         o.max_kbps = 4000; o.resolution = "1280x720"; o.start_ms = 121500; o.audio_stream_id = 3; o.subtitle_stream_id = 4; o.session = "sess9";

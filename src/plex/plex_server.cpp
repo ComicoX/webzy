@@ -55,25 +55,29 @@ Result<std::string> PlexServer::subtitle_file(const std::string& path,size_t max
     net::HttpRequest rq;rq.url=base_+path;rq.headers=common_headers(id_,token_);rq.follow_redirects=false;rq.max_body_bytes=std::clamp<size_t>(max_bytes,1,32*1024*1024);
     auto r=http_.send(rq);if(!r.ok())return http_fail<std::string>(r);if(r.body.size()>rq.max_body_bytes)return Result<std::string>::fail("Subtitle too large");return Result<std::string>::ok(std::move(r.body));
 }
-Result<bool> PlexServer::select_stream(int part_id,bool audio,int stream_id) {
+Result<bool> PlexServer::select_stream(int part_id,bool audio,int stream_id,const std::string& playback_session) {
     if(part_id<=0||stream_id<0||(audio&&stream_id==0))return Result<bool>::fail("Invalid stream selection");
     net::HttpRequest rq;rq.method="PUT";rq.headers=common_headers(id_,token_);rq.follow_redirects=false;
     rq.url=util::with_query(base_+"/library/parts/"+std::to_string(part_id),{{audio?"audioStreamID":"subtitleStreamID",std::to_string(stream_id)},{"allParts","1"}});
+    if(!playback_session.empty()){
+        rq.headers.emplace_back("X-Plex-Session-Identifier",playback_session);
+        rq.timeout_ms=2000;
+    }
     auto r=http_.send(rq);return r.ok()?Result<bool>::ok(true):http_fail<bool>(r);
 }
-bool PlexServer::queue_stream_selection(int part_id,bool audio,int stream_id){
+bool PlexServer::queue_stream_selection(int part_id,bool audio,int stream_id,const std::string& playback_session){
     if(part_id<=0||stream_id<0||(audio&&stream_id==0))return false;
     std::lock_guard lock(stream_queue_mutex_);
-    pending_stream_selections_[{part_id,audio}]=stream_id;
+    pending_stream_selections_[{part_id,audio}]={stream_id,playback_session};
     return true;
 }
 void PlexServer::flush_stream_selections(){
     std::lock_guard sender(stream_send_mutex_);
     for(;;){
-        std::map<std::pair<int,bool>,int> batch;
+        std::map<std::pair<int,bool>,StreamSelection> batch;
         {std::lock_guard lock(stream_queue_mutex_);batch.swap(pending_stream_selections_);}
         if(batch.empty())return;
-        for(const auto& [key,id]:batch){auto r=select_stream(key.first,key.second,id);if(!r)WLOG_W("Plex stream preference failed: %s",r.error.c_str());}
+        for(const auto& [key,selection]:batch){auto r=select_stream(key.first,key.second,selection.id,selection.playback_session);if(!r)WLOG_W("Plex stream preference failed: %s",r.error.c_str());}
     }
 }
 Result<bool> PlexServer::download_subtitle(const std::string& key,const SubtitleResult& s) {
@@ -349,7 +353,7 @@ PlexServer::TimelineReply PlexServer::parse_timeline_reply(const std::string& bo
 }
 
 Result<PlexServer::TimelineReply> PlexServer::report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
-                                         int64_t duration_ms, const std::string& session) {
+                                         int64_t duration_ms, const std::string& session, int audio_stream_id, int subtitle_stream_id) {
     net::HttpRequest rq;
     rq.method = "POST";
     rq.url = util::with_query(base_ + "/:/timeline",
@@ -357,6 +361,8 @@ Result<PlexServer::TimelineReply> PlexServer::report_timeline(const std::string&
                                {"time", std::to_string(time_ms)}, {"state", state}, {"duration", std::to_string(duration_ms)},
                                {"identifier", "com.plexapp.plugins.library"}});
     if(!session.empty())rq.url=util::with_query(rq.url,{{"X-Plex-Session-Identifier",session}});
+    if(audio_stream_id>0)rq.url=util::with_query(rq.url,{{"audioStreamID",std::to_string(audio_stream_id)}});
+    if(subtitle_stream_id>=0)rq.url=util::with_query(rq.url,{{"subtitleStreamID",std::to_string(subtitle_stream_id)}});
     rq.headers = common_headers(id_, token_);
     if (!session.empty()) rq.headers.emplace_back("X-Plex-Session-Identifier", session);
     rq.max_body_bytes = 64 * 1024;

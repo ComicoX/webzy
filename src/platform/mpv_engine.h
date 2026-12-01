@@ -37,6 +37,7 @@ public:
     void update(int dt_ms) override;
     bool buffering() const override { return loading_ || cache_paused_ || seeking_; }
     bool first_frame_shown() const override { return loaded_ && have_frame_; }
+    bool progress_valid() const override { return first_frame_shown(); }
     bool can_set_rate() const override { return ok(); }
     void set_rate(double rate) override;
     bool seek_pending() const override { return seeking_; }

@@ -1,9 +1,12 @@
 // Transcoded VOD playback. Same endpoint and client-profile as the live-TV stream (which follows
 // Plezy); the VOD-specific parameters (path, bitrate/resolution caps, stream ids, subtitle burn-in)
 // are standard Plex transcoder parameters but have not been exercised against a server yet.
+#include <algorithm>
 #include <random>
 
 #include "plex/plex_server.h"
+#include "plex/parse.h"
+#include "playback/playback_engine.h"
 #include "plex/plex_tv.h"
 #include "util/log.h"
 #include "util/strutil.h"
@@ -16,6 +19,95 @@ static std::string rnd_hex(int n) {
     std::string s;
     for (int i = 0; i < n; ++i) s.push_back("0123456789abcdef"[rd() & 15]);
     return s;
+}
+
+// Metadata-only decision for the original file already loaded by the player.
+Result<bool> PlexServer::direct_play_decision(const MediaItem& item, const std::string& session, int audio, int subtitle, int64_t position, const std::string& decision_id) {
+    if(item.rating_key.empty()||item.parts.empty()||session.empty()||audio<=0||subtitle<0)
+        return Result<bool>::fail("Incomplete direct play identity");
+    // The preference PUT and decision must be ordered even on different workers.
+    flush_stream_selections();
+    auto safe=[](const std::string& v){return !v.empty()&&v.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos?v:std::string("*");};
+    auto container=safe(item.parts.front().container.empty()?item.container:item.parts.front().container);
+    auto video=safe(item.video_codec), ac=safe(item.audio_codec);
+    for(auto* a:item.audio_streams())if(a->id==audio)ac=safe(a->codec);
+    // Advertise the complete set of locally available subtitle codecs, not only
+    // the initial selection: the server can retain the first session profile.
+    std::string sc;
+    std::vector<std::string> soft_codecs;
+    bool sidecar=false;
+    std::string selected_codec;
+    for(auto* sub:item.subtitle_streams()){
+        auto codec=safe(sub->codec);
+        const bool text=webzy::native_text_codec(sub->codec)||sub->codec=="vtt";
+        if(sub->id==subtitle){sidecar=text||!sub->key.empty();selected_codec=codec;}
+        if(codec=="*")continue;
+        if(sub->key.empty()&&(","+sc+",").find(","+codec+",")==std::string::npos){if(!sc.empty())sc+=",";sc+=codec;}
+        if((text||!sub->key.empty())&&std::find(soft_codecs.begin(),soft_codecs.end(),codec)==soft_codecs.end())soft_codecs.push_back(codec);
+    }
+    if(sc.empty())sc="*";
+    std::string profile="add-settings(DirectPlayStreamSelection=true)";
+    profile+="+add-direct-play-profile(type=videoProfile&protocol=http&container="+container+"&videoCodec="+video+"&audioCodec="+ac+"&subtitleCodec="+sc+")";
+    // The soft-subtitle decision must describe a subtitle target, even when
+    // the embedded text is rendered locally. This is only an MDE request; no
+    // subtitle or video transcode URL returned by PMS is opened by this path.
+    for(const auto& codec:soft_codecs)
+        profile+="+add-direct-play-profile(type=subtitleProfile&container="+codec+"&subtitleCodec="+codec+")";
+    if(!soft_codecs.empty()){
+        // Request the selected source format when possible, so the metadata
+        // decision need not describe an unrelated conversion.
+        const auto codec=sidecar&&!selected_codec.empty()&&selected_codec!="*"?selected_codec:soft_codecs.front();
+        profile+="+add-transcode-target(type=subtitleProfile&context=all&protocol=http&container="+codec+"&subtitleCodec="+codec+")";
+    }
+    // A media decision has its own request/session UUID. The playback identity
+    // stays constant across decisions, media reads and timeline heartbeats.
+    // Renew only the metadata decision on a subtitle change, never the player.
+    const std::string decision_session=decision_id.empty()?session:decision_id;
+    const std::string subtitle_mode=subtitle?(sidecar?"sidecar":"embedded"):"none";
+    net::HttpRequest rq;
+    rq.url=util::with_query(base_+"/video/:/transcode/universal/decision",{
+        {"hasMDE","1"},{"path","/library/metadata/"+item.rating_key},{"mediaIndex",std::to_string(item.media_index)},{"partIndex","0"},
+        {"protocol","http"},{"directPlay","1"},{"directStream","0"},{"directStreamAudio","0"},
+        {"audioStreamID",std::to_string(audio)},{"subtitleStreamID",std::to_string(subtitle)},{"subtitles",subtitle_mode},
+        {"advancedSubtitles","text"},{"offset",std::to_string(position/1000)},{"session",decision_session},{"X-Plex-Session-Identifier",session},
+        {"X-Plex-Product",id_.product},{"X-Plex-Version",id_.version},{"X-Plex-Client-Identifier",id_.client_id},
+        {"X-Plex-Platform","Generic"},{"X-Plex-Client-Profile-Name","Generic"},{"X-Plex-Client-Profile-Extra",profile}});
+    rq.headers=common_headers(id_,token_);
+    for(auto& h:rq.headers)if(h.first=="X-Plex-Platform")h.second="Generic";
+    rq.headers.emplace_back("X-Plex-Session-Identifier",session);
+    rq.timeout_ms=2000;rq.follow_redirects=false;rq.max_body_bytes=1024*1024;
+    auto r=http_.send(rq);
+    auto confirms=[&](const net::HttpResponse& r){
+        if(!r.ok()||parse_playback_decision(r.body).mode!="Direct Play")return false;
+        auto j=util::parse_json(r.body);if(!j)return false;
+        const auto& metadata=j->get("MediaContainer").get("Metadata");
+        if(!metadata.is_array()||metadata.size()==0)return false;
+        const auto& media=metadata[0].get("Media");
+        if(!media.is_array()||media.size()==0)return false;
+        const util::Json* m=&media[0];
+        for(const auto& candidate:media.items())if(candidate.get("selected").as_bool()||candidate.get("selected").as_int()==1){m=&candidate;break;}
+        const auto& parts=m->get("Part");
+        if(!parts.is_array()||parts.size()==0)return false;
+        const auto& part=parts[0];
+        if(flex_int(part.get("id"))>0&&flex_int(part.get("id"))!=item.parts.front().id)return false;
+        bool found=false;
+        for(const auto& stream:part.get("Stream").items()){
+            if(flex_int(stream.get("streamType"))!=3)continue;
+            const auto dec=stream.get("decision").as_string();
+            const bool selected=stream.get("selected").as_bool()||flex_int(stream.get("selected"))==1||stream.get("selected").as_string()=="true";
+            const bool included=dec=="copy"||dec=="directplay"||dec=="directPlay"||
+                (sidecar&&dec=="transcode");
+            if(!selected&&!included)continue;
+            if(dec=="ignore"||dec=="none")continue;
+            if(flex_int(stream.get("id"))!=subtitle||(!dec.empty()&&!included))return false;
+            found=true;
+        }
+        return subtitle==0?!found:found;
+    };
+    WLOG_I("Plex Direct Play metadata: audio=%d subtitle=%d mode=%s HTTP=%d",audio,subtitle,subtitle_mode.c_str(),r.status);
+    if(confirms(r))return Result<bool>::ok(true);
+    WLOG_W("Plex Direct Play decision did not confirm subtitle ID %d (HTTP %d)",subtitle,r.status);
+    return Result<bool>::fail("Server did not confirm requested Direct Play subtitle",r.status);
 }
 
 Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaItem& item, const TranscodeOptions& o) {
@@ -115,8 +207,12 @@ PlexServer::PlaybackDecision PlexServer::parse_playback_decision(const std::stri
     return d;
 }
 Result<PlexServer::PlaybackDecision> PlexServer::active_playback(const std::string& key,const std::string& session) {
-    auto j=get_json("/status/sessions");
-    if(!j)return Result<PlaybackDecision>::fail(j.error,j.http_status);
+    net::HttpRequest rq;rq.url=base_+"/status/sessions";rq.headers=common_headers(id_,token_);
+    rq.timeout_ms=2000;rq.max_body_bytes=2*1024*1024;rq.follow_redirects=false;
+    auto response=http_.send(rq);
+    if(!response.ok())return Result<PlaybackDecision>::fail("session information unavailable",response.status);
+    auto j=util::parse_json(response.body);
+    if(!j)return Result<PlaybackDecision>::fail("invalid session JSON");
     const auto& items=j->get("MediaContainer").get("Metadata");
     const util::Json* match=nullptr;
     bool ambiguous=false;

@@ -26,6 +26,9 @@ struct FrameEngine : webzy::MockPlaybackEngine {
     using MockPlaybackEngine::MockPlaybackEngine;
     bool frames = false;
     bool pending_seek = false;
+    bool valid_progress = true, buffering_now = false;
+    bool progress_valid() const override { return valid_progress; }
+    bool buffering() const override { return buffering_now || MockPlaybackEngine::buffering(); }
     bool software_decode = false;
     bool local_gain=false;int boost=100;
     bool client_subtitles=true;
@@ -392,6 +395,58 @@ void test_plex_server_stop(){
     CHECK(t.http.count("state=stopped")==1,"live termination releases tuner once");
     t.key(Key::Back);CHECK(!t.shows("Playback stopped by Plex"),"live notice Back returns");
     CHECK(t.http.count("state=stopped")==1,"dismissal does not release tuner twice");
+}
+
+void test_plex_session_lifecycle(){
+    const auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"991","type":"movie","title":"Session test","duration":120000,"Media":[{"id":991,"Part":[{"id":991,"key":"/library/parts/991/file.mkv"}]}]})"));
+    auto last_timeline=[](const Rig& t)->const net::HttpRequest* {
+        for(auto it=t.http.log.rbegin();it!=t.http.log.rend();++it)if(it->url.find("/:/timeline")!=std::string::npos)return &*it;
+        return nullptr;
+    };
+    auto reported=[&](const Rig& t,const std::string& field){auto r=last_timeline(t);return r&&r->url.find(field)!=std::string::npos;};
+    auto session=[&](const Rig& t){auto r=last_timeline(t);return r?FakeHttp::header(*r,"X-Plex-Session-Identifier"):std::string{};};
+    for(int quality:{0,1}){
+        Rig t;t.sign_in();auto& c=t.app->context();c.settings.quality=quality;
+        t.http.on("GET","/transcode/universal/decision",200,"{}");
+        t.http.on("GET","/transcode/universal/stop",200,"");
+        t.player.valid_progress=false;t.player.buffering_now=true;
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<5;++i)t.tick();
+        CHECK(reported(t,"state=buffering")&&reported(t,"time=10000"),"startup reports buffering at requested resume position without a valid clock");
+        auto first=session(t);CHECK(!first.empty(),"startup timeline has a playback session identifier");
+        t.player.valid_progress=true;t.player.buffering_now=false;t.tick(100);t.tick();
+        CHECK(reported(t,"state=playing")&&reported(t,"time=10100")&&session(t)==first,"first confirmed playback immediately reports playing and actual clock on same session");
+        t.player.buffering_now=true;t.tick();t.tick();CHECK(reported(t,"state=buffering"),"buffering transition reports immediately without waiting for heartbeat");
+        t.player.buffering_now=false;t.tick();t.tick();CHECK(reported(t,"state=playing"),"buffering recovery reports playing immediately");
+        t.key(Key::PlayPause);t.tick();CHECK(reported(t,"state=paused"),"pause reports immediately");
+        t.key(Key::PlayPause);t.tick();CHECK(reported(t,"state=playing"),"resume reports immediately");
+        const auto stopped=t.http.count("state=stopped");
+        t.player.valid_progress=false;t.player.seek_ms(119999);t.key(Key::Back);t.tick();
+        CHECK(t.http.count("state=stopped")==stopped+1&&session(t)==first,"exit reports stopped for current session even if clock invalid");
+        CHECK(reported(t,"time=10100")&&t.http.count("/:/scrobble")==0,"invalid clock cannot overwrite last confirmed progress or mark watched");
+        CHECK(t.http.count("/transcode/universal/stop")==quality,"normal VOD exit releases transcode only when present");
+        if(quality)CHECK(t.http.count("/transcode/universal/stop?session="+first)==1,"normal VOD exit releases exact transcoder once");
+    }
+    Rig t;t.sign_in();auto& c=t.app->context();c.settings.quality=1;
+    t.http.on("GET","/transcode/universal/decision",200,"{}");t.http.on("GET","/transcode/universal/stop",200,"");
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<5;++i)t.tick();
+    auto sid=session(t);t.key(Key::Yellow);t.key(Key::Up);t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.http.count("/transcode/universal/stop?session="+sid)==1,"quality change releases old VOD transcoder exactly once");
+    CHECK(session(t)!=sid&&!session(t).empty(),"replacement playback uses a fresh timeline identity");
+    t.key(Key::Back);
+    c.settings.quality=1;
+    const auto abandoned=t.http.count("/transcode/universal/stop");
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Idle,"transcode decision pending before engine load");
+    t.app->on_key(Key::Back);t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.http.count("/transcode/universal/stop")==abandoned+1,"late transcode decision is released without loading closed player");
+    plex::TuneResult tune;tune.rating_key="991";tune.session_path="/livetv/sessions/test";tune.session_id="live-lifecycle";
+    t.http.on("GET","/:/timeline",200,"");t.player.valid_progress=false;t.player.buffering_now=true;
+    c.nav.push(std::make_unique<screens::LivePlayerScreen>(c,tune,plex::Program{},plex::Channel{},std::nullopt));for(int i=0;i<5;++i)t.tick();
+    CHECK(reported(t,"state=buffering")&&session(t)==tune.session_id,"live startup reports buffering with tuner identity");
+    t.player.valid_progress=true;t.player.buffering_now=false;t.tick(100);t.tick();
+    CHECK(reported(t,"state=playing")&&reported(t,"time=100&"),"live buffering recovery reports actual position immediately");
+    t.player.valid_progress=false;t.player.seek_ms(999999);t.key(Key::Back);t.tick();
+    CHECK(reported(t,"state=stopped")&&reported(t,"time=100&"),"live exit preserves last confirmed position");
 }
 
 void test_plex_skip_markers(){
@@ -1231,14 +1286,29 @@ void test_saved_tracks_and_subtitle_timing(){
     auto item=plex::parse_item(*util::parse_json(meta));
     t.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
     t.http.on("PUT","/library/parts/55?",200,"");
+    t.http.on("GET","/transcode/universal/decision",200,R"({"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"decision":"directplay"}]}]}]}})");
     t.player.track_list={{7,"audio","Movie.2026.ac3","eng","ac3",6,true,false,false,"",1},{8,"audio","Romanian","rum","ac3",6,false,false,false,"",2},{9,"sub","English SDH","eng","srt",0,false,true,false,"",3}};
-    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,120000));t.tick();t.tick();
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,120000));for(int i=0;i<4;++i)t.tick();
     CHECK(t.player.track_list[1].selected&&t.player.track_list[2].selected,"restore exact Plex stream indexes, not engine ids");
     CHECK(t.http.count("/library/parts/55?")==0,"restoring preferences does not rewrite server selection");
+    auto last_decision=[&](){for(auto it=t.http.log.rbegin();it!=t.http.log.rend();++it)if(it->url.find("/transcode/universal/decision")!=std::string::npos)return it->url;return std::string{};};
+    auto last_report=[&](){for(auto it=t.http.log.rbegin();it!=t.http.log.rend();++it)if(it->url.find("/:/timeline")!=std::string::npos)return it->url;return std::string{};};
+    t.tick();auto initial=last_report();auto source=t.player.last_url;
+    CHECK(initial.find("audioStreamID=21")!=std::string::npos&&initial.find("subtitleStreamID=30")!=std::string::npos,"initial timeline reports selected Plex tracks");
+    CHECK(last_decision().find("directPlay=1")!=std::string::npos&&last_decision().find("audioStreamID=21")!=std::string::npos,"initial direct play decision registers selected audio");
     t.key(Key::Yellow);t.key(Key::Right);CHECK(t.shows_part("English AC3 5.1")&&t.shows_part("Director Commentary")&&!t.shows_part("Movie.2026.ac3"),"engine track uses Plex pretty display title matched by stream index");t.key(Key::Up);t.key(Key::Ok);
-    CHECK(t.player.track_list[0].selected&&t.http.count("audioStreamID=20")==1,"audio switch persists matching Plex stream ID");
+    CHECK(t.player.track_list[0].selected&&t.http.count("/library/parts/55?audioStreamID=20")==1,"audio switch persists matching Plex stream ID");
+    t.tick();t.tick();CHECK(last_report().find("audioStreamID=20")!=std::string::npos&&last_report().find("subtitleStreamID=30")!=std::string::npos&&t.player.last_url==source,"local audio switch updates timeline without restarting source");
+    CHECK(last_decision().find("audioStreamID=20")!=std::string::npos&&last_decision().find("subtitleStreamID=30")!=std::string::npos,"audio switch refreshes direct play decision");
     t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);CHECK(t.shows_part("English SDH")&&t.shows_part("Forced"),"subtitle menu preserves engine title and forced flag alongside Plex display title");t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
-    CHECK(!t.player.track_list[2].selected&&t.http.count("subtitleStreamID=0")==1,"subtitles off persists across clients");
+    CHECK(!t.player.track_list[2].selected&&t.http.count("/library/parts/55?subtitleStreamID=0")==1,"subtitles off persists across clients");
+    t.tick();t.tick();CHECK(last_report().find("audioStreamID=20")!=std::string::npos&&last_report().find("subtitleStreamID=0")!=std::string::npos&&t.player.last_url==source,"subtitle Off updates timeline without restarting source");
+    CHECK(last_decision().find("subtitleStreamID=0")!=std::string::npos&&last_decision().find("audioStreamID=20")!=std::string::npos,"subtitle Off refreshes direct play decision");
+    CHECK(t.http.count("/transcode/universal/start")==0,"decision refresh does not start a transcoder");
+    const auto sid=source.substr(source.find("X-Plex-Session-Identifier=")+26);
+    CHECK(last_decision().find("X-Plex-Session-Identifier="+sid)!=std::string::npos&&last_report().find("X-Plex-Session-Identifier="+sid)!=std::string::npos,"decision, media and timeline share the active session");
+    auto decisions=t.http.count("/transcode/universal/decision");t.tick(2100);t.tick();
+    CHECK(t.http.count("/transcode/universal/decision")==decisions,"unchanged tracks do not repeat the media decision");
     t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows("Subtitle timing"),"timing submenu opens with remote navigation");
     t.key(Key::Right);CHECK(t.player.last_subtitle_delay==0,"directional navigation does not change timing");
@@ -1255,6 +1325,36 @@ void test_saved_tracks_and_subtitle_timing(){
     c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,125000));t.tick();t.tick();
     CHECK(t.player.track_list[0].selected&&!t.player.track_list[2].selected,"reopening honors fresh server selection and subtitles off");
 }
+// Subtitle switches send a new metadata decision, not a session status poll.
+void test_dashboard_subtitle_reporting(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    const std::string meta=R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":6000000,"Media":[{"container":"mkv","videoCodec":"h264","audioCodec":"ac3","Part":[{"id":55,"key":"/library/parts/55/1/file.mkv","Stream":[{"id":20,"streamType":2,"index":1,"codec":"ac3","selected":true},{"id":30,"streamType":3,"index":2,"codec":"srt","selected":true},{"id":31,"streamType":3,"index":3,"codec":"srt"}]}]}]})";
+    auto item=plex::parse_item(*util::parse_json(meta));
+    t.http.on("GET","/library/metadata/101",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
+    t.http.on("PUT","/library/parts/55?",200,"");
+    auto decision=[](int subtitle){return std::string(R"({"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"id":55,"decision":"directplay","Stream":[)")+(subtitle?std::string(R"({"id":)")+std::to_string(subtitle)+R"(,"streamType":3,"selected":true,"decision":"copy"})":"")+R"(]}]}]}]}})";};
+    t.http.on("GET","subtitleStreamID=30",200,decision(30));
+    t.http.on("GET","subtitleStreamID=31",200,decision(31));
+    t.http.on("GET","subtitleStreamID=0",200,decision(0));
+    t.player.track_list={{7,"audio","English","eng","ac3",6,true,false,false,"",1},{9,"sub","English","eng","srt",0,false,false,false,"",2},{10,"sub","Romanian","rum","srt",0,false,false,false,"",3}};
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,120000));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.player.track_list[1].selected&&!t.player.track_list[2].selected,"initial subtitle restored before Dashboard switch");
+    const auto source=t.player.last_url;
+    const auto sid=source.substr(source.find("X-Plex-Session-Identifier=")+26);
+    auto last_decision=[&](){for(auto it=t.http.log.rbegin();it!=t.http.log.rend();++it)if(it->url.find("/transcode/universal/decision")!=std::string::npos)return it->url;return std::string{};};
+    auto initial=t.http.count("/transcode/universal/decision");
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();
+    CHECK(t.player.track_list[2].selected&&!t.player.track_list[1].selected&&t.player.last_url==source,"alternate subtitle plays locally without reloading media");
+    CHECK(t.http.count("/transcode/universal/decision")==initial+1&&last_decision().find("subtitleStreamID=31")!=std::string::npos,"alternate subtitle refreshes server metadata");
+    auto first=last_decision();
+    bool scoped=false;for(const auto& r:t.http.log)if(r.method=="PUT"&&r.url.find("subtitleStreamID=31")!=std::string::npos)scoped=FakeHttp::header(r,"X-Plex-Session-Identifier")==sid;
+    CHECK(scoped,"subtitle preference write carries stable playback session identity");
+    CHECK(first.find("X-Plex-Session-Identifier="+sid)!=std::string::npos&&first.find("session="+sid+"&")==std::string::npos&&first.find("subtitles=sidecar")!=std::string::npos,"new subtitle decision identity, same playback identity and soft-subtitle metadata");
+    t.tick(2100);t.tick();t.tick(2100);t.tick();
+    CHECK(t.http.count("/status/sessions")==0&&t.http.count("/transcode/universal/decision")==initial+1,"normal playback never reads Dashboard or repeats unchanged track decisions");
+    CHECK(t.player.track_list[2].selected&&t.player.last_url==source&&t.http.count("/transcode/universal/start")==0,"reporting repair never changes media or selected subtitle");
+
+}
 void test_bitmap_platform_policy(){
     for(bool desktop : {true,false}){
         Rig t;t.player.client_subtitles=desktop;t.sign_in();auto& c=t.app->context();
@@ -1267,7 +1367,7 @@ void test_bitmap_platform_policy(){
         c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,120000));t.tick();t.tick();t.tick();
         if(desktop){
             CHECK(t.player.last_url.find("start.m3u8")==std::string::npos&&t.player.track_list[1].selected,"desktop restores PGS locally even with server transcoding disabled");
-            CHECK(t.http.count("/transcode/universal/decision")==0,"desktop PGS does not contact transcoder");
+            CHECK(t.http.count("directPlay=0")==0&&t.http.count("/transcode/universal/start")==0,"desktop PGS never requests a transcoding decision or starts a transcoder");
         }else{
             CHECK(t.player.last_url.find("start.m3u8")!=std::string::npos&&t.player.last_url.find("subtitleStreamID=30")!=std::string::npos&&t.player.last_url.find("subtitles=burn")!=std::string::npos,"TV requests server-rendered PGS with selected stream");
         }
@@ -1440,6 +1540,7 @@ void run_app_tests() {
     test_plex_skip_markers();
     test_stop_notice_layout();
     test_plex_server_stop();
+    test_plex_session_lifecycle();
     test_audio_boost_dropdown();
     test_cloud_home_shelves();
     test_cloud_catalog_and_relay();
@@ -1462,6 +1563,7 @@ void run_app_tests() {
     test_player_menu();
     test_bitmap_platform_policy();
     test_saved_tracks_and_subtitle_timing();
+    test_dashboard_subtitle_reporting();
     test_subtitle_search_flow();
     test_seek_preview();
     test_live_tv_visibility();

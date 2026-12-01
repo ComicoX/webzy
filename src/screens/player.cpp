@@ -16,6 +16,11 @@ using namespace ui;
 namespace {
 constexpr int kBarX = kMargin, kBarW = kScreenW - 2 * kMargin, kBarY = kScreenH - 165;
 constexpr int kPartyHit = 901, kPartyActionHit = 2000, kSkipHit = 902;
+std::string new_decision_id(){
+    std::random_device rd;std::string id;
+    for(int i=0;i<24;++i)id.push_back("0123456789abcdef"[rd()&15]);
+    return id;
+}
 }  // namespace
 
 // ------------------------------------------------------------------ start / restart
@@ -119,7 +124,11 @@ void PlayerScreen::start_initial_playback(){
     if(server_bitmap_selected())mode_=Mode::Transcode;
     start(start_ms_);
 }
-PlayerScreen::~PlayerScreen(){*publish_cancel_=true;detach_party();if(party_playback_&&!finished_)ctx_.player.stop();}
+PlayerScreen::~PlayerScreen(){
+    *publish_cancel_=true;detach_party();
+    if(!finished_&&(stream_started_||!server_decision_.transcode_session.empty()))report("stopped");
+    if(!finished_&&(stream_started_||party_playback_))ctx_.player.stop();
+}
 void PlayerScreen::detach_party(){
     if(attached_&&ctx_.watch){auto& p=ctx_.watch->party();p.detach_player();adapter_.abort(p);attached_=false;}
 }
@@ -155,6 +164,7 @@ void PlayerScreen::start_party(){
 
 void PlayerScreen::start(int64_t start_ms) {
     if(server_stopped_||finished_)return;
+    start_ms_=start_ms;stream_started_=false;last_timeline_state_.clear();
     offset_ms_ = 0;
     if(mode_==Mode::Transcode&&!ctx_.settings.allow_server_transcoding){error_=playback_error("Server side transcoding is disabled in Settings");return;}
     ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
@@ -166,7 +176,23 @@ void PlayerScreen::start(int64_t start_ms) {
         WLOG_I("player: direct play from %lldms", (long long)start_ms);
         server_decision_.mode="Direct Play";
         playback_request_="Original file requested; no server transcoder";
-        begin_stream(url, start_ms);
+        // Register the known initial selection before the original file GET. PMS
+        // otherwise creates an ad-hoc decision, which can retain initial subtitle
+        // metadata even after a later selection is reported.
+        const int subtitle=external_sub_id_>0?external_sub_id_:(initial_external_sub_>0?initial_external_sub_:(preferred_subtitle_index_==-2?0:sub_id_));
+        if(!party_playback_&&audio_id_>0&&subtitle>=0&&(!item_.parts.empty()&&item_.parts.front().id>0)){
+            starting_=true;auto srv=server_;auto item=item_;auto sid=session_;auto gate=timeline_gate_;auto audio=audio_id_;
+            ctx_.exec.async<util::Result<bool>>([srv,item,sid,audio,subtitle,start_ms]{
+                return srv->direct_play_decision(item,sid,audio,subtitle,start_ms);
+            },[this,sid,gate,url,start_ms,audio,subtitle](auto decision){
+                if(finished_||server_stopped_||sid!=session_)return;
+                starting_=false;
+                gate->decision_tracks={audio,subtitle};gate->decision_id=sid;
+                if(!decision)WLOG_W("Initial Direct Play metadata decision not confirmed");
+                // Older servers can still admit the original file without MDE.
+                begin_stream(url,start_ms);
+            },life_);
+        }else begin_stream(url, start_ms);
         return;
     }
     starting_ = true;
@@ -191,18 +217,22 @@ void PlayerScreen::start(int64_t start_ms) {
     if(software_fallback_)playback_request_+="; hardware decoder unavailable (server conversion requested)";
     if(audio_id_>0)playback_request_+="; server audio selection";
     if(sub_id_>0)playback_request_+="; subtitle burn-in requested";
-    ctx_.exec.async<util::Result<plex::PlexServer::PlaybackDecision>>(
-        [srv, item, o] { return srv->transcode_decision(item, o); },
-        [this, start_ms](util::Result<plex::PlexServer::PlaybackDecision> r) {
-            starting_ = false;
-            if (finished_ || server_stopped_) return;
+    auto token=life_.token();auto* exec=&ctx_.exec;auto sid=session_;
+    exec->submit([this,exec,token,srv,item,o,start_ms,sid]{
+        auto r=srv->transcode_decision(item,o);
+        exec->post_main([this,exec,token,srv,start_ms,sid,r=std::move(r)]() mutable {
+            if(!*token||finished_||server_stopped_||sid!=session_){
+                if(r&&!r->transcode_session.empty()){auto old=r->transcode_session;exec->submit([srv,old]{srv->stop_transcode(old);});}
+                return;
+            }
+            starting_=false;
             if (!r) { error_ = playback_error("Could not start the stream: " + r.error); WLOG_E("player: %s", error_.c_str()); return; }
             offset_ms_ = start_ms / 1000 * 1000;  // the server starts on a whole second
             server_decision_=std::move(*r);
             begin_stream(server_decision_.url, 0);
             server_decision_.url.clear();
-        },
-        life_);
+        });
+    });
 }
 
 void PlayerScreen::begin_stream(const std::string& url, int64_t engine_start_ms) {
@@ -211,7 +241,7 @@ void PlayerScreen::begin_stream(const std::string& url, int64_t engine_start_ms)
     webzy::PlaybackSource src{url, engine_start_ms, dur_hint, mode_==Mode::Transcode};
     if(mode_==Mode::Direct){src.preferred_audio_index=preferred_audio_index_;src.preferred_subtitle_index=preferred_subtitle_index_;if(server_bitmap_selected())src.preferred_subtitle_index=-2;}
     ctx_.player.set_subtitle_delay_ms(subtitle_delay_ms_);
-    if (!ctx_.player.load(src)) { error_ = playback_error(ctx_.player.error_message()); WLOG_E("player: load failed"); return; }
+    if (!ctx_.player.load(src)) { error_ = playback_error(ctx_.player.error_message()); WLOG_E("player: load failed"); if(!server_decision_.transcode_session.empty())report("stopped"); return; }
     stream_started_=true;
     if(party_playback_ && ctx_.watch){ctx_.player.pause();ctx_.watch->party().attach_player(&adapter_,party_ref_);attached_=true;}
     else ctx_.player.play();
@@ -271,25 +301,67 @@ void PlayerScreen::seek_to(int64_t abs) {
 }
 
 // ------------------------------------------------------------------ reporting / lifecycle
+// Report Plex stream IDs, not engine-local IDs or remembered language preferences.
+std::pair<int,int> PlayerScreen::timeline_streams(){
+    if(mode_==Mode::Transcode)return {audio_id_>0?audio_id_:-1,external_sub_id_?external_sub_id_:sub_id_};
+    int audio=-1, subtitle=-1;
+    bool audio_seen=false, subtitle_seen=false, subtitle_selected=false;
+    for(const auto& t:ctx_.player.tracks()){
+        if(t.type=="audio")audio_seen=true;
+        if(t.type=="sub"){subtitle_seen=true;subtitle_selected|=t.selected;}
+        if(!t.selected||t.stream_index<0||(t.type!="audio"&&t.type!="sub"))continue;
+        for(const auto* s:item_.streams_of(t.type=="audio"?2:3))if(s->id>0&&s->key.empty()&&s->index==t.stream_index){
+            (t.type=="audio"?audio:subtitle)=s->id;break;
+        }
+    }
+    if(!audio_seen&&audio_id_>0)audio=audio_id_;
+    if(external_sub_id_>0)subtitle=external_sub_id_;
+    else if(subtitle_seen&&!subtitle_selected)subtitle=0;
+    else if(!subtitle_seen&&preferred_subtitle_index_==-2)subtitle=0;
+    else if(!subtitle_seen&&sub_id_>0)subtitle=sub_id_;
+    return {audio,subtitle};
+}
 void PlayerScreen::report(const char* state, bool terminal) {
-    if(ctx_.player.progress_valid())last_report_pos_=pos();
-    if(!last_report_pos_&&!terminal)return;
+    if(stream_started_&&ctx_.player.progress_valid())last_report_pos_=pos();
+    if(!stream_started_&&server_decision_.transcode_session.empty())return;
     auto srv = server_;
     auto gate=timeline_gate_;
     const std::string key = item_.rating_key, sess = session_, st = state;
     const int64_t p = last_report_pos_.value_or(start_ms_), dur = duration();
     if(st=="stopped") {
-        ctx_.exec.submit([srv,key,sess,st,p,dur,gate]{std::lock_guard<std::mutex> lock(gate->mutex);if(gate->stopped)return;gate->stopped=true;srv->report_timeline(key,p,st,dur,sess);});
+        auto transcode=server_decision_.transcode_session;
+        ctx_.exec.submit([srv,key,sess,st,p,dur,gate,transcode]{
+            std::lock_guard<std::mutex> lock(gate->mutex);if(gate->stopped)return;gate->stopped=true;
+            srv->report_timeline(key,p,st,dur,sess);
+            if(!transcode.empty())srv->stop_transcode(transcode);
+        });
         return;
     }
     if(gate->pending)return;
-    gate->pending=true;terminal_pending_=terminal;report_ms_=0;
+    const auto streams=timeline_streams();
+    const auto direct_item=(mode_==Mode::Direct&&!terminal&&streams.first>0&&streams.second>=0)?std::optional<plex::MediaItem>(item_):std::nullopt;
+    gate->pending=true;terminal_pending_=terminal;report_ms_=0;last_timeline_state_=st;
     ctx_.exec.async<util::Result<plex::PlexServer::TimelineReply>>(
-        [srv,key,sess,st,p,dur,gate]{
+        [srv,key,sess,st,p,dur,gate,streams,direct_item]{
             std::lock_guard<std::mutex> lock(gate->mutex);
             if(gate->stopped||gate->terminated)return util::Result<plex::PlexServer::TimelineReply>::ok({});
-            auto reply=srv->report_timeline(key,p,st,dur,sess);
+            // Check termination before a metadata refresh, keeping the existing
+            // audio-reporting path. A changed subtitle gets a new decision ID,
+            // not a new playback session or media request.
+            auto reply=srv->report_timeline(key,p,st,dur,sess,streams.first,streams.second);
             if(reply&&reply->terminated)gate->terminated=true;
+            if(reply&&!gate->terminated&&direct_item&&gate->decision_tracks!=streams){
+                const bool changed_subtitle=gate->decision_tracks.second>=0&&gate->decision_tracks.second!=streams.second;
+                if(gate->decision_id.empty())gate->decision_id=sess;
+                if(changed_subtitle)gate->decision_id=new_decision_id();
+                auto d=srv->direct_play_decision(*direct_item,sess,streams.first,streams.second,p,gate->decision_id);
+                gate->decision_tracks=streams; // one metadata request per observed selection, never poll the Dashboard
+                if(!d)WLOG_W("Direct Play metadata refresh not confirmed (audio=%d subtitle=%d)",streams.first,streams.second);
+                // Publish the actual selected IDs after the decision. Even when
+                // MDE is unavailable, the timeline remains the actual player state.
+                auto refreshed=srv->report_timeline(key,p,st,dur,sess,streams.first,streams.second);
+                if(refreshed&&refreshed->terminated){gate->terminated=true;return refreshed;}
+            }
             return reply;
         },
         [this,sess,gate,terminal](auto result){
@@ -314,7 +386,6 @@ void PlayerScreen::server_stop(std::string reason) {
         detach_party();
     }
     if(stream_started_)report("stopped");
-    if(mode_==Mode::Transcode&&!server_decision_.transcode_session.empty()){auto srv=server_;auto sess=server_decision_.transcode_session;ctx_.exec.submit([srv,sess]{srv->stop_transcode(sess);});}
     stream_started_=false;
     ctx_.player.stop();
     preview_.cancel();committed_seek_.reset();menu_.close();party_panel_=false;subtitle_timing_open_=false;
@@ -327,7 +398,7 @@ void PlayerScreen::update(int dt_ms) {
     if (party_playback_ && (!ctx_.watch || !ctx_.watch->active())) { finish(); return; }
     if (!error_.empty() || starting_) return;
     ctx_.player.update(dt_ms);
-    if(ctx_.player.progress_valid())last_report_pos_=pos();
+    if(stream_started_&&ctx_.player.progress_valid())last_report_pos_=pos();
     // Never pop the player or close its timeline before the server can explain EOF/error.
     if(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Error||ctx_.player.state()==webzy::PlaybackState::Ended)){
         if(!timeline_gate_->pending)report("playing",true);
@@ -390,8 +461,8 @@ void PlayerScreen::update(int dt_ms) {
     }
     if (overlay_ms_ > 0 && !menu_.is_open() && controls_.focus<0) overlay_ms_ -= dt_ms;
     report_ms_=std::min(2000,report_ms_+std::max(0,dt_ms));
-    if(report_ms_>=2000&&ctx_.player.progress_valid()&&!timeline_gate_->pending)
-        report(ctx_.player.buffering()?"buffering":ctx_.player.state()==webzy::PlaybackState::Paused?"paused":"playing");
+    const char* state=ctx_.player.buffering()||!ctx_.player.progress_valid()||ctx_.player.state()==webzy::PlaybackState::Loading?"buffering":ctx_.player.state()==webzy::PlaybackState::Paused?"paused":"playing";
+    if(stream_started_&&!timeline_gate_->pending&&(report_ms_>=2000||last_timeline_state_!=state))report(state);
 }
 
 void PlayerScreen::load_adjacent_episodes(){
@@ -434,18 +505,22 @@ void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_cr
         if(p.is_host()&&p.bound()&&p.connection()==owp::ConnState::Connected)p.clear_media();
         detach_party();
     }
-    if (stream_started_ && !starting_ && ctx_.player.progress_valid()) {
+    if (stream_started_ || !server_decision_.transcode_session.empty()) {
         auto srv = server_;
         const std::string key = item_.rating_key, sess = session_;
-        const int64_t p = pos(), dur = duration();
+        if(stream_started_&&ctx_.player.progress_valid())last_report_pos_=pos();
+        const int64_t p = last_report_pos_.value_or(start_ms_), dur = duration();
+        const bool valid=last_report_pos_.has_value();
+        auto transcode=server_decision_.transcode_session;
         WLOG_I("player: stopping at %lldms of %lldms", (long long)p, (long long)dur);
         auto gate=timeline_gate_;
-        ctx_.exec.submit([srv, key, sess, p, dur, completed_credits,gate] {
+        ctx_.exec.submit([srv, key, sess, p, dur, completed_credits,gate,valid,transcode] {
             std::lock_guard<std::mutex> lock(gate->mutex);
             if(gate->stopped)return;
             gate->stopped=true;
             auto reply=srv->report_timeline(key, p, "stopped", dur, sess);
-            if (!gate->terminated&&!(reply&&reply->terminated)&&(completed_credits || (dur > 0 && p >= dur * 9 / 10))) srv->mark_watched(key);  // watched to the end
+            if(!transcode.empty())srv->stop_transcode(transcode);
+            if (valid&&!gate->terminated&&!(reply&&reply->terminated)&&(completed_credits || (dur > 0 && p >= dur * 9 / 10))) srv->mark_watched(key);  // watched to the end
         });
     }
     if(stream_started_||party_playback_)ctx_.player.stop();
@@ -460,7 +535,7 @@ void PlayerScreen::new_session() {
     report("stopped");
     std::random_device rd;
     timeline_gate_=std::make_shared<TimelineGate>();
-    terminal_pending_=false;last_report_pos_.reset();
+    terminal_pending_=false;last_report_pos_.reset();last_timeline_state_.clear();
     session_.clear();
     for (int i = 0; i < 16; ++i) session_.push_back("0123456789abcdef"[rd() & 15]);
 }
@@ -584,7 +659,7 @@ void PlayerScreen::activate_external_subtitle(int id,bool persist){
             if(styled){if(!external_ass_.load(r->script,true)&&r->text.empty()){subtitle_notice_="No valid ASS subtitle cues";return;}}
             else external_ass_.reset();
             const bool restart=mode_==Mode::Transcode&&sub_id_>0;
-            ctx_.player.select_track("sub",0);preferred_subtitle_index_=-2;if(persist)persist_stream(false,id);sub_id_=0;external_cues_=std::move(r->text);external_sub_id_=id;external_styled_=styled;
+            ctx_.player.select_track("sub",0);preferred_subtitle_index_=-2;if(persist)persist_stream(false,id);sub_id_=0;external_cues_=std::move(r->text);external_sub_id_=id;external_styled_=styled;report_ms_=2000;
             subtitle_notice_.clear();
             if(restart){auto at=pos();new_session();ctx_.player.stop();start(at);}
         },life_);return;
@@ -592,10 +667,13 @@ void PlayerScreen::activate_external_subtitle(int id,bool persist){
     subtitle_notice_="Downloaded subtitle has no external file path";
 }
 void PlayerScreen::persist_stream(bool audio,int id){
+    report_ms_=2000; // send the actual selected tracks on the next available timeline report
     if(item_.parts.empty()||item_.parts.front().id<=0)return;
     auto& part=item_.parts.front();
     if(id!=0&&!std::any_of(part.streams.begin(),part.streams.end(),[&](const auto& s){return s.id==id&&s.type==(audio?2:3);}))return;
-    if(!server_->queue_stream_selection(part.id,audio,id))return;
+    // Subtitle preference changes also carry the current Direct Play session
+    // identity, so PMS can associate the selection with the active player.
+    if(!server_->queue_stream_selection(part.id,audio,id,!audio&&mode_==Mode::Direct?session_:std::string{}))return;
     for(auto& s:part.streams)if(s.type==(audio?2:3))s.selected=s.id==id;
     for(auto& v:item_.versions)for(auto& p:v.parts)if(p.id==part.id)p.streams=part.streams;
     if(audio){audio_id_=id;for(const auto& s:part.streams)if(s.type==2&&s.id==id)preferred_audio_index_=s.index;}
@@ -603,6 +681,7 @@ void PlayerScreen::persist_stream(bool audio,int id){
     auto srv=server_;ctx_.exec.submit([srv]{srv->flush_stream_selections();});
 }
 void PlayerScreen::persist_engine_stream(bool audio,int id){
+    report_ms_=2000;
     if(mode_!=Mode::Direct)return;
     if(!audio&&id==0){preferred_subtitle_index_=-2;persist_stream(false,0);return;}
     for(const auto& t:ctx_.player.tracks())if(t.type==(audio?"audio":"sub")&&t.id==id&&t.stream_index>=0){
@@ -771,8 +850,8 @@ void PlayerScreen::on_key(Key k) {
         case Key::Ok: if(controls_.focus>=0){activate_control();break;} [[fallthrough]];
         case Key::PlayPause:
             if(party_playback_&&ctx_.watch){auto& p=ctx_.watch->party();ctx_.watch->error=!ctx_.player.paused_for_sync()?p.pause():p.play();break;}
-            if (ctx_.player.state() == webzy::PlaybackState::Playing) { ctx_.player.pause(); report("paused"); }
-            else { ctx_.player.play(); report("playing"); }
+            if (ctx_.player.state() == webzy::PlaybackState::Playing) { ctx_.player.pause(); }
+            else { ctx_.player.play(); }
             break;
         case Key::Left: if(controls_.focus>=0){controls_.move(-1,party_playback_,false,previous_episode_.has_value(),next_episode_.has_value());break;} [[fallthrough]];
         case Key::Rewind: seek_to(pos() - 10000); break;
