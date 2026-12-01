@@ -312,6 +312,15 @@ void run_plex_tests() {
 
         http.on("GET","/library/sections/1/genre",200,R"({"MediaContainer":{"Directory":[{"key":42,"title":"Drama"},{"key":"57","title":"Comedy"}]}})");
         auto genres=srv.library_genres("1");CHECK(genres&&genres->size()==2&&genres->front().first=="42","server genre categories accept numeric and string identifiers");
+        http.on("GET","/library/sections/1/resolution",200,R"({"MediaContainer":{"Directory":[{"key":"4k","title":"4K"},{"key":"1080","title":"1080p"},{"key":"4k","title":"Duplicate"}]}})");
+        auto resolutions=srv.library_filter_choices("1","resolution");
+        CHECK(resolutions&&resolutions->size()==2&&resolutions->front().first=="4k","filter choices preserve server keys and remove duplicates");
+        auto requests=http.log.size();
+        CHECK(!srv.library_filter_choices("1","../identity")&&http.log.size()==requests,"filter endpoint is allowlisted");
+        CHECK(!srv.library_filter_choices("1","studio",[]{return true;})&&http.log.size()==requests,"cancelled filter lookup never requests data");
+        http.on("GET","/library/sections/1/editionTitle",200,R"({"MediaContainer":{"Directory":{"key":"Director's Cut","title":"Director's Cut"}}})");
+        auto editions=srv.library_filter_choices("1","editionTitle");
+        CHECK(editions&&editions->size()==1&&editions->front().first=="Director's Cut","singleton string filter choice accepted");
         auto cached=srv.cached_library_page("1",50);CHECK(cached&&cached->items.size()==2,"first-page metadata snapshot available");
         CHECK(!srv.cached_library_page("1",50,{{"genre","42"}}),"metadata cache isolated by filters");
         auto filtered=srv.library_items("1",60,60,{{"genre","42"},{"sort","year:desc"},{"unwatched","1"}});

@@ -119,14 +119,32 @@ Result<std::vector<Library>> PlexServer::libraries() {
     return Result<std::vector<Library>>::ok(parse_libraries(*j));
 }
 
-Result<std::vector<std::pair<std::string,std::string>>> PlexServer::library_genres(const std::string& id){
-    using Genres=std::vector<std::pair<std::string,std::string>>;
-    auto j=get_json("/library/sections/"+util::url_encode(id)+"/genre");if(!j)return Result<Genres>::fail(j.error,j.http_status);Genres g;
-    auto add=[&](const util::Json& d){auto key=flex_string(d.get("key"));auto title=flex_string(d.get("title"));
-        if(!key.empty()&&!title.empty()&&key.find_first_not_of("0123456789")==std::string::npos)g.emplace_back(key,title);};
-    const auto& directories=j->get("MediaContainer").get("Directory");
-    if(directories.is_object())add(directories);else for(const auto& d:directories.items())add(d);
-    return Result<Genres>::ok(std::move(g));
+Result<std::vector<std::pair<std::string,std::string>>> PlexServer::library_genres(const std::string& id) {
+    return library_filter_choices(id,"genre");
+}
+
+Result<std::vector<std::pair<std::string,std::string>>> PlexServer::library_filter_choices(
+        const std::string& id,const std::string& field,net::Cancelled cancelled) {
+    using Choices=std::vector<std::pair<std::string,std::string>>;
+    // Only known section-scoped endpoints; never follow a Directory key as a URL.
+    static const std::vector<std::string> allowed={"genre","year","decade","contentRating","studio",
+        "resolution","editionTitle","audioLanguage","subtitleLanguage"};
+    if(std::find(allowed.begin(),allowed.end(),field)==allowed.end())return Result<Choices>::fail("Unsupported library filter");
+    auto j=get_json("/library/sections/"+util::url_encode(id)+"/"+field,{},std::move(cancelled),2*1024*1024);
+    if(!j)return Result<Choices>::fail(j.error,j.http_status);
+    Choices out;std::set<std::string> seen;
+    auto valid=[](const std::string& value,size_t max){
+        return !value.empty()&&value.size()<=max&&std::none_of(value.begin(),value.end(),[](unsigned char c){return c<32||c==127;});
+    };
+    auto add=[&](const util::Json& d){
+        auto key=flex_string(d.get("key")),title=flex_string(d.get("title"));
+        if(!valid(key,256)||!valid(title,512)||out.size()>=2000)return;
+        if(field=="genre"&&(key.size()>64||key.find_first_not_of("0123456789")!=std::string::npos))return;
+        if(seen.insert(key).second)out.emplace_back(std::move(key),std::move(title));
+    };
+    const auto& dirs=j->get("MediaContainer").get("Directory");
+    if(dirs.is_object())add(dirs);else for(const auto& d:dirs.items())add(d);
+    return Result<Choices>::ok(std::move(out));
 }
 
 std::optional<Page> PlexServer::cached_library_page(const std::string& section_id,int size,const util::Params& filters) const {

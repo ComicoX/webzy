@@ -12,6 +12,7 @@ public:
     FocusGrid(int cols, int count) : cols_(cols), count_(count) {}
     int index() const { return idx_; }
     int cols() const { return cols_; }
+    void set_columns(int cols) { cols_ = std::max(1,cols); }
     int count() const { return count_; }
     int row() const { return cols_ ? idx_ / cols_ : 0; }
     void set_count(int n) { count_ = n; if (idx_ >= count_) idx_ = count_ > 0 ? count_ - 1 : 0; }

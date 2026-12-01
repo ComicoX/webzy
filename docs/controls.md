@@ -46,7 +46,7 @@ Settings → Playback lists Skip intro and Skip credits immediately after Video 
 
 ## Libraries
 
-Open Filters / sort with Yellow (F3) or click the button. Choose a sort order, watched status or server-provided genre; filters can be combined. Additional pages and artwork are prefetched while browsing.
+Open **Filters / sort** with Yellow (F3), Up from the first row and OK, or click the button. The left pane lists filter categories and their selected values; move Up/Down between categories and Right or OK to enter the available choices. OK selects a choice without applying it yet; Left returns to the categories. Select **Apply filters** (Right from the values pane or Green/F2) to reload the library with the combined criteria. **Reset filters** (Red/F1) clears the staged criteria and sort, keeping the view layout; Apply commits the reset. Back discards the draft. The header shows the number of active filters. The colored remote shortcut hint in the filter footer is shown only on webOS; desktop retains the Apply and Reset buttons and keyboard shortcuts. Choose View → Poster grid or List; preferences are stored locally by server/profile/library. Title starts with offers A–Z and 0–9 prefix browsing. Additional pages and artwork are prefetched while browsing.
 
 Use Settings → Interface → Show Collections / Show Playlists to hide or restore either navigation entry. Both default to Off. Enable either independently.
 

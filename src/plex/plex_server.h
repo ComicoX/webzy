@@ -29,6 +29,7 @@ public:
     util::Result<bool> identity(net::Cancelled cancelled = {});  // GET /identity, used to probe a connection
     util::Result<std::vector<Library>> libraries();
     util::Result<std::vector<std::pair<std::string,std::string>>> library_genres(const std::string& section_id);
+    util::Result<std::vector<std::pair<std::string,std::string>>> library_filter_choices(const std::string& section_id,const std::string& field,net::Cancelled cancelled={});
     std::optional<Page> cached_library_page(const std::string& section_id, int size, const util::Params& filters = {}) const;
     util::Result<Page> library_items(const std::string& section_id, int start, int size, const util::Params& filters = {});
     enum class Group { Collections, CollectionItems, Playlists, PlaylistItems };

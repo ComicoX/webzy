@@ -7,6 +7,7 @@
 #include "ui/player_controls.h"
 #include "app/channel_favorites.h"
 #include <memory>
+#include <map>
 #include <atomic>
 #include <mutex>
 #include <unordered_set>
@@ -174,14 +175,27 @@ public:
     void focus_hit(int id) override;
 private:
     static constexpr int kCols = 7, kPage = 60, kVisibleRows = 2;
-    int sort_=0, watch_filter_=0, genre_=0;
-    std::vector<std::pair<std::string,std::string>> genres_;
-    bool genres_loaded_=false, filter_focus_=false, collections_focus_=false;
-    
-    ui::OptionsMenu filters_menu_;
+    using Choices=std::vector<std::pair<std::string,std::string>>;
+    struct FilterField { std::string key,label; Choices choices; int state=0; }; // 0 unknown, 1 loading, 2 ready, 3 unavailable
+    std::vector<FilterField> filter_fields_;
+    std::map<std::string,std::string> selected_filters_,draft_filters_;
+    bool preferences_loaded_=false,list_mode_=false,draft_list_=false;
+    bool filter_focus_=false,collections_focus_=false,filters_open_=false;
+    int filter_category_=0,filter_value_=0,filter_pane_=0,category_first_=0,value_first_=0;
+    int columns() const {return list_mode_?1:kCols;}
+    int visible_rows() const {return list_mode_?8:kVisibleRows;}
     util::Params filters() const;
+    void init_filters();
+    void load_filter_choices(int category);
+    void select_filter_category(int category);
     void open_filters();
-    void apply_filter(int column,int value);
+    void apply_filters();
+    void filter_key(Key k);
+    void draw_filters(ui::IRenderer& r);
+    void filter_hit(int id,bool activate);
+    void save_filter_preferences();
+    std::string filter_scope() const;
+    int active_filters() const;
     bool on_pointer_click(int x,int y) override;
     void load_more();
     void refresh();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5
+
+- Redesigned library filters with combined server-side criteria, expanded sorting, A–Z title browsing, persistent library preferences and a compact list view.
+
 ## 1.0.4
 
 - Added support for stopping playback remotely from the Plex Dashboard, including displaying the administrator's message.

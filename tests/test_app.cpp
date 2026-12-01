@@ -951,10 +951,47 @@ void test_library_paging() {
     CHECK(t.shows("Alpha") && t.shows("Beta"), "library items drawn");
     CHECK(t.http.count("X-Plex-Container-Start=2") >= 1, "next page requested when focus is near the end");
     t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows("Sort")&&t.shows("Watch status"),"library filter button reachable with navigation keys");
-    t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);t.tick();
     CHECK(t.http.count("unwatched=1")>=1,"keyboard filter selection changes server request");
     t.key(Key::Back);
     CHECK(t.shows("Continue Watching"), "Back returns to home");
+}
+
+void test_advanced_library_filters() {
+    Rig t;t.sign_in();auto& c=t.app->context();c.auth.profile_uuid="profile-a";
+    t.http.on("GET","/library/sections/1/genre",200,R"({"MediaContainer":{"Directory":[{"key":"57","title":"Comedy"}]}})");
+    t.http.on("GET","/library/sections/1/year",200,R"({"MediaContainer":{"Directory":[{"key":2024,"title":"2024"}]}})");
+    t.http.on("GET","/library/sections/1/all?",200,R"({"MediaContainer":{"size":1,"totalSize":1,"Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha"}]}})");
+    auto enter=[&](const std::string& id="1"){c.nav.push(std::make_unique<screens::LibraryScreen>(c,plex::Library{id,"Movies","movie"}));t.tick();t.tick();};
+    enter();t.key(Key::Yellow);
+    CHECK(t.shows("Filters & Sort")&&t.shows("0 active filters")&&t.shows("Apply filters")&&t.shows("Reset filters"),"advanced filter panel is visible");
+    c.identity.platform="Linux";
+    CHECK(!t.shows_part("Red: reset"),"desktop filter footer hides TV remote hints");
+    c.identity.platform="webOS";
+    CHECK(t.shows("Back: cancel   Red: reset   Green: apply"),"TV filter footer retains remote hints");
+    c.identity.platform="Linux";
+    t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("2 active filters")&&t.http.count("unwatched=1")==0&&t.http.count("genre=57")==0,"draft combines categories without changing library requests");
+    t.frame();const int year_y=t.r.text_y("Release year");CHECK(year_y>=0,"release year category visible");
+    if(year_y>=0)t.app->on_pointer_click(350,year_y+8);t.tick();
+    CHECK(t.shows("2024"),"server year choice loaded");
+    t.frame();const int value_y=t.r.text_y("2024");if(value_y>=0)t.app->on_pointer_click(1100,value_y+8);t.tick();
+    CHECK(t.shows("3 active filters"),"pointer adds third filter");
+    t.frame();t.app->on_pointer_click(1490,906);t.tick();t.tick();
+    CHECK(t.http.count("unwatched=1&genre=57&year=2024")>=1&&t.shows("Filters / sort (3)"),"Apply sends all filters and displays count");
+    auto saved=t.storage.read("library-preferences.json");
+    CHECK(saved&&saved->find("profile-a")!=std::string::npos&&saved->find("tok-xyz")==std::string::npos,"library preferences are scoped and credential-free");
+    t.key(Key::Yellow);t.key(Key::Red);CHECK(t.shows("0 active filters"),"reset clears draft");t.key(Key::Back);
+    CHECK(t.shows("Filters / sort (3)")&&t.storage.read("library-preferences.json")==saved,"Back discards reset without persisting");
+    t.key(Key::Yellow);for(int i=0;i<14;++i)t.key(Key::Down);
+    CHECK(t.shows("View")&&t.shows("List"),"scroll reaches list view category");
+    t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);t.tick();
+    t.frame();CHECK(t.r.text_y("Alpha")==192,"list view draws a compact first row");
+    t.key(Key::Back);enter();t.frame();CHECK(t.r.text_y("Alpha")==192&&t.shows("Filters / sort (3)"),"library re-entry restores filters and list view");
+    t.key(Key::Back);c.auth.profile_uuid="profile-b";enter();CHECK(t.shows("Filters / sort")&&!t.shows("Filters / sort (3)"),"other profile has independent defaults");
+    t.key(Key::Back);c.auth.profile_uuid="profile-a";enter("2");CHECK(t.shows("Filters / sort")&&!t.shows("Filters / sort (3)"),"another library has independent defaults");
+    t.key(Key::Back);enter();t.key(Key::Yellow);t.key(Key::Red);t.key(Key::Green);t.tick();CHECK(t.shows("Filters / sort"),"applying reset clears persisted filters");
 }
 
 void test_search() {
@@ -1854,6 +1891,7 @@ void run_app_tests() {
     test_movie_versions();
     test_episode_versions();
     test_library_paging();
+    test_advanced_library_filters();
     test_search();
     test_unified_keyboard_search();
     test_profiles();
