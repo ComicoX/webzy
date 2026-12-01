@@ -22,6 +22,7 @@ inline std::optional<MediaItem> select_media_version(const MediaItem& item,size_
     if(!supports_version_selection(item)||index>=item.versions.size()||!selectable_version(item.versions[index]))return {};
     auto out=item;const auto& v=item.versions[index];
     out.explicit_version=true;out.media_index=index;out.parts=v.parts;
+    if(out.parts.size()!=1||item.parts.size()!=1||out.parts.front().id!=item.parts.front().id||out.parts.front().key!=item.parts.front().key)out.preplay_tracks={};
     if(item.versions.size()!=1||!v.parts.front().chapters.empty())out.chapters=v.parts.front().chapters;
     out.duration_ms=v.duration_ms>0?v.duration_ms:v.parts.front().duration_ms;
     out.video_resolution=v.video_resolution;out.video_codec=v.video_codec;out.audio_codec=v.audio_codec;

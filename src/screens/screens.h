@@ -233,7 +233,20 @@ private:
     bool on_pointer_click(int x,int y) override;
     struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool season_watched=false; bool version=false; bool more=false; };
     std::vector<Button> buttons() const;
-    ui::OptionsMenu version_menu_;
+    ui::OptionsMenu version_menu_; // also hosts pre-play track selection and search
+    enum class DetailOption { Version, Audio, Subtitles, SubtitleLanguage, SubtitleResults };
+    DetailOption detail_option_=DetailOption::Version;
+    bool track_busy_=false,track_cancelable_=false;
+    unsigned track_generation_=0;
+    std::vector<plex::PlexServer::SubtitleResult> preplay_subtitle_results_;
+    void open_tracks(bool audio);
+    void choose_track(bool audio,int id);
+    std::string track_problem(const plex::MediaStream&) const;
+    std::string track_summary(bool audio) const;
+    void open_subtitle_languages();
+    void search_preplay_subtitles(int language);
+    void download_preplay_subtitle(int result);
+    void draw_track_busy(ui::IRenderer&);
     bool more_menu_=false,trailer_loading_=false;
     unsigned trailer_generation_=0;
     int rating_focus_=1,rating_value_=1,more_focus_=0;
@@ -537,6 +550,7 @@ private:
     bool skip_focus_=false;
     void apply_initial_choices();
     void apply_server_track_preferences();
+    bool apply_preplay_track_preferences();
     bool server_bitmap(const std::string& codec, bool external = false) const;
     bool select_server_bitmap(int id, int64_t at);
     bool server_bitmap_selected() const;

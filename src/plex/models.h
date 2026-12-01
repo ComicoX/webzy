@@ -80,6 +80,12 @@ struct PlaybackMarker {
     int64_t start_ms, end_ms;
     bool final=false;
 };
+// Client-only intent for the next playback, never parsed from server metadata.
+// IDs belong to one exact media part; zero is meaningful only for subtitles.
+struct PreplayTracks {
+    int part_id=0, audio_id=0, subtitle_id=-1;
+    bool active() const { return part_id>0&&(audio_id>0||subtitle_id>=0); }
+};
 struct MediaItem {
     std::string rating_key, type, title, summary, content_rating;
     std::string subtype;
@@ -110,6 +116,7 @@ struct MediaItem {
     std::string rating_image,audience_rating_image,hdr;
     double rating=-1,audience_rating=-1,user_rating=-1;
     std::string alternate_display_title; // only used for presentation; canonical title and identity retained
+    PreplayTracks preplay_tracks;
     std::string pretty_title() const {
         if(!title.empty()&&!util::looks_like_media_filename(title))return title;
         if(!alternate_display_title.empty()&&!util::looks_like_media_filename(alternate_display_title))return alternate_display_title;

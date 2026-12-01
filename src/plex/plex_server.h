@@ -47,7 +47,7 @@ public:
     util::Result<std::vector<MediaItem>> lookup_guids(const std::string& guids, bool show, net::Cancelled cancelled = {});
     util::Result<std::vector<Hub>> search(const std::string& query, int limit = 20, net::Cancelled cancelled = {});
 
-    util::Result<bool> select_stream(int part_id, bool audio, int stream_id, const std::string& playback_session = {});
+    util::Result<bool> select_stream(int part_id, bool audio, int stream_id, const std::string& playback_session = {},bool all_parts=true);
     bool queue_stream_selection(int part_id,bool audio,int stream_id,const std::string& playback_session = {});
     void flush_stream_selections();
     // state: "playing" | "paused" | "stopped" | "buffering"

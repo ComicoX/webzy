@@ -59,10 +59,10 @@ Result<std::string> PlexServer::subtitle_file(const std::string& path,size_t max
     net::HttpRequest rq;rq.url=base_+path;rq.headers=common_headers(id_,token_);rq.follow_redirects=false;rq.max_body_bytes=std::clamp<size_t>(max_bytes,1,32*1024*1024);
     auto r=http_.send(rq);if(!r.ok())return http_fail<std::string>(r);if(r.body.size()>rq.max_body_bytes)return Result<std::string>::fail("Subtitle too large");return Result<std::string>::ok(std::move(r.body));
 }
-Result<bool> PlexServer::select_stream(int part_id,bool audio,int stream_id,const std::string& playback_session) {
+Result<bool> PlexServer::select_stream(int part_id,bool audio,int stream_id,const std::string& playback_session,bool all_parts) {
     if(part_id<=0||stream_id<0||(audio&&stream_id==0))return Result<bool>::fail("Invalid stream selection");
     net::HttpRequest rq;rq.method="PUT";rq.headers=common_headers(id_,token_);rq.follow_redirects=false;
-    rq.url=util::with_query(base_+"/library/parts/"+std::to_string(part_id),{{audio?"audioStreamID":"subtitleStreamID",std::to_string(stream_id)},{"allParts","1"}});
+    rq.url=util::with_query(base_+"/library/parts/"+std::to_string(part_id),{{audio?"audioStreamID":"subtitleStreamID",std::to_string(stream_id)},{"allParts",all_parts?"1":"0"}});
     if(!playback_session.empty()){
         rq.headers.emplace_back("X-Plex-Session-Identifier",playback_session);
         rq.timeout_ms=2000;

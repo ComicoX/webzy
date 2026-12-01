@@ -7,6 +7,7 @@
 
 #include "screens/screens.h"
 #include "plex/media_versions.h"
+#include "plex/preplay_tracks.h"
 #include "ui/widgets.h"
 #include "util/log.h"
 #include "util/strutil.h"
@@ -97,6 +98,22 @@ void PlayerScreen::apply_server_track_preferences(){
     }
 }
 
+bool PlayerScreen::apply_preplay_track_preferences(){
+    const auto intent=item_.preplay_tracks;if(!intent.active())return true;
+    auto fail=[this]{error_="Selected track is no longer available for this media version";return false;};
+    if(!plex::preplay_part_available(item_)||item_.parts.front().id!=intent.part_id)return fail();
+    const bool room=ctx_.watch&&ctx_.watch->active();
+    if(intent.audio_id>0){const auto* a=plex::preplay_stream(item_,true,intent.audio_id);if(!a||((mode_==Mode::Direct||room)&&!webzy::valid_stream_index(a->index)))return fail();audio_id_=a->id;preferred_audio_index_=a->index;}
+    if(intent.subtitle_id>=0){sub_id_=initial_external_sub_=0;preferred_subtitle_index_=-2;
+        if(intent.subtitle_id>0){const auto* sb=plex::preplay_stream(item_,false,intent.subtitle_id);if(!sb)return fail();
+            if(server_bitmap(sb->codec,!sb->key.empty())){if(room||!ctx_.settings.allow_server_transcoding||!ctx_.player.supports_hls()){error_="Selected subtitle requires Plex server rendering";return false;}sub_id_=sb->id;mode_=Mode::Transcode;}
+            else if(!sb->key.empty()){if(!plex::local_external_text(sb->codec))return fail();initial_external_sub_=sb->id;}
+            else{if((mode_==Mode::Direct||room)&&(!webzy::valid_stream_index(sb->index)||(!ctx_.player.supports_client_subtitles()&&!webzy::native_text_codec(sb->codec))))return fail();sub_id_=sb->id;preferred_subtitle_index_=sb->index;}
+        }
+    }
+    return true;
+}
+
 void PlayerScreen::on_enter() {
     if(ctx_.sleep_timer.due(ctx_.sleep_now())){expire_sleep_timer();return;}
     if (!ctx_.player.available()) { error_ = "Playback backend unavailable. Check device compatibility and restart Webzy."; return; }
@@ -126,6 +143,8 @@ void PlayerScreen::on_enter() {
                 auto fresh=index?plex::select_media_version(*result,*index):std::optional<plex::MediaItem>{};
                 if(!fresh){error_="Selected media version is unavailable. Return to details and select a version again.";return;}
                 if(fresh->duration_ms>0&&start_ms_>=fresh->duration_ms){error_="Resume position is outside this version";return;}
+                if(!plex::retain_preplay_tracks(*fresh,item_)){error_="Selected media part or track is no longer available";return;}
+                if(item_.preplay_tracks.active()&&fresh->duration_ms<=0)fresh->duration_ms=item_.duration_ms;
                 item_=std::move(*fresh);start_initial_playback();return;
             }
             if(result&&result->rating_key==item_.rating_key){
@@ -148,6 +167,7 @@ void PlayerScreen::start_initial_playback(){
     if(sleep_stop_.active())return;
     if(ctx_.sleep_timer.due(ctx_.sleep_now())){expire_sleep_timer();return;}
     apply_initial_choices();apply_server_track_preferences();
+    if(!apply_preplay_track_preferences())return;
     if(ctx_.watch && ctx_.watch->active()&&!cinema_remaining_.empty()){finish();return;}
     if(ctx_.watch && ctx_.watch->active()) { episode_queue_.clear();playlist_position_=-1;if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;} start_party(); return; }
     load_adjacent_episodes();
@@ -188,7 +208,11 @@ void PlayerScreen::start_party(){
         if(finished_||server_stopped_||sleep_stop_.active())return;
         if(!ctx_.watch||!result){publishing_=false;error_="Could not describe a supported single-part media file";return;}
         auto& p=ctx_.watch->party();if(!p.is_host()||p.connection()!=owp::ConnState::Connected||p.code()!=room||p.peer_id()!=peer){publishing_=false;error_="Room changed during media selection";return;}
-        auto item=result->first.playback_item();party_ref_=result->first.ref();item_=std::move(*item);party_epoch_=p.epoch();apply_server_track_preferences();if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;}
+        auto item=result->first.playback_item();
+        if(!item||!plex::retain_preplay_tracks(*item,item_)){publishing_=false;error_="Selected media part is unavailable for Watch Together";return;}
+        party_ref_=result->first.ref();item_=std::move(*item);party_epoch_=p.epoch();apply_server_track_preferences();
+        if(!apply_preplay_track_preferences()){publishing_=false;return;}
+        if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;}
         auto e=p.set_media(result->second,party_ref_,at);if(!e.empty()){publishing_=false;error_=e;return;}
         ctx_.watch->remember_copy(std::move(result->first));
         start(at);

@@ -9,6 +9,7 @@
 #include "app/app.h"
 #include "plex/parse.h"
 #include "plex/media_versions.h"
+#include "plex/preplay_tracks.h"
 #include "platform/desktop_instance.h"
 #include "screens/screens.h"
 #include "check.h"
@@ -1434,6 +1435,48 @@ void test_watch_history_scroll(){
     CHECK(t.http.count("/status/sessions/history/all")==2,"end of history does not repeatedly request exhausted batches");
 }
 
+void test_preplay_tracks(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    const std::string first=R"({"MediaContainer":{"Metadata":[{"ratingKey":"993","type":"movie","title":"Track test","duration":100000,"viewOffset":12000,"Media":[{"id":"a","duration":100000,"Part":[{"id":11,"key":"/library/parts/11/file","Stream":[{"id":41,"streamType":2,"index":1,"codec":"aac","language":"English","selected":true},{"id":42,"streamType":2,"index":2,"codec":"ac3","language":"Romanian"},{"id":43,"streamType":3,"index":3,"codec":"srt","language":"English","selected":true}]}]},{"id":"b","duration":100000,"Part":[{"id":22,"key":"/library/parts/22/file","Stream":[{"id":51,"streamType":2,"index":1,"codec":"aac","language":"German"}]}]}]}]}})";
+    t.http.on("GET","/library/metadata/993",200,first);t.http.on("PUT","/library/parts/11",200,"");
+    t.player.track_list={{7,"audio","English","eng","aac",2,true,false,false,"",1},{8,"audio","Romanian","rum","ac3",6,false,false,false,"",2},{9,"sub","English","eng","srt",0,true,false,false,"",3}};
+    plex::MediaItem preview;preview.type="movie";preview.rating_key="993";
+    c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));for(int i=0;i<5;++i)t.tick();
+    for(int i=0;i<4;++i)t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("More actions")&&t.shows("Audio")&&t.shows("Subtitles"),"preplay track choices in More for default version of multi-version movie");
+    t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows_part("Romanian")&&!t.shows_part("German"),"track menu lists only the selected version");
+    t.key(Key::Down);t.key(Key::Back);CHECK(t.http.count("audioStreamID=42")==0,"preplay Back cancels without writing");
+    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.http.count("audioStreamID=42&allParts=0")==1&&t.shows("More actions"),"preplay audio selection saves only selected part");
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows_part("Search subtitles online"),"preplay subtitles offer search");
+    t.key(Key::Up);t.key(Key::Ok);t.tick();CHECK(t.http.count("subtitleStreamID=0&allParts=0")==1,"preplay subtitle Off saves zero");
+    t.key(Key::Back);for(int i=0;i<4;++i)t.key(Key::Left);t.key(Key::Ok);for(int i=0;i<8;++i)t.tick();
+    CHECK(t.player.last_url.find("/library/parts/11/file")!=std::string::npos&&t.player.position_ms()==12000,"preplay choice preserves exact file and resume position");
+    CHECK(!t.player.track_list[0].selected&&t.player.track_list[1].selected&&!t.player.track_list[2].selected,"explicit preplay audio and Off survive stale startup metadata");
+    auto parsed=util::parse_json(first);auto item=plex::parse_page(*parsed).items.front();auto chosen=plex::preplay_target(item);
+    CHECK(chosen&&plex::record_preplay_track(*chosen,true,42)&&plex::record_preplay_track(*chosen,false,0),"valid part-local intent can be recorded");
+    auto other=plex::select_media_version(*chosen,1);CHECK(other&&!other->preplay_tracks.active()&&!plex::retain_preplay_tracks(*other,*chosen),"version change cannot leak explicit stream IDs");
+    auto missing=*chosen;missing.parts.front().streams.clear();CHECK(!plex::retain_preplay_tracks(missing,*chosen),"missing explicit stream cannot silently fall back");
+}
+
+void test_preplay_subtitle_download(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    const std::string base=R"({"MediaContainer":{"Metadata":[{"ratingKey":"994","type":"movie","title":"Subtitle search test","duration":100000,"Media":[{"id":"a","duration":100000,"Part":[{"id":11,"key":"/library/parts/11/file","Stream":[{"id":41,"streamType":2,"index":1,"codec":"aac","language":"English","selected":true}]}]}]}]}})";
+    auto fresh=base;const auto pos=fresh.find("true}");fresh.insert(pos+5,R"(,{"id":99,"streamType":3,"codec":"srt","language":"Romanian","languageCode":"ro","key":"/library/streams/99"})");
+    t.http.on("GET","/library/metadata/994?",200,base);
+    t.http.on("GET","/library/metadata/994/subtitles",200,R"({"MediaContainer":{"Stream":[{"key":"provider-key","codec":"srt","languageCode":"ro","displayTitle":"Romanian result","providerTitle":"Provider"}]}})");
+    t.http.on("PUT","/library/metadata/994/subtitles",200,"");t.http.on("PUT","/library/parts/11",200,"");
+    plex::MediaItem preview;preview.type="movie";preview.rating_key="994";
+    c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));for(int i=0;i<5;++i)t.tick();
+    t.key(Key::Right);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
+    t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows("Subtitle language"),"preplay search opens language selector");
+    t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.shows_part("Romanian result")&&t.http.count("language=ro")==1,"preplay search uses selected language");
+    t.http.on("GET","/library/metadata/994?",200,fresh);
+    t.key(Key::Ok);t.tick();CHECK(t.shows_part("Romanian")&&t.http.count("key=provider-key")==1,"download refresh exposes actual external subtitle on selected file");
+    CHECK(t.http.count("subtitleStreamID=99")==0,"download refresh does not guess an explicit selection");
+    t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.http.count("subtitleStreamID=99&allParts=0")==1,"new downloaded track can be selected before playback");
+}
+
 void test_movie_versions(){
     Rig t;t.sign_in();
     const std::string first=R"({"MediaContainer":{"Metadata":[{"ratingKey":"901","type":"movie","title":"Versioned movie","editionTitle":"Extended Edition","duration":100000,"viewOffset":12000,"Media":[{"id":"a","videoResolution":"1080","Part":[{"id":11,"key":"/library/parts/11/file"}]},{"id":"b","duration":100000,"videoResolution":"4k","Part":[{"id":22,"key":"/library/parts/22/file"}]}]}]}})";
@@ -2410,6 +2453,8 @@ void run_app_tests() {
     test_detail_and_playback();
     test_personal_ratings_history();
     test_watch_history_scroll();
+    test_preplay_tracks();
+    test_preplay_subtitle_download();
     test_movie_versions();
     test_episode_versions();
     test_library_paging();

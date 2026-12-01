@@ -2,6 +2,7 @@
 
 ## 1.0.5
 
+- Added pre-play audio and subtitle selection and online subtitle search in the More menu for movies and episodes.
 - Added persistent subtitle appearance controls with live preview and in-player editing for local text subtitles, accessible directly below Subtitle timing.
 - Added an optional dedicated sleep timer control with timed or end-of-title expiration and a webOS TV standby action.
 - Added optional cinema mode with grouped trailer/pre-roll settings, manual Watch Trailer, and post-play recommendations after movies and confirmed series finales, with a compact skip prompt and stable recommendation navigation.
