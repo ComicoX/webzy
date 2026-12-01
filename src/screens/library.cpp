@@ -201,8 +201,7 @@ void LibraryScreen::load_more() {
             if(generation!=request_generation_)return;
             loading_ = false;
             if (!r) {
-                if (r.unauthorized()) { ctx_.sign_out(); ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_)); }
-                else {error_ = r.error;if(items_.empty())filter_focus_=true;}
+                error_=r.unauthorized()?"Plex server denied access. Reconnect in Settings.":r.error;if(items_.empty())filter_focus_=true;
                 return;
             }
             items_.insert(items_.end(), r->items.begin(), r->items.end());
@@ -226,7 +225,7 @@ void LibraryScreen::refresh() {
         [this,generation=request_generation_](util::Result<plex::Page> r) {
             if(generation!=request_generation_)return;
             loading_ = false;
-            if (!r) { if(r.unauthorized()){ctx_.sign_out();ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));}return; }  // keep what is shown for transient errors
+            if (!r) {error_=r.unauthorized()?"Plex server denied access. Reconnect in Settings.":r.error;return; }  // keep what is shown for transient errors
             items_ = r->items;
             total_ = r->total;
             grid_.set_count(static_cast<int>(items_.size()));

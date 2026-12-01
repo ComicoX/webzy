@@ -32,7 +32,7 @@ find_package(Threads REQUIRED)
 add_library(webzy_core STATIC
   src/net/websocket.cpp src/owp/room_code.cpp src/owp/clock.cpp src/owp/reconcile.cpp src/owp/protocol.cpp src/owp/party.cpp src/owp/matching.cpp src/owp/relay_list.cpp src/watch_together/plex_resolver.cpp src/watch_together/controller.cpp src/screens/party_room.cpp
   src/util/json.cpp src/util/log.cpp src/platform/webos_input.cpp src/media/ass_overlay.cpp
-  src/plex/parse.cpp src/plex/plex_tv.cpp src/plex/plex_server.cpp src/plex/plex_server_livetv.cpp src/plex/plex_server_vod.cpp src/plex/livetv_parse.cpp
+  src/plex/parse.cpp src/plex/connectivity.cpp src/plex/plex_tv.cpp src/plex/plex_server.cpp src/plex/plex_server_livetv.cpp src/plex/plex_server_vod.cpp src/plex/livetv_parse.cpp
   src/app/app.cpp src/app/storage.cpp src/app/settings.cpp src/app/update.cpp
   src/ui/image_cache.cpp src/ui/widgets.cpp src/ui/options_menu.cpp
   src/screens/common.cpp src/screens/boot_login.cpp src/screens/profile.cpp src/screens/home.cpp src/screens/library.cpp

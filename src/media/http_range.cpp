@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/http_range.h"
 #include <curl/curl.h>
+#include "net/plex_direct_resolve.h"
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -19,13 +20,13 @@ bool integer(std::string_view s,int64_t& out){
 }
 }
 struct HttpRange::Impl {
-    CURL* curl=nullptr;
+    CURL* curl=nullptr;curl_slist* resolve_hosts=nullptr;
     std::function<bool()> cancel;
     std::string error;
     std::vector<unsigned char> cache;
     int64_t offset=0,total=-1,base=-1,first=-1,last=-1,reported=-1;
     bool duplicate=false,invalid=false;
-    ~Impl(){if(curl)curl_easy_cleanup(curl);}
+    ~Impl(){if(curl)curl_easy_cleanup(curl);curl_slist_free_all(resolve_hosts);}
     bool cancelled() const noexcept {try{return cancel&&cancel();}catch(...){return true;}}
     static int progress(void* self,curl_off_t,curl_off_t,curl_off_t,curl_off_t){return static_cast<Impl*>(self)->cancelled()?1:0;}
     static size_t body(char* data,size_t n,size_t m,void* self){
@@ -76,6 +77,10 @@ bool HttpRange::open(const std::string& url,std::function<bool()> cancel){
     p_=std::make_unique<Impl>();auto& p=*p_;p.cancel=std::move(cancel);
     if((url.rfind("https://",0)!=0&&url.rfind("http://",0)!=0)||url.find('\0')!=url.npos||url.find_first_of("\r\n\t")!=url.npos){p.error="invalid HTTP media URL";return false;}
     p.curl=curl_easy_init();if(!p.curl){p.error="curl initialization failed";return false;}
+    if(auto mapping=net::plex_direct_lan_resolve(url)){
+        p.resolve_hosts=curl_slist_append(nullptr,mapping->c_str());
+        if(p.resolve_hosts)curl_easy_setopt(p.curl,CURLOPT_RESOLVE,p.resolve_hosts);
+    }
     curl_easy_setopt(p.curl,CURLOPT_URL,url.c_str());
     // No redirects: never send a Plex token to a new origin or downgrade TLS.
     curl_easy_setopt(p.curl,CURLOPT_FOLLOWLOCATION,0L);

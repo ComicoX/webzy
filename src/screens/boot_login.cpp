@@ -8,14 +8,6 @@
 namespace screens {
 using namespace ui;
 
-namespace {
-struct BootResult {
-    std::shared_ptr<plex::PlexServer> server;
-    std::string server_id, error;
-    bool unauthorized = false;
-};
-}  // namespace
-
 // ---------------------------------------------------------------- Boot
 void BootScreen::on_enter() {
     if (ctx_.auth.token.empty()) { ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_)); return; }
@@ -25,72 +17,42 @@ void BootScreen::on_enter() {
 void BootScreen::connect() {
     busy_ = true;
     error_.clear();
-    net::IHttpClient* http = &ctx_.http;
-    const plex::ClientIdentity id = ctx_.identity;
-    const std::string token = ctx_.auth.token, preferred = ctx_.auth.server_id;
-    ctx_.exec.async<BootResult>(
-        [http, id, token, preferred] {
-            BootResult r;
-            plex::PlexTv tv(*http, id);
-            auto servers = tv.servers(token);
-            if (!servers) { r.error = servers.error; r.unauthorized = servers.unauthorized(); return r; }
-            if (servers->empty()) { r.error = "No Plex servers found on this account"; return r; }
-            std::vector<plex::ServerInfo> list = *servers;
-            std::stable_partition(list.begin(), list.end(), [&](const plex::ServerInfo& s) { return s.client_identifier == preferred; });
-            std::string last = "no server reachable";
-            for (const auto& si : list) {
-                auto uri = plex::pick_connection(*http, id, si);
-                if (uri) {
-                    r.server = std::make_shared<plex::PlexServer>(*http, id, *uri, si.access_token.empty() ? token : si.access_token, si.name);
-                    r.server_id = si.client_identifier;
-                    return r;
-                }
-                last = si.name + ": " + uri.error;
+    auto* http=&ctx_.http;auto id=ctx_.identity;auto auth=ctx_.auth;auto discover=ctx_.lan_discovery;bool local_only=ctx_.settings.plex_local_only;
+    ctx_.server.reset();ctx_.cloud_status=AppContext::CloudStatus::Unknown;
+    struct Attempt {util::Result<plex::ConnectedPms> result;std::optional<plex::ServerInfo> learned;};
+    ctx_.exec.async<Attempt>(
+        [http,id,auth,discover,local_only]{Attempt a;a.result=plex::connect_pms(*http,id,auth.token,auth.server_id,auth.known_server,auth.manual_endpoint,local_only,discover,&a.learned);return a;},
+        [this](Attempt attempt){auto& result=attempt.result;
+            busy_=false;
+            if(result){
+                auto& s=result->server;auto& route=result->route;
+                if(ctx_.auth.server_id!=s.client_identifier){ctx_.storage.remove("glasshouse-home.json");ctx_.auth.forget_server();}
+                ctx_.auth.server_id=s.client_identifier;ctx_.auth.known_server=s;
+                ctx_.server=std::make_shared<plex::PlexServer>(ctx_.http,ctx_.identity,route.uri,s.access_token,s.name);
+                ctx_.plex_route=route.relay?"Relay":route.local?"Local":"Remote direct";
+                ctx_.save_auth();ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));
+            }else if(result.unauthorized()){
+                ctx_.sign_out();ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_));
+            }else{
+                if(attempt.learned){if(ctx_.auth.server_id!=attempt.learned->client_identifier)ctx_.auth.forget_server();ctx_.auth.server_id=attempt.learned->client_identifier;ctx_.auth.known_server=std::move(attempt.learned);ctx_.save_auth();}
+                error_=result.error;
             }
-            r.error = last;
-            return r;
-        },
-        [this](BootResult r) {
-            busy_ = false;
-            if (r.server) {
-                ctx_.server = r.server;
-                if(ctx_.auth.server_id!=r.server_id)ctx_.storage.remove("glasshouse-home.json");
-                ctx_.auth.server_id = r.server_id;
-                ctx_.save_auth();
-                ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));
-            } else if (r.unauthorized) {
-                WLOG_W("saved token rejected; signing out");
-                ctx_.sign_out();
-                ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_));
-            } else {
-                WLOG_W("connect failed: %s", r.error.c_str());
-                error_ = r.error;
-            }
-        },
-        life_);
+        },life_);
 }
-
-void BootScreen::on_key(Key k) {
-    if (busy_) return;
-    if (k == Key::Ok) connect();
-    if (k == Key::Back) {  // sign out
-        ctx_.sign_out();
-        ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_));
-    }
+void BootScreen::on_key(Key k){
+    if(busy_)return;
+    if(k==Key::Left||k==Key::Right)focus_=1-focus_;
+    if(k==Key::Green||(k==Key::Ok&&focus_==1)){ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_,true));return;}
+    if(k==Key::Ok)connect();
+    if(k==Key::Back)ctx_.quit=true;
 }
-
-void BootScreen::draw(IRenderer& r) {
-    draw_background(r);
-    add_hit({0, 0, kScreenW, kScreenH}, 0);  // a click retries when an error is shown
-    draw_header(r, "Webzy");
-    if (!error_.empty()) {
-        r.draw_text("Could not connect", kScreenW / 2, 400, 52, theme::kText, Align::Center);
-        int y = 480;
-        for (const auto& l : wrap_text(r, error_, 32, 1400, 3)) { r.draw_text(l, kScreenW / 2, y, 32, theme::kTextDim, Align::Center); y += 44; }
-        r.draw_text("OK: retry     Back: sign out", kScreenW / 2, 700, 32, theme::kAccent, Align::Center);
-    } else {
-        r.draw_text("Connecting to your Plex server...", kScreenW / 2, 480, 44, theme::kText, Align::Center);
-    }
+void BootScreen::draw(IRenderer& r){
+    draw_background(r);draw_header(r,"Webzy");
+    if(!error_.empty()){
+        r.draw_text("Could not connect",960,360,52,theme::kText,Align::Center);
+        int y=445;for(auto& l:wrap_text(r,error_,32,1400,3)){r.draw_text(l,960,y,32,theme::kTextDim,Align::Center);y+=44;}
+        Rect retry{480,640,460,80},settings{960,640,480,80};draw_button(r,retry,"Retry",focus_==0);draw_button(r,settings,"Connection settings",focus_==1);add_hit(retry,0);add_hit(settings,1);
+    }else r.draw_text("Connecting to your Plex server...",960,480,44,theme::kText,Align::Center);
 }
 
 // ---------------------------------------------------------------- Login
@@ -128,6 +90,7 @@ void LoginScreen::update(int dt_ms) {
                     if (r->state == plex::PinState::Claimed) {
                         ctx_.storage.remove("glasshouse-home.json");
                         ctx_.storage.remove("preferred-versions.json");
+                        ctx_.auth.forget_server();ctx_.auth.server_id.clear();
                         ctx_.auth.token = r->token;
                         ctx_.auth.account_token = r->token;
                         ctx_.auth.profile_uuid.clear();

@@ -1,4 +1,5 @@
 #include "net/curl_http.h"
+#include "net/plex_direct_resolve.h"
 
 #include <curl/curl.h>
 
@@ -36,6 +37,11 @@ HttpResponse CurlHttp::send(const HttpRequest& req) {
     for (const auto& [k, v] : req.headers) hdrs = curl_slist_append(hdrs, (k + ": " + v).c_str());
 
     curl_easy_setopt(h, CURLOPT_URL, req.url.c_str());
+    curl_slist* resolve=nullptr;
+    if(auto mapping=plex_direct_lan_resolve(req.url)){
+        resolve=curl_slist_append(nullptr,mapping->c_str());
+        if(resolve)curl_easy_setopt(h,CURLOPT_RESOLVE,resolve);
+    }
     if (const char* ca = std::getenv("SSL_CERT_FILE"); ca && *ca) curl_easy_setopt(h, CURLOPT_CAINFO, ca);
     curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 2L);
@@ -86,6 +92,7 @@ HttpResponse CurlHttp::send(const HttpRequest& req) {
                out.error.empty() ? std::to_string(out.status).c_str() : out.error.c_str(), ms, out.body.size());
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(h);
+    curl_slist_free_all(resolve);
     return out;
 }
 

@@ -64,12 +64,7 @@ void HomeScreen::load_dvr_availability() {
 }
 
 void HomeScreen::handle_error(const std::string& err, bool unauthorized) {
-    if (unauthorized) {  // token revoked or expired: sign in again
-        WLOG_W("home: token rejected; signing out");
-        ctx_.sign_out();
-        ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));
-        return;
-    }
+    if(unauthorized){error_="Plex server denied access. Reconnect in Settings.";return;}
     error_ = err;
 }
 
@@ -203,7 +198,7 @@ std::optional<plex::MediaItem> HomeScreen::glasshouse_item(const std::string& id
 }
 void HomeScreen::load_cloud_shelves(){
     auto tv=ctx_.tv;auto token=ctx_.auth.token;
-    ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token]()mutable{return tv.discover(token);},[this](auto r){if(r)replace_shelf_group(std::move(*r),0);},life_);
+    ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token]()mutable{return tv.discover(token);},[this](auto r){ctx_.cloud_status=r?AppContext::CloudStatus::Available:AppContext::CloudStatus::Unavailable;if(r)replace_shelf_group(std::move(*r),0);else replace_shelf_group({},0);},life_);
 }
 std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     std::vector<Tile> t;
@@ -306,6 +301,7 @@ void HomeScreen::draw(IRenderer& r) {
     add_hit(menu,9500);r.draw_text("webzy",kMargin+92,37,42,theme::kText);
     std::string right=ctx_.settings.show_home_server&&ctx_.server?ctx_.server->name():std::string();
     if(!ctx_.auth.profile_name.empty())right+=(right.empty()?"":"  /  ")+ctx_.auth.profile_name;
+    if(ctx_.cloud_status==AppContext::CloudStatus::Unavailable)right+=(right.empty()?"":"  /  ")+std::string("Plex cloud unavailable");
     r.draw_text(right,kScreenW-kMargin,48,25,theme::kTextDim,Align::Right,1100);
     if(ctx_.update_release&&ctx_.update_release->available)r.draw_text("Update available · Settings",kScreenW-kMargin,82,22,theme::kAccent,Align::Right,600);
     if(featured&&visible_rows<3){

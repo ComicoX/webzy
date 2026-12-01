@@ -82,6 +82,10 @@ Enable Allow sleep timer in Playback settings to show the clock button before In
 - Record opens recording options for the current program. In the guide, Yellow opens program options; OK on a future program opens recording options.
 - Recordings → Manage rule edits preferences, priority or deletes a rule. History and Calendar show server-reported events. Select Schedule recording or Save changes to commit recording options.
 
+## Plex connections
+
+Settings → Account → Reconnect to Plex retries the connection. Local connections only disables remote direct and Relay fallback. Plex server address opens the address editor; Green saves and Back cancels. Clear the address and save to restore automatic discovery. Leave an active room before changing connections.
+
 ## Software updates
 
 Settings → Account → Software update checks manually. Check for updates at startup toggles automatic checks. Confirm Yes to install an available update; No or Back cancels. The installed version appears in Settings. See [updates](releases.md#update-behavior).

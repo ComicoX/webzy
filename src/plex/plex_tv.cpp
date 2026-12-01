@@ -93,6 +93,7 @@ util::Result<PinStatus> PlexTv::check_pin(int64_t pin_id) {
 util::Result<std::vector<ServerInfo>> PlexTv::servers(const std::string& token, net::Cancelled cancelled) {
     net::HttpRequest rq;
     rq.url = std::string(kApi) + "/resources?includeHttps=1&includeRelay=1&includeIPv6=1";
+    rq.timeout_ms=5000;rq.follow_redirects=false;rq.max_body_bytes=2*1024*1024;
     rq.cancelled=std::move(cancelled);
     rq.headers = common_headers(id_, token);
     auto r = http_.send(rq);
@@ -153,7 +154,7 @@ util::Result<std::string> PlexTv::switch_user(const std::string& account_token, 
 util::Result<util::Json> PlexTv::cloud_request(const std::string& token,const std::string& path,const util::Params& params,const std::string& method,net::Cancelled cancelled){
     using R=util::Result<util::Json>;
     if(token.empty()||path.empty()||path.front()!='/'||path.starts_with("//")||path.find_first_of("\\?#\r\n")!=std::string::npos)return R::fail("Invalid Discover request");
-    net::HttpRequest rq;rq.url=util::with_query("https://discover.provider.plex.tv"+path,params);rq.method=method;rq.headers=common_headers(id_,token);rq.follow_redirects=false;rq.max_body_bytes=4*1024*1024;rq.cancelled=std::move(cancelled);
+    net::HttpRequest rq;rq.url=util::with_query("https://discover.provider.plex.tv"+path,params);rq.method=method;rq.headers=common_headers(id_,token);rq.follow_redirects=false;rq.timeout_ms=5000;rq.max_body_bytes=4*1024*1024;rq.cancelled=std::move(cancelled);
     auto resp=http_.send(rq);if(!resp.ok())return http_fail<util::Json>(resp);
     if(resp.body.empty()&&method=="PUT")return R::ok(util::Json::object());
     auto j=util::parse_json(resp.body);return j&&j->is_object()?R::ok(std::move(*j)):R::fail("Invalid Discover response");

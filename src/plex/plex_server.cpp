@@ -27,6 +27,7 @@ Result<Json> PlexServer::get_json(const std::string& path, const util::Params& q
     net::HttpRequest rq;
     rq.url = util::with_query(base_ + path, q);
     rq.headers = common_headers(id_, token_);
+    rq.follow_redirects=false;
     rq.cancelled = std::move(cancelled);
     rq.max_body_bytes=max_body_bytes;
     auto r = http_.send(rq);

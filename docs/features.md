@@ -2,6 +2,14 @@
 
 Webzy supports Plex on compatible rooted LG webOS 25 TVs and Linux x86-64. Emby and Jellyfin are not supported in this build.
 
+## Plex connections
+
+Webzy tries local servers first, then remote direct connections and Relay. After online authorization, saved server details allow startup without internet while the PMS is reachable. Library browsing, local search, artwork, playback, server transcoding and progress use that connection.
+
+Settings → Account contains the connection status, **Plex server address**, **Local connections only** and **Reconnect to Plex**. Enter a trusted private IP (for example `192.168.1.10:32400`) or HTTPS origin for your authorized server; clear the field for automatic discovery. HTTP is unencrypted and only works if PMS permits it. LAN discovery refreshes known secure Plex addresses; it does not authorize new servers. HTTPS always requires a valid certificate. Native webOS streaming and Webzy API/artwork requests can resolve private IPv4 `plex.direct` hostnames from the encoded LAN address without public DNS. Desktop libmpv streaming still needs working DNS for HTTPS hostnames.
+
+Initial sign-in, switching profiles, Discover, Watchlist and other cloud services need internet. Watch history offline requires a verified account ID or known owner account. Reconnect from Settings or the startup error screen; Webzy does not switch routes during playback. Local-only mode limits PMS connections, not cloud features. It restricts room matching to the selected local server.
+
 ## Browsing
 
 - Plex sign-in, managed profiles, libraries, search, Discover and Watchlist.

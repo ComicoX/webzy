@@ -23,6 +23,10 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 - Share remote, pointer and keyboard navigation. Restore focus when returning to a screen; avoid moving visible cards on hover.
 - Keep the platform playback interface separate from Plex and room logic. Playback test doubles belong in tests only.
 
+## Plex connections
+
+`src/plex/connectivity.*` selects local, remote direct or Relay endpoints. Saved server details are scoped to the current account/profile and stored in owner-only auth state. Match PMS identity and verify library access before creating a client. LAN replies are hints, not authorization. Reconnect replaces the screen stack; existing playback sources are never redirected mid-session.
+
 ## Artwork and browsing
 
 `ui::ImageCache` bounds textures (160 / 48 MiB by default), failed records (512), concurrent requests and the disk cache (128 MiB). Texture creation and destruction run on the rendering thread. Visible artwork has priority over prefetch.

@@ -39,6 +39,7 @@ struct PlaybackSettings {
     webzy::SubtitleStyle subtitle_style;
     int audio_boost = 100;
     bool auto_check_updates = true;
+    bool plex_local_only = false;
     bool allow_audio_downmix = true;
     // 0 = Off, 1 = Manual, 2 = Automatic, 3= Automatic execpt first episode in season
     bool cinema_trailers = false;

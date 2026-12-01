@@ -65,6 +65,7 @@ void ProfileScreen::submit_switch(const std::string& pin) {
                 ctx_.auth.profile_uuid = users_[target_].uuid;
                 ctx_.auth.profile_name = users_[target_].name;
                 ctx_.auth.server_id.clear();  // another profile may see different servers
+                ctx_.auth.forget_server();
                 ctx_.save_auth();
                 WLOG_I("switched to profile '%s'", users_[target_].name.c_str());
                 proceed();

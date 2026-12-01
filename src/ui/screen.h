@@ -77,6 +77,11 @@ struct AppContext {
     bool update_check_started=false,update_install_submitted=false;
     bool startup_update_prompt=false, update_prompt_handled=false, restart_after_update=false;
     std::shared_ptr<plex::PlexServer> server;  // set once a connection has been verified
+    plex::LanDiscovery lan_discovery;
+    std::string plex_route;
+    enum class CloudStatus { Unknown, Available, Unavailable };
+    CloudStatus cloud_status=CloudStatus::Unknown;
+    std::string connection_label() const { return server?plex_route:"Disconnected"; }
     net::WebSocketClient::TransportFactory party_transport;
     std::string party_relay;
     std::unique_ptr<watch_together::Controller> watch;
@@ -94,7 +99,8 @@ struct AppContext {
         storage.remove("last-live-channel.json");
         storage.remove("preferred-versions.json");
         auth.token.clear(); auth.account_token.clear(); auth.server_id.clear();
-        auth.profile_uuid.clear(); auth.profile_name.clear();
+        auth.profile_uuid.clear(); auth.profile_name.clear(); auth.forget_server();
+        plex_route.clear();cloud_status=CloudStatus::Unknown;
         server.reset();
         save_auth();
     }

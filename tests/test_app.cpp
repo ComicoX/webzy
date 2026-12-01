@@ -71,7 +71,7 @@ struct Rig {
         http.on("POST", "/api/v2/pins", 201, R"({"id":777,"code":"AB12"})");
         http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":null})");
         http.on("GET", "/resources", 200, kResources);
-        http.on("GET", "/identity", 200, "{}");
+        http.on("GET", "/identity", 200, R"({"MediaContainer":{"machineIdentifier":"srv-1"}})");
         http.on("GET", "/library/sections", 200, kSections);
         http.on("GET", "discover.provider.plex.tv/library/sections", 404, "not found");
         http.on("GET", "/library/sections/1/all", 200, kMovies);
@@ -1291,6 +1291,27 @@ void test_unified_keyboard_search(){
     t.key(Key::Ok);t.tick();CHECK(t.shows("Full cloud synopsis")&&t.shows_part("R")&&t.shows("Add to Watchlist"),"unowned search result opens cloud details");
 }
 
+void test_offline_plex_restart(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();CHECK(ctx.auth.known_server&&ctx.plex_route=="Local","first connection saves authorized endpoints");
+    auto stored=app::load_auth(t.storage);CHECK(stored.known_server&&stored.known_server->access_token=="srvtok","server credential persisted for active profile");
+    t.http.fail("plex.tv");t.http.fail("discover.provider.plex.tv");int resources=t.http.count("/resources");
+    t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();for(int i=0;i<5;++i)t.tick();
+    CHECK(t.shows("Continue Watching")&&t.shows_part("Plex cloud unavailable")&&t.app->context().plex_route=="Local"&&t.http.count("/resources")==resources,"offline restart reaches local home without cloud resources");
+    auto& offline=t.app->context();offline.nav.push(std::make_unique<screens::SearchScreen>(offline));t.tick();t.app->top()->on_text("alp");t.tick(700);t.tick();CHECK(t.shows("Alpha"),"local search still returns results offline");
+    t.key(Key::Back);t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);t.tick();CHECK(t.shows("Resume from 2:00"),"offline local metadata loads");
+    t.key(Key::Ok);t.tick(1000);CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.player.last_url.starts_with(offline.server->base_url()+"/")&&t.http.count("/:/timeline")>0,"offline playback and progress stay on selected local PMS");
+    t.key(Key::Back);t.key(Key::Back);
+    // Existing settings editor works for an authorized PMS, including replacement and cancel.
+    offline.set_desktop_fullscreen=[](bool){return true;};offline.settings.desktop_onscreen_keyboard=false;
+    offline.nav.push(std::make_unique<screens::SettingsScreen>(offline));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Plex server address")&&t.app->top()->wants_text_input(),"manual endpoint uses physical keyboard preference");
+    t.app->top()->on_text("192.168.1.9");t.key(Key::Back);CHECK(offline.auth.manual_endpoint.empty(),"manual endpoint cancel leaves saved connection unchanged");
+    t.key(Key::Ok);t.app->top()->on_text("192.168.1.9");
+    t.http.on("GET","http://192.168.1.9:32400/identity",200,R"({"MediaContainer":{"machineIdentifier":"srv-1"}})");t.http.on("GET","http://192.168.1.9:32400/library/sections",200,kSections);
+    t.key(Key::Green);for(int i=0;i<5;++i)t.tick();CHECK(offline.auth.manual_endpoint=="http://192.168.1.9:32400"&&offline.server&&offline.server->base_url()==offline.auth.manual_endpoint,"manual endpoint saves and reconnects locally");
+    offline.sign_out();CHECK(!app::load_auth(t.storage).known_server,"sign out removes cached PMS token");
+}
+
 void test_expired_token_and_signout() {
     {
         Rig t;
@@ -1515,7 +1536,7 @@ void test_personal_ratings_history(){
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.http.count("removeFromContinueWatching")==1&&t.http.count("scrobble")==0,"remove from Continue Watching preserves watched state");
     t.http.on("GET","/status/sessions/history/all",200,R"({"MediaContainer":{"totalSize":3,"Metadata":[{"ratingKey":"991","type":"movie","title":"History movie","viewedAt":1700000000,"accountID":1},{"ratingKey":"992","type":"episode","title":"History episode","viewedAt":1699999999,"accountID":1},{"ratingKey":"993","type":"movie","title":"Foreign title","viewedAt":1699999998,"accountID":2}]}})");
-    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<5;++i)t.key(Key::Down);
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<2;++i)t.key(Key::Down);
     CHECK(t.shows("Watch history"),"account settings includes history");t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
     CHECK(t.shows("History movie")&&t.shows("History episode")&&!t.shows("Foreign title"),"history displays only active account movies and episodes");
     t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows("History movie")&&!t.shows("History episode"),"movie filter applies to loaded history");
@@ -2671,7 +2692,7 @@ void test_threaded_home() {
     app::MemoryStorage storage;
     webzy::MockPlaybackEngine player{1000};
     http.on("GET", "/resources", 200, kResources);
-    http.on("GET", "/identity", 200, "{}");
+    http.on("GET", "/identity", 200, R"({"MediaContainer":{"machineIdentifier":"srv-1"}})");
     http.on("GET", "/library/sections", 200, kSections);
         http.on("GET", "discover.provider.plex.tv/library/sections", 404, "not found");
     http.on("GET", "/hubs?", 200, kHubs);
@@ -2763,6 +2784,7 @@ void run_app_tests() {
     test_live_tv_flow();
     test_guide_filters_and_favorite_order();
     test_watched_flow();
+    test_offline_plex_restart();
     test_expired_token_and_signout();
     test_image_cache_eviction();
     std::printf("app flow tests done\n");

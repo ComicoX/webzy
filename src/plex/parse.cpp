@@ -267,7 +267,7 @@ std::vector<ServerInfo> parse_resources(const Json& root) {
             conn.relay = c.get("relay").as_bool();
             if (!conn.uri.empty()) s.connections.push_back(std::move(conn));
         }
-        if (!s.client_identifier.empty() && !s.connections.empty()) out.push_back(std::move(s));
+        if (!s.client_identifier.empty()) out.push_back(std::move(s));
     }
     return out;
 }

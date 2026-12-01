@@ -63,8 +63,18 @@ size_t lang_index(const std::string& code) {
 }
 }  // namespace
 
+void SettingsScreen::reconnect(){
+    if(ctx_.watch&&ctx_.watch->active())return;
+    ctx_.watch.reset();ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));
+}
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
+    if(row_==marker_row()+14){
+        if(!ctx_.auth.known_server||(ctx_.watch&&ctx_.watch->active()))return;
+        editing_pms_=true;editing_relay_=true;relay_edit_=ctx_.auth.manual_endpoint;relay_replace_=!relay_edit_.empty();relay_cursor_=relay_edit_.size();relay_shift_=false;relay_input_rejected_=false;relay_key_=relay_keyboard_visible()?10:45;relay_error_.clear();return;
+    }
+    if(row_==marker_row()+15){if(ctx_.watch&&ctx_.watch->active())return;st.plex_local_only=!st.plex_local_only;ctx_.save_settings();reconnect();return;}
+    if(row_==marker_row()+16){reconnect();return;}
     if(row_==this->marker_row()+13){subtitle_appearance_.open();return;}
     const int marker_row=relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater());
     if(row_==marker_row+8){st.cinema_trailers=!st.cinema_trailers;ctx_.save_settings();return;}
@@ -101,7 +111,7 @@ void SettingsScreen::change(int dir) {
         ctx_.save_settings();return;
     }
     if(row_==relay_row()) {
-        editing_relay_=true; relay_edit_=owp::relay_display_address(ctx_.party_relay); relay_replace_=!relay_edit_.empty(); relay_cursor_=relay_edit_.size(); relay_shift_=false; relay_input_rejected_=false; relay_key_=relay_keyboard_visible()?10:45; relay_error_.clear(); return;
+        editing_pms_=false;editing_relay_=true; relay_edit_=owp::relay_display_address(ctx_.party_relay); relay_replace_=!relay_edit_.empty(); relay_cursor_=relay_edit_.size(); relay_shift_=false; relay_input_rejected_=false; relay_key_=relay_keyboard_visible()?10:45; relay_error_.clear(); return;
     }
     if(row_==5+bool(ctx_.set_desktop_fullscreen) && ctx_.set_desktop_hwdec){
         st.desktop_hwdec=!st.desktop_hwdec; ctx_.set_desktop_hwdec(st.desktop_hwdec); ctx_.save_settings(); return;
@@ -154,17 +164,18 @@ void SettingsScreen::on_text(const std::string& text){
 }
 std::vector<int> SettingsScreen::group_rows() const {
     const int rr=relay_row();
+    if(connection_only_)return {marker_row()+14,marker_row()+15,marker_row()+16,rr+6+bool(ctx_.set_desktop_fullscreen)};
     switch(group_){
         case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+12);rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,marker_row()+13};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
         case 4:return {rr};
-        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(marker_row()+7);return rows;}
+        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(marker_row()+7);rows.push_back(marker_row()+14);rows.push_back(marker_row()+15);rows.push_back(marker_row()+16);return rows;}
         default:return {};
     }
 }
-void SettingsScreen::select_group(int group){group=std::clamp(group,0,5);if(group==group_)return;group_=group;setting_first_=0;auto rows=group_rows();row_=rows.empty()?-1:rows.front();}
+void SettingsScreen::select_group(int group){if(connection_only_)return;group=std::clamp(group,0,5);if(group==group_)return;group_=group;setting_first_=0;auto rows=group_rows();row_=rows.empty()?-1:rows.front();}
 void SettingsScreen::focus_hit(int id){
     if(subtitle_appearance_.is_open()){subtitle_appearance_.hover(id);return;}
     if(profile_setting_>=0){if(id>=600&&id<=600+int(profiles_.size()))profile_setting_=id-600;return;}
@@ -172,7 +183,7 @@ void SettingsScreen::focus_hit(int id){
     if(editing_relay_){if(id>=100&&id<=145)relay_key_=id-100;return;}
     if(signout_choice_>=0){if(id==400||id==401)signout_choice_=id-400;return;}
     if(language_choice_>=0){if(id>=300&&id<300+int(row_==marker_row()+9?6:row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():app::language_options().size()))language_choice_=id-300;return;}
-    if(id>=200&&id<206){select_group(id-200);group_focus_=true;return;}
+    if(id>=200&&id<206){if(connection_only_)return;select_group(id-200);group_focus_=true;return;}
     auto rows=group_rows();if(std::find(rows.begin(),rows.end(),id)!=rows.end()){row_=id;group_focus_=false;}
 }
 void SettingsScreen::on_key(Key k) {
@@ -220,6 +231,11 @@ void SettingsScreen::on_key(Key k) {
             else if(relay_key_==relay_cancel)editing_relay_=false;
             else if(relay_key_==relay_save){
                 if(relay_input_rejected_)return;
+                if(editing_pms_){
+                    auto endpoint=relay_edit_.empty()?std::optional<std::string>(std::string{}):plex::normalize_pms_origin(relay_edit_,true);
+                    if(!endpoint){relay_error_="Enter a private IPv4 address or HTTPS origin.";return;}
+                    ctx_.auth.manual_endpoint=*endpoint;ctx_.save_auth();editing_relay_=false;editing_pms_=false;reconnect();return;
+                }
                 auto normalized=owp::normalize_relay_address(relay_edit_);
                 if(!normalized){relay_error_="Enter a valid secure relay host or HTTPS address.";return;}
                 if(ctx_.watch&&ctx_.watch->active()&&*normalized!=ctx_.party_relay){relay_error_="Leave the current room before changing relay.";return;}
@@ -246,7 +262,7 @@ void SettingsScreen::on_key(Key k) {
     }
     auto rows=group_rows();auto it=std::find(rows.begin(),rows.end(),row_);
     if(k==Key::Back){ctx_.nav.pop();return;}
-    if(k==Key::Left){group_focus_=true;return;}
+    if(k==Key::Left){if(!connection_only_)group_focus_=true;return;}
     if(it==rows.end())return;
     if(k==Key::Up&&it!=rows.begin())row_=*std::prev(it);
     if(k==Key::Down&&std::next(it)!=rows.end())row_=*std::next(it);
@@ -263,8 +279,8 @@ void SettingsScreen::draw(IRenderer& r) {
         const bool keyboard=relay_keyboard_visible();
         const Rect panel{340,keyboard?126:300,1240,keyboard?830:470};
         r.fill_round_rect(panel,24,theme::kPanel);
-        r.draw_text("Watch Together relay",panel.x+48,panel.y+28,40,theme::kText);
-        r.draw_text("Enter your trusted relay address",panel.x+48,panel.y+85,27,theme::kTextDim);
+        r.draw_text(editing_pms_?"Plex server address":"Watch Together relay",panel.x+48,panel.y+28,40,theme::kText);
+        r.draw_text(editing_pms_?"Enter the address of your authorized server":"Enter your trusted relay address",panel.x+48,panel.y+85,27,theme::kTextDim);
         const Rect field{panel.x+48,panel.y+135,panel.w-96,76};
         r.fill_round_rect(field,12,theme::kPanelLight);
         if(relay_replace_)r.fill_round_rect({field.x+10,field.y+10,field.w-20,field.h-20},8,{65,57,38,255});
@@ -276,13 +292,13 @@ void SettingsScreen::draw(IRenderer& r) {
         while(last>relay_cursor_&&r.text_width(std::string_view(relay_edit_).substr(first,last-first),32)>room)--last;
         const std::string value=(first?"…":"")+relay_edit_.substr(first,last-first)+(last<relay_edit_.size()?"…":"");
         const int text_x=field.x+24;
-        r.draw_text(value.empty()?"relay.example":value,text_x,field.y+19,32,value.empty()?theme::kTextDim:theme::kText,Align::Left,field.w-48);
+        r.draw_text(value.empty()?(editing_pms_?"192.168.1.10:32400":"relay.example"):value,text_x,field.y+19,32,value.empty()?theme::kTextDim:theme::kText,Align::Left,field.w-48);
         if(relay_key_==relay_field){
             r.fill_round_rect({field.x,field.y+12,4,field.h-24},2,theme::kAccent);
             if(!relay_replace_){const int caret=text_x+r.text_width((first?"…":"")+relay_edit_.substr(first,relay_cursor_-first),32);r.fill_rect({caret,field.y+16,2,43},theme::kAccent);}
         }
         add_hit(field,100+relay_field);
-        r.draw_text(relay_error_.empty()?"Secure WebSocket endpoint is added automatically. Empty disables Watch Together.":relay_error_,panel.x+48,panel.y+224,25,relay_error_.empty()?theme::kTextDim:theme::kAccent,Align::Left,panel.w-96);
+        r.draw_text(relay_error_.empty()?(editing_pms_?"Use HTTPS or a trusted private IP. Empty restores automatic discovery.":"Secure WebSocket endpoint is added automatically. Empty disables Watch Together."):relay_error_,panel.x+48,panel.y+224,25,relay_error_.empty()?theme::kTextDim:theme::kAccent,Align::Left,panel.w-96);
         if(keyboard){
             for(int i=0;i<40;++i){Rect rc{panel.x+48+(i%10)*115,panel.y+292+(i/10)*86,106,74};draw_button(r,rc,std::string(1,relay_character(i,relay_shift_)),i==relay_key_);add_hit(rc,100+i);}
         }
@@ -337,8 +353,12 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Post-play recommendations",st.post_play_recommendations?"On":"Off","Show related titles after a movie or the final episode of a series."});
     rows.push_back({"Allow sleep timer",st.allow_sleep_timer?"On":"Off","Show the sleep timer button in playback controls. When Off, sleep timers are unavailable."});
     rows.push_back({"Subtitle appearance","Customize","Text size, fonts, colors, background, outline, shadow and positioning with a live preview."});
+    const bool room=ctx_.watch&&ctx_.watch->active();
+    rows.push_back({"Plex server address",room?"Leave room first":!ctx_.auth.known_server?"Sign in online first":ctx_.auth.manual_endpoint.empty()?"Automatic":ctx_.auth.manual_endpoint,"Optional address for your previously authorized server. HTTP on a private IP sends your server token without encryption."});
+    rows.push_back({"Local connections only",st.plex_local_only?"On":"Off","Restrict PMS connections to local routes. Changing this reconnects the app."});
+    rows.push_back({"Reconnect to Plex",room?"Leave room first":ctx_.connection_label(),"Reconnect using local discovery and saved endpoints. No active room may be interrupted."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
-    const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profile, history and software"};
+    const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profile, connection, history and software"};
     r.fill_round_rect({kMargin-12,150,398,620},22,theme::kPanel);
     for(int i=0;i<6;++i){
         Rect rc{kMargin,180+i*100,374,84};
@@ -360,6 +380,7 @@ void SettingsScreen::draw(IRenderer& r) {
     const int cinema_row=marker_row()+8;
     r.draw_text(groups[group_],510,152,42,theme::kText);
     r.draw_text(descriptions[group_],510,205,25,theme::kTextDim);
+    if(group_==5){const auto cloud=ctx_.cloud_status==AppContext::CloudStatus::Available?"Cloud available":ctx_.cloud_status==AppContext::CloudStatus::Unavailable?"Cloud unavailable":"Cloud not checked";r.draw_text(ctx_.connection_label()+" · "+cloud,1810,205,24,theme::kTextDim,Align::Right,660);}
     r.draw_text(ids.empty()?"":std::to_string(selected_index+1)+" / "+std::to_string(ids.size()),1810,164,24,theme::kTextDim,Align::Right);
     r.fill_round_rect({500,start_y,1310,step*std::max(1,end-first_setting)},20,theme::kPanel);
     for(int n=first_setting;n<end;++n){
@@ -423,7 +444,8 @@ void WatchHistoryScreen::load(int start){
     if(account_>0){fetch(start,account_);return;}
     auto tv=ctx_.tv;auto token=ctx_.auth.token;auto server=ctx_.auth.server_id;auto profile=ctx_.auth.profile_uuid;
     ctx_.exec.async<util::Result<int64_t>>([tv,token,server,profile]()mutable{return tv.history_account(token,server,profile);},[this,start](auto result){
-        if(!result){busy_=false;error_="Watch history unavailable: "+result.error;return;}account_=*result;fetch(start,account_);
+        if(!result){const bool unavailable=result.error.starts_with("network:")||result.http_status>=500;
+            if(unavailable){auto cached=ctx_.auth.history_account;if(!cached&&ctx_.auth.known_server&&ctx_.auth.known_server->owned&&ctx_.auth.profile_uuid.empty())cached=1;if(cached>0){account_=cached;fetch(start,account_);return;}}busy_=false;error_="Watch history unavailable: "+result.error;return;}account_=*result;ctx_.auth.history_account=account_;ctx_.save_auth();fetch(start,account_);
     },life_);
 }
 void WatchHistoryScreen::fetch(int start,int64_t account){

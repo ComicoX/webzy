@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/hls_stream.h"
 #include <curl/curl.h>
+#include "net/plex_direct_resolve.h"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -58,9 +59,9 @@ bool parse(const std::vector<unsigned char>& bytes,Playlist& p){
 }
 }
 struct HlsStream::Impl {
-    CURL* curl=nullptr;std::function<bool()> cancel;std::string err,root,playlist,auth;
+    CURL* curl=nullptr;curl_slist* resolve_hosts=nullptr;std::function<bool()> cancel;std::string err,root,playlist,auth;
     Playlist list;int64_t next=-1;std::vector<unsigned char> bytes;size_t offset=0,limit=0;
-    ~Impl(){if(curl)curl_easy_cleanup(curl);}
+    ~Impl(){if(curl)curl_easy_cleanup(curl);curl_slist_free_all(resolve_hosts);}
     bool cancelled()const noexcept{try{return cancel&&cancel();}catch(...){return true;}}
     static int progress(void* p,curl_off_t,curl_off_t,curl_off_t,curl_off_t){return static_cast<Impl*>(p)->cancelled()?1:0;}
     static size_t write(char* data,size_t a,size_t b,void* ptr){auto& p=*static_cast<Impl*>(ptr);if(a&&b>SIZE_MAX/a)return 0;auto n=a*b;if(p.cancelled()||n>p.limit-p.bytes.size())return 0;try{p.bytes.insert(p.bytes.end(),data,data+n);}catch(...){return 0;}return n;}
@@ -102,6 +103,10 @@ bool HlsStream::open(const std::string& url,std::function<bool()> cancel){
     p_=std::make_unique<Impl>();auto& p=*p_;p.cancel=std::move(cancel);p.root=origin(url);p.playlist=url;p.auth=token(url);
     if(p.root.empty()){p.err="invalid HLS source URL";return false;}
     p.curl=curl_easy_init();if(!p.curl){p.err="HLS curl initialization failed";return false;}
+    if(auto mapping=net::plex_direct_lan_resolve(url)){
+        p.resolve_hosts=curl_slist_append(nullptr,mapping->c_str());
+        if(p.resolve_hosts)curl_easy_setopt(p.curl,CURLOPT_RESOLVE,p.resolve_hosts);
+    }
     curl_easy_setopt(p.curl,CURLOPT_FOLLOWLOCATION,0L);curl_easy_setopt(p.curl,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(p.curl,CURLOPT_SSL_VERIFYHOST,2L);
     if(const char* ca=std::getenv("SSL_CERT_FILE");ca&&*ca)curl_easy_setopt(p.curl,CURLOPT_CAINFO,ca);
     curl_easy_setopt(p.curl,CURLOPT_NOSIGNAL,1L);curl_easy_setopt(p.curl,CURLOPT_CONNECTTIMEOUT_MS,5000L);curl_easy_setopt(p.curl,CURLOPT_TIMEOUT_MS,15000L);

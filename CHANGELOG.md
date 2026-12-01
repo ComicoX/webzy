@@ -2,6 +2,9 @@
 
 ## 1.0.6
 
+- Prefer local Plex connections and support offline startup, LAN discovery and manual server addresses.
+- Added connection status, reconnect and local-only mode.
+- Simplified documentation.
 - Improved Watch History layout and scrolling.
 - Episode detail shelves and improved card layouts.
 - Redesigned Settings and the Watch Together URL editor.

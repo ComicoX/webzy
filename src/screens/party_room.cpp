@@ -46,7 +46,7 @@ const char* player_label(owp::PlayerState s){switch(s){case owp::PlayerState::Re
 }
 void PartyRoomScreen::on_enter(){
     relay_=ctx_.party_relay;
-    if(!ctx_.watch&&!relay_.empty()&&owp::valid_relay_url(relay_)&&ctx_.server&&ctx_.party_transport)ctx_.watch=std::make_unique<watch_together::Controller>(ctx_.exec,ctx_.http,ctx_.party_transport,std::vector<watch_together::Server>{{ctx_.auth.server_id,ctx_.server}},ctx_.auth.profile_name,watch_together::Controller::Discovery{ctx_.identity,ctx_.auth.token});
+    if(!ctx_.watch&&!relay_.empty()&&owp::valid_relay_url(relay_)&&ctx_.server&&ctx_.party_transport)ctx_.watch=std::make_unique<watch_together::Controller>(ctx_.exec,ctx_.http,ctx_.party_transport,std::vector<watch_together::Server>{{ctx_.auth.server_id,ctx_.server}},ctx_.auth.profile_name,ctx_.settings.plex_local_only?std::optional<watch_together::Controller::Discovery>{}:std::optional<watch_together::Controller::Discovery>{watch_together::Controller::Discovery{ctx_.identity,ctx_.auth.token}});
 }
 std::vector<PartyRoomScreen::Action> PartyRoomScreen::actions(){
     std::vector<Action> a;

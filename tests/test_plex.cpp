@@ -12,6 +12,9 @@
 #include "app/storage.h"
 #include "plex/plex_server.h"
 #include "plex/plex_tv.h"
+#include "plex/connectivity.h"
+#include "app/auth_state.h"
+#include "net/plex_direct_resolve.h"
 
 void run_plex_tests() {
     plex::ClientIdentity id;
@@ -365,6 +368,37 @@ void run_plex_tests() {
         auto none = plex::pick_connection(http2, id, (*servers)[0]);
         CHECK(!none && none.error.find("could not reach") == 0, "all connections down -> error");
         CHECK(http2.log.size() == 3 && http2.log[2].url.find("relay") != std::string::npos, "relay tried last");
+    }
+
+    {
+        CHECK(net::plex_direct_lan_resolve("https://192-168-1-9.abc.plex.direct:32400/library/sections")=="192-168-1-9.abc.plex.direct:32400:192.168.1.9","encoded LAN Plex HTTPS origin resolves without public DNS while preserving hostname");
+        CHECK(net::plex_direct_lan_resolve("https://172-16-2-3.abc.plex.direct/library/parts/1")=="172-16-2-3.abc.plex.direct:443:172.16.2.3","default HTTPS port and private subnet");
+        CHECK(!net::plex_direct_lan_resolve("https://1-2-3-4.abc.plex.direct:32400")&&!net::plex_direct_lan_resolve("https://192-168-1-9.abc.plex.direct.evil:32400")&&!net::plex_direct_lan_resolve("https://relay.plex.direct:8443")&&!net::plex_direct_lan_resolve("http://192-168-1-9.abc.plex.direct:32400")&&!net::plex_direct_lan_resolve("https://user@192-168-1-9.abc.plex.direct:32400"),"DNS hint is restricted to secure encoded private IPv4 Plex hostnames");
+    }
+    // Local-first boot uses previously authorized PMS credentials without plex.tv.
+    {
+        FakeHttp http;auto resources=plex::parse_resources(*util::parse_json(kResources));auto known=resources.front();
+        const auto local=known.connections[1].uri, remote=known.connections[0].uri, relay=known.connections[2].uri;
+        const std::string identity=R"({"MediaContainer":{"machineIdentifier":"srv-1"}})";
+        http.on("GET",local+"/identity",200,identity);http.on("GET",local+"/library/sections",200,kSections);http.fail("plex.tv");
+        auto connected=plex::connect_pms(http,id,"profile-token","srv-1",known,"",false);
+        CHECK(connected&&connected->route.uri==local&&http.count("/resources")==0,"cached local PMS startup does not depend on WAN");
+        CHECK(http.log.size()==2&&FakeHttp::header(http.log[0],"X-Plex-Token").empty()&&FakeHttp::header(http.log[1],"X-Plex-Token")=="srvtok"&&!http.log[1].follow_redirects,"identity before scoped token; no authenticated redirect");
+        app::MemoryStorage storage;app::AuthState auth;auth.client_id="client";auth.token="profile-token";auth.server_id="srv-1";auth.profile_uuid="profile-a";auth.known_server=known;auth.manual_endpoint="http://192.168.1.9:32400";auth.history_account=7;app::save_auth(storage,auth);
+        auto loaded=app::load_auth(storage);CHECK(loaded.known_server&&loaded.known_server->access_token=="srvtok"&&loaded.manual_endpoint==auth.manual_endpoint&&loaded.history_account==7,"scoped connection cache round trip");
+        auto state=util::parse_json(*storage.read("auth.json"));state->set("profileUuid",util::Json::string("profile-b"));storage.write("auth.json",state->dump());CHECK(!app::load_auth(storage).known_server,"other profile cannot restore cached server credentials");
+        auth.forget_server();app::save_auth(storage,auth);CHECK(!app::load_auth(storage).known_server&&storage.read("auth.json")->find("srvtok")==std::string::npos,"forget clears scoped credentials");
+        http.on("GET",local+"/identity",200,R"({"MediaContainer":{"machineIdentifier":"wrong"}})");http.on("GET",remote+"/identity",200,identity);http.on("GET",remote+"/library/sections",200,kSections);http.log.clear();
+        auto fallback=plex::connect_pms(http,id,"profile-token","srv-1",known,"",false);CHECK(fallback&&fallback->route.uri==remote&&http.count(local+"/library/sections")==0,"wrong machine never receives token; remote direct is next fallback");
+        http.log.clear();CHECK(!plex::connect_pms(http,id,"profile-token","srv-1",known,"",true)&&http.count(remote)==0&&http.count(relay)==0,"local-only excludes remote direct and relay");
+        http.fail(remote);http.on("GET",relay+"/identity",200,identity);http.on("GET",relay+"/library/sections",200,kSections);auto relayed=plex::connect_pms(http,id,"profile-token","srv-1",known,"",false);CHECK(relayed&&relayed->route.relay,"relay last when direct unavailable");
+        http.on("GET","/resources",401,"");CHECK(plex::connect_pms(http,id,"profile-token","srv-1",known,"",false).unauthorized(),"explicit cloud rejection prevents cached remote fallback");
+        http.on("GET","http://192.168.1.9:32400/identity",200,"<MediaContainer size=\"0\" machineIdentifier=\"srv-1\"/>");http.on("GET","http://192.168.1.9:32400/library/sections",200,kSections);
+        auto manual=plex::connect_pms(http,id,"profile-token","srv-1",known,"192.168.1.9",true);CHECK(manual&&manual->route.uri=="http://192.168.1.9:32400"&&manual->server.connections.size()==3,"manual verified local route is not added to cloud endpoint cache");
+        CHECK(!plex::normalize_pms_origin("http://example.com",true)&&!plex::normalize_pms_origin("https://host@other:32400",true)&&!plex::normalize_pms_origin("https://host/path",true)&&!plex::normalize_pms_origin("https://host:99999",true),"manual origins reject public plaintext, credentials, paths and bad ports");
+        auto hint=plex::parse_lan_reply("HTTP/1.0 200 OK\r\nContent-Type: plex/media-server\r\nResource-Identifier: srv-1\r\nPort: 32400\r\n", "192.168.1.22");CHECK(hint&&hint->id=="srv-1"&&!plex::parse_lan_reply("HTTP/1.0 200 OK\r\nResource-Identifier: srv-1\r\nPort: 32400\r\n","192.168.1.22"),"bounded GDM reply requires server content type");
+        http.on("GET","https://192-168-1-22.abc.plex.direct:32400/identity",200,identity);http.on("GET","https://192-168-1-22.abc.plex.direct:32400/library/sections",200,kSections);
+        if(hint){auto rediscovered=plex::connect_pms(http,id,"profile-token","srv-1",known,"",true,[&]{return std::vector<plex::LanHint>{*hint,{"other","192.168.1.23",32400}};});CHECK(rediscovered&&rediscovered->route.uri=="https://192-168-1-22.abc.plex.direct:32400"&&http.count("192-168-1-23")==0,"LAN hint can refresh secure address only for known PMS identity");}
     }
 
     // ---- server client

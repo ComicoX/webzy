@@ -75,10 +75,11 @@ public:
     void on_enter() override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
-    void focus_hit(int) override {}
+    void focus_hit(int id) override {if(id==0||id==1)focus_=id;}
 private:
     void connect();
     bool busy_ = false;
+    int focus_=0;
     std::string error_;
 };
 
@@ -715,7 +716,7 @@ private:
 
 class SettingsScreen final : public ui::Screen {
 public:
-    using Screen::Screen;
+    explicit SettingsScreen(AppContext& c,bool connection_only=false):Screen(c),connection_only_(connection_only){if(connection_only_){group_=5;row_=marker_row()+14;}}
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
     bool wants_text_input() const override { return editing_relay_; }
@@ -732,7 +733,9 @@ private:
     int shelf_setting_=-1;
     int profile_setting_=-1;bool profiles_loading_=false;std::string profile_error_;std::vector<plex::HomeUser> profiles_;
     bool group_focus_=false;
-    bool editing_relay_=false;
+    bool editing_relay_=false,editing_pms_=false;
+    bool connection_only_=false;
+    void reconnect();
     std::string relay_edit_, relay_error_;
     int relay_key_=0;
     bool relay_shift_=false,relay_replace_=false,relay_input_rejected_=false;

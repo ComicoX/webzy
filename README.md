@@ -82,6 +82,10 @@ Replace the example address with your TV's LAN address. This builds and installs
 
 Hardware decoding is enabled by default through libmpv's `auto-copy` mode, which falls back to software decoding when unavailable. Change it in Settings → Interface → Hardware decoding. The playback information panel reports the decoder actually in use. This is not a zero-copy GPU renderer.
 
+### Local Plex connectivity
+
+Webzy prefers local Plex connections and can start without internet after online authorization. Settings → Account provides the connection status, a manual server address, local-only mode and reconnect. See [Plex connections](docs/features.md#plex-connections) for requirements and offline limits.
+
 ### Account catalog
 
 Discover and Watchlist use the active Plex profile's cloud token, independently of the selected Plex Media Server. Search combines titles in the connected library with the Plex cloud catalog. Cloud titles are matched automatically by Plex and external identifiers, with local metadata verification; matches open local playback details. Focused catalog entries load additional metadata, and the Watchlist button reflects the available account state. Discover does not stream external providers. On desktop, type or paste in Search. Settings → Interface → On-screen keyboard hides the virtual keyboard.
