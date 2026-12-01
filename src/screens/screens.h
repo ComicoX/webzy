@@ -268,9 +268,12 @@ public:
     bool glasshouse_live();
     static constexpr ui::Rect preview_rect{1392,24,448,252};
     void set_preview(std::string channel,std::string title,std::function<void(const plex::Channel&,const plex::Program&)> select) { preview_channel_=std::move(channel);preview_title_=std::move(title);preview_select_=std::move(select);tab_=Tab::Guide;tab_cursor_=1; }
+    void record_current_on_load(){record_current_=true;}
+    bool has_sheet() const {return sheet_!=Sheet::None;}
     void set_preview_visible(bool visible,bool native){preview_visible_=visible;preview_native_=native;}
     void on_enter() override { load(); if(!preview_select_)load_recordings(); }
-    void on_resume() override { load_recordings(); }
+    void on_resume() override { favorites_.load(ctx_.storage,ctx_.auth.server_id,ctx_.auth.profile_uuid);rebuild_guide();load_recordings(); }
+    std::vector<std::pair<plex::Channel,plex::Program>> current_channels() const;
     void on_key(Key k) override;
     void update(int dt_ms) override;
     void draw(ui::IRenderer& r) override;
@@ -278,7 +281,7 @@ public:
     bool on_pointer_click(int x, int y) override;
 private:
     enum class Tab { WhatsOn, Guide, Recordings };
-    enum class Sheet { None, Details, Busy, StartChoice, Record, Destination, Confirm };
+    enum class Sheet { None, Details, Busy, StartChoice, Record, Destination, Options, RuleActions, Conflict, Confirm, GuideFilters, FavoriteList, FavoriteMove };
     struct Row { plex::Channel ch; std::vector<plex::Program> progs; };
     static constexpr int kWoCols = 4;
 
@@ -288,12 +291,23 @@ private:
     const plex::Program* guide_selection() const;
     void guide_move(int dx, int dy);
     void guide_scroll_into_view();
+    enum class GuideFilter { All, Favorites, HD, Movies, Series, Sports, News, Kids, Live, Scheduled };
+    GuideFilter guide_filter_=GuideFilter::All;
+    bool guide_filter_focus_=false;
+    std::vector<Row> guide_rows_;
+    std::string favorite_edit_;
+    void rebuild_guide();
+    void open_guide_filters();
+    std::vector<std::string> available_favorites() const;
+    static const char* guide_filter_label(GuideFilter filter);
     int guide_row_count() const { return preview_select_?4:6; }
     std::string preview_channel_,preview_title_;
     std::function<void(const plex::Channel&,const plex::Program&)> preview_select_;
+    bool record_current_=false, recording_mutation_=false;
+    unsigned record_generation_=0;
     bool preview_visible_=false,preview_native_=false;
     unsigned tune_generation_=0;
-    void open_sheet(const plex::Program& p, const plex::Channel& c);
+    void open_sheet(const plex::Program& p, const plex::Channel& c, bool details=false);
     void sheet_key(Key k);
     void draw_sheet(ui::IRenderer& r);
     void draw_whats_on(ui::IRenderer& r);
@@ -310,6 +324,12 @@ private:
     void begin_record();
     void do_record(int template_index);
     void submit_record(plex::RuleTemplate t);
+    void recording_options(plex::RuleTemplate t,std::string key={});
+    void change_rule_priority(int dir);
+    plex::RuleTemplate draft_record_;
+    std::string edit_rule_key_;
+    plex::RecordingRule action_rule_;
+    plex::Grab action_grab_;
     std::vector<plex::Library> record_libraries_;
     std::vector<std::pair<int,std::string>> record_targets_;
     int record_template_=0;
@@ -328,7 +348,10 @@ private:
     bool auto_live_=false;
     Tab tab_ = Tab::WhatsOn;
     int tab_cursor_ = 0;                     // highlighted tab chip (hover/keys); the tab changes on click or Left/Right
-    enum class RecTab { Upcoming, Rules, Completed };
+    enum class RecTab { Upcoming, Rules, Completed, History, Calendar };
+    std::vector<plex::Grab> history_, calendar_;
+    const std::vector<plex::Grab>& recording_rows() const {return rec_tab_==RecTab::History?history_:rec_tab_==RecTab::Calendar?calendar_:grabs_;}
+    int recording_count() const {return int(rec_tab_==RecTab::Completed?completed_.size():rec_tab_==RecTab::Rules?rules_.size():recording_rows().size());}
     std::vector<plex::MediaItem> completed_;
     enum class RecArea { Chips, List, Panel };
     RecTab rec_tab_ = RecTab::Upcoming;
@@ -405,7 +428,7 @@ private:
     std::string switching_title_;
     void switch_channel(int direction);
     void switch_to(std::pair<plex::Channel,plex::Program> target);
-    void open_guide();
+    void open_guide(bool record=false);
     void close_guide();
     void apply_guide_selection();
     std::unique_ptr<LiveTvScreen> guide_;
@@ -586,7 +609,7 @@ private:
     std::string relay_edit_, relay_error_;
     int relay_key_=0;
     int marker_row() const { return relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater()); }
-    bool marker_setting() const { return row_==marker_row()||row_==marker_row()+1; }
+    bool marker_setting() const { return row_==marker_row()||row_==marker_row()+1||row_==marker_row()+6; }
     int relay_row() const { return 5 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec); }
     void change(int dir);
     int row_ = 0;

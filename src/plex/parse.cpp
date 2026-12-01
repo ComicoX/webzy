@@ -77,8 +77,8 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     const auto add_marker=[&](const Json& marker){
         const auto type=marker.get("type").as_string();
         const auto start=marker_offset(marker.get("startTimeOffset")), end=marker_offset(marker.get("endTimeOffset"));
-        if(it.markers.size()>=128 || (type!="intro"&&type!="credits") || start<0 || end<=start || (it.duration_ms>0&&end>it.duration_ms))return;
-        it.markers.push_back({type=="intro"?PlaybackMarker::Kind::Intro:PlaybackMarker::Kind::Credits,start,end,type=="credits"&&(marker.get("final").as_bool()||flex_string(marker.get("final"))=="1"||marker.get("final").as_string()=="true")});
+        if(it.markers.size()>=128 || (type!="intro"&&type!="credits"&&type!="commercial") || start<0 || end<=start || (it.duration_ms>0&&end>it.duration_ms))return;
+        it.markers.push_back({type=="intro"?PlaybackMarker::Kind::Intro:type=="commercial"?PlaybackMarker::Kind::Commercial:PlaybackMarker::Kind::Credits,start,end,type=="credits"&&(marker.get("final").as_bool()||flex_string(marker.get("final"))=="1"||marker.get("final").as_string()=="true")});
     };
     const auto& markers=m.get("Marker");if(markers.is_object())add_marker(markers);else for(const auto& marker:markers.items())add_marker(marker);
     for(const Json* state:{&m.get("watchlisted"),&m.get("UserState").get("watchlisted"),&m.get("userState").get("watchlisted")}){

@@ -74,7 +74,7 @@ struct MediaVersion {
 
 struct Person { std::string id, name, role, thumb, filter; };
 struct PlaybackMarker {
-    enum class Kind { Intro, Credits };
+    enum class Kind { Intro, Credits, Commercial };
     Kind kind;
     int64_t start_ms, end_ms;
     bool final=false;

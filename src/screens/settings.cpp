@@ -25,6 +25,7 @@ size_t lang_index(const std::string& code) {
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
     const int marker_row=relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater());
+    if(row_==marker_row+6){language_choice_=st.skip_commercials;return;}
     if(row_==marker_row+4){st.show_collections=!st.show_collections;ctx_.save_settings();return;}
     if(row_==marker_row+5){st.show_playlists=!st.show_playlists;ctx_.save_settings();return;}
     if(row_==marker_row+2){st.autoplay_next=!st.autoplay_next;ctx_.save_settings();return;}
@@ -80,7 +81,7 @@ void SettingsScreen::on_text(const std::string& text){
 std::vector<int> SettingsScreen::group_rows() const {
     const int rr=relay_row();
     switch(group_){
-        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);return rows;}
+        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,rr+3};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
@@ -136,7 +137,7 @@ void SettingsScreen::on_key(Key k) {
         if(k==Key::Back){language_choice_=-1;return;}
         if(k==Key::Up)language_choice_=std::max(min,language_choice_-1);
         if(k==Key::Down)language_choice_=std::min(count-1,language_choice_+1);
-        if(k==Key::Ok&&language_choice_>=min){if(row_==marker_row()+3){ctx_.settings.autoplay_countdown=countdown_options[language_choice_];}else if(marker_setting()){(row_==marker_row()?ctx_.settings.skip_intro:ctx_.settings.skip_credits)=language_choice_;}else if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=language_choice_;else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
+        if(k==Key::Ok&&language_choice_>=min){if(row_==marker_row()+3){ctx_.settings.autoplay_countdown=countdown_options[language_choice_];}else if(marker_setting()){(row_==marker_row()?ctx_.settings.skip_intro:row_==marker_row()+6?ctx_.settings.skip_commercials:ctx_.settings.skip_credits)=language_choice_;}else if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=language_choice_;else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
         return;
     }
     if(group_focus_){
@@ -205,6 +206,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Autoplay countdown",countdown_labels[countdown_index(st.autoplay_countdown)],"Time to choose Play now or Cancel before the next episode or playlist item starts."});
     rows.push_back({"Show Collections",st.show_collections?"On":"Off","Show the Collections button in movie and TV libraries."});
     rows.push_back({"Show Playlists",st.show_playlists?"On":"Off","Show Playlists in the navigation drawer."});
+    rows.push_back({"Skip commercials",skip_options[st.skip_commercials],"Off, manual button, or automatically skip Plex-detected commercials."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
     for(int i=0;i<(6);++i){
@@ -225,7 +227,7 @@ void SettingsScreen::draw(IRenderer& r) {
     }
     if(language_choice_>=0){
         r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({600,140,720,800},22,theme::kPanel);
-        r.draw_text(row_==marker_row()+3?"Autoplay countdown":marker_setting()?(row_==marker_row()?"Skip intro":"Skip credits"):row_==relay_row()+4?"Audio boost":row_==0?"Video quality":row_==1?"Audio language":"Subtitle language",960,175,40,theme::kText,Align::Center);
+        r.draw_text(row_==marker_row()+3?"Autoplay countdown":marker_setting()?(row_==marker_row()?"Skip intro":row_==marker_row()+6?"Skip commercials":"Skip credits"):row_==relay_row()+4?"Audio boost":row_==0?"Video quality":row_==1?"Audio language":"Subtitle language",960,175,40,theme::kText,Align::Center);
         const auto& langs=app::language_options();int min=row_==3?1:0;int count=int(row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());int first=std::max(min,std::min(language_choice_-7,count-8));
         for(int i=first;i<std::min(first+8,count);++i){Rect rc{650,250+(i-first)*80,620,66};draw_button(r,rc,row_==marker_row()+3?std::string(countdown_labels[i]):marker_setting()?std::string(skip_options[i]):row_==relay_row()+4?std::to_string(boost_options[i])+"%":row_==0?app::quality_options()[i].label:langs[i].name,i==language_choice_);add_hit(rc,300+i);}
     }

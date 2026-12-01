@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,6 +36,7 @@ struct Program {
     int year = 0, index = 0, parent_index = 0;
     int64_t begins_at = 0, ends_at = 0;  // epoch seconds
     bool live = false;
+    std::vector<std::string> genres;
 
     bool airing_at(int64_t now) const { return begins_at <= now && now < ends_at; }
     int duration_minutes() const { return static_cast<int>((ends_at - begins_at + 30) / 60); }
@@ -73,16 +75,30 @@ struct StartChoice {
 StartChoice decide_start(const TuneResult& tune, int64_t program_begins_at, int64_t now_epoch);
 
 // A server-supplied template for a new recording rule (one per way of recording a program).
+struct RecordingPreference {
+    std::string id, label, value, summary;
+    std::vector<std::pair<std::string,std::string>> choices;
+};
 struct RuleTemplate {
     std::string key, title, parameters, airings_type;
     int type = 0;  // 4 = this airing/episode, 2 = the series
     int target_section = 0, target_location = 0;
     bool selected = false;
+    std::vector<RecordingPreference> options;
     std::vector<std::pair<std::string, std::string>> prefs;  // setting id -> value (or default)
 };
 
 struct Grab {
     std::string id, status, title, subtitle, rating_key, channel_id, channel_name;
+    std::string reason, subscription_id;
+    bool completed() const { return status=="complete" || status=="completed" || status=="finished"; }
+    bool failed() const { return status=="error" || status=="failed"; }
+    bool cancelled() const { return status=="cancelled" || status=="canceled"; }
+    bool conflicting() const { return status=="conflict" || status=="conflicting"; }
+    bool historical() const { return completed() || failed() || cancelled(); }
+    bool can_cancel() const { return !id.empty() && (recording_now() || conflicting() || status=="scheduled" || status=="pending"); }
+    std::string status_label() const;
+    bool same_airing(const Grab& other) const;
     double percent = 0;
     int64_t begins_at = 0, ends_at = 0;
     bool recording_now() const { return status == "grabbing" || status == "recording"; }
@@ -92,6 +108,7 @@ struct RecordingRule {
     std::string key, title, airings_type, library_title, channel_id, channel_name;
     int type = 0;                 // 2 = series, 4 = single airing
     int64_t created_at = 0, storage_total = 0;  // epoch seconds, bytes
+    std::vector<RecordingPreference> options;
     std::vector<Grab> upcoming;   // this rule's scheduled recordings (from includeGrabs=1)
     // Plain-English description of what the rule records.
     std::string describe() const;
@@ -107,5 +124,9 @@ std::optional<TuneResult> parse_tune(const util::Json& root, std::string* error)
 std::vector<RuleTemplate> parse_rule_templates(const util::Json& root);
 std::vector<RecordingRule> parse_rules(const util::Json& root);
 std::vector<Grab> parse_grabs(const util::Json& root);
+// Accept a numeric subscription ID or the server's canonical relative subscription key.
+std::string subscription_id(std::string_view key);
+struct RecordingSchedule { std::vector<Grab> upcoming, history; };
+RecordingSchedule organize_recordings(const std::vector<RecordingRule>& rules,const std::vector<Grab>& scheduled);
 
 }  // namespace plex

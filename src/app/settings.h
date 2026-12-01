@@ -43,6 +43,7 @@ struct PlaybackSettings {
     int autoplay_countdown = 10;
     int skip_intro = 1;
     int skip_credits = 1;
+    int skip_commercials = 1;
     bool allow_hevc = true;          // let the transcoder use HEVC when it re-encodes
 };
 

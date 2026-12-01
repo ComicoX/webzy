@@ -191,6 +191,7 @@ Result<bool> PlexServer::create_recording(const RuleTemplate& t) {
     net::HttpRequest rq;
     rq.method = "POST";
     rq.url = url;
+    rq.follow_redirects=false;rq.timeout_ms=10000;
     rq.headers = common_headers(id_, token_);
     auto r = http_.send(rq);
     if (r.status == 409) return Result<bool>::fail("already scheduled", 409);
@@ -204,16 +205,47 @@ Result<std::vector<RecordingRule>> PlexServer::recording_rules() {
     return Result<std::vector<RecordingRule>>::ok(parse_rules(*j));
 }
 
+Result<RecordingRule> PlexServer::recording_rule(const std::string& key) {
+    auto id=subscription_id(key);
+    if(id.empty())return Result<RecordingRule>::fail("Invalid recording rule ID");
+    auto j=get_json("/media/subscriptions/"+id,{{"includeGrabs","1"}});
+    if(!j)return Result<RecordingRule>::fail(j.error,j.http_status);
+    auto rules=parse_rules(*j);
+    auto it=std::find_if(rules.begin(),rules.end(),[&](const auto& r){return subscription_id(r.key)==id;});
+    if(it==rules.end())return Result<RecordingRule>::fail("Recording rule not returned by Plex");
+    return Result<RecordingRule>::ok(std::move(*it));
+}
+
 Result<std::vector<Grab>> PlexServer::scheduled_recordings() {
     auto j = get_json("/media/subscriptions/scheduled");
     if (!j) return Result<std::vector<Grab>>::fail(j.error, j.http_status);
     return Result<std::vector<Grab>>::ok(parse_grabs(*j));
 }
 
+Result<bool> PlexServer::edit_recording(const std::string& key,const std::vector<std::pair<std::string,std::string>>& prefs){
+    const auto id=subscription_id(key);
+    if(id.empty()||prefs.empty())return Result<bool>::fail("Invalid recording rule or options");
+    util::Params q;
+    for(const auto& [k,v]:prefs)q.emplace_back("prefs["+k+"]",v);
+    net::HttpRequest rq;rq.method="PUT";rq.url=util::with_query(base_+"/media/subscriptions/"+id,q);
+    rq.headers=common_headers(id_,token_);rq.follow_redirects=false;rq.timeout_ms=10000;
+    auto r=http_.send(rq);return r.ok()?Result<bool>::ok(true):fail_of<bool>(r);
+}
+Result<bool> PlexServer::move_recording(const std::string& key,const std::string& after){
+    const auto id=subscription_id(key), predecessor=subscription_id(after);
+    if(id.empty()||(!after.empty()&&(predecessor.empty()||predecessor==id)))return Result<bool>::fail("Invalid recording priority");
+    util::Params q;if(!predecessor.empty())q.emplace_back("after",predecessor);
+    net::HttpRequest rq;rq.method="PUT";rq.url=util::with_query(base_+"/media/subscriptions/"+id+"/move",q);
+    rq.headers=common_headers(id_,token_);rq.follow_redirects=false;rq.timeout_ms=10000;
+    auto r=http_.send(rq);return r.ok()?Result<bool>::ok(true):fail_of<bool>(r);
+}
 Result<bool> PlexServer::delete_recording_rule(const std::string& key) {
     net::HttpRequest rq;
     rq.method = "DELETE";
-    rq.url = base_ + "/media/subscriptions/" + util::url_encode(key);
+    const auto id=subscription_id(key);
+    if(id.empty())return Result<bool>::fail("Invalid recording rule ID");
+    rq.url = base_ + "/media/subscriptions/" + id;
+    rq.follow_redirects=false;rq.timeout_ms=10000;
     rq.headers = common_headers(id_, token_);
     auto r = http_.send(rq);
     if (!r.ok()) return fail_of<bool>(r);
@@ -223,7 +255,12 @@ Result<bool> PlexServer::delete_recording_rule(const std::string& key) {
 Result<bool> PlexServer::cancel_grab(const std::string& id) {
     net::HttpRequest rq;
     rq.method = "DELETE";
-    rq.url = base_ + (id.rfind("/media/grabbers/operations/", 0) == 0 ? id : "/media/grabbers/operations/" + util::url_encode(id));
+    std::string_view operation=id;
+    constexpr std::string_view prefix="/media/grabbers/operations/";
+    if(operation.starts_with(prefix))operation.remove_prefix(prefix.size());
+    if(operation.empty()||operation=="."||operation==".."||operation.size()>512||operation.find_first_of("/\\?#")!=std::string_view::npos)return Result<bool>::fail("Invalid recording operation ID");
+    rq.url = base_ + std::string(prefix) + util::url_encode(operation);
+    rq.follow_redirects=false;rq.timeout_ms=10000;
     rq.headers = common_headers(id_, token_);
     auto r = http_.send(rq);
     if (!r.ok()) return fail_of<bool>(r);

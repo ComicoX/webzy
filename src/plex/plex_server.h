@@ -78,7 +78,10 @@ public:
     util::Result<TimelineReply> live_timeline(const TuneResult& tune, const std::string& state, int64_t time_ms, int64_t playback_ms);
     util::Result<std::vector<RuleTemplate>> recording_templates(const std::string& program_guid);
     util::Result<bool> create_recording(const RuleTemplate& tpl);
+    util::Result<bool> edit_recording(const std::string& key,const std::vector<std::pair<std::string,std::string>>& prefs);
+    util::Result<bool> move_recording(const std::string& key,const std::string& after);
     util::Result<std::vector<RecordingRule>> recording_rules();
+    util::Result<RecordingRule> recording_rule(const std::string& key);
     util::Result<std::vector<Grab>> scheduled_recordings();
     util::Result<std::vector<MediaItem>> completed_recordings(const std::vector<RecordingRule>& rules,const std::vector<Grab>& grabs);
     util::Result<bool> delete_recording_rule(const std::string& key);

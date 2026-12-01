@@ -273,12 +273,13 @@ std::optional<size_t> PlayerScreen::active_skip_marker() const {
     const auto at=pos(), dur=duration();
     for(size_t i=0;i<item_.markers.size();++i){
         const auto& m=item_.markers[i];
-        const bool enabled=m.kind==plex::PlaybackMarker::Kind::Intro?ctx_.settings.skip_intro:ctx_.settings.skip_credits;
+        const bool enabled=m.kind==plex::PlaybackMarker::Kind::Intro?ctx_.settings.skip_intro:m.kind==plex::PlaybackMarker::Kind::Commercial?ctx_.settings.skip_commercials:ctx_.settings.skip_credits;
         if(enabled&&dur>0&&m.start_ms>=0&&m.end_ms>m.start_ms&&m.end_ms<=dur&&m.start_ms<=at&&at<m.end_ms)return i;
     }
     return {};
 }
 bool PlayerScreen::automatic_marker(size_t i) const {
+    if(item_.markers[i].kind==plex::PlaybackMarker::Kind::Commercial)return ctx_.settings.skip_commercials==2;
     if(item_.markers[i].kind==plex::PlaybackMarker::Kind::Credits)return ctx_.settings.skip_credits==2;
     return ctx_.settings.skip_intro==2 || (ctx_.settings.skip_intro==3 && (item_.type!="episode" || (item_.index_known && item_.index!=1)));
 }
@@ -1042,7 +1043,7 @@ void PlayerScreen::draw(IRenderer& r) {
             auto marker=shown_marker_;
             Rect rc{kScreenW-kMargin-330,kScreenH-535,330,72};
             std::string label=automatic_marker(*marker)?"Watch ":"Skip ";
-            label+=item_.markers[*marker].kind==plex::PlaybackMarker::Kind::Intro?"intro":"credits";
+            label+=item_.markers[*marker].kind==plex::PlaybackMarker::Kind::Intro?"intro":item_.markers[*marker].kind==plex::PlaybackMarker::Kind::Commercial?"commercials":"credits";
             const Color ink=skip_focus_?theme::kAccent:theme::kText;
             // Same neutral slate as the player action row, with lower opacity
             // so the video remains visible even while the prompt has focus.

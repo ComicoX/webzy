@@ -18,7 +18,7 @@ Webzy targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64
 - Plex-powered Skip Intro and Skip Credits with independent Off, Manual and Automatic modes, compact translucent five-second skip/cancel prompts, and an optional season-premiere intro exception. Explicit mark-as-watched actions require confirmation; media and track names prefer Plex display metadata.
 - Native hardware video playback on compatible LG firmware; desktop playback via libmpv with hardware decoding enabled by default. Both graphical builds require their real playback backend.
 - Direct Play and HLS playback, with server-reported playback decisions where available.
-- Plex tuner Live TV, guide, favorites and time-shifting when the connected server reports a configured DVR; DVR support is partial.
+- Plex tuner Live TV, guide filters, reorderable favorites and time-shifting when the connected server reports a configured DVR; DVR recording options, rule editing, priorities, conflict actions, history and calendar agenda are available for server-reported data.
 - Open Watch Party rooms with compatible clients, including Android Plezy.
 - Configurable audio downmix, stereo PCM fallback for unsupported native audio formats and audio boost, subject to platform capabilities.
 

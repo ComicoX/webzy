@@ -1319,6 +1319,10 @@ void test_live_tv_flow() {
     CHECK(t.shows("Guide")&&t.shows("Now playing")&&t.shows("2.1  TWO")&&t.shows("Show X"),"in-player EPG opens with active channel");
     CHECK(t.r.last_video.x==1392&&t.r.last_video.y==24&&t.r.last_video.w==448&&t.r.last_video.h==252,"actual desktop frame draws into top-right preview");
     CHECK(t.http.count("/tune")==guide_tunes&&t.http.count("state=stopped")==guide_stopped,"guide preview reuses the existing tuner");
+    t.key(Key::Green);CHECK(t.shows("Guide filters"),"filters are accessible in the in-player guide");
+    for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Filters: Movies")&&t.shows("Late Film")&&!t.shows("Show X"),"in-player guide filters the airings without retuning");
+    CHECK(t.http.count("/tune")==guide_tunes&&t.http.count("state=stopped")==guide_stopped,"changing filter leaves live tuner alone");
     t.key(Key::Back);CHECK(t.player.state()==webzy::PlaybackState::Playing&&!t.shows("Now playing")&&t.r.last_video.w==1920,"Back closes guide and restores fullscreen without stopping");
     t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);CHECK(t.shows("Guide"),"guide action available in remote player controls");
     t.key(Key::Ok);t.tick();t.tick();t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();
@@ -1384,6 +1388,8 @@ void test_live_tv_flow() {
     CHECK(t.shows("Records new episodes only") && t.shows_part("2 upcoming"), "rules show what they record and how many are upcoming");
     CHECK(t.shows_part("Saved to: DVR TV") && t.shows_part("Storage used: 2.0 GB"), "rule detail panel");
     t.key(Key::Right); t.key(Key::Ok);
+    CHECK(t.shows("Manage recording rule"), "rule management sheet");
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows_part("Delete the recording rule for Show X"), "confirmation before deleting a rule");
     t.key(Key::Left); t.key(Key::Ok); t.tick(); t.tick();
     bool deleted = false;
@@ -1404,6 +1410,42 @@ void test_live_tv_flow() {
     t.app->on_key(Key::Back);t.app->on_key(Key::Back);t.tick();t.tick();
     CHECK(t.shows("Continue Watching"),"Back exits Live TV while a tune is pending");
     CHECK(t.http.count("state=stopped")==pending_stop+1,"late tuner result released even after screen destruction");
+}
+
+void test_guide_filters_and_favorite_order(){
+    Rig t;
+    t.http.on("GET","/livetv/dvrs",200,kDvrs);t.http.on("GET","/media/providers",200,kProviders);
+    t.http.on("GET","/lineups/plex/channels",200,kChannels);
+    std::string grid=kGrid;auto pos=grid.find("\"summary\":\"First.\"");
+    grid.insert(pos,"\"Genre\":[{\"tag\":\"Sports\"}],\"live\":true,");
+    t.http.on("GET","/tv.plex.providers.epg.cloud:3/grid",200,grid);
+    t.http.on("GET","/media/subscriptions?",200,kRules);t.http.on("GET","/media/subscriptions/scheduled",200,kGrabs);
+    t.sign_in();t.tick();t.tick();auto& c=t.app->context();c.now_epoch=[] {return int64_t(1700000000);};
+    app::ChannelFavorites favorites;favorites.load(t.storage,c.auth.server_id,c.auth.profile_uuid);
+    CHECK(favorites.toggle(t.storage,"2.1")&&favorites.toggle(t.storage,"10"),"favorite list initially preserves insertion order");
+    app::ChannelFavorites other;other.load(t.storage,c.auth.server_id,"other-profile");
+    CHECK(!other.contains("2.1")&&other.toggle(t.storage,"unrelated"),"favorite order is profile scoped");
+    c.nav.push(std::make_unique<screens::LiveTvScreen>(c,false,true));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.shows("Filters: All channels")&&t.shows("Show X")&&t.shows("Late Film"),"guide offers filters with all programs initially");
+    auto choose=[&](int from,int to){t.key(Key::Green);for(int i=from;i<to;++i)t.key(Key::Down);for(int i=from;i>to;--i)t.key(Key::Up);t.key(Key::Ok);};
+    choose(0,3);CHECK(t.shows("Filters: Movies")&&t.shows("Late Film")&&!t.shows("Show X"),"movie filter excludes episode airings");
+    choose(3,5);CHECK(t.shows("Filters: Sports")&&t.shows("Show X")&&!t.shows("Late Film"),"sports filter uses Plex genre metadata");
+    choose(5,6);CHECK(t.shows("No matching guide programs"),"empty filter is explicit");
+    t.key(Key::Ok);CHECK(t.shows("No matching guide programs"),"empty guide cannot activate a hidden program");
+    choose(6,2);CHECK(t.shows("Filters: HD channels")&&t.shows("Late Film")&&!t.shows("Show X"),"HD filter uses channel metadata");
+    choose(2,9);CHECK(t.shows("Filters: Scheduled recordings")&&t.shows("Show X")&&!t.shows("Late Film"),"recording filter uses actual subscription ID");
+    choose(9,0);CHECK(t.shows("Late Film")&&t.shows("Show X"),"all channels restores full guide");
+    t.frame();t.app->on_pointer_click(1200,150);CHECK(t.shows("Guide filters"),"pointer opens guide filters");
+    for(int i=0;i<10;++i)t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Reorder favorites")&&t.shows("2.1  TWO")&&t.shows("10  Ten"),"reorder list shows saved channels");
+    t.key(Key::Ok);CHECK(t.shows("Move down"),"first favorite can move down");t.key(Key::Ok);
+    t.key(Key::Back);t.key(Key::Back);t.key(Key::Back);t.key(Key::Down);
+    t.frame();CHECK(t.r.text_y("* 10")>=0&&t.r.text_y("* 10")<t.r.text_y("* 2.1"),"favorite order immediately changes guide rows");
+    favorites.load(t.storage,c.auth.server_id,c.auth.profile_uuid);other.load(t.storage,c.auth.server_id,"other-profile");
+    CHECK(favorites.rank("10")<favorites.rank("2.1")&&other.contains("unrelated"),"new order persists without changing other profiles");
+    choose(0,1);CHECK(t.shows("Filters: Favorites")&&t.shows("Late Film")&&t.shows("Show X"),"favorites filter includes saved channels");
+    t.key(Key::Back);c.nav.push(std::make_unique<screens::LiveTvScreen>(c,false,true));for(int i=0;i<5;++i)t.tick();t.frame();
+    CHECK(t.r.text_y("* 10")>=0&&t.r.text_y("* 10")<t.r.text_y("* 2.1"),"order survives reopening guide");
 }
 
 void open_alpha_player(Rig& t) {
@@ -1812,6 +1854,7 @@ void run_app_tests() {
     test_seek_preview();
     test_live_tv_visibility();
     test_live_tv_flow();
+    test_guide_filters_and_favorite_order();
     test_watched_flow();
     test_expired_token_and_signout();
     test_image_cache_eviction();

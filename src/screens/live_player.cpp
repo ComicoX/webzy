@@ -217,7 +217,7 @@ void LivePlayerScreen::switch_to(std::pair<plex::Channel,plex::Program> target){
         });
     });
 }
-void LivePlayerScreen::open_guide(){
+void LivePlayerScreen::open_guide(bool record){
     if(!started_||finished_||switching_||!error_.empty()||guide_)return;
     preview_.cancel();menu_.close();controls_.info=false;
     guide_=std::make_unique<LiveTvScreen>(ctx_);
@@ -225,10 +225,12 @@ void LivePlayerScreen::open_guide(){
     const auto v=LiveTvScreen::preview_rect;
     guide_plane_attempted_=ctx_.player.hardware_video_plane();
     guide_plane_=guide_plane_attempted_&&ctx_.player.set_video_viewport(v.x,v.y,v.w,v.h);
+    if(record)guide_->record_current_on_load();
     guide_->on_enter();
 }
 void LivePlayerScreen::close_guide(){
     if(!guide_)return;
+    auto roster=guide_->current_channels();if(!roster.empty())channels_=std::move(roster);
     guide_.reset();
     if(guide_plane_&&!ctx_.player.set_video_viewport(0,0,kScreenW,kScreenH)){
         error_="Could not restore full-screen playback. Press Back to return.";
@@ -243,7 +245,7 @@ void LivePlayerScreen::apply_guide_selection(){
 void LivePlayerScreen::on_key(Key k) {
     if(server_stopped_){if(k==Key::Ok||k==Key::Back)finish();return;}
     if(terminal_pending_||(started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return;
-    if(guide_){if(k==Key::Back||k==Key::Guide){close_guide();return;}guide_->on_key(k);apply_guide_selection();return;}
+    if(guide_){if((k==Key::Back||k==Key::Guide)&&!guide_->has_sheet()){close_guide();return;}guide_->on_key(k);apply_guide_selection();return;}
     if(k==Key::Guide){open_guide();return;}
     if (menu_.is_open()) {
         int col = 0, value = 0;
@@ -283,6 +285,7 @@ void LivePlayerScreen::activate_control() {
         case PlayerControls::Audio: open_menu(1);break;
         case PlayerControls::Quality: open_menu(0);break;
         case PlayerControls::Guide: open_guide();break;
+        case PlayerControls::Record: open_guide(true);break;
         case PlayerControls::Info: controls_.info=!controls_.info;diagnostic_ms_=0;break;
         default:break;
     }

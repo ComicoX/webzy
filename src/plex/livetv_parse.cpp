@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <cstdlib>
+#include <cmath>
+#include "util/log.h"
 
 #include "plex/livetv.h"
 #include "plex/parse.h"
@@ -165,6 +167,7 @@ Program make_program(const Json& m, const Json* media, bool media_authoritative)
     p.channel_id = chan;
     p.channel_call_sign = pick_s("channelCallSign");
     p.live = flex_bool(m.get("live"));
+    for(const auto* g:list_of(m.get("Genre"))) {auto tag=g->get("tag").as_string();if(!tag.empty())p.genres.push_back(std::move(tag));}
     p.subscription_id = str_any(m.get("subscriptionID"));
     p.grandparent_subscription_id = str_any(m.get("grandparentSubscriptionID"));
     return p;
@@ -239,6 +242,50 @@ StartChoice decide_start(const TuneResult& tune, int64_t program_begins_at, int6
     return c;
 }
 
+std::string subscription_id(std::string_view key) {
+    constexpr std::string_view prefix="/media/subscriptions/";
+    if(key.starts_with(prefix))key.remove_prefix(prefix.size());
+    if(key.empty()||key.size()>32||!std::all_of(key.begin(),key.end(),[](char c){return c>='0'&&c<='9';}))return {};
+    return std::string(key);
+}
+
+static std::vector<RecordingPreference> recording_options(const Json& sub) {
+    std::vector<RecordingPreference> out;
+    for (const auto* st:list_of(sub.get("Setting"))) {
+        if(out.size()>=64 || flex_bool(st->get("hidden")))continue;
+        RecordingPreference p;
+        p.id=st->get("id").as_string();p.label=st->get("label").as_string();p.summary=st->get("summary").as_string();
+        if(p.id.empty()||p.label.empty()||std::any_of(out.begin(),out.end(),[&](const auto& old){return old.id==p.id;}))continue;
+        p.value=has_key(st->get("value"))?str_any(st->get("value")):str_any(st->get("default"));
+        const auto values=st->get("enumValues").as_string();
+        size_t pos=0;
+        while(pos<values.size()&&p.choices.size()<100){
+            auto end=values.find('|',pos);
+            auto entry=values.substr(pos,end==std::string::npos?end:end-pos);
+            auto colon=entry.find(':');
+            if(colon!=std::string::npos){
+                // The enum's key is the protocol value, its label may be URL-escaped.
+                auto value=entry.substr(0,colon);auto label=decode_parameter(entry.substr(colon+1));
+                if(!label.empty()&&std::none_of(p.choices.begin(),p.choices.end(),[&](const auto& c){return c.first==value;}))p.choices.emplace_back(std::move(value),std::move(label));
+            }
+            if(end==std::string::npos)break;
+            pos=end+1;
+        }
+        if(p.choices.empty()&&st->get("type").as_string()=="bool"){
+            // Preserve numeric versus true/false spelling used by this server.
+            if(p.value=="true"||p.value=="false")p.choices={{"false","Off"},{"true","On"}};
+            else if(p.value=="0"||p.value=="1")p.choices={{"0","Off"},{"1","On"}};
+        }
+        const bool seconds=p.id=="startOffsetSeconds"||p.id=="endOffsetSeconds";
+        if(p.choices.empty()&&(seconds||p.id=="startOffsetMinutes"||p.id=="endOffsetMinutes")){
+            for(int n=0;n<=120;++n)p.choices.emplace_back(std::to_string(seconds?n*60:n),std::to_string(n)+" min");
+        }
+        if(p.choices.empty())continue;
+        if(std::none_of(p.choices.begin(),p.choices.end(),[&](const auto& c){return c.first==p.value;}))p.choices.insert(p.choices.begin(),{p.value,p.value.empty()?"Server default":p.value});
+        out.push_back(std::move(p));
+    }
+    return out;
+}
 std::vector<RuleTemplate> parse_rule_templates(const Json& root) {
     std::vector<RuleTemplate> out;
     for (const Json* tpl : list_of(root.get("MediaContainer").get("SubscriptionTemplate")))
@@ -252,6 +299,7 @@ std::vector<RuleTemplate> parse_rule_templates(const Json& root) {
             r.target_section = static_cast<int>(flex_int(sub->get("targetLibrarySectionID")));
             r.target_location = static_cast<int>(flex_int(sub->get("targetSectionLocationID")));
             r.selected = flex_bool(sub->get("selected"));
+            r.options=recording_options(*sub);
             for (const Json* st : list_of(sub->get("Setting"))) {
                 const std::string id = st->get("id").as_string();
                 if (id.empty()) continue;
@@ -275,9 +323,14 @@ Grab parse_grab(const Json& g) {
     Grab x;
     x.id = pick_str({&g.get("id"), &g.get("key")});
     x.status = g.get("status").as_string();
+    x.subscription_id=subscription_id(pick_str({&g.get("mediaSubscriptionID"),&g.get("subscriptionID"),&g.get("subscriptionId")}));
+    x.reason=util::redact_secrets(pick_str({&g.get("errorMessage"),&g.get("error"),&g.get("message"),&g.get("reason"),&g.get("statusText")}));
+    x.begins_at=flex_int(g.get("beginsAt"));x.ends_at=flex_int(g.get("endsAt"));
+    x.title=g.get("title").as_string();
     x.channel_id=pick_str({&g.get("channelIdentifier"),&g.get("channelKey"),&g.get("channelId"),&g.get("channel")});
     x.channel_name=pick_str({&g.get("channelTitle"),&g.get("channelCallSign"),&g.get("channelName"),&g.get("channelNumber")});
     x.percent = g.get("percent").is_string() ? std::strtod(g.get("percent").as_string().c_str(), nullptr) : g.get("percent").as_double();
+    x.percent=std::isfinite(x.percent)?std::clamp(x.percent,0.0,100.0):0.0;
     if (const Json* m = first_of(g.get("Metadata"))) {
         x.title = m->get("grandparentTitle").as_string().empty() ? m->get("title").as_string() : m->get("grandparentTitle").as_string();
         if (!m->get("grandparentTitle").as_string().empty()) {
@@ -286,15 +339,32 @@ Grab parse_grab(const Json& g) {
         }
         x.rating_key = str_any(m->get("ratingKey"));
         if (const Json* md = first_of(m->get("Media"))) {
-            x.begins_at = flex_int(md->get("beginsAt")); x.ends_at = flex_int(md->get("endsAt"));
-            if(x.channel_id.empty())x.channel_id=pick_str({&md->get("channelIdentifier"),&md->get("channelKey"),&md->get("channelId"),&md->get("channel"),&m->get("channelIdentifier"),&m->get("channelKey"),&m->get("channelId")});
+            x.begins_at = flex_int(md->get("beginsAt"),x.begins_at); x.ends_at = flex_int(md->get("endsAt"),x.ends_at);
+            if(x.channel_id.empty())x.channel_id=pick_str({&md->get("channelIdentifier"),&md->get("channelKey"),&md->get("channelId"),&md->get("channelID"),&md->get("channel"),&m->get("channelIdentifier"),&m->get("channelKey"),&m->get("channelId")});
             if(x.channel_name.empty())x.channel_name=pick_str({&md->get("channelCallSign"),&md->get("channelTitle"),&md->get("channelName"),&m->get("channelCallSign"),&md->get("channelNumber"),&md->get("channelVcn"),&m->get("channelNumber")});
         }
         if(const Json* ch=first_of(m->get("Channel"))){if(x.channel_id.empty())x.channel_id=pick_str({&ch->get("identifier"),&ch->get("id"),&ch->get("key")});if(x.channel_name.empty())x.channel_name=pick_str({&ch->get("title"),&ch->get("callSign"),&ch->get("number")});}
     }
+    if(x.title.empty())x.title="Recording";
     return x;
 }
 }  // namespace
+
+std::string Grab::status_label() const {
+    if(recording_now())return "Recording";
+    if(completed())return "Completed";
+    if(failed())return "Failed";
+    if(cancelled())return "Cancelled";
+    if(conflicting())return "Conflict";
+    if(status=="scheduled")return "Scheduled";
+    if(status=="pending")return "Pending";
+    return status.empty()?"Unknown":status;
+}
+bool Grab::same_airing(const Grab& other) const {
+    if(!id.empty()&&!other.id.empty())return id==other.id;
+    return !subscription_id.empty()&&subscription_id==other.subscription_id&&!rating_key.empty()&&rating_key==other.rating_key&&
+        !channel_id.empty()&&channel_id==other.channel_id&&begins_at>0&&begins_at==other.begins_at;
+}
 
 std::vector<RecordingRule> parse_rules(const Json& root) {
     std::vector<RecordingRule> out;
@@ -322,12 +392,14 @@ std::vector<RecordingRule> parse_rules(const Json& root) {
             if(r.channel_id.empty()&&(id=="channelIdentifier"||id=="channelKey"||id=="channelId"||id=="channel"))r.channel_id=value;
             if(r.channel_name.empty()&&(id=="channelNumber"||id=="channelCallSign"||id=="channelTitle"))r.channel_name=value;
         }
+        r.options=recording_options(*s);
         read_rule_parameters(r,s->get("parameters").as_string());
         r.created_at = flex_int(s->get("createdAt"));
         r.storage_total = flex_int(s->get("storageTotal"));
         for (const Json* g : list_of(s->get("MediaGrabOperation"))) {
             Grab x = parse_grab(*g);
-            if (!x.id.empty()) r.upcoming.push_back(std::move(x));
+            if(x.subscription_id.empty())x.subscription_id=subscription_id(r.key);
+            if (!x.id.empty()||(!x.rating_key.empty()&&x.begins_at>0)) r.upcoming.push_back(std::move(x));
         }
         std::sort(r.upcoming.begin(), r.upcoming.end(), [](const Grab& a, const Grab& b) { return a.begins_at < b.begins_at; });
         if (!r.key.empty()) out.push_back(std::move(r));
@@ -339,9 +411,36 @@ std::vector<Grab> parse_grabs(const Json& root) {
     std::vector<Grab> out;
     for (const Json* g : list_of(root.get("MediaContainer").get("MediaGrabOperation"))) {
         Grab x = parse_grab(*g);
-        if (!x.id.empty()) out.push_back(std::move(x));
+        if (!x.id.empty()||(!x.rating_key.empty()&&x.begins_at>0)) out.push_back(std::move(x));
     }
     std::sort(out.begin(), out.end(), [](const Grab& a, const Grab& b) { return a.begins_at < b.begins_at; });
+    return out;
+}
+
+RecordingSchedule organize_recordings(const std::vector<RecordingRule>& rules,const std::vector<Grab>& scheduled) {
+    RecordingSchedule out;
+    auto merge=[&](Grab g,bool from_schedule){
+        // Scheduled endpoint is authoritative for upcoming rows; also include terminal
+        // and explicit conflict operations reported in individual subscriptions.
+        if(!from_schedule&&!g.historical()&&!g.conflicting())return;
+        auto& dst=g.historical()?out.history:out.upcoming;
+        auto& other=g.historical()?out.upcoming:out.history;
+        if(!from_schedule&&std::any_of(other.begin(),other.end(),[&](const auto& old){return old.same_airing(g);}))return;
+        auto it=std::find_if(dst.begin(),dst.end(),[&](const auto& old){return old.same_airing(g);});
+        if(it==dst.end()){dst.push_back(std::move(g));return;}
+        if(it->id.empty())it->id=g.id;
+        if(it->subscription_id.empty())it->subscription_id=g.subscription_id;
+        if(it->reason.empty())it->reason=g.reason;
+    };
+    for(auto g:scheduled){
+        // Enrich an existing operation with a captured parent rule identity (never by title).
+        for(const auto& rule:rules)for(const auto& candidate:rule.upcoming)
+            if(g.same_airing(candidate)){if(g.subscription_id.empty())g.subscription_id=subscription_id(rule.key);if(g.reason.empty())g.reason=candidate.reason;if(g.id.empty())g.id=candidate.id;}
+        merge(std::move(g),true);
+    }
+    for(const auto& rule:rules)for(auto g:rule.upcoming){if(g.subscription_id.empty())g.subscription_id=subscription_id(rule.key);merge(std::move(g),false);}
+    std::stable_sort(out.upcoming.begin(),out.upcoming.end(),[](const auto& a,const auto& b){return a.begins_at<b.begins_at;});
+    std::stable_sort(out.history.begin(),out.history.end(),[](const auto& a,const auto& b){return a.begins_at>b.begins_at;});
     return out;
 }
 

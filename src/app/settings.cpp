@@ -61,6 +61,7 @@ PlaybackSettings load_settings(Storage& st) {
             const auto countdown = j->get("autoplayCountdown").as_int(10);
             if(countdown==0||countdown==5||countdown==10||countdown==15||countdown==30)s.autoplay_countdown=int(countdown);
             s.skip_intro = (j->get("skipIntro").is_bool() ? int(j->get("skipIntro").as_bool()) : int(std::clamp<int64_t>(j->get("skipIntro").as_int(1),0,3)));
+            s.skip_commercials=int(std::clamp<int64_t>(j->get("skipCommercials").as_int(1),0,2));
             s.skip_credits = (j->get("skipCredits").is_bool() ? int(j->get("skipCredits").as_bool()) : int(std::clamp<int64_t>(j->get("skipCredits").as_int(1),0,2)));
             s.allow_hevc = j->get("allowHevc").is_null() ? true : j->get("allowHevc").as_bool(true);
         }
@@ -98,6 +99,7 @@ void save_settings(Storage& st, const PlaybackSettings& s) {
     j.set("autoplayNext",util::Json::boolean(s.autoplay_next));
     j.set("autoplayCountdown",util::Json::integer(s.autoplay_countdown));
     j.set("skipIntro", util::Json::integer(s.skip_intro));
+    j.set("skipCommercials",util::Json::integer(s.skip_commercials));
     j.set("skipCredits", util::Json::integer(s.skip_credits));
     j.set("allowHevc", util::Json::boolean(s.allow_hevc));
     st.write("settings.json", j.dump());

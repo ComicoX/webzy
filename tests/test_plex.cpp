@@ -44,10 +44,11 @@ void run_plex_tests() {
     {
         auto j=util::parse_json(R"({"type":"episode","duration":120000,"Marker":[{"type":"intro","startTimeOffset":"1000","endTimeOffset":10000},{"type":"credits","startTimeOffset":90000,"endTimeOffset":100000},{"type":"credits","startTimeOffset":110000,"endTimeOffset":120000,"final":1},{"type":"commercial","startTimeOffset":1,"endTimeOffset":2},{"type":"intro","startTimeOffset":-1,"endTimeOffset":3},{"type":"intro","startTimeOffset":4,"endTimeOffset":3},{"type":"credits","startTimeOffset":4,"endTimeOffset":120001},{"type":"intro","endTimeOffset":2},{"type":"intro","startTimeOffset":1e100,"endTimeOffset":2}]})");
         auto item=plex::parse_item(*j);
-        CHECK(item.markers.size()==3,"only valid intro and credits markers retained");
-        if(item.markers.size()==3){
+        CHECK(item.markers.size()==4,"only valid intro, credits and commercial markers retained");
+        if(item.markers.size()==4){
             CHECK(item.markers[0].kind==plex::PlaybackMarker::Kind::Intro&&item.markers[0].start_ms==1000&&item.markers[0].end_ms==10000,"Plex intro milliseconds parsed");
             CHECK(!item.markers[1].final&&item.markers[2].final,"mid-credit and final credit markers distinguished");
+            CHECK(item.markers[3].kind==plex::PlaybackMarker::Kind::Commercial&&!item.markers[3].final,"commercial markers never finish playback");
         }
         auto single=util::parse_json(R"({"Marker":{"type":"credits","startTimeOffset":10,"endTimeOffset":20,"final":true}})");
         CHECK(plex::parse_item(*single).markers.size()==1&&plex::parse_item(*single).markers[0].final,"singleton marker and boolean final supported");
@@ -55,6 +56,7 @@ void run_plex_tests() {
         auto st=app::load_settings(storage);CHECK(st.skip_intro&&st.skip_credits,"skip prompts enabled for existing installations");
         st.skip_intro=false;app::save_settings(storage,st);st=app::load_settings(storage);
         CHECK(!st.skip_intro&&st.skip_credits,"intro preference independent and persistent");
+        st.skip_commercials=2;app::save_settings(storage,st);CHECK(app::load_settings(storage).skip_commercials==2,"commercial preference persists independently");
         st.skip_credits=2;app::save_settings(storage,st);CHECK(app::load_settings(storage).skip_credits==2,"automatic credits preference persists");
     }
     { auto qr=ui::plex_link_qr("AB12"); uint32_t h=2166136261u; for(const auto& row:qr)for(char c:row)h=(h^uint32_t(c))*16777619u; CHECK(h==254310685u,"QR matches independent version-2-L encoder for pairing URL"); CHECK(qr!=ui::plex_link_qr("CD34"),"QR updates with PIN"); }

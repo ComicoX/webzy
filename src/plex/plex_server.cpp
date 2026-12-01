@@ -90,13 +90,16 @@ Result<bool> PlexServer::download_subtitle(const std::string& key,const Subtitle
 
 Result<std::vector<MediaItem>> PlexServer::completed_recordings(const std::vector<RecordingRule>& rules,const std::vector<Grab>& grabs){
     std::vector<MediaItem> out;std::vector<std::string> seen;
-    auto add=[&](const Grab& g){
-        if(g.status!="completed"&&g.status!="complete"&&g.status!="finished")return;
-        if(g.rating_key.empty()||std::find(seen.begin(),seen.end(),g.rating_key)!=seen.end()||seen.size()>=100)return;
+    auto schedule=organize_recordings(rules,grabs);
+    // Only actual local media identities are playable. Provider GUIDs and title
+    // matches are insufficient. Keep the network work bounded, latest first.
+    for(const auto& g:schedule.history){
+        if(!g.completed()||g.rating_key.empty()||!std::all_of(g.rating_key.begin(),g.rating_key.end(),[](char c){return c>='0'&&c<='9';}))continue;
+        if(std::find(seen.begin(),seen.end(),g.rating_key)!=seen.end())continue;
+        if(seen.size()>=100)break;
         seen.push_back(g.rating_key);auto m=metadata(g.rating_key);
-        if(m&&m->playable()&&!m->parts.empty()&&!m->parts.front().key.empty())out.push_back(std::move(*m));
-    };
-    for(auto& g:grabs)add(g);for(auto& r:rules)for(auto& g:r.upcoming)add(g);
+        if(m&&m->rating_key==g.rating_key&&m->playable()&&!m->parts.empty()&&!m->parts.front().key.empty())out.push_back(std::move(*m));
+    }
     return Result<std::vector<MediaItem>>::ok(std::move(out));
 }
 Result<bool> PlexServer::identity(net::Cancelled cancelled) {
