@@ -72,8 +72,8 @@ public:
     struct PlaybackDecision {
         std::string url, mode, video, audio, reason, output, transcode_session, container;
     };
-    util::Result<PlaybackDecision> active_playback(const std::string& rating_key, const std::string& session);
-    static PlaybackDecision parse_playback_decision(const std::string& body);
+    util::Result<PlaybackDecision> active_playback(const std::string& rating_key, const std::string& session, int part_id=0);
+    static PlaybackDecision parse_playback_decision(const std::string& body, int part_id=0);
     util::Result<PlaybackDecision> live_stream_decision(const TuneResult& tune, std::optional<int> offset_seconds, bool allow_hevc = true,
                                               int max_kbps = 0, const std::string& resolution = {}, bool native_ts = false, int audio_boost = 100);
     // HLS URL for a tuned session. offset_seconds time-shifts into the capture buffer.

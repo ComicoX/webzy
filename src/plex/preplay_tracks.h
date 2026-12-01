@@ -3,7 +3,7 @@
 #include "plex/media_versions.h"
 
 namespace plex {
-// Multipart files are deliberately excluded until the unified part timeline exists.
+// Pre-play menus remain single-file only; multipart choices are made per active file during playback.
 inline bool preplay_part_available(const MediaItem& item) {
     return (item.type=="movie"||item.type=="episode")&&!item.rating_key.empty()&&
         item.parts.size()==1&&item.parts.front().id>0&&!item.parts.front().key.empty();
@@ -14,7 +14,7 @@ inline const MediaPart* preplay_part(const MediaItem& item) {
     if(preplay_part_available(item))return &item.parts.front();
     if(!supports_version_selection(item)||item.rating_key.empty()||item.explicit_version||item.media_index>=item.versions.size())return nullptr;
     const auto& v=item.versions[item.media_index];
-    return selectable_version(v)&&v.parts.front().id>0?&v.parts.front():nullptr;
+    return v.parts.size()==1&&selectable_version(v)&&v.parts.front().id>0?&v.parts.front():nullptr;
 }
 inline std::optional<MediaItem> preplay_target(const MediaItem& item) {
     if(!preplay_part(item))return {};

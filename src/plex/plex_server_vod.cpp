@@ -21,6 +21,21 @@ static std::string rnd_hex(int n) {
     return s;
 }
 
+// Prefer the actual file when PMS returns more than one Media or Part in a decision.
+static const util::Json* decision_part(const util::Json& media,int part_id){
+    const auto& parts=media.get("Part");if(!parts.size())return nullptr;
+    if(part_id>0){for(const auto& part:parts.items())if(flex_int(part.get("id"))==part_id)return &part;
+        if(parts.size()==1&&flex_int(parts[0].get("id"))<=0)return &parts[0];return nullptr;}
+    for(const auto& part:parts.items())if(part.get("selected").as_bool()||flex_int(part.get("selected"))==1)return &part;
+    return &parts[0];
+}
+static const util::Json* decision_media(const util::Json& media,int part_id){
+    if(!media.size())return nullptr;
+    if(part_id>0){for(const auto& m:media.items())for(const auto& part:m.get("Part").items())if(flex_int(part.get("id"))==part_id)return &m;}
+    for(const auto& m:media.items())if(m.get("selected").as_bool()||flex_int(m.get("selected"))==1)return &m;
+    return &media[0];
+}
+
 // Metadata-only decision for the original file already loaded by the player.
 Result<bool> PlexServer::direct_play_decision(const MediaItem& item, const std::string& session, int audio, int subtitle, int64_t position, const std::string& decision_id) {
     if(item.rating_key.empty()||item.parts.empty()||session.empty()||audio<=0||subtitle<0)
@@ -66,7 +81,7 @@ Result<bool> PlexServer::direct_play_decision(const MediaItem& item, const std::
     const std::string subtitle_mode=subtitle?(sidecar?"sidecar":"embedded"):"none";
     net::HttpRequest rq;
     rq.url=util::with_query(base_+"/video/:/transcode/universal/decision",{
-        {"hasMDE","1"},{"path","/library/metadata/"+item.rating_key},{"mediaIndex",std::to_string(item.media_index)},{"partIndex","0"},
+        {"hasMDE","1"},{"path","/library/metadata/"+item.rating_key},{"mediaIndex",std::to_string(item.media_index)},{"partIndex",std::to_string(item.part_index)},
         {"protocol","http"},{"directPlay","1"},{"directStream","0"},{"directStreamAudio","0"},
         {"audioStreamID",std::to_string(audio)},{"subtitleStreamID",std::to_string(subtitle)},{"subtitles",subtitle_mode},
         {"advancedSubtitles","text"},{"offset",std::to_string(position/1000)},{"session",decision_session},{"X-Plex-Session-Identifier",session},
@@ -78,18 +93,16 @@ Result<bool> PlexServer::direct_play_decision(const MediaItem& item, const std::
     rq.timeout_ms=2000;rq.follow_redirects=false;rq.max_body_bytes=1024*1024;
     auto r=http_.send(rq);
     auto confirms=[&](const net::HttpResponse& r){
-        if(!r.ok()||parse_playback_decision(r.body).mode!="Direct Play")return false;
+        if(!r.ok()||parse_playback_decision(r.body,item.parts.front().id).mode!="Direct Play")return false;
         auto j=util::parse_json(r.body);if(!j)return false;
         const auto& metadata=j->get("MediaContainer").get("Metadata");
         if(!metadata.is_array()||metadata.size()==0)return false;
         const auto& media=metadata[0].get("Media");
         if(!media.is_array()||media.size()==0)return false;
-        const util::Json* m=&media[0];
-        for(const auto& candidate:media.items())if(candidate.get("selected").as_bool()||candidate.get("selected").as_int()==1){m=&candidate;break;}
-        const auto& parts=m->get("Part");
-        if(!parts.is_array()||parts.size()==0)return false;
-        const auto& part=parts[0];
-        if(flex_int(part.get("id"))>0&&flex_int(part.get("id"))!=item.parts.front().id)return false;
+        const auto* m=decision_media(media,item.parts.front().id);
+        const auto* matched=m?decision_part(*m,item.parts.front().id):nullptr;
+        if(!matched)return false;
+        const auto& part=*matched;
         bool found=false;
         for(const auto& stream:part.get("Stream").items()){
             if(flex_int(stream.get("streamType"))!=3)continue;
@@ -123,7 +136,7 @@ Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaI
         "+add-transcode-target(type=subtitleProfile&context=streaming&protocol=hls&container=webvtt&subtitleCodec=webvtt)";
     const std::string session = o.session.empty() ? rnd_hex(16) : o.session;
     util::Params q = {
-        {"hasMDE", "1"}, {"path", "/library/metadata/" + item.rating_key}, {"mediaIndex", std::to_string(item.media_index)}, {"partIndex", "0"},
+        {"hasMDE", "1"}, {"path", "/library/metadata/" + item.rating_key}, {"mediaIndex", std::to_string(item.media_index)}, {"partIndex", std::to_string(item.part_index)},
         {"protocol", "hls"}, {"fastSeek", "1"}, {"directPlay", "0"}, {"directStream", o.allow_direct_stream?"1":"0"}, {"directStreamAudio", o.allow_direct_stream&&o.audio_boost<=100?"1":"0"},
         {"subtitleSize", std::to_string(o.subtitle_size)}, {"audioBoost", std::to_string(o.audio_boost)}, {"location", "lan"}, {"addDebugOverlay", "0"},
         {"autoAdjustQuality", "0"}, {"mediaBufferSize", "157286"}, {"session", session},
@@ -154,7 +167,8 @@ Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaI
         if (!r.error.empty()) return Result<PlaybackDecision>::fail("network: " + r.error);
         return Result<PlaybackDecision>::fail("HTTP " + std::to_string(r.status), r.status);
     }
-    auto decision=parse_playback_decision(r.body);
+    const bool multipart=item.part_index>0||(item.media_index<item.versions.size()&&item.versions[item.media_index].parts.size()>1);
+    auto decision=parse_playback_decision(r.body,multipart?item.parts.front().id:0);
     if(fmp4&&decision.container!="mp4"){
         WLOG_W("desktop fallback: server did not confirm fMP4; requesting H.264 MPEG-TS");
         return fallback();
@@ -164,7 +178,7 @@ Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaI
     return Result<PlaybackDecision>::ok(std::move(decision));
 }
 
-PlexServer::PlaybackDecision PlexServer::parse_playback_decision(const std::string& body) {
+PlexServer::PlaybackDecision PlexServer::parse_playback_decision(const std::string& body,int part_id) {
     PlaybackDecision d; d.mode="Server decision unavailable";
     auto j=util::parse_json(body); if(!j) return d;
     const auto& root=j->get("MediaContainer");
@@ -175,15 +189,15 @@ PlexServer::PlaybackDecision PlexServer::parse_playback_decision(const std::stri
     if(!direct.empty() && direct!=general && direct!=d.reason){if(!d.reason.empty())d.reason+=" | ";d.reason+=direct;}
     const auto& metadata=root.get("Metadata"); if(!metadata.size())return d;
     const auto& media=metadata[0].get("Media"); if(!media.size())return d;
-    const util::Json* selected=&media[0];
-    for(const auto& candidate:media.items())if(candidate.get("selected").as_bool()||candidate.get("selected").as_int()==1){selected=&candidate;break;}
-    const auto& m=*selected; const auto& parts=m.get("Part");
+    const auto* selected=decision_media(media,part_id);if(!selected)return d;
+    const auto& m=*selected; const auto* matched=decision_part(m,part_id);
+    if(part_id>0&&!matched)return d;
     d.video=str(m,"videoDecision"); d.audio=str(m,"audioDecision");
     std::string part;
-    if(parts.size()){
-        const auto& p=parts[0]; part=str(p,"decision");
-        if(d.video.empty())d.video=str(p,"videoDecision");
-        if(d.audio.empty())d.audio=str(p,"audioDecision");
+    if(matched){
+        const auto& p=*matched; part=str(p,"decision");
+        if(d.video.empty()||(part_id>0&&!str(p,"videoDecision").empty()))d.video=str(p,"videoDecision");
+        if(d.audio.empty()||(part_id>0&&!str(p,"audioDecision").empty()))d.audio=str(p,"audioDecision");
         for(const auto& stream:p.get("Stream").items()){
             const auto type=stream.get("streamType").as_int(); const auto dec=str(stream,"decision");
             if(dec.empty())continue;
@@ -206,7 +220,7 @@ PlexServer::PlaybackDecision PlexServer::parse_playback_decision(const std::stri
     if(m.get("bitrate").as_int()>0)d.output+=" / "+std::to_string(m.get("bitrate").as_int())+" kbps";
     return d;
 }
-Result<PlexServer::PlaybackDecision> PlexServer::active_playback(const std::string& key,const std::string& session) {
+Result<PlexServer::PlaybackDecision> PlexServer::active_playback(const std::string& key,const std::string& session,int part_id) {
     net::HttpRequest rq;rq.url=base_+"/status/sessions";rq.headers=common_headers(id_,token_);
     rq.timeout_ms=2000;rq.max_body_bytes=2*1024*1024;rq.follow_redirects=false;
     auto response=http_.send(rq);
@@ -229,7 +243,7 @@ Result<PlexServer::PlaybackDecision> PlexServer::active_playback(const std::stri
     if(!match)return Result<PlaybackDecision>::fail("session not reported by server");
     auto root=util::Json::object(), mc=util::Json::object(), arr=util::Json::array();
     arr.push(*match);mc.set("Metadata",std::move(arr));root.set("MediaContainer",std::move(mc));
-    auto d=parse_playback_decision(root.dump());
+    auto d=parse_playback_decision(root.dump(),part_id);
     const auto& ts=match->get("TranscodeSession");
     if(ts.is_object()) {
         const auto v=ts.get("videoDecision").as_string(),a=ts.get("audioDecision").as_string();

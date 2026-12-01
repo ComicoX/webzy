@@ -1435,6 +1435,53 @@ void test_watch_history_scroll(){
     CHECK(t.http.count("/status/sessions/history/all")==2,"end of history does not repeatedly request exhausted batches");
 }
 
+void test_multipart_playback(){
+    const auto json=R"({"MediaContainer":{"Metadata":[{"ratingKey":"998","type":"movie","title":"Multipart","duration":120000,"Media":[{"id":"a","duration":120000,"Part":[{"id":11,"key":"/library/parts/11/file","duration":50000,"indexes":"sd"},{"id":12,"key":"/library/parts/12/file","duration":70000,"indexes":"sd"}]},{"id":"b","duration":120000,"Part":[{"id":21,"key":"/library/parts/21/file","duration":120000}]}]}]}})";
+    auto item=plex::parse_page(*util::parse_json(json)).items.front();
+    auto selected=plex::select_media_version(item,0);
+    CHECK(selected&&selected->parts.size()==2&&selected->duration_ms==120000,"multipart version retains only its ordered files");
+    if(!selected)return;
+    auto map=plex::PartTimeline::make(selected->parts);
+    CHECK(map&&map->index(49999)==0&&map->index(50000)==1&&map->length(1)==70000&&map->index(120000)==1,"multipart timeline maps boundaries");
+    auto fresh=item;std::swap(fresh.versions[0],fresh.versions[1]);CHECK(plex::find_media_version(fresh,*selected)==1,"multipart version remaps by all ordered part identities");
+    std::swap(fresh.versions[1].parts[0],fresh.versions[1].parts[1]);CHECK(!plex::find_media_version(fresh,*selected),"reordered multipart files are rejected");
+    auto invalid=selected->parts;invalid[1].duration_ms=0;CHECK(!plex::PartTimeline::make(invalid),"unknown part duration does not invent a timeline");
+    const std::string decision=R"({"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"id":11,"decision":"directplay"},{"id":12,"decision":"transcode","videoDecision":"transcode"}]}]}]}})";
+    CHECK(plex::PlexServer::parse_playback_decision(decision,12).mode=="Transcoding"&&plex::PlexServer::parse_playback_decision(decision,11).mode=="Direct Play"&&plex::PlexServer::parse_playback_decision(decision,99).mode=="Server decision unavailable","decision diagnostics use the requested file");
+    auto settle=[](Rig& t){for(int i=0;i<8;++i)t.tick();};
+    for(int quality:{0,1}){
+        Rig t;t.sign_in();auto& c=t.app->context();c.settings.quality=quality;c.settings.post_play_recommendations=false;c.settings.allow_sleep_timer=true;
+        t.http.on("GET","/library/metadata/998",200,json);t.http.on("GET","/transcode/universal/decision",200,"{}");
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,0));settle(t);
+        CHECK(t.player.duration_ms()==50000,"first file receives local duration");
+        c.sleep_timer.set(app::SleepTimer::EndOfTitle,c.sleep_now(),true);
+        if(!quality){
+            t.http.on("GET","/library/parts/12/indexes/sd/",200,"IMG");
+            t.player.seek_ms(40000);t.tick();t.app->on_key_down(Key::Right,false);t.frame();settle(t);t.frame();
+            CHECK(t.http.count("/library/parts/12/indexes/sd/20000")>0&&t.player.position_ms()==40000,"cross-part preview uses destination part and local time without seeking");
+            t.app->on_key_down(Key::Back,false);t.app->on_key_up(Key::Right);
+        }
+        t.player.seek_ms(49900);t.tick(100);settle(t);
+        CHECK(t.player.loads==2&&t.player.duration_ms()==70000&&t.player.position_ms()==0,"first EOF loads second file at local zero");
+        CHECK(c.sleep_timer.at_end()&&t.http.count("/:/scrobble")==0&&t.http.count("state=stopped")==1,"intermediate EOF retires session without completion");
+        if(quality)CHECK(t.player.last_url.find("partIndex=1")!=std::string::npos&&t.http.count("/transcode/universal/stop?")==1,"transcode uses second part index and retires first");
+        else CHECK(t.player.last_url.find("/library/parts/12/file")!=std::string::npos,"direct play opens second file");
+        t.tick(2000);settle(t);CHECK(t.http.count("time=52000")>0,"second part reports combined Plex time");
+        t.player.seek_ms(69900);t.tick(100);settle(t);CHECK(!c.sleep_timer.active()&&t.player.state()==webzy::PlaybackState::Idle&&t.http.count("/:/scrobble")==1,"end-of-title timer expires only at final EOF");
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,62000));settle(t);
+        CHECK(t.player.duration_ms()==(quality?58000:70000)&&t.player.position_ms()==(quality?0:12000),"resume maps global offset to second file local offset");
+        if(quality)CHECK(t.player.last_url.find("offset=12")!=std::string::npos,"transcode resume uses local offset");
+        t.key(Key::PlayPause);t.key(Key::Rewind);settle(t);t.key(Key::Rewind);settle(t);
+        CHECK(quality?t.player.last_url.find("partIndex=0")!=std::string::npos:t.player.last_url.find("/library/parts/11/file")!=std::string::npos,"backward seek crosses file boundary");
+        CHECK(t.player.state()==webzy::PlaybackState::Paused,"cross-part seek preserves paused state");
+        t.key(Key::PlayPause);
+        const auto loads=t.player.loads;const auto watched=t.http.count("/:/scrobble");
+        t.http.on("POST","/:/timeline",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Stop multipart"}})");
+        t.player.seek_ms(t.player.duration_ms()-100);t.tick(100);settle(t);
+        CHECK(t.player.loads==loads&&t.shows("Stop multipart")&&t.http.count("/:/scrobble")==watched,"Plex termination at intermediate EOF prevents next part and watched status");
+    }
+}
+
 void test_preplay_tracks(){
     Rig t;t.sign_in();auto& c=t.app->context();
     const std::string first=R"({"MediaContainer":{"Metadata":[{"ratingKey":"993","type":"movie","title":"Track test","duration":100000,"viewOffset":12000,"Media":[{"id":"a","duration":100000,"Part":[{"id":11,"key":"/library/parts/11/file","Stream":[{"id":41,"streamType":2,"index":1,"codec":"aac","language":"English","selected":true},{"id":42,"streamType":2,"index":2,"codec":"ac3","language":"Romanian"},{"id":43,"streamType":3,"index":3,"codec":"srt","language":"English","selected":true}]}]},{"id":"b","duration":100000,"Part":[{"id":22,"key":"/library/parts/22/file","Stream":[{"id":51,"streamType":2,"index":1,"codec":"aac","language":"German"}]}]}]}]}})";
@@ -2453,6 +2500,7 @@ void run_app_tests() {
     test_detail_and_playback();
     test_personal_ratings_history();
     test_watch_history_scroll();
+    test_multipart_playback();
     test_preplay_tracks();
     test_preplay_subtitle_download();
     test_movie_versions();

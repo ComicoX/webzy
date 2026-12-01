@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "plex/part_timeline.h"
 #include "plex/livetv.h"
 #include "plex/models.h"
 #include "ui/focus.h"
@@ -528,14 +529,24 @@ private:
     std::string last_seek_preview_key_;
     int chapter_texture(const plex::Chapter& chapter);
     void request_preview_index();
-    bool preview_index_requested_=false,preview_direct_unavailable_=false;
-    std::string preview_probe_url_;
+    bool preview_index_requested_=false;
+    unsigned preview_index_generation_=0;
+    struct PartPreviewProbe { bool direct_unavailable=false, index_unavailable=false; std::string url; };
+    std::map<size_t,PartPreviewProbe> preview_probes_;
+    size_t last_seek_preview_part_=0;
     std::optional<plex::BifIndex> preview_index_;
     std::optional<int64_t> committed_seek_;
     int committed_seek_ms_=0;
     enum class Mode { Direct, Transcode };
     void start(int64_t start_ms);                       // (re)start the stream with the current choices
     void begin_stream(const std::string& url, int64_t engine_start_ms);
+    std::optional<plex::PartTimeline> part_timeline_;
+    std::vector<plex::MediaPart> movie_parts_;
+    size_t active_part_=0;
+    int64_t part_base() const {return part_timeline_?part_timeline_->starts[active_part_]:0;}
+    void use_part(size_t index);
+    void change_part(int64_t at);
+    bool resume_paused_=false;
     int64_t pos() const;                                // position in the whole item, whatever the mode
     int64_t duration() const;
     void seek_to(int64_t abs_ms);
