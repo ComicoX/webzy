@@ -406,8 +406,18 @@ void test_episode_queue_and_autoplay(){
 
 void test_collection_playlist_visibility(){
     Rig t;t.sign_in();auto& c=t.app->context();
-    CHECK(c.settings.show_collections&&c.settings.show_playlists,"both navigation entries visible by default");
-    t.key(Key::Ok);CHECK(t.shows("Playlists"),"playlist drawer entry visible");
+    CHECK(!c.settings.show_collections&&!c.settings.show_playlists,"both navigation entries hidden by default");
+    t.key(Key::Ok);CHECK(!t.shows("Playlists"),"playlist drawer entry hidden on first launch");
+    for(int i=0;i<20;++i)t.key(Key::Down);
+    t.key(Key::Ok);CHECK(t.shows("Settings"),"settings accessible with both navigation entries hidden");
+    t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
+    for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);
+    CHECK(c.settings.show_collections&&!c.settings.show_playlists,"remote enables collections independently");
+    t.frame();const int enable_y=t.r.text_y("Show Playlists");
+    if(enable_y>=0)t.app->on_pointer_click(700,enable_y+10);
+    const auto enabled=app::load_settings(t.storage);
+    CHECK(enabled.show_collections&&enabled.show_playlists,"pointer enables playlists and both settings persist");
+    t.key(Key::Back);t.key(Key::Ok);CHECK(t.shows("Playlists"),"playlist drawer entry visible after enabling");
     for(int i=0;i<20;++i)t.key(Key::Down);
     t.key(Key::Ok);CHECK(t.shows("Settings"),"settings opens from drawer");
     t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
@@ -450,7 +460,7 @@ void test_collections_and_playlists(){
     const std::string episode=R"({"ratingKey":"802","type":"episode","title":"Playlist Episode","grandparentTitle":"Playlist Show","grandparentRatingKey":"800","parentIndex":2,"index":3,"duration":120000,"viewOffset":42000,"playlistItemID":101,"Media":[{"Part":[{"key":"/library/parts/802/file.mkv"}]}]})";
     std::string repeated=movie;repeated.replace(repeated.find("100,"),4,"102,");
     {
-        Rig t;t.sign_in();
+        Rig t;t.app->context().settings.show_collections=true;t.app->context().save_settings();t.sign_in();
         t.http.on("GET","/library/sections/1/collections",200,page(R"({"ratingKey":601,"type":"collection","title":"Movie Night","thumb":"/library/collections/601/composite/1","leafCount":2})",1,0));
         t.http.on("GET","/library/collections/601/items?X-Plex-Container-Start=0",200,page(R"({"ratingKey":"101","type":"movie","title":"Alpha"})",2,0));
         t.http.on("GET","/library/collections/601/items?X-Plex-Container-Start=1",200,page(R"({"ratingKey":"90","type":"show","title":"Show A"})",2,1));
@@ -465,7 +475,7 @@ void test_collections_and_playlists(){
         t.key(Key::Back);t.tick();CHECK(t.shows("Movies · Collections"),"Back restores library collection list");
     }
     auto open_playlist=[&](Rig& t,int seconds){
-        t.sign_in();auto& c=t.app->context();c.settings.autoplay_next=true;c.settings.autoplay_countdown=seconds;
+        auto& c=t.app->context();c.settings.show_playlists=true;c.save_settings();t.sign_in();c.settings.autoplay_next=true;c.settings.autoplay_countdown=seconds;
         t.http.on("GET","/playlists?playlistType=video",200,page(R"({"ratingKey":"701","type":"playlist","title":"Weekend Mix","playlistType":"video","composite":"/playlists/701/composite/1","leafCount":3},{"ratingKey":"702","type":"playlist","title":"Music only","playlistType":"audio"})",2,0));
         t.http.on("GET","/playlists/701/items?X-Plex-Container-Start=0",200,page(movie+","+episode,3,0));
         t.http.on("GET","/playlists/701/items?X-Plex-Container-Start=2",200,page(repeated,3,2));
@@ -1024,7 +1034,11 @@ void test_expired_token_and_signout() {
 }
 
 void test_profiles() {
+    // Profile switching must work regardless of the optional playlist drawer entry.
+    for (bool playlists_visible : {false,true}) {
     Rig t;
+    t.app->context().settings.show_playlists=playlists_visible;
+    t.app->context().save_settings();
     t.http.on("GET", "/home/users", 200, kHomeUsers);
     t.http.on("POST", "/switch", 401, "");
     t.http.on("POST", "/home/users/u-kid/switch?pin=1234", 200, R"({"authToken":"kid-token"})");
@@ -1057,8 +1071,10 @@ void test_profiles() {
     for (auto& rq : t.http.log) if (rq.url.find("/resources") != std::string::npos && FakeHttp::header(rq, "X-Plex-Token") == "kid-token") resources_with_kid = true;
     CHECK(resources_with_kid, "server discovery uses the profile token");
 
-    // Switch back from Home: Search, Discover, Watchlist, Movies, TV Shows, Playlists, Switch profile
-    t.key(Key::Ok); for (int i = 0; i < 6; ++i) t.key(Key::Down);
+    // Search, Discover, Watchlist, Movies, TV Shows, optional Playlists, Switch profile.
+    t.key(Key::Ok);
+    CHECK(t.shows("Playlists")==playlists_visible,"profile drawer respects independent playlist visibility");
+    for (int i = 0; i < 5+int(playlists_visible); ++i) t.key(Key::Down);
     t.key(Key::Ok);
     CHECK(t.shows("Who's watching?"), "Switch profile reopens the picker");
     t.key(Key::Left); t.key(Key::Ok);                // Cosmin (unprotected)
@@ -1066,6 +1082,7 @@ void test_profiles() {
     CHECK(t.shows("Continue Watching"), "switched profile loads home again");
     auto b = util::parse_json(*t.storage.read("auth.json"));
     CHECK(b && b->get("token").as_string() == "admin-token", "token replaced by the new profile's");
+    }
 }
 
 void test_profile_skipped_for_single_user() {

@@ -212,11 +212,22 @@ void run_plex_tests() {
         http.on("GET","/library/metadata/matches",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"wrong","type":"movie","Guid":[{"id":"imdb://tt999"}]}]}})");
         CHECK(!tv.discover_match("profile-token",local),"wrong external id rejected");
         app::MemoryStorage storage;app::PlaybackSettings st;st.relay_configured=true;st.relay_url="wss://relay.example/v1/ws";st.desktop_hwdec=false;st.hidden_home_hubs={"movie.recentlyadded"};st.allow_direct_play=false;st.subtitle_size=150;
+        auto fresh=app::load_settings(storage);
+        CHECK(!fresh.show_collections&&!fresh.show_playlists,"new settings default to hidden collection and playlist navigation");
         app::save_settings(storage,st);auto saved=app::load_settings(storage);
         CHECK(saved.relay_configured&&saved.relay_url==st.relay_url&&!saved.desktop_hwdec&&saved.hidden_home_hubs==st.hidden_home_hubs&&!saved.allow_direct_play&&saved.subtitle_size==150,"new preferences roundtrip");
         storage.write("settings.json", "{\"quality\":0}");
         auto legacy=app::load_settings(storage);
-        CHECK(legacy.show_collections&&legacy.show_playlists,"legacy settings retain visible collection and playlist navigation");
+        CHECK(!legacy.show_collections&&!legacy.show_playlists,"missing visibility keys use the same defaults as a fresh profile");
+        storage.write("settings.json", "{\"showCollections\":true}");
+        auto partial=app::load_settings(storage);
+        CHECK(partial.show_collections&&!partial.show_playlists,"explicit collection visibility survives missing playlist key");
+        storage.write("settings.json", "{\"showPlaylists\":true}");
+        partial=app::load_settings(storage);
+        CHECK(!partial.show_collections&&partial.show_playlists,"explicit playlist visibility survives missing collection key");
+        storage.write("settings.json", "{invalid");
+        auto invalid=app::load_settings(storage);
+        CHECK(!invalid.show_collections&&!invalid.show_playlists,"malformed settings use safe visibility defaults");
         for(bool collections:{false,true})for(bool playlists:{false,true}){
             legacy.show_collections=collections;legacy.show_playlists=playlists;app::save_settings(storage,legacy);
             auto visibility=app::load_settings(storage);

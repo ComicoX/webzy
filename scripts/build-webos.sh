@@ -9,17 +9,26 @@ export WEBOS_SDK
 [ "$#" -eq 0 ] || die "usage: $0"
 configure_party_relay
 target=webzy; B="$ROOT/build/webos"
-"$ROOT/scripts/build-tls-webos.sh"
+jobs="$(build_jobs)"
+export WEBZY_JOBS="$jobs"
+printf 'Building webOS on %s using %s parallel jobs\n' "$(uname -m)" "$jobs"
+configure_ccache
+if [[ -n "${CMAKE_CACHE_ARGS[0]#*=}" ]]; then
+  sysroot="$("$WEBOS_SDK/bin/arm-webos-linux-gnueabi-gcc" -print-sysroot)"
+  sdk_key="$(webos_toolchain_key "$sysroot")"
+  export CCACHE_NAMESPACE="${CCACHE_NAMESPACE:-webzy}-webos-$sdk_key"
+fi
+build_stage 'Private OpenSSL and curl' "$ROOT/scripts/build-tls-webos.sh"
 tls_prefix="$ROOT/build/tls-webos/install"
-"$ROOT/scripts/build-ffmpeg-webos.sh"
+build_stage 'FFmpeg' "$ROOT/scripts/build-ffmpeg-webos.sh"
 demux_prefix="$ROOT/build/ffmpeg-webos/install"
 ass_library=""
 if [ "${WEBZY_ASS:-1}" = 1 ]; then
-  "$ROOT/scripts/build-ass-webos.sh"
+  build_stage 'libass and font dependencies' "$ROOT/scripts/build-ass-webos.sh"
   ass_library="$ROOT/build/ass-webos/staged/libass-plx.so.0"
 fi
 cmake -S "$ROOT" -B "$B" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/toolchain-webos.cmake" \
-      -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE="${WEBZY_OFFICIAL_RELEASE:-OFF}" -DWEBZY_BUILD_TESTS=OFF -DWEBZY_DEMUX_PREFIX="$demux_prefix" -DWEBZY_TLS_PREFIX="$tls_prefix"
+      "${CMAKE_CACHE_ARGS[@]}" -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE="${WEBZY_OFFICIAL_RELEASE:-OFF}" -DWEBZY_BUILD_TESTS=OFF -DWEBZY_DEMUX_PREFIX="$demux_prefix" -DWEBZY_TLS_PREFIX="$tls_prefix"
 # A source archive can preserve older file mtimes than an existing object file.
 # Force a clean application rebuild on release changes, without rebuilding SDK dependencies.
 version="$(cat "$B/webzy-version.txt")"
@@ -28,7 +37,8 @@ if [[ ! -f "$B/.webzy-built-version" || "$(cat "$B/.webzy-built-version")" != "$
   echo "Release changed to $version; rebuilding application objects"
   clean_args+=(--clean-first)
 fi
-cmake --build "$B" --target "$target" -j"${WEBZY_JOBS:-$(nproc)}" "${clean_args[@]}"
+build_stage 'Webzy application' cmake --build "$B" --target "$target" -j"$jobs" "${clean_args[@]}"
+if [[ -n "${CMAKE_CACHE_ARGS[0]#*=}" ]]; then ccache --show-stats; fi
 # The same marker is printed by the installed executable's headless version check.
 LC_ALL=C grep -aqF "WEBZY_BUILD_VERSION=$version" "$B/$target" || die "built executable does not contain release $version; refusing stale package"
 if [[ "${WEBZY_OFFICIAL_RELEASE:-OFF}" = ON ]]; then

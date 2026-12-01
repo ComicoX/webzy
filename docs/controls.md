@@ -48,7 +48,7 @@ Settings → Playback lists Skip intro and Skip credits immediately after Video 
 
 Open Filters / sort with Yellow (F3) or click the button. Choose a sort order, watched status or server-provided genre; filters can be combined. Additional pages and artwork are prefetched while browsing.
 
-Use Settings → Interface → Show Collections / Show Playlists to hide or restore either navigation entry. Both default to On.
+Use Settings → Interface → Show Collections / Show Playlists to hide or restore either navigation entry. Both default to Off. Enable either independently.
 
 Open **Collections** from a library using Up from its first poster row, then Left from Filters / sort and OK; the Collections button is also clickable. Select a collection to browse its contents, then select a title to open its normal details. Back returns through the collection and library screens.
 

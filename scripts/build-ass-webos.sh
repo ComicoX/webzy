@@ -8,7 +8,7 @@ need python3; need cmake; need make; need git; need pkg-config; need readelf; ne
 out="$ROOT/build/ass-webos"
 mkdir -p "$out/downloads" "$out/staged"
 export WEBZY_ASS_BUILD="$out" PLX_DEPS_CACHE="$out/downloads" PLX_ASS_STAGE="$out/staged"
-export JOBS="${WEBZY_JOBS:-$(nproc)}"
+export JOBS="$(build_jobs)"
 unset HOST
 python3 "$ROOT/third_party/plx-ass/ci/build-libass.py"
 test -s "$out/staged/libass-plx.so.0"

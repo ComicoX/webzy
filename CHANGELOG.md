@@ -8,6 +8,7 @@
 - Added library Collections and video Playlists, with ordered playlist playback, Play all, play queue and Up Next, plus independent visibility settings.
 - Added movie and TV episode version selection and Plex movie edition labels, preserving the selected file and resume position.
 - Expanded DVR recording options, rule editing and priorities, conflict actions, recording history and calendar agenda; added in-player recording, commercial skipping, guide filters and favorite-channel ordering.
+- Accelerated webOS builds with native ARM64 CI, parallel compilation and reusable build caches; fixed regressions with Collections and Playlists hidden by default.
 
 ## 1.0.3
 

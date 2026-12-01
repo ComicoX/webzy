@@ -24,11 +24,11 @@ Install the dependencies listed in the [README](../README.md). CMake 3.20+ and a
 ./scripts/dev-desktop.sh conformance  # headless tests
 ```
 
-Set `WEBZY_JOBS` to limit parallel builds. `WEBZY_FULLSCREEN=1` or `0` overrides the saved display preference for the initial window. `WEBZY_FONT` selects a font file. Configuration and logs are stored under `$XDG_CONFIG_HOME/webzy` (default `~/.config/webzy`). `WEBZY_LOG_LEVEL=debug` enables additional logging.
+Set `WEBZY_JOBS` to limit parallel builds (default: all available CPUs). When `ccache` is installed, application compilation uses it automatically; set `WEBZY_CCACHE=0` to disable it. `WEBZY_FULLSCREEN=1` or `0` overrides the saved display preference for the initial window. `WEBZY_FONT` selects a font file. Configuration and logs are stored under `$XDG_CONFIG_HOME/webzy` (default `~/.config/webzy`). `WEBZY_LOG_LEVEL=debug` enables additional logging.
 
 ## LG webOS 25 (ARMv7)
 
-A compatible rooted TV with SSH access is required for this deployment script. It does not root a television. Install the pinned webosbrew SDK with `./scripts/setup-ndk.sh` on Linux. The SDK is an AArch64 host toolchain; x86-64 developers use QEMU user emulation. The script downloads a checksum-verified SDK and installs prerequisites. Set `WEBOS_SDK` to use an existing SDK.
+A compatible rooted TV with SSH access is required for this deployment script. It does not root a television. Install the pinned webosbrew SDK with `./scripts/setup-ndk.sh` on Linux. The SDK is an AArch64 host toolchain; ARM64 Linux hosts run it natively and x86-64 developers use QEMU user emulation. The script downloads a checksum-verified SDK into `~/.cache/webzy/sdk` (or `WEBOS_SDK_DOWNLOAD_DIR`), installs host-appropriate prerequisites and relocates it. Set `WEBOS_SDK` to use an existing SDK.
 
 The native build automatically downloads and checksum-verifies OpenSSL 3.5.9 and libcurl 8.23.0, and cross-compiles them into `build/tls-webos/install`. The SDK and firmware are not modified. Subsequent builds reuse the private TLS libraries when the build key matches. Install `perl` and `xz-utils` if using a pre-existing SDK. To build the TLS dependencies alone, run `./scripts/build-tls-webos.sh`. The package staging step rejects legacy OpenSSL 1.x SONAMEs. The current ARM build and actual TV HTTPS/WSS must be validated before public distribution.
 
@@ -70,5 +70,11 @@ TV-only commands: `info`, `package`, `deploy` (install alias), `install-tests` (
 Native playback is unconditional in the TV application. The headless executable verifies its compiled version and exercises the bundled FFmpeg demux and audio decoder; no runtime marker is needed.
 
 TV release builds automatically clean application objects when the package version changes (SDK and FFmpeg dependency caches are retained). The cross-build rejects an executable without the expected compiled version marker before packaging; the on-device headless version check remains mandatory.
+
+### Faster webOS builds
+
+Keep the `build/` directory and the SDK between builds. TLS and FFmpeg prefixes are reused only when their pinned sources, recipes and SDK identity match; the private libass stack has its own dependency key. The SDK and source archives are checksum-verified when fetched/restored. Optional `ccache` accelerates repeated application compilation, including clean rebuilds, without caching final binaries. The build prints elapsed times for TLS, FFmpeg, libass and the application.
+
+Both GitHub webOS package-validation and tagged-release jobs use `ubuntu-24.04-arm`, so the AArch64 SDK runs without QEMU. The ARMv7 target and existing codec, package and release checks are unchanged. GitHub caches the pinned SDK download, dependency prefixes/source archives and bounded application compiler results separately. The first run after changing the build recipes or SDK can still be slow; subsequent runs can reuse compatible caches. Keep `WEBZY_JOBS` available as an override on memory-constrained PCs. Actual build speed depends on runner and cache availability.
 
 Local builds report a Git-derived build ID (or `-local` for extracted archives) in Settings and `webzy --version`. Local builds can update directly when filesystem permissions allow; `./scripts/dev-desktop.sh install` optionally installs a launcher. See [local build identity](releases.md#local-build-identity).

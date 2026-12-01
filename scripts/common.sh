@@ -5,6 +5,45 @@ WEBOS_SDK="${WEBOS_SDK:-$HOME/webos-ndk/arm-webos-linux-gnueabi_sdk-buildroot}"
 die() { echo "error: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "missing '$1'. On Pop!_OS: sudo apt install ${2:-$1}"; }
 
+# Keep the existing WEBZY_JOBS override; otherwise use the host's available CPUs.
+build_jobs() {
+  local jobs="${WEBZY_JOBS:-$(nproc)}"
+  [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die 'WEBZY_JOBS must be a positive integer'
+  printf '%s\n' "$jobs"
+}
+
+# Opt-in by installation, not a required dependency. Clearing the launcher also
+# clears a previously cached CMake setting when WEBZY_CCACHE=0 or ccache is absent.
+configure_ccache() {
+  CMAKE_CACHE_ARGS=(-DCMAKE_CXX_COMPILER_LAUNCHER=)
+  if [[ "${WEBZY_CCACHE:-1}" != 0 ]] && command -v ccache >/dev/null 2>&1; then
+    export CCACHE_COMPILERCHECK=content
+    CMAKE_CACHE_ARGS=("-DCMAKE_CXX_COMPILER_LAUNCHER=$(command -v ccache)")
+  fi
+}
+
+# The SDK is relocatable. Identify the actual compiler and target libc, not just
+# the directory name; changing the SDK in place must invalidate cached outputs.
+webos_toolchain_key() {
+  local cc="$WEBOS_SDK/bin/arm-webos-linux-gnueabi-gcc" sysroot="$1"
+  {
+    printf '%s\n' "$WEBOS_SDK" "$sysroot"
+    sha256sum "$cc" "$sysroot/lib/libc.so.6"
+    if [[ -f "$cc.br_real" ]]; then sha256sum "$cc.br_real"; fi
+    local cxx="$WEBOS_SDK/bin/arm-webos-linux-gnueabi-g++"
+    if [[ -f "$cxx.br_real" ]]; then sha256sum "$cxx.br_real"; fi
+  } | sha256sum | cut -d' ' -f1
+}
+
+# Log each expensive stage separately so CI and local builds reveal bottlenecks.
+build_stage() {
+  local stage="$1" start=$SECONDS
+  shift
+  printf '\n== %s ==\n' "$stage" >&2
+  "$@"
+  printf '== %s completed in %ss ==\n' "$stage" "$((SECONDS-start))" >&2
+}
+
 # The NDK ships for linux-aarch64 only, so on x86_64 its binaries run under qemu-user.
 setup_qemu_env() {
   if [ "$(uname -m)" = "x86_64" ]; then

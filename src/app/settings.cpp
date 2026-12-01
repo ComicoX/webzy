@@ -47,8 +47,8 @@ PlaybackSettings load_settings(Storage& st) {
             s.home_rows = int(std::clamp<int64_t>(j->get("homeRows").as_int(1),1,3));
             for(const auto& v:j->get("hiddenProfiles").items()) s.hidden_profiles.push_back(v.as_string());
             s.show_home_server = j->get("showHomeServer").as_bool(false);
-            s.show_collections = j->get("showCollections").as_bool(true);
-            s.show_playlists = j->get("showPlaylists").as_bool(true);
+            s.show_collections = j->get("showCollections").as_bool(s.show_collections);
+            s.show_playlists = j->get("showPlaylists").as_bool(s.show_playlists);
             s.desktop_fullscreen = j->get("desktopFullscreen").as_bool(false);
             s.allow_direct_play = j->get("allowDirectPlay").as_bool(true);
             s.allow_direct_stream = j->get("allowDirectStream").as_bool(true);

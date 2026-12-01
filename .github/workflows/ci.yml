@@ -19,17 +19,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk fontconfig libavformat-dev libavcodec-dev libswresample-dev libavutil-dev ffmpeg xvfb xauth
       - name: Build and test
-        run: WEBZY_JOBS=2 ./scripts/dev-desktop.sh test
+        run: ./scripts/dev-desktop.sh test
       - name: Unicode font coverage
         run: |
-          cmake --build build/desktop --target webzy_fontcheck webzy_unicode_rendercheck
+          cmake --build build/desktop --parallel "$(nproc)" --target webzy_fontcheck webzy_unicode_rendercheck
           build/desktop/webzy_fontcheck
           build/desktop/webzy_unicode_rendercheck
       - name: HTTP range and HLS integration
         run: |
-          WEBZY_JOBS=2 ./scripts/dev-desktop.sh rangecheck
-          WEBZY_JOBS=2 ./scripts/dev-desktop.sh hlscheck
-          WEBZY_JOBS=2 ./scripts/dev-desktop.sh demuxcheck
+          ./scripts/dev-desktop.sh rangecheck
+          ./scripts/dev-desktop.sh hlscheck
+          ./scripts/dev-desktop.sh demuxcheck
       - name: Windowed and fullscreen smoke tests
         run: |
           export XDG_CONFIG_HOME="$RUNNER_TEMP/webzy-config"

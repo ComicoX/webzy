@@ -24,7 +24,7 @@ jobs:
       - name: Build and test release configuration
         run: |
           cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE=ON -DWEBZY_BUILD_TESTS=ON -DWEBZY_STRICT_PARTY_TRACES=ON
-          cmake --build build/release --parallel 2 --target webzy webzy_tests webzy_party_traces webzy_native_engine_tests
+          cmake --build build/release --parallel "$(nproc)" --target webzy webzy_tests webzy_party_traces webzy_native_engine_tests
           ctest --test-dir build/release --output-on-failure
           build/release/webzy --verify-update-version "${GITHUB_REF_NAME#v}"
           XDG_CONFIG_HOME="$RUNNER_TEMP/webzy-release-config" WEBZY_RUN_SECS=3 xvfb-run -a build/release/webzy
@@ -48,17 +48,55 @@ jobs:
           path: dist/*
           if-no-files-found: error
   webos:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache-webos
+      CCACHE_MAXSIZE: 512M
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/check-version.py "$GITHUB_REF_NAME"
+      - name: Cache pinned SDK download
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/webzy/sdk
+          key: webos-sdk-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup-ndk.sh') }}
+      - name: Cache private TLS build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/tls-webos/install
+            build/tls-webos/build-key
+            build/tls-webos/*.tar.gz
+            build/tls-webos/*.tar.xz
+          key: webos-tls-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup-ndk.sh', 'scripts/common.sh', 'scripts/build-tls-webos.sh') }}
+      - name: Cache FFmpeg build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/ffmpeg-webos/install
+            build/ffmpeg-webos/build-key
+            build/ffmpeg-webos/*.tar.xz
+          key: webos-ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup-ndk.sh', 'scripts/common.sh', 'scripts/build-ffmpeg-webos.sh') }}
+      - name: Cache private ASS font stack
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/ass-webos/downloads
+            build/ass-webos/libass-prefix
+          key: webos-ass-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup-ndk.sh', 'scripts/common.sh', 'scripts/build-ass-webos.sh', 'third_party/plx-ass/**') }}
+      - name: Cache application compiler results
+        uses: actions/cache@v4
+        with:
+          path: build/ccache-webos
+          key: webos-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup-ndk.sh', 'cmake/toolchain-webos.cmake') }}-${{ github.sha }}
+          restore-keys: |
+            webos-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup-ndk.sh', 'cmake/toolchain-webos.cmake') }}-
       - name: Install pinned ARM SDK
         run: ./scripts/setup-ndk.sh
       - name: Build native TV IPK
         env:
           WEBZY_OFFICIAL_RELEASE: ON
-          WEBZY_JOBS: 2
           WEBZY_PARTY_RELAY: ''
         run: ./scripts/deploy-tv.sh package
       - name: Verify IPK and assemble release materials
