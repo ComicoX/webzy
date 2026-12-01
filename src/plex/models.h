@@ -82,6 +82,9 @@ struct PlaybackMarker {
 };
 struct MediaItem {
     std::string rating_key, type, title, summary, content_rating;
+    std::string subtype;
+    int extra_type=0;
+    bool trailer() const { return type=="clip"&&(subtype=="trailer"||extra_type==1); }
     std::string thumb, art, playlist_type, playlist_item_id, edition_title;
     std::string parent_rating_key, parent_title, grandparent_rating_key, grandparent_title, grandparent_thumb;
     int year = 0, index = 0, parent_index = 0, leaf_count = 0, viewed_leaf_count = 0, view_count = 0;
@@ -125,6 +128,19 @@ struct MediaItem {
     std::vector<const MediaStream*> audio_streams() const { return streams_of(2); }
     std::vector<const MediaStream*> subtitle_streams() const { return streams_of(3); }
     bool playable() const { return type == "movie" || type == "episode" || type == "clip"; }
+    bool playable_cinema_clip() const {
+        if(type!="clip"||rating_key.empty()||rating_key.find_first_not_of("0123456789")!=std::string::npos||parts.size()!=1)return false;
+        const auto& key=parts.front().key;
+        if(key.empty()||key.size()>4096||key.find_first_of("\r\n#\\")!=std::string::npos||key.find("..")!=std::string::npos)return false;
+        const auto query=key.find('?');const auto path=key.substr(0,query);
+        if(path.find('%')!=std::string::npos||path.find("//")!=std::string::npos)return false;
+        if(path.rfind("/library/parts/",0)==0)return query==std::string::npos;
+        // PMS can proxy Internet Video Archive trailers at this same-origin endpoint.
+        const std::string prefix="/services/iva/assets/";
+        if(!trailer()||path.rfind(prefix,0)!=0)return false;
+        const auto end=path.find('/',prefix.size());
+        return end!=std::string::npos&&end>prefix.size()&&path.substr(prefix.size(),end-prefix.size()).find_first_not_of("0123456789")==std::string::npos&&path.substr(end)=="/video.mp4";
+    }
     bool has_children() const { return type == "show" || type == "season" || type == "collection"; }
     // Fully watched: a played movie/episode, or a show/season whose episodes are all played.
     bool watched() const {

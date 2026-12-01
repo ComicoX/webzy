@@ -38,8 +38,9 @@ public:
     util::Result<std::vector<Hub>> home_hubs(int count = 12);
     util::Result<std::vector<MediaItem>> continue_watching(int count = 20);
     util::Result<MediaItem> metadata(const std::string& rating_key, net::Cancelled cancelled = {}, bool include_extras=false);
+    util::Result<std::vector<MediaItem>> cinema_prefix(const std::string& server_id,const std::string& movie_key,int trailers,bool prerolls,net::Cancelled cancelled={});
     util::Result<std::vector<MediaItem>> extras(const std::string& rating_key);
-    util::Result<std::vector<MediaItem>> episodes(const std::string& rating_key);
+    util::Result<std::vector<MediaItem>> episodes(const std::string& rating_key,bool* complete=nullptr);
     util::Result<std::vector<MediaItem>> related(const std::string& rating_key);
     util::Result<std::vector<MediaItem>> person_items(const Person& person);
     util::Result<std::vector<MediaItem>> children(const std::string& rating_key, net::Cancelled cancelled = {});

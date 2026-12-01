@@ -39,6 +39,10 @@ struct PlaybackSettings {
     bool auto_check_updates = true;
     bool allow_audio_downmix = true;
     // 0 = Off, 1 = Manual, 2 = Automatic, 3= Automatic execpt first episode in season
+    bool cinema_trailers = false;
+    int cinema_trailer_count = 2;
+    bool cinema_prerolls = false;
+    bool post_play_recommendations = true;
     bool autoplay_next = true;
     int autoplay_countdown = 10;
     int skip_intro = 1;

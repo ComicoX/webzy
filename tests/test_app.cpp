@@ -8,6 +8,7 @@
 
 #include "app/app.h"
 #include "plex/parse.h"
+#include "plex/media_versions.h"
 #include "platform/desktop_instance.h"
 #include "screens/screens.h"
 #include "check.h"
@@ -345,6 +346,157 @@ void test_continue_watching_episode_navigation(){
     t.frame();t.app->on_pointer_move(100,820);CHECK(t.shows("Episode 201"),"pointer hover changes episode synopsis in place");
     t.frame();t.app->on_pointer_click(460,820);t.tick();t.tick();
     CHECK(t.player.last_url.find("/202/")!=std::string::npos,"single click on another episode starts the selected episode without opening another details view");
+}
+
+void test_cinema_experience(){
+    const std::string movie=R"({"ratingKey":"8800","type":"movie","title":"Cinema movie","duration":100000,"Media":[{"id":"a","duration":100000,"Part":[{"id":8801,"key":"/library/parts/8801/file.mp4"}]},{"id":"b","duration":100000,"Part":[{"id":8802,"key":"/library/parts/8802/file.mp4"}]}]})";
+    const std::string trailer=R"({"ratingKey":"8810","type":"clip","subtype":"trailer","extraType":1,"title":"Trailer","duration":10000,"Media":[{"id":"81","videoCodec":"h264","Part":[{"key":"/services/iva/assets/8810/video.mp4?format=mp4"}]},{"id":"82","videoCodec":"h264","Part":[{"key":"/services/iva/assets/8810/video.mp4?format=mp4&bitrate=750"}]}]})";
+    const std::string preroll=R"({"ratingKey":"8820","type":"clip","title":"Pre-roll","duration":2000,"Media":[{"Part":[{"key":"/library/parts/8820/file.mp4"}]}]})";
+    const std::string unrelated=R"({"ratingKey":"8821","type":"clip","subtype":"behindTheScenes","extraType":2,"title":"Other extra","Media":[{"Part":[{"key":"/library/parts/8821/file.mp4"}]}]})";
+    const std::string bad=R"({"ratingKey":"8822","type":"clip","subtype":"trailer","title":"Untrusted URL","Media":[{"Part":[{"key":"https://invalid.example/file.mp4"}]}]})";
+    const std::string movie_related=R"({"MediaContainer":{"Hub":[{"title":"Related","Metadata":[{"ratingKey":"8800","type":"movie","title":"Completed movie"},{"ratingKey":"8830","type":"movie","title":"Another movie"},{"ratingKey":"8831","type":"show","title":"Other series"}]}]}})";
+    const std::string series_related=R"({"MediaContainer":{"Hub":[{"title":"Related","Metadata":[{"ratingKey":"8840","type":"show","title":"Another series"}]}]}})";
+    const std::string first=R"({"ratingKey":"8851","type":"episode","title":"Season finale","grandparentRatingKey":"8850","grandparentTitle":"Cinema series","parentIndex":1,"index":8,"duration":12000,"Media":[{"Part":[{"key":"/library/parts/8851/file.mp4"}]}]})";
+    const std::string last=R"({"ratingKey":"8852","type":"episode","title":"Series finale","grandparentRatingKey":"8850","grandparentTitle":"Cinema series","parentIndex":2,"index":10,"duration":12000,"Media":[{"Part":[{"key":"/library/parts/8852/file.mp4"}]}]})";
+    auto page=[](const std::string& entries){return "{\"MediaContainer\":{\"Metadata\":["+entries+"]}}";};
+    const auto item=plex::parse_item(*util::parse_json(movie));
+    auto settle=[](Rig& t){for(int i=0;i<8;++i)t.tick();};
+    auto eof=[&](Rig& t){t.player.seek_ms(t.player.duration_ms()-1);t.tick(1);settle(t);};
+    auto setup=[&](Rig& t){
+        t.sign_in();
+        t.http.on("GET","/library/metadata/8800?",200,page(movie));
+        t.http.on("GET","/library/metadata/8800/related",200,movie_related);
+        t.http.on("GET","/library/metadata/8850/allLeaves",200,page(last+","+first));
+        t.http.on("GET","/library/metadata/8850/related",200,series_related);
+        t.http.on("POST","/playQueues",200,page(movie));
+        t.http.on("POST","includeExternalMedia=1",200,page(bad+","+trailer+","+preroll+","+unrelated+","+movie));
+    };
+    auto open=[&](Rig& t,plex::MediaItem i,int64_t at=0){auto& c=t.app->context();c.nav.push(std::make_unique<screens::PlayerScreen>(c,std::move(i),at));settle(t);};
+    {
+        app::MemoryStorage storage;
+        auto st=app::load_settings(storage);
+        CHECK(!st.cinema_trailers&&!st.cinema_prerolls&&st.cinema_trailer_count==2&&st.post_play_recommendations,"cinema playback defaults Off, post-play defaults On");
+        st.cinema_trailers=true;st.cinema_prerolls=true;st.cinema_trailer_count=4;st.post_play_recommendations=false;
+        app::save_settings(storage,st);auto restored=app::load_settings(storage);
+        CHECK(restored.cinema_trailers&&restored.cinema_prerolls&&restored.cinema_trailer_count==4&&!restored.post_play_recommendations,"cinema settings persist independently");
+        restored.cinema_trailers=false;app::save_settings(storage,restored);auto disabled=app::load_settings(storage);
+        CHECK(!disabled.cinema_trailers&&disabled.cinema_prerolls&&disabled.cinema_trailer_count==4,"disabling master retains child preferences without enabling cinema on reload");
+        storage.write("settings.json",R"({"cinemaTrailers":false,"cinemaPrerolls":true})");auto legacy=app::load_settings(storage);
+        CHECK(legacy.cinema_trailers&&legacy.cinema_prerolls&&legacy.cinema_trailer_count==0,"legacy pre-roll-only settings migrate to grouped mode");
+    }
+    {
+        Rig t;setup(t);auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));
+        for(int i=0;i<30;++i)t.key(Key::Down);
+        CHECK(t.shows("Cinema mode")&&t.shows("Post-play recommendations")&&!t.shows("Number of trailers")&&!t.shows("Cinema pre-rolls"),"disabled cinema hides dependent rows, leaves post-play visible");
+        t.key(Key::Up);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Down);
+        CHECK(c.settings.cinema_trailers&&t.shows("Number of trailers")&&t.shows("Cinema pre-rolls"),"enabling cinema reveals grouped options");
+        t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
+        CHECK(!c.settings.cinema_trailers&&c.settings.cinema_prerolls&&!t.shows("Cinema pre-rolls"),"disabling cinema hides but preserves pre-roll option");
+        t.key(Key::Back);open(t,item);
+        CHECK(t.http.count("/playQueues")==0&&t.player.last_url.find("/8801/")!=std::string::npos,"master Off suppresses pre-roll even if stored On");
+    }
+    {
+        Rig t;setup(t);auto srv=t.app->context().server;
+        auto none=srv->cinema_prefix("srv-1","8800",0,false);CHECK(none&&none->empty()&&t.http.count("/playQueues")==0,"disabled cinema never creates a play queue");
+        auto both=srv->cinema_prefix("srv-1","8800",2,true);CHECK(both&&both->size()==2&&(*both)[0].rating_key=="8810"&&(*both)[1].rating_key=="8820","cinema queue preserves valid server clips in order, rejects untrusted or unrelated clips");
+        CHECK(both&&both->front().parts.size()==1&&both->front().media_index==0&&both->front().versions.size()==2,"multi-encode trailer chooses one complete source");
+        CHECK(t.http.count("includeExternalMedia=1")==1&&t.http.count("own=1")==1&&FakeHttp::header(t.http.log.back(),"X-Plex-Features")=="external-media","cinema queue explicitly requests external trailers");
+        auto trailers=srv->cinema_prefix("srv-1","8800",1,false);CHECK(trailers&&trailers->size()==1&&trailers->front().rating_key=="8810","trailers only excludes server pre-rolls");
+        auto rolls=srv->cinema_prefix("srv-1","8800",0,true);CHECK(rolls&&rolls->size()==1&&rolls->front().rating_key=="8820"&&t.http.count("extrasPrefixCount=0")==1,"pre-roll only requests zero trailers");
+        t.http.on("POST","/playQueues",200,page(trailer));CHECK(!srv->cinema_prefix("srv-1","8800",2,true),"queue without the exact requested main movie is rejected");
+    }
+    {
+        Rig t;setup(t);open(t,item);
+        CHECK(t.player.last_url.find("/8801/")!=std::string::npos&&t.http.count("/playQueues")==0,"movie starts directly when cinema disabled");
+        eof(t);
+        CHECK(t.shows("MOVIE COMPLETE")&&t.shows("Another movie")&&!t.shows("Other series")&&t.player.state()==webzy::PlaybackState::Idle,"movie completion recommends actual related movies without starting playback");
+        CHECK(t.http.count("state=stopped")==1&&t.http.count("/:/scrobble")==1,"post-play retires and marks main movie once");
+        t.http.on("GET","/library/metadata/8830?",200,page(R"({"ratingKey":"8830","type":"movie","title":"Another movie","duration":10000,"Media":[{"Part":[{"key":"/library/parts/8830/file.mp4"}]}]})"));
+        t.key(Key::Ok);settle(t);CHECK(t.shows("Another movie")&&t.shows("Play")&&t.player.state()==webzy::PlaybackState::Idle,"recommendation opens details instead of autoplaying");
+    }
+    {
+        Rig t;setup(t);
+        std::string entries;
+        for(int i=0;i<8;++i){if(i)entries+=",";entries+=R"({"ratingKey":")"+std::to_string(8900+i)+R"(","type":"movie","title":"Recommended )"+std::to_string(i)+R"("})";}
+        t.http.on("GET","/library/metadata/8800/related",200,R"({"MediaContainer":{"Hub":[{"title":"Related","Metadata":[)"+entries+"]}]}}");
+        open(t,item);eof(t);
+        for(int i=0;i<5;++i)t.key(Key::Right);
+        CHECK(t.shows("Recommended 1")&&t.shows("Recommended 5")&&!t.shows("Recommended 6"),"post-play shelf scrolls to the sixth recommendation");
+        t.key(Key::Up);
+        CHECK(t.shows("Recommended 1")&&t.shows("Recommended 5")&&!t.shows("Recommended 6"),"Done focus does not move recommendation shelf");
+        t.key(Key::Down);
+        CHECK(t.shows("Recommended 1")&&!t.shows("Recommended 0"),"Down restores previous recommendation and shelf position");
+        t.http.on("GET","/library/metadata/8905?",200,page(R"({"ratingKey":"8905","type":"movie","title":"Selected recommendation"})"));
+        t.key(Key::Ok);settle(t);
+        CHECK(t.shows("Selected recommendation"),"return from Done retains exact selected title");
+    }
+    {
+        Rig t;setup(t);t.app->context().settings.post_play_recommendations=false;open(t,item);eof(t);
+        CHECK(!t.shows("MOVIE COMPLETE")&&t.http.count("/library/metadata/8800/related")==0,"post-play can be disabled independently");
+    }
+    {
+        Rig t;setup(t);open(t,item);t.key(Key::Back);settle(t);
+        CHECK(!t.shows("MOVIE COMPLETE")&&t.http.count("/library/metadata/8800/related")==0,"early exit never presents recommendations");
+    }
+    {
+        Rig t;setup(t);open(t,item);t.http.on("POST","state=stopped",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Stop after movie"}})");eof(t);
+        CHECK(t.shows("Stop after movie")&&!t.shows("MOVIE COMPLETE")&&t.http.count("/:/scrobble")==0,"administrator termination takes priority over post-play");
+    }
+    {
+        Rig t;setup(t);t.app->context().settings.autoplay_next=false;open(t,plex::parse_item(*util::parse_json(first)));eof(t);
+        CHECK(!t.shows("SERIES COMPLETE")&&t.http.count("/library/metadata/8850/related")==0,"intermediate season finale does not trigger series recommendations even when autoplay Off");
+        open(t,plex::parse_item(*util::parse_json(last)));eof(t);
+        CHECK(t.shows("SERIES COMPLETE")&&t.shows("Cinema series")&&t.shows("Another series")&&t.http.count("/library/metadata/8850/related")==1,"last episode of last season recommends related shows independently of autoplay");
+        t.key(Key::Up);t.key(Key::Ok);CHECK(!t.shows("SERIES COMPLETE"),"Done closes post-play");
+    }
+    {
+        Rig t;setup(t);t.http.on("GET","/library/metadata/8850/allLeaves",200,"{\"MediaContainer\":{\"totalSize\":10,\"Metadata\":["+last+"]}}");open(t,plex::parse_item(*util::parse_json(last)));eof(t);
+        CHECK(!t.shows("SERIES COMPLETE")&&t.http.count("/library/metadata/8850/related")==0,"truncated episode list cannot establish series finale");
+    }
+    {
+        Rig t;setup(t);auto& s=t.app->context().settings;s.cinema_trailers=true;s.cinema_prerolls=true;s.autoplay_next=false;
+        auto selected=plex::select_media_version(item,1);CHECK(selected.has_value(),"cinema fixture has selectable alternate version");open(t,*selected);
+        CHECK(t.player.last_url.find("/services/iva/assets/8810/")!=std::string::npos&&t.shows("Skip to movie"),"enabled cinema starts server trailer and offers Skip to movie");
+        eof(t);CHECK(t.player.last_url.find("/8820/")!=std::string::npos,"cinema trailer advances to pre-roll even if episode autoplay disabled");
+        eof(t);CHECK(t.player.last_url.find("/8802/")!=std::string::npos&&t.player.position_ms()==0&&t.http.count("/:/scrobble")==0&&t.http.count("/playQueues")==1,"pre-roll advances to original selected movie version without scrobbling clips or re-queuing cinema");
+        eof(t);CHECK(t.shows("MOVIE COMPLETE")&&t.http.count("/:/scrobble")==1,"only completed main movie is marked watched and recommended");
+    }
+    {
+        Rig t;setup(t);auto& s=t.app->context().settings;s.cinema_trailers=true;open(t,item);
+        CHECK(t.shows("Skip to movie")&&t.r.has_glass_prompt(),"cinema skip uses the same translucent slate geometry as marker prompts");
+        t.tick(4100);settle(t);
+        CHECK(!t.shows("Skip to movie"),"cinema skip disappears with playback controls");
+        t.key(Key::Up);CHECK(t.shows("Skip to movie"),"revealing playback controls reveals cinema skip");
+        t.key(Key::Up);t.key(Key::Up);
+        CHECK(!t.shows("Skip to movie"),"hiding controls manually also hides focused cinema skip");
+        t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);settle(t);
+        CHECK(t.player.last_url.find("/8801/")!=std::string::npos,"revealed skip remains remote actionable");
+    }
+    {
+        Rig t;setup(t);auto& s=t.app->context().settings;s.cinema_trailers=true;s.cinema_prerolls=true;open(t,item);t.key(Key::Up);t.key(Key::Ok);settle(t);
+        CHECK(t.player.last_url.find("/8801/")!=std::string::npos&&t.http.count("/:/scrobble")==0,"remote Skip to movie bypasses all remaining cinema extras");
+        t.key(Key::Back);open(t,item,15000);
+        CHECK(t.player.last_url.find("/8801/")!=std::string::npos&&t.player.position_ms()==15000&&t.http.count("/playQueues")==1,"resuming never requests cinema trailers");
+    }
+    {
+        Rig t;setup(t);t.app->context().settings.cinema_trailers=true;t.app->context().settings.cinema_prerolls=true;t.app->context().settings.cinema_trailer_count=0;t.http.on("POST","/playQueues",503,"unavailable");open(t,item);
+        CHECK(t.player.last_url.find("/8801/")!=std::string::npos,"unavailable cinema queue does not block movie playback");
+    }
+    {
+        Rig t;setup(t);t.app->context().settings.cinema_trailers=true;t.app->context().settings.cinema_prerolls=true;t.app->context().settings.cinema_trailer_count=0;open(t,item);CHECK(t.player.last_url.find("/8820/")!=std::string::npos,"pre-roll only plays configured prefix");
+        t.http.on("POST","state=stopped",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Stop before movie"}})");eof(t);
+        CHECK(t.shows("Stop before movie")&&t.player.last_url.find("/8820/")!=std::string::npos,"remote termination on pre-roll prevents launching movie");
+    }
+    {
+        Rig t;setup(t);auto& c=t.app->context();auto with_extra=movie;with_extra.pop_back();with_extra+=",\"Extras\":{\"Metadata\":["+trailer+"]}}";
+        t.http.on("GET","/library/metadata/8800?",200,page(with_extra));
+        c.nav.push(std::make_unique<screens::DetailScreen>(c,item));settle(t);
+        for(int i=0;i<3;++i)t.key(Key::Right);t.key(Key::Ok);
+        CHECK(t.shows("More actions")&&t.shows("Watch Trailer"),"manual Watch Trailer is in More for movie with advertised trailer");
+        t.key(Key::Down);t.key(Key::Ok);settle(t);
+        CHECK(t.player.last_url.find("/services/iva/assets/8810/")!=std::string::npos&&t.http.count("/playQueues")==0&&!t.shows("Skip to movie"),"manual trailer plays alone with cinema disabled");
+        eof(t);CHECK(!t.shows("MOVIE COMPLETE")&&t.http.count("/:/scrobble")==0&&t.shows("Cinema movie"),"manual trailer returns to details and never marks movie watched");
+    }
 }
 
 void test_episode_queue_and_autoplay(){
@@ -2056,6 +2208,7 @@ void run_app_tests() {
     test_show_resume_selection();
     test_continue_watching_episode_navigation();
     test_episode_queue_and_autoplay();
+    test_cinema_experience();
     test_collections_and_playlists();
     test_collection_playlist_visibility();
     test_plex_skip_markers();

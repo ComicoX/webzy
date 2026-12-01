@@ -26,6 +26,10 @@ size_t lang_index(const std::string& code) {
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
     const int marker_row=relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater());
+    if(row_==marker_row+8){st.cinema_trailers=!st.cinema_trailers;ctx_.save_settings();return;}
+    if(row_==marker_row+9){language_choice_=st.cinema_trailer_count;return;}
+    if(row_==marker_row+10){st.cinema_prerolls=!st.cinema_prerolls;ctx_.save_settings();return;}
+    if(row_==marker_row+11){st.post_play_recommendations=!st.post_play_recommendations;ctx_.save_settings();return;}
     if(row_==marker_row+7){if(ctx_.server)ctx_.nav.push(std::make_unique<WatchHistoryScreen>(ctx_));return;}
     if(row_==marker_row+6){language_choice_=st.skip_commercials;return;}
     if(row_==marker_row+4){st.show_collections=!st.show_collections;ctx_.save_settings();return;}
@@ -83,7 +87,7 @@ void SettingsScreen::on_text(const std::string& text){
 std::vector<int> SettingsScreen::group_rows() const {
     const int rr=relay_row();
     switch(group_){
-        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);return rows;}
+        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,rr+3};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
@@ -98,7 +102,7 @@ void SettingsScreen::focus_hit(int id){
     if(shelf_setting_>=0){if(id>=500&&id<=500+int(ctx_.home_shelves.size()))shelf_setting_=id-500;return;}
     if(editing_relay_){if(id>=100&&id<200)relay_key_=id-100;return;}
     if(signout_choice_>=0){if(id==400||id==401)signout_choice_=id-400;return;}
-    if(language_choice_>=0){if(id>=300&&id<300+int(row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():app::language_options().size()))language_choice_=id-300;return;}
+    if(language_choice_>=0){if(id>=300&&id<300+int(row_==marker_row()+9?6:row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():app::language_options().size()))language_choice_=id-300;return;}
     if(id>=200&&id<206){select_group(id-200);group_focus_=true;return;}
     auto rows=group_rows();if(std::find(rows.begin(),rows.end(),id)!=rows.end()){row_=id;group_focus_=false;}
 }
@@ -135,11 +139,11 @@ void SettingsScreen::on_key(Key k) {
         return;
     }
     if(language_choice_>=0){
-        const auto& langs=app::language_options();const int min=row_==3?1:0;const int count=int(row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());
+        const auto& langs=app::language_options();const int min=row_==3?1:0;const int count=int(row_==marker_row()+9?6:row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());
         if(k==Key::Back){language_choice_=-1;return;}
         if(k==Key::Up)language_choice_=std::max(min,language_choice_-1);
         if(k==Key::Down)language_choice_=std::min(count-1,language_choice_+1);
-        if(k==Key::Ok&&language_choice_>=min){if(row_==marker_row()+3){ctx_.settings.autoplay_countdown=countdown_options[language_choice_];}else if(marker_setting()){(row_==marker_row()?ctx_.settings.skip_intro:row_==marker_row()+6?ctx_.settings.skip_commercials:ctx_.settings.skip_credits)=language_choice_;}else if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=language_choice_;else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
+        if(k==Key::Ok&&language_choice_>=min){if(row_==marker_row()+9){ctx_.settings.cinema_trailer_count=language_choice_;}else if(row_==marker_row()+3){ctx_.settings.autoplay_countdown=countdown_options[language_choice_];}else if(marker_setting()){(row_==marker_row()?ctx_.settings.skip_intro:row_==marker_row()+6?ctx_.settings.skip_commercials:ctx_.settings.skip_credits)=language_choice_;}else if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=language_choice_;else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
         return;
     }
     if(group_focus_){
@@ -210,6 +214,10 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Show Playlists",st.show_playlists?"On":"Off","Show Playlists in the navigation drawer."});
     rows.push_back({"Skip commercials",skip_options[st.skip_commercials],"Off, manual button, or automatically skip Plex-detected commercials."});
     rows.push_back({"Watch history","Browse","View your recent plays on the active Plex server."});
+    rows.push_back({"Cinema mode",st.cinema_trailers?"On":"Off","Play extras before a movie started from the beginning. Trailer sources follow Plex server settings."});
+    rows.push_back({"Number of trailers",st.cinema_trailer_count?std::to_string(st.cinema_trailer_count):"None","Number of trailers before the movie. None allows pre-roll only."});
+    rows.push_back({"Cinema pre-rolls",st.cinema_prerolls?"On":"Off","Play server-configured pre-rolls before a new movie."});
+    rows.push_back({"Post-play recommendations",st.post_play_recommendations?"On":"Off","Show related titles after a movie or the final episode of a series."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
     for(int i=0;i<(6);++i){
@@ -222,17 +230,47 @@ void SettingsScreen::draw(IRenderer& r) {
     const auto ids=group_rows();
     if(ids.empty())r.draw_text("No desktop display options on this device",540,220,32,theme::kTextDim);
     const int selected_index=int(std::find(ids.begin(),ids.end(),row_)-ids.begin());const int first_setting=std::max(0,selected_index-4);
-    for(size_t n=first_setting;n<ids.size()&&n<size_t(first_setting+5);++n){int i=ids[n];const Rect rc{500,180+(int(n)-first_setting)*150,1340,130};const bool foc=!group_focus_&&i==row_;
-        r.fill_round_rect(rc,16,foc?theme::kPanelLight:theme::kPanel);if(foc)r.fill_round_rect({rc.x+8,rc.y+20,5,rc.h-40},2,theme::kAccent);
-        r.draw_text(rows[i].label,rc.x+30,rc.y+20,36,theme::kText);
-        r.draw_text(rows[i].value,rc.x+rc.w-30,rc.y+22,32,foc?theme::kAccent:theme::kText,Align::Right,650);
+    const int cinema_row=marker_row()+8;
+    const auto visible_end=std::min(ids.size(),size_t(first_setting+5));
+    // One connected surface for cinema and its children, even as the list scrolls.
+    for(size_t n=first_setting;n<visible_end;++n){
+        if(ids[n]<cinema_row||ids[n]>cinema_row+2)continue;
+        size_t end=n+1;
+        while(end<visible_end&&ids[end]>=cinema_row&&ids[end]<=cinema_row+2)++end;
+        r.fill_round_rect({500,180+(int(n)-first_setting)*150,1340,int(end-n)*150-20},18,theme::kPanel);
+        n=end-1;
+    }
+    for(size_t n=first_setting;n<visible_end;++n){
+        const int i=ids[n];const bool foc=!group_focus_&&i==row_;
+        const bool cinema_child=i==cinema_row+1||i==cinema_row+2;
+        const bool cinema_option=i>=cinema_row&&i<=cinema_row+3;
+        const Rect rc{cinema_child?540:500,180+(int(n)-first_setting)*150,cinema_child?1300:1340,130};
+        if(!cinema_option||i==cinema_row+3||foc)r.fill_round_rect(rc,16,foc?theme::kPanelLight:theme::kPanel);
+        if(foc)r.fill_round_rect({rc.x+8,rc.y+20,5,rc.h-40},2,theme::kAccent);
+        if(cinema_child){
+            r.fill_rect({520,rc.y-(n>size_t(first_setting)?20:0),2,130},theme::kTextDim);
+            r.fill_rect({520,rc.y+35,20,2},theme::kTextDim);
+        }
+        r.draw_text(rows[i].label,rc.x+30,rc.y+20,cinema_child?32:36,theme::kText);
+        if(cinema_option&&i!=cinema_row+1){
+            const bool enabled=rows[i].value=="On";
+            const int tx=rc.x+rc.w-104,ty=rc.y+22;
+            r.fill_round_rect({tx,ty,74,38},19,enabled?theme::kAccent:Color{70,74,82,255});
+            r.fill_round_rect({tx+(enabled?40:5),ty+5,28,28},14,enabled?theme::kAccentText:theme::kTextDim);
+            r.draw_text(rows[i].value,tx-18,rc.y+24,28,enabled?theme::kAccent:theme::kTextDim,Align::Right);
+        }else if(i==cinema_row+1){
+            Rect value{rc.x+rc.w-226,rc.y+12,196,54};
+            r.fill_round_rect(value,10,Color{49,53,60,255});
+            r.draw_text(rows[i].value,value.x+value.w-44,value.y+10,30,foc?theme::kAccent:theme::kText,Align::Right,140);
+            for(int j=0;j<9;++j){r.fill_rect({value.x+value.w-30+j, value.y+20+j,2,2},theme::kTextDim);r.fill_rect({value.x+value.w-12-j,value.y+20+j,2,2},theme::kTextDim);}
+        }else r.draw_text(rows[i].value,rc.x+rc.w-30,rc.y+22,32,foc?theme::kAccent:theme::kText,Align::Right,650);
         int y=rc.y+67;for(const auto& line:wrap_text(r,rows[i].hint,25,rc.w-60,2)){r.draw_text(line,rc.x+30,y,25,theme::kTextDim);y+=28;}add_hit(rc,i);
     }
     if(language_choice_>=0){
         r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({600,140,720,800},22,theme::kPanel);
-        r.draw_text(row_==marker_row()+3?"Autoplay countdown":marker_setting()?(row_==marker_row()?"Skip intro":row_==marker_row()+6?"Skip commercials":"Skip credits"):row_==relay_row()+4?"Audio boost":row_==0?"Video quality":row_==1?"Audio language":"Subtitle language",960,175,40,theme::kText,Align::Center);
-        const auto& langs=app::language_options();int min=row_==3?1:0;int count=int(row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());int first=std::max(min,std::min(language_choice_-7,count-8));
-        for(int i=first;i<std::min(first+8,count);++i){Rect rc{650,250+(i-first)*80,620,66};draw_button(r,rc,row_==marker_row()+3?std::string(countdown_labels[i]):marker_setting()?std::string(skip_options[i]):row_==relay_row()+4?std::to_string(boost_options[i])+"%":row_==0?app::quality_options()[i].label:langs[i].name,i==language_choice_);add_hit(rc,300+i);}
+        r.draw_text(row_==marker_row()+9?"Number of trailers":row_==marker_row()+3?"Autoplay countdown":marker_setting()?(row_==marker_row()?"Skip intro":row_==marker_row()+6?"Skip commercials":"Skip credits"):row_==relay_row()+4?"Audio boost":row_==0?"Video quality":row_==1?"Audio language":"Subtitle language",960,175,40,theme::kText,Align::Center);
+        const auto& langs=app::language_options();int min=row_==3?1:0;int count=int(row_==marker_row()+9?6:row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():langs.size());int first=std::max(min,std::min(language_choice_-7,count-8));
+        for(int i=first;i<std::min(first+8,count);++i){Rect rc{650,250+(i-first)*80,620,66};draw_button(r,rc,row_==marker_row()+9?(i?std::to_string(i):std::string("None")):row_==marker_row()+3?std::string(countdown_labels[i]):marker_setting()?std::string(skip_options[i]):row_==relay_row()+4?std::to_string(boost_options[i])+"%":row_==0?app::quality_options()[i].label:langs[i].name,i==language_choice_);add_hit(rc,300+i);}
     }
 
     if(shelf_setting_>=0){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({440,120,1040,840},22,theme::kPanel);r.draw_text("Home recommendations",960,155,40,theme::kText,Align::Center);int n=int(ctx_.home_shelves.size());int first=std::max(0,shelf_setting_-7);for(int i=first;i<=n&&i<first+8;++i){std::string label="Restore all shelves";if(i<n){auto& entry=ctx_.home_shelves[i];bool hidden=std::find(st.hidden_home_hubs.begin(),st.hidden_home_hubs.end(),entry.first)!=st.hidden_home_hubs.end();label=(hidden?"Off   ":"On   ")+entry.second;}Rect rc{490,230+(i-first)*86,940,72};draw_button(r,rc,label,i==shelf_setting_);add_hit(rc,500+i);}}

@@ -5,6 +5,7 @@
 #include <set>
 
 #include "plex/parse.h"
+#include "plex/cinema_clip.h"
 #include "plex/plex_tv.h"
 #include "util/strutil.h"
 #include "util/log.h"
@@ -290,10 +291,38 @@ Result<MediaItem> PlexServer::metadata(const std::string& rating_key, net::Cance
     return Result<MediaItem>::ok(parse_item(list.is_object()?list:list[0]));
 }
 
-Result<std::vector<MediaItem>> PlexServer::episodes(const std::string& key){
+Result<std::vector<MediaItem>> PlexServer::episodes(const std::string& key,bool* complete){
+    if(complete)*complete=false;
     auto j=get_json("/library/metadata/"+util::url_encode(key)+"/allLeaves");
     if(!j)return Result<std::vector<MediaItem>>::fail(j.error,j.http_status);
-    return Result<std::vector<MediaItem>>::ok(parse_page(*j).items);
+    auto page=parse_page(*j);
+    if(complete)*complete=page.total>=0&&size_t(page.total)<=page.items.size()&&flex_int(j->get("MediaContainer").get("offset"))==0;
+    return Result<std::vector<MediaItem>>::ok(std::move(page.items));
+}
+
+Result<std::vector<MediaItem>> PlexServer::cinema_prefix(const std::string& server_id,const std::string& key,int trailers,bool prerolls,net::Cancelled cancelled){
+    using R=Result<std::vector<MediaItem>>;
+    if(server_id.empty()||server_id.size()>128||server_id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")!=std::string::npos||key.empty()||key.find_first_not_of("0123456789")!=std::string::npos)return R::fail("Invalid cinema movie identity");
+    trailers=std::clamp(trailers,0,5);
+    if(!trailers&&!prerolls)return R::ok({});
+    net::HttpRequest rq;rq.method="POST";rq.follow_redirects=false;rq.timeout_ms=6000;rq.max_body_bytes=4*1024*1024;rq.headers=common_headers(id_,token_);rq.cancelled=std::move(cancelled);
+    rq.headers.emplace_back("X-Plex-Features","external-media");
+    rq.url=util::with_query(base_+"/playQueues",{{"includeExternalMedia","1"},{"own","1"},{"uri","server://"+server_id+"/com.plexapp.plugins.library/library/metadata/"+key},{"type","video"},{"extrasPrefixCount",std::to_string(trailers)},{"repeat","0"},{"shuffle","0"},{"continuous","0"}});
+    if(rq.cancelled&&rq.cancelled())return R::fail("cancelled");
+    auto response=http_.send(rq);if(!response.ok()){WLOG_W("cinema queue: HTTP %d",response.status);return http_fail<std::vector<MediaItem>>(response);}
+    auto j=util::parse_json(response.body);if(!j){WLOG_W("cinema queue: invalid JSON");return R::fail("Invalid cinema queue");}
+    auto items=parse_page(*j).items;std::vector<MediaItem> out;int used=0,rejected=0;
+    WLOG_I("cinema queue: %zu items received; requested %d trailers, pre-rolls %s",items.size(),trailers,prerolls?"On":"Off");
+    for(auto& i:items){
+        if(i.rating_key==key&&i.type=="movie"){WLOG_I("cinema queue: %zu playable prefix clips, %d rejected",out.size(),rejected);return R::ok(std::move(out));}
+        if(i.type!="clip")break; // only the server's prefix for the exact requested movie
+        auto selected=select_cinema_clip(i);if(!selected){++rejected;continue;}
+        if(i.trailer()){if(used>=trailers)continue;++used;}
+        else if(!prerolls||(!(i.subtype=="preroll"||i.subtype=="preRoll")&&(!i.subtype.empty()||i.extra_type!=0)))continue;
+        if(out.size()<12)out.push_back(std::move(*selected));
+    }
+    WLOG_W("cinema queue: requested movie not found after prefix");
+    return R::fail("Cinema queue did not include requested movie");
 }
 
 Result<std::vector<MediaItem>> PlexServer::extras(const std::string& key){

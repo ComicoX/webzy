@@ -57,6 +57,13 @@ PlaybackSettings load_settings(Storage& st) {
             s.auto_check_updates = j->get("autoCheckUpdates").as_bool(true);
             s.allow_audio_downmix = j->get("allowAudioDownmix").as_bool(true);
             s.audio_boost = static_cast<int>(std::clamp<int64_t>(j->get("audioBoost").as_int(100),100,400));
+            s.cinema_trailers=j->get("cinemaTrailers").as_bool(false);
+            s.cinema_trailer_count=int(std::clamp<int64_t>(j->get("cinemaTrailerCount").as_int(2),0,5));
+            s.cinema_prerolls=j->get("cinemaPrerolls").as_bool(false);
+            // Migrate the old independent pre-roll-only configuration once.
+            if(j->get("cinemaMode").is_bool())s.cinema_trailers=j->get("cinemaMode").as_bool();
+            else if(!s.cinema_trailers&&s.cinema_prerolls){s.cinema_trailers=true;s.cinema_trailer_count=0;}
+            s.post_play_recommendations=j->get("postPlayRecommendations").as_bool(true);
             s.autoplay_next = j->get("autoplayNext").as_bool(true);
             const auto countdown = j->get("autoplayCountdown").as_int(10);
             if(countdown==0||countdown==5||countdown==10||countdown==15||countdown==30)s.autoplay_countdown=int(countdown);
@@ -96,6 +103,11 @@ void save_settings(Storage& st, const PlaybackSettings& s) {
     j.set("autoCheckUpdates", util::Json::boolean(s.auto_check_updates));
     j.set("allowAudioDownmix", util::Json::boolean(s.allow_audio_downmix));
     j.set("audioBoost", util::Json::integer(s.audio_boost));
+    j.set("cinemaMode",util::Json::boolean(s.cinema_trailers));
+    j.set("cinemaTrailers",util::Json::boolean(s.cinema_trailers&&s.cinema_trailer_count>0));
+    j.set("cinemaTrailerCount",util::Json::integer(s.cinema_trailer_count));
+    j.set("cinemaPrerolls",util::Json::boolean(s.cinema_prerolls));
+    j.set("postPlayRecommendations",util::Json::boolean(s.post_play_recommendations));
     j.set("autoplayNext",util::Json::boolean(s.autoplay_next));
     j.set("autoplayCountdown",util::Json::integer(s.autoplay_countdown));
     j.set("skipIntro", util::Json::integer(s.skip_intro));

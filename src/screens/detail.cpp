@@ -4,6 +4,7 @@
 #include "screens/screens.h"
 #include "plex/resume_selection.h"
 #include "plex/media_versions.h"
+#include "plex/cinema_clip.h"
 #include "ui/widgets.h"
 #include "util/log.h"
 #include "util/strutil.h"
@@ -72,6 +73,7 @@ std::vector<DetailScreen::Button> DetailScreen::buttons() const {
 std::vector<std::pair<std::string,int>> DetailScreen::more_actions() const {
     std::vector<std::pair<std::string,int>> actions;
     actions.emplace_back("Rate",0);
+    if(item_.type=="movie"&&(!ctx_.watch||!ctx_.watch->active())&&std::any_of(item_.extras.begin(),item_.extras.end(),[](const auto& e){return e.trailer()&&!e.rating_key.empty()&&e.rating_key.find_first_not_of("0123456789")==std::string::npos;}))actions.emplace_back("Watch Trailer",4);
     if(selected_overview_season())actions.emplace_back("Rate season",1);
     if(from_continue_&&!continue_key_.empty()&&item_.rating_key==continue_key_)actions.emplace_back("Remove from Continue Watching",2);
     const auto& title=tv_view_?series_:item_;
@@ -85,7 +87,24 @@ void DetailScreen::activate_more(){
     more_menu_=false;
     if(more_focus_<0||more_focus_>=int(actions.size()))return;
     const int action=actions[more_focus_].second;
-    if(action==2)remove_continue();
+    if(action==4){
+        auto it=std::find_if(item_.extras.begin(),item_.extras.end(),[](const auto& e){return e.trailer()&&!e.rating_key.empty()&&e.rating_key.find_first_not_of("0123456789")==std::string::npos;});
+        if(it!=item_.extras.end()){
+            if(trailer_loading_)return;
+            auto srv=ctx_.server;auto key=it->rating_key;auto movie=item_.rating_key;auto preview=*it;
+            if(auto selected=plex::select_cinema_clip(preview)){ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,std::move(*selected),0,srv));return;}
+            trailer_loading_=true;auto generation=++trailer_generation_;hint_="Loading trailer…";
+            ctx_.exec.async<util::Result<plex::MediaItem>>([srv,key]{return srv->metadata(key);},[this,key,movie,srv,generation](auto result){
+                if(generation!=trailer_generation_)return;
+                trailer_loading_=false;
+                if(item_.rating_key!=movie||ctx_.server!=srv||(ctx_.watch&&ctx_.watch->active()))return;
+                if(!result||result->rating_key!=key||!result->trailer()){hint_="Trailer unavailable";return;}
+                auto selected=plex::select_cinema_clip(*result);if(!selected){hint_="Trailer unavailable";return;}
+                hint_.clear();ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,std::move(*selected),0,srv));
+            },life_);
+        }
+    }
+    else if(action==2)remove_continue();
     else if(action==3){if(watchlist_known_&&!cloud_key_.empty())update_watchlist(!watchlisted_);else hint_="Watchlist state unavailable";}
     else open_rating(action==1);
 }
@@ -404,6 +423,7 @@ void DetailScreen::update_watchlist(bool add){
     ctx_.exec.async<util::Result<bool>>([tv,token,key,add]()mutable{return tv.set_watchlist(token,key,add);},[this,add](auto r){watchlist_busy_=false;if(r)watchlisted_=add;hint_=r?(add?"Added to Watchlist":"Removed from Watchlist"):r.error;},life_);
 }
 void DetailScreen::on_key(Key k) {
+    if(trailer_loading_){if(k==Key::Back){++trailer_generation_;trailer_loading_=false;hint_.clear();}return;}
     if((continue_busy_||rating_busy_)&&k!=Key::Back)return;
     if(more_menu_){
         if(k==Key::Back)more_menu_=false;
@@ -462,7 +482,7 @@ void DetailScreen::on_key(Key k) {
     }
 }
 
-bool DetailScreen::on_pointer_click(int x,int y){if(more_menu_){const int id=hit_at(x,y);if(id>=8100&&id<8100+int(more_actions().size())){more_focus_=id-8100;activate_more();}else more_menu_=false;return true;}if(rating_menu_){int id=hit_at(x,y);if(id>=8001&&id<=8012){focus_hit(id);on_key(Key::Ok);}return true;}if(version_menu_.is_open()){int c=0,v=0;if(version_menu_.choose_hit(hit_at(x,y)-7000,&c,&v))choose_detail_option(v);else if(!version_menu_.inside(x,y))version_menu_.close();return true;}if(confirm_watched_&&hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return false;return Screen::on_pointer_click(x,y);}
+bool DetailScreen::on_pointer_click(int x,int y){if(trailer_loading_)return true;if(more_menu_){const int id=hit_at(x,y);if(id>=8100&&id<8100+int(more_actions().size())){more_focus_=id-8100;activate_more();}else more_menu_=false;return true;}if(rating_menu_){int id=hit_at(x,y);if(id>=8001&&id<=8012){focus_hit(id);on_key(Key::Ok);}return true;}if(version_menu_.is_open()){int c=0,v=0;if(version_menu_.choose_hit(hit_at(x,y)-7000,&c,&v))choose_detail_option(v);else if(!version_menu_.inside(x,y))version_menu_.close();return true;}if(confirm_watched_&&hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return false;return Screen::on_pointer_click(x,y);}
 void DetailScreen::focus_hit(int id) {
     if(continue_busy_||rating_busy_)return;
     if(more_menu_){if(id>=8100&&id<8100+int(more_actions().size()))more_focus_=id-8100;return;}

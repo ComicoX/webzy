@@ -27,6 +27,7 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     MediaItem it;
     it.rating_key = flex_string(m.get("ratingKey"));
     it.type = m.get("type").as_string();
+    it.subtype=m.get("subtype").as_string();it.extra_type=int(flex_int(m.get("extraType")));
     it.playlist_type=m.get("playlistType").as_string();
     it.playlist_item_id=flex_string(m.get("playlistItemID"));
     it.title = m.get("title").as_string();

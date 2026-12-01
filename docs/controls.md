@@ -79,3 +79,7 @@ Settings → Account → Check for updates at startup toggles the saved preferen
 ### Server-requested playback stop
 
 When Plex returns a termination code, playback stops and Webzy displays the server reason. Press OK/Enter, Back or click OK to return to the previous screen. The stopped stream cannot be resumed from this notice.
+
+### Cinema experience
+
+Settings → Playback offers Cinema mode (Off). Turning it on reveals the indented Number of trailers (None or 1–5, default 2) and Cinema pre-rolls (Off) controls on a shared settings surface. Cinema mode, pre-rolls and post-play recommendations use explicit On/Off switches. Turning it off hides these controls but retains their values. Plex server Extras and library settings determine eligible trailers; Webzy does not change them. Post-play recommendations (On) is independent. Use More → Watch Trailer on movie details when an available trailer is listed. During a cinema prefix use the translucent Skip to movie button to bypass remaining clips. It is only visible and actionable with the playback controls; Up from the visible timeline focuses it, Down returns to the timeline, and Up from the button hides the controls. After a standalone movie or confirmed series finale finishes, browse related titles with Left/Right, OK or pointer to open details; Up focuses Done without scrolling the row; Down restores the previously selected recommendation. Back or Done dismisses. Recommendations do not automatically start another title. Resumed movies, explicit playlists and Watch Together do not run the cinema prefix.

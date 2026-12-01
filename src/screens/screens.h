@@ -222,6 +222,7 @@ public:
     }
     DetailScreen(AppContext& c, plex::Person person):Screen(c),kids_(1000,0),person_(std::move(person)){}
     void on_enter() override { load(); }
+    void cancel_input() override { ++trailer_generation_;trailer_loading_=false; }
     void on_resume() override { if(tv_view_){select_episode(shelf_indices_[0]);refresh_seasons();} else load(); }
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
@@ -231,7 +232,8 @@ private:
     struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool season_watched=false; bool version=false; bool more=false; };
     std::vector<Button> buttons() const;
     ui::OptionsMenu version_menu_;
-    bool more_menu_=false;
+    bool more_menu_=false,trailer_loading_=false;
+    unsigned trailer_generation_=0;
     int rating_focus_=1,rating_value_=1,more_focus_=0;
     std::vector<std::pair<std::string,int>> more_actions() const;
     void open_more();
@@ -472,8 +474,8 @@ class PlayerScreen final : public ui::Screen {
 public:
     PlayerScreen(AppContext& c, plex::MediaItem item, int64_t start_ms,
                  std::shared_ptr<plex::PlexServer> server = {}, std::string ref = {},
-                 std::vector<plex::MediaItem> queue={}, int queue_position=-1, std::string queue_title={})
-        : Screen(c), item_(std::move(item)), start_ms_(start_ms), server_(server?std::move(server):c.server), party_ref_(std::move(ref)), adapter_(c.player) {episode_queue_=std::move(queue);playlist_position_=queue_position;playlist_title_=std::move(queue_title);}
+                 std::vector<plex::MediaItem> queue={}, int queue_position=-1, std::string queue_title={},std::vector<plex::MediaItem> cinema_remaining={},bool cinema_checked=false)
+        : Screen(c), item_(std::move(item)), start_ms_(start_ms), server_(server?std::move(server):c.server), party_ref_(std::move(ref)), adapter_(c.player) {episode_queue_=std::move(queue);playlist_position_=queue_position;playlist_title_=std::move(queue_title);cinema_remaining_=std::move(cinema_remaining);cinema_checked_=cinema_checked;}
     ~PlayerScreen() override;
     void on_enter() override;
     void on_key(Key k) override;
@@ -528,6 +530,17 @@ private:
     bool server_bitmap_selected() const;
     std::string playback_error(std::string reason) const;
     void start_initial_playback();
+    std::vector<plex::MediaItem> cinema_remaining_, recommendations_;
+    bool cinema_checked_=false, cinema_skip_focus_=false, cinema_transition_=false, cinema_skip_all_=false;
+    bool post_play_=false, post_play_loading_=false, episode_catalog_complete_=false;
+    bool series_finale() const;
+    int recommendation_focus_=0;
+    bool recommendation_done_focus_=false;
+    bool cinema_skip_visible() const;
+    void skip_cinema();
+    void begin_post_play(bool credits,const std::string& key);
+    void draw_post_play(ui::IRenderer& r);
+    void open_recommendation();
     void open_menu(int column = -1);
     void activate_control();
     ui::PlayerControls controls_;
