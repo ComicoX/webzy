@@ -6,6 +6,7 @@
 - Improved playback status, audio/subtitle reporting and session cleanup in the Plex Dashboard.
 - Added an episode play queue, Up Next and configurable autoplay countdowns (Instant, 5, 10, 15 or 30 seconds).
 - Added library Collections and video Playlists, with ordered playlist playback, Play all, play queue and Up Next, plus independent visibility settings.
+- Added movie and TV episode version selection and Plex movie edition labels, preserving the selected file and resume position.
 
 ## 1.0.3
 

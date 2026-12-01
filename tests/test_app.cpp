@@ -1140,6 +1140,54 @@ void test_video_frames_and_resume_guard() {
     CHECK(u.player.duration_ms() == 9000000 && u.player.position_ms() == 7200000, "Media duration used when the item has none");
 }
 
+void test_movie_versions(){
+    Rig t;t.sign_in();
+    const std::string first=R"({"MediaContainer":{"Metadata":[{"ratingKey":"901","type":"movie","title":"Versioned movie","editionTitle":"Extended Edition","duration":100000,"viewOffset":12000,"Media":[{"id":"a","videoResolution":"1080","Part":[{"id":11,"key":"/library/parts/11/file"}]},{"id":"b","duration":100000,"videoResolution":"4k","Part":[{"id":22,"key":"/library/parts/22/file"}]}]}]}})";
+    t.http.on("GET","/library/metadata/901",200,first);
+    plex::MediaItem preview;preview.type="movie";preview.rating_key="901";preview.title="Versioned movie";
+    auto& c=t.app->context();c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));t.tick();t.tick();
+    CHECK(t.shows_part("Extended Edition")&&t.shows("Version"),"movie details shows edition and version selector");
+    for(int i=0;i<3;++i)t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("Movie version"),"remote opens version selector");t.key(Key::Down);t.key(Key::Back);
+    CHECK(t.shows_part("Version 1"),"Back cancels version choice");t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"remote selects second movie version");
+    for(int i=0;i<3;++i)t.key(Key::Left);t.key(Key::Ok);t.tick();t.tick();t.tick();
+    CHECK(t.player.last_url.find("/library/parts/22/file")!=std::string::npos&&t.player.position_ms()==12000,"chosen movie version starts exact file at resume offset");
+    t.key(Key::Back);t.tick();t.tick();CHECK(t.shows_part("Version 2"),"selected version retained after returning to details");
+}
+
+void test_episode_versions(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    auto page=[](const std::string& items){return R"({"MediaContainer":{"Metadata":[)"+items+"]}}";};
+    const std::string base=R"({"ratingKey":"901","type":"episode","title":"Versioned episode","grandparentRatingKey":"900","parentRatingKey":"910","parentIndex":1,"index":1,"duration":100000,"viewOffset":12000,"Media":[)";
+    const std::string a=R"({"id":"a","duration":100000,"videoResolution":"1080","Part":[{"id":11,"key":"/library/parts/11/file"}]})";
+    const std::string b=R"({"id":"b","duration":100000,"videoResolution":"4k","Part":[{"id":22,"key":"/library/parts/22/file"}]})";
+    const auto first=base+a+","+b+"]}";
+    const auto reordered=base+b+","+a+"]}";
+    const std::string second=R"({"ratingKey":"902","type":"episode","title":"Single-version episode","grandparentRatingKey":"900","parentRatingKey":"910","parentIndex":1,"index":2,"duration":100000,"Media":[{"id":"c","videoResolution":"720","Part":[{"key":"/library/parts/33/file"}]}]})";
+    t.http.on("GET","/library/metadata/900?",200,page(R"({"ratingKey":"900","type":"show","title":"Versioned series"})"));
+    t.http.on("GET","/library/metadata/900/children",200,page(R"({"ratingKey":"910","type":"season","title":"Season 1","index":1})"));
+    t.http.on("GET","/library/metadata/900/allLeaves",200,page(first+","+second));
+    t.http.on("GET","/library/metadata/901?",200,page(first));
+    t.http.on("GET","/library/metadata/902?",200,page(second));
+    plex::MediaItem preview;preview.type="episode";preview.rating_key="901";preview.grandparent_rating_key="900";
+    c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.shows("Episodes")&&t.shows("Version")&&t.shows_part("Version 1"),"episode browser exposes versions for the selected episode");
+    for(int i=0;i<3;++i)t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("Episode version"),"remote opens episode version list");
+    t.key(Key::Down);t.key(Key::Back);CHECK(t.shows_part("Version 1"),"cancel leaves episode version unchanged");
+    t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"episode details reflect exact selected version");
+    t.key(Key::Down);t.key(Key::Right);t.tick();
+    CHECK(t.shows("Single-version episode")&&!t.shows("Version"),"another episode does not inherit selected version");
+    t.key(Key::Left);t.tick();CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"returning to episode retains its own version choice");
+    t.http.on("GET","/library/metadata/901?",200,page(reordered));
+    t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+    CHECK(t.player.last_url.find("/library/parts/22/file")!=std::string::npos&&t.player.position_ms()==12000,"episode playback uses exact chosen part after metadata reorder and resumes at saved offset");
+    t.key(Key::Back);for(int i=0;i<4;++i)t.tick();
+    CHECK(t.shows_part("Version 1")&&t.shows_part("4k"),"episode choice survives playback return and remaps reordered index");
+}
+
 void test_watched_flow() {
     Rig t;
     t.http.on("GET", "/library/sections/1/all", 200, kWatchedMix);
@@ -1744,6 +1792,8 @@ void run_app_tests() {
     test_catalog_local_match();
     test_catalog_guid_fallback();
     test_detail_and_playback();
+    test_movie_versions();
+    test_episode_versions();
     test_library_paging();
     test_search();
     test_unified_keyboard_search();

@@ -28,6 +28,10 @@ In the episode browser, the top season tabs change seasons in place. From the pl
 
 The series overview offers a Season checkmark action only; there is no whole-series watched action. Highlight a season in the Seasons shelf, press Up to the season checkmark (labelled with the selected season) to update that entire season. In the episode browser, the Episode checkmark updates only the selected episode; there is no season-wide action. The movie detail screen offers its own watched action. Mark as watched opens a content-specific confirmation with No focused; Right then OK confirms Yes, and Back cancels. Mark as unwatched is immediate.
 
+## Movie and episode versions, movie editions
+
+On local movie details or the selected episode in the episode browser (Up from the episode cards), move Right along the actions to **Version** when multiple media entries are available. Press OK to open the selection list, Up/Down to highlight a supported version, and OK to select it; Back cancels. Pointer selection is also available. The details technical line reflects the choice; use Play, Resume or Start over to start the selected file. The choice remains when returning to the same details screen, not across new details screens. Each episode has an independent selection; browsing other episodes does not apply the current episode’s version to them. Previous/Next and autoplay use the normal destination version. Plex edition labels distinguish separately listed movies in the library and details.
+
 ## Search and settings
 
 On desktop, type or paste into Search, use Backspace to edit, Enter to submit/focus results, and Enter again to open a result. Escape returns to the prior screen. The virtual keyboard can be hidden in Settings → Interface → On-screen keyboard. On television, use the directional pad and OK to type with the virtual keyboard.

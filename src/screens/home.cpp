@@ -4,6 +4,7 @@
 #include "screens/screens.h"
 #include "app/glasshouse.h"
 #include "plex/catalog_identity.h"
+#include "plex/media_versions.h"
 #include "plex/artwork.h"
 #include "screens/party_room.h"
 #include "ui/widgets.h"
@@ -116,7 +117,7 @@ void HomeScreen::replace_shelf_group(std::vector<plex::Hub> hubs,int group){
         if(group==2&&recent(h)&&std::find(hidden.begin(),hidden.end(),h.identifier)==hidden.end()){
             auto key=[](const plex::MediaItem& item){return item.type=="episode"&&!item.grandparent_rating_key.empty()?item.grandparent_rating_key:item.type=="season"&&!item.parent_rating_key.empty()?item.parent_rating_key:item.rating_key;};
             std::vector<plex::MediaItem> unique;
-            for(auto& item:h.items){if(unique.size()>=25)break;const auto id=key(item);if(!id.empty()&&std::any_of(recent_seen.begin(),recent_seen.end(),[&](const auto& prior){return key(prior)==id||plex::same_catalog_identity(item,prior);}))continue;recent_seen.push_back(item);unique.push_back(std::move(item));}
+            for(auto& item:h.items){if(unique.size()>=25)break;const auto id=key(item);if(!id.empty()&&std::any_of(recent_seen.begin(),recent_seen.end(),[&](const auto& prior){return key(prior)==id||(!plex::distinct_movie_editions(item,prior)&&plex::same_catalog_identity(item,prior));}))continue;recent_seen.push_back(item);unique.push_back(std::move(item));}
             h.items=std::move(unique);
         }
         if(h.items.size()>25)h.items.resize(25);
@@ -126,13 +127,13 @@ void HomeScreen::replace_shelf_group(std::vector<plex::Hub> hubs,int group){
     auto same_row=[](const plex::Hub& a,const plex::Hub& b){
         if(lower(a.identifier)==lower(b.identifier)||(!a.title.empty()&&lower(a.title)==lower(b.title)))return true;
         if(a.items.size()!=b.items.size())return false;
-        return std::all_of(a.items.begin(),a.items.end(),[&](const auto& item){return std::any_of(b.items.begin(),b.items.end(),[&](const auto& prior){return (!is_cloud(a)&&!is_cloud(b)&&!item.rating_key.empty()&&item.rating_key==prior.rating_key)||plex::same_catalog_identity(item,prior);});});
+        return std::all_of(a.items.begin(),a.items.end(),[&](const auto& item){return std::any_of(b.items.begin(),b.items.end(),[&](const auto& prior){return (!is_cloud(a)&&!is_cloud(b)&&!item.rating_key.empty()&&item.rating_key==prior.rating_key)||(!plex::distinct_movie_editions(item,prior)&&plex::same_catalog_identity(item,prior));});});
     };
     std::vector<plex::Hub> unique_hubs;
     for(auto& h:hubs){
         auto duplicate=std::find_if(unique_hubs.begin(),unique_hubs.end(),[&](const auto& old){return same_row(old,h);});
         if(duplicate==unique_hubs.end())unique_hubs.push_back(std::move(h));
-        else for(auto& item:h.items){if(duplicate->items.size()>=25)break;if(std::none_of(duplicate->items.begin(),duplicate->items.end(),[&](const auto& prior){return item.rating_key==prior.rating_key||plex::same_catalog_identity(item,prior);}))duplicate->items.push_back(std::move(item));}
+        else for(auto& item:h.items){if(duplicate->items.size()>=25)break;if(std::none_of(duplicate->items.begin(),duplicate->items.end(),[&](const auto& prior){return item.rating_key==prior.rating_key||(!plex::distinct_movie_editions(item,prior)&&plex::same_catalog_identity(item,prior));}))duplicate->items.push_back(std::move(item));}
     }
     hubs=std::move(unique_hubs);
     if(hubs.size()>24)hubs.resize(24);

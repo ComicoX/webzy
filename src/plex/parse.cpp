@@ -28,6 +28,7 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     it.playlist_type=m.get("playlistType").as_string();
     it.playlist_item_id=flex_string(m.get("playlistItemID"));
     it.title = m.get("title").as_string();
+    it.edition_title = m.get("editionTitle").as_string();
     it.alternate_display_title=m.get("displayTitle").as_string();
     if(it.alternate_display_title.empty()||util::looks_like_media_filename(it.alternate_display_title))it.alternate_display_title=m.get("originalTitle").as_string();
     it.summary = m.get("summary").as_string();
@@ -125,7 +126,7 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
             p.file = part.get("file").as_string();
             p.duration_ms = flex_int(part.get("duration"));
             for (const Json& st : part.get("Stream").items()) {
-                if(it.versions.empty()&&it.hdr.empty()&&flex_int(st.get("streamType"))==1){auto range=st.get("videoDynamicRange").as_string();if(range.empty())range=st.get("displayTitle").as_string();if(range.find("Dolby Vision")!=std::string::npos||flex_int(st.get("DOVIPresent"))==1||st.get("DOVIPresent").as_bool())it.hdr="Dolby Vision";else if(range.find("HDR10+")!=std::string::npos)it.hdr="HDR10+";else if(range.find("HDR")!=std::string::npos||st.get("colorTrc").as_string()=="smpte2084")it.hdr="HDR";}
+                if(version.hdr.empty()&&flex_int(st.get("streamType"))==1){auto range=st.get("videoDynamicRange").as_string();if(range.empty())range=st.get("displayTitle").as_string();if(range.find("Dolby Vision")!=std::string::npos||flex_int(st.get("DOVIPresent"))==1||st.get("DOVIPresent").as_bool())version.hdr="Dolby Vision";else if(range.find("HDR10+")!=std::string::npos)version.hdr="HDR10+";else if(range.find("HDR")!=std::string::npos||st.get("colorTrc").as_string()=="smpte2084")version.hdr="HDR";}
                 MediaStream ms;
                 ms.id = static_cast<int>(flex_int(st.get("id")));
                 ms.type = static_cast<int>(flex_int(st.get("streamType")));
@@ -147,6 +148,7 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
             }
             if (!p.key.empty()) { version.parts.push_back(p); it.parts.push_back(std::move(p)); }
         }
+        if(it.versions.empty())it.hdr=version.hdr;
         it.versions.push_back(std::move(version));
     }
     return it;

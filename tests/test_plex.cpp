@@ -2,6 +2,7 @@
 #include "fake_http.h"
 #include "fixtures.h"
 #include "plex/parse.h"
+#include "plex/media_versions.h"
 #include "plex/resume_selection.h"
 #include "media/pcm_gain.h"
 #include "ui/plex_link_qr.h"
@@ -14,6 +15,31 @@
 void run_plex_tests() {
     plex::ClientIdentity id;
     id.client_id = "test-client";
+    {
+        auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"901","type":"movie","title":"Example","editionTitle":"Director's Cut","duration":90000,"viewOffset":12000,"Media":[{"id":"a","videoResolution":"1080","videoCodec":"h264","Part":[{"id":11,"key":"/part/11"}]},{"id":"b","duration":100000,"videoResolution":"4k","videoCodec":"hevc","audioCodec":"eac3","bitrate":24000,"Part":[{"id":22,"key":"/part/22","Stream":[{"id":23,"streamType":1,"displayTitle":"Dolby Vision"},{"id":24,"streamType":2}]}]},{"id":"c","Part":[{"key":"/part/31"},{"key":"/part/32"}]}]})"));
+        CHECK(item.edition_title=="Director's Cut"&&item.hdr.empty()&&item.versions[1].hdr=="Dolby Vision","edition and per-version HDR parsed independently");
+        auto v=plex::select_media_version(item,1);
+        CHECK(v&&v->parts.size()==1&&v->parts.front().id==22&&v->media_index==1&&v->duration_ms==100000&&v->view_offset_ms==12000&&v->hdr=="Dolby Vision"&&v->audio_streams().size()==1,"movie selection preserves exact media part, duration, resume and tracks");
+        CHECK(!plex::select_media_version(item,2)&&!plex::select_media_version(item,3),"multipart and unavailable versions cannot be selected");
+        CHECK(plex::version_label(item.versions[1],1).find("24000 kbps")!=std::string::npos,"version label includes bitrate");
+        if(v){
+            FakeHttp http;plex::PlexServer srv(http,id,"http://server","token");
+            CHECK(srv.direct_play_url(*v).find("/part/22?")!=std::string::npos,"direct play selects exact movie part");
+            auto reordered=item;std::swap(reordered.versions[0],reordered.versions[1]);
+            CHECK(plex::find_media_version(reordered,*v)==0,"fresh metadata remaps selected media index");
+            reordered.versions[0].parts[0].id=99;CHECK(!plex::find_media_version(reordered,*v),"removed part never falls back to another version");
+        }
+        auto episode=item;episode.type="episode";episode.rating_key="903";
+        auto ev=plex::select_media_version(episode,1);
+        CHECK(ev&&ev->type=="episode"&&ev->rating_key=="903"&&ev->media_index==1&&ev->parts.front().id==22&&ev->view_offset_ms==12000,"episode version uses the same exact-source selection and resume rules");
+        if(ev){auto reordered=episode;std::swap(reordered.versions[0],reordered.versions[1]);
+            CHECK(plex::find_media_version(reordered,*ev)==0,"episode version remaps reordered Media entries");
+            reordered.rating_key="904";CHECK(!plex::find_media_version(reordered,*ev),"episode version cannot leak to a different episode");}
+        auto season=episode;season.type="season";CHECK(!plex::select_media_version(season,1),"season itself has no playable version");
+        auto other=item;other.rating_key="902";other.edition_title="Theatrical";
+        CHECK(plex::distinct_movie_editions(item,other)&&!plex::distinct_movie_editions(item,item),"different local edition records remain distinct");
+    }
+
 
     {
         auto j=util::parse_json(R"({"type":"episode","duration":120000,"Marker":[{"type":"intro","startTimeOffset":"1000","endTimeOffset":10000},{"type":"credits","startTimeOffset":90000,"endTimeOffset":100000},{"type":"credits","startTimeOffset":110000,"endTimeOffset":120000,"final":1},{"type":"commercial","startTimeOffset":1,"endTimeOffset":2},{"type":"intro","startTimeOffset":-1,"endTimeOffset":3},{"type":"intro","startTimeOffset":4,"endTimeOffset":3},{"type":"credits","startTimeOffset":4,"endTimeOffset":120001},{"type":"intro","endTimeOffset":2},{"type":"intro","startTimeOffset":1e100,"endTimeOffset":2}]})");

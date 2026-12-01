@@ -6,6 +6,7 @@
 #include <tuple>
 
 #include "screens/screens.h"
+#include "plex/media_versions.h"
 #include "ui/widgets.h"
 #include "util/log.h"
 #include "util/strutil.h"
@@ -99,10 +100,17 @@ void PlayerScreen::on_enter() {
     std::random_device rd;
     for (int i = 0; i < 16; ++i) session_.push_back("0123456789abcdef"[rd() & 15]);
     // Refresh the exact selected media part on open. Retain the caller's resume position.
-    if(!item_.parts.empty()&&item_.parts.front().id>0&&(!ctx_.watch||!ctx_.watch->active())){
+    if(!item_.parts.empty()&&(item_.explicit_version||item_.parts.front().id>0)&&(!ctx_.watch||!ctx_.watch->active())){
         starting_=true;auto srv=server_;auto key=item_.rating_key;const int part_id=item_.parts.front().id;
         ctx_.exec.async<util::Result<plex::MediaItem>>([srv,key]{return srv->metadata(key);},[this,part_id](auto result){
             starting_=false;if(finished_||server_stopped_)return;
+            if(item_.explicit_version){
+                auto index=result?plex::find_media_version(*result,item_):std::optional<size_t>{};
+                auto fresh=index?plex::select_media_version(*result,*index):std::optional<plex::MediaItem>{};
+                if(!fresh){error_="Selected media version is unavailable. Return to details and select a version again.";return;}
+                if(fresh->duration_ms>0&&start_ms_>=fresh->duration_ms){error_="Resume position is outside this version";return;}
+                item_=std::move(*fresh);start_initial_playback();return;
+            }
             if(result&&result->rating_key==item_.rating_key){
                 item_.markers=std::move(result->markers);
                 bool matched=false;
@@ -142,12 +150,14 @@ void PlayerScreen::start_party(){
     }
     if(!p.is_host()){error_="Only the host can select media; return to Watch Together";return;}
     publishing_=starting_=true;
-    auto srv=server_;auto resolver=ctx_.watch->resolver();auto key=item_.rating_key;auto sid=ctx_.auth.server_id;auto at=start_ms_;auto cancel=publish_cancel_;auto room=p.code();auto peer=p.peer_id();
+    auto srv=server_;auto resolver=ctx_.watch->resolver();auto key=item_.rating_key;auto sid=ctx_.auth.server_id;auto at=start_ms_;auto cancel=publish_cancel_;auto selected=item_;auto room=p.code();auto peer=p.peer_id();
     using Result=std::optional<std::pair<watch_together::Copy,owp::Media>>;
-    ctx_.exec.async<Result>([srv,resolver,key,sid,cancel]()->Result{
+    ctx_.exec.async<Result>([srv,resolver,key,sid,cancel,selected=std::move(selected)]()->Result{
         auto cancelled=[cancel]{return cancel->load();};
         auto item=srv->metadata(key,cancelled);if(!item)return {};
-        watch_together::Copy c{sid,*item,item->versions.empty()?std::nullopt:std::optional<size_t>(0)};
+        auto version=item->versions.empty()?std::nullopt:std::optional<size_t>(0);
+        if(selected.explicit_version){version=plex::find_media_version(*item,selected);if(!version)return {};}
+        watch_together::Copy c{sid,*item,version};
         auto playable=c.playback_item();if(!playable||playable->parts.size()!=1)return {};
         auto media=resolver->describe_copy(c,{},cancelled);if(!media)return {};return std::make_pair(std::move(c),std::move(*media));
     },[this,at,room,peer](Result result){
@@ -687,7 +697,9 @@ void PlayerScreen::subtitle_search_select(int value){
         ctx_.exec.async<Download>([srv,key,selected,known,part]{
             auto r=srv->download_subtitle(key,selected);if(!r)return Download::fail(r.error,r.http_status);
             for(int i=0;i<8;++i){std::this_thread::sleep_for(std::chrono::milliseconds(750));auto m=srv->metadata(key);if(!m)continue;
-                if(m->parts.empty()||m->parts.front().key!=part)continue;
+                if(m->parts.empty()||m->parts.front().key!=part){
+                    bool matched=false;for(const auto& v:m->versions)if(!v.parts.empty()&&v.parts.front().key==part){m->parts=v.parts;matched=true;break;}if(!matched)continue;
+                }
                 std::vector<int> candidates;for(auto s:m->subtitle_streams())if(s->id>0&&!known.count(s->id)&&s->codec==selected.codec)candidates.push_back(s->id);
                 if(candidates.size()==1)return Download::ok({*m,candidates.front()});}
             return Download::fail("Downloaded; new stream not yet identified. Reopen the title to refresh tracks.");

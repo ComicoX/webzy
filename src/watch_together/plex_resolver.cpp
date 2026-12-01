@@ -171,6 +171,7 @@ std::optional<plex::MediaItem> Copy::playback_item() const {
     selected.duration_ms = duration().value_or(0);
     selected.video_resolution = v->video_resolution; selected.video_codec = v->video_codec;
     selected.audio_codec = v->audio_codec; selected.container = v->container;
+    selected.hdr = v->hdr;
     selected.bitrate_kbps = v->bitrate_kbps; selected.width = v->width; selected.height = v->height;
     return selected;
 }

@@ -213,8 +213,11 @@ public:
     void focus_hit(int id) override;
 private:
     bool on_pointer_click(int x,int y) override;
-    struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool watchlist=false; bool season_watched=false; };
+    struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool watchlist=false; bool season_watched=false; bool version=false; };
     std::vector<Button> buttons() const;
+    ui::OptionsMenu version_menu_;
+    void open_versions();
+    void choose_version(int index);
     const plex::MediaItem* selected_overview_season() const;
     void load();
     void toggle_watched(bool season=false);

@@ -69,6 +69,7 @@ struct MediaVersion {
     std::vector<MediaPart> parts;
     std::string video_resolution, video_codec, audio_codec, container;
     int bitrate_kbps = 0, width = 0, height = 0;
+    std::string hdr;
 };
 
 struct Person { std::string id, name, role, thumb, filter; };
@@ -80,7 +81,7 @@ struct PlaybackMarker {
 };
 struct MediaItem {
     std::string rating_key, type, title, summary, content_rating;
-    std::string thumb, art, playlist_type, playlist_item_id;
+    std::string thumb, art, playlist_type, playlist_item_id, edition_title;
     std::string parent_rating_key, parent_title, grandparent_rating_key, grandparent_title, grandparent_thumb;
     int year = 0, index = 0, parent_index = 0, leaf_count = 0, viewed_leaf_count = 0, view_count = 0;
     int64_t duration_ms = 0, view_offset_ms = 0;
@@ -96,6 +97,7 @@ struct MediaItem {
     std::vector<MediaVersion> versions;
     bool episode_numbers_known = false;
     bool index_known = false, parent_index_known = false;
+    bool explicit_version = false;
     size_t media_index = 0;  // selected Plex Media array index for transcoding
     std::string video_resolution, video_codec, audio_codec, container;  // from the first Media entry
     int bitrate_kbps = 0, width = 0, height = 0;

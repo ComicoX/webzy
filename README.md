@@ -11,6 +11,7 @@ Webzy targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64
 ## Features
 
 - Plex sign-in, managed profiles, library browsing with sort and genre/watched filters, search and playback progress.
+- Movie and TV episode version selection on local details (resolution, HDR, codecs and bitrate where available), with independent Plex edition labels and exact-file playback.
 - Library Collections and profile-specific Plex video Playlists, with ordered movie/episode playlist playback, Play all, queue navigation and the same configurable Up Next countdown. Both can be hidden independently in Interface settings.
 - Cinematic home screen with Plex Discover recommendations and paginated genre browsing and deduplicated Recently Added shelves, a navigation drawer, movie and episode details with cast, extras and related titles, and remote-friendly playback controls.
 - TV show overview with a Seasons shelf and a dedicated episode browser with top season tabs, focus-driven episode previews, direct OK/Enter playback, watched checkmarks and season-wide watched actions on the overview only and episode watched actions in the browser. Continue Watching opens the same episode browser directly, reserving its season bar and episode row from the first frame. There is no whole-series watched action. Previous/Next controls, a selectable episode play queue and Up Next with configurable autoplay countdown during standalone episode playback.
