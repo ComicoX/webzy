@@ -233,6 +233,7 @@ int main(int argc,char** argv) {
         {
             app::App application(exec, http, renderer, storage, player, id);
             application.context().lan_discovery=plex::discover_lan;
+            application.context().emby_discovery=emby::discover_lan;
             application.context().build_id=WEBZY_BUILD_ID;
             application.context().images.configure_disk(config_dir+"/artwork-cache",4);
             application.context().update_repository=std::string(app::kUpdateRepository);

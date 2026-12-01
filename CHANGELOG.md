@@ -2,6 +2,7 @@
 
 ## 1.0.6
 
+- Added shared Plex and Emby setup, case-insensitive profile matching, Emby-only profiles and LAN discovery.
 - Prepared shared provider architecture for Emby.
 - Prefer local Plex connections and support offline startup, LAN discovery and manual server addresses.
 - Added connection status, reconnect and local-only mode.

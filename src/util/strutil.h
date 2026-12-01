@@ -11,6 +11,17 @@
 
 namespace util {
 
+inline std::string lowercase_trimmed(std::string_view text) {
+    const auto first = text.find_first_not_of(" \t\r\n\f\v");
+    if (first == std::string_view::npos || text.find('\0') != std::string_view::npos) return {};
+    const auto last = text.find_last_not_of(" \t\r\n\f\v");
+    std::string result(text.substr(first, last - first + 1));
+    std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) {
+        return c < 128 ? static_cast<char>(std::tolower(c)) : static_cast<char>(c);
+    });
+    return result;
+}
+
 // RFC 3986 percent-encoding (unreserved characters kept).
 inline std::string url_encode(std::string_view s) {
     static const char* hex = "0123456789ABCDEF";

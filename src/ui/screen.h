@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "app/auth_state.h"
+#include "emby/profiles.h"
 #include "app/library_preferences.h"
 #include "app/settings.h"
 #include "app/sleep_timer.h"
@@ -81,6 +82,50 @@ struct AppContext {
     // use the independent provider registry, never the last connected server.
     std::shared_ptr<plex::PlexServer> server;
     provider::Registry providers;
+    emby::Profiles emby_profiles;
+    emby::Session emby_auth; // only the currently authorized user's session
+    bool emby_busy=false;
+    unsigned emby_generation=0;
+    util::Lifetime emby_life;
+    emby::LanDiscovery emby_discovery;
+    std::string emby_error;
+    bool standalone_emby() const {
+        return !emby_profiles.standalone_selected.empty();
+    }
+    void toggle_emby_insecure() {
+        if(emby_busy)return;
+        settings.emby_allow_insecure=!settings.emby_allow_insecure;save_settings();
+        if(emby_auth.valid()&&!emby::address_allowed(emby_auth.endpoint,settings.emby_allow_insecure)){
+            providers.disconnect(provider::Kind::Emby);emby_error="HTTP connection disabled. Enable insecure connections to reconnect.";
+        }else emby_error.clear();
+    }
+    bool bind_emby(const emby::Session& session) {
+        auto selected=emby_profiles.selected(auth);
+        if(!selected||selected->session.scope()!=session.scope()||selected->session.endpoint!=session.endpoint||selected->session.token!=session.token||!session.valid()||!emby::address_allowed(session.endpoint,settings.emby_allow_insecure)||!providers.connect(emby::connection(session)))return false;
+        emby_auth=session;return true;
+    }
+    void forget_emby() {
+        ++emby_generation;emby_busy=false;providers.disconnect(provider::Kind::Emby);
+        emby_profiles.remove(emby_auth.scope().key());emby_auth={};
+        if(auth.token.empty()&&emby_profiles.entries.empty())emby_profiles.standalone_selected.clear();
+        emby_profiles.save(storage);
+    }
+    // Switch provider identity before any new screen can access the registry. A late
+    // verification response cannot reattach a previously selected user's catalog.
+    void refresh_emby_selection() {
+        auto selected=emby_profiles.selected(auth);auto next=selected?selected->session:emby::Session{};
+        if(next.valid()&&next==emby_auth&&(emby_busy||providers.get(provider::Kind::Emby)))return;
+        auto generation=++emby_generation;emby_busy=false;providers.disconnect(provider::Kind::Emby);emby_auth=next;emby_error.clear();
+        if(!next.valid())return;
+        auto* transport=&http;auto id=identity;bool allow=settings.emby_allow_insecure;emby_busy=true;
+        exec.async<util::Result<emby::Session>>([transport,id,next,allow]{return emby::restore(*transport,id,next,allow);},[this,generation,next](auto result){
+            if(generation!=emby_generation||emby_auth!=next)return;
+            emby_busy=false;
+            if(result&&bind_emby(*result)){emby_profiles.put(*result);emby_profiles.save(storage);}
+            else if(!result){emby_error=result.error;if(result.http_status==401)forget_emby();}
+        },emby_life);
+    }
+    std::string emby_status() const { return emby_busy?"Connecting":providers.get(provider::Kind::Emby)?"Connected":emby_auth.valid()?"Disconnected":"Not signed in"; }
     std::shared_ptr<provider::Catalog> catalog(provider::Kind kind=provider::Kind::Plex) const { return providers.get(kind); }
     bool supports(provider::Capability feature,provider::Kind kind=provider::Kind::Plex) const {
         auto c=catalog(kind);return c&&c->supports(feature);
@@ -130,6 +175,7 @@ struct AppContext {
         plex_route.clear();cloud_status=CloudStatus::Unknown;
         disconnect_plex();
         save_auth();
+        if(!emby_profiles.entries.empty())refresh_emby_selection();
     }
 };
 

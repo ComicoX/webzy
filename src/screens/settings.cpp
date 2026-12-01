@@ -69,6 +69,8 @@ void SettingsScreen::reconnect(){
 }
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
+    if(row_==marker_row()+18){ctx_.toggle_emby_insecure();return;}
+    if(row_==marker_row()+17){ctx_.nav.push(std::make_unique<ProfileMatchScreen>(ctx_,false));return;}
     if(row_==marker_row()+14){
         if(!ctx_.auth.known_server||(ctx_.watch&&ctx_.watch->active()))return;
         editing_pms_=true;editing_relay_=true;relay_edit_=ctx_.auth.manual_endpoint;relay_replace_=!relay_edit_.empty();relay_cursor_=relay_edit_.size();relay_shift_=false;relay_input_rejected_=false;relay_key_=relay_keyboard_visible()?10:45;relay_error_.clear();return;
@@ -164,14 +166,14 @@ void SettingsScreen::on_text(const std::string& text){
 }
 std::vector<int> SettingsScreen::group_rows() const {
     const int rr=relay_row();
-    if(connection_only_)return {marker_row()+14,marker_row()+15,marker_row()+16,rr+6+bool(ctx_.set_desktop_fullscreen)};
+    if(connection_only_)return {marker_row()+14,marker_row()+15,marker_row()+16,rr+6+bool(ctx_.set_desktop_fullscreen),marker_row()+17,marker_row()+18};
     switch(group_){
         case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+12);rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,marker_row()+13};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
         case 4:return {rr};
-        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(marker_row()+7);rows.push_back(marker_row()+14);rows.push_back(marker_row()+15);rows.push_back(marker_row()+16);return rows;}
+        case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(marker_row()+7);rows.push_back(marker_row()+14);rows.push_back(marker_row()+15);rows.push_back(marker_row()+16);rows.push_back(marker_row()+17);rows.push_back(marker_row()+18);return rows;}
         default:return {};
     }
 }
@@ -196,7 +198,7 @@ void SettingsScreen::on_key(Key k) {
         if(k==Key::Back){signout_choice_=-1;return;}
         if(k==Key::Left||k==Key::Up)signout_choice_=0;
         if(k==Key::Right||k==Key::Down)signout_choice_=1;
-        if(k==Key::Ok){bool yes=signout_choice_==1;signout_choice_=-1;if(yes){ctx_.sign_out_plex();ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));}}return;
+        if(k==Key::Ok){bool yes=signout_choice_==1;signout_choice_=-1;if(yes){ctx_.sign_out_plex();ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));}}return;
     }
     if(editing_relay_){
         const bool keyboard=relay_keyboard_visible();
@@ -327,9 +329,9 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Allow Direct Stream",st.allow_direct_stream?"On":"Off","Allow the server to remux media without re-encoding when possible."});
     rows.push_back({"Subtitle size",std::to_string(st.subtitle_size)+"%","Desktop subtitle scale and server-rendered VOD subtitle size."});
     rows.push_back({"Audio boost",std::to_string(st.audio_boost)+"%",ctx_.identity.platform=="webOS"?"100% prefers native audio; higher boost uses PCM when downmix is allowed.":"Adjust software PCM volume amplification."});
-    if(ctx_.set_desktop_fullscreen)rows.push_back({"On-screen keyboard",st.desktop_onscreen_keyboard?"On":"Off","Show the virtual keyboard in search and relay settings."});
+    if(ctx_.set_desktop_fullscreen)rows.push_back({"On-screen keyboard",st.desktop_onscreen_keyboard?"On":"Off","Show the virtual keyboard in search and address or account editors."});
     rows.push_back({"Home recommendations",st.hidden_home_hubs.empty()?"All visible":std::to_string(st.hidden_home_hubs.size())+" hidden","Choose which recommendation shelves appear on Home."});
-    rows.push_back({"Sign out", "", "Disconnect this device from your Plex account."});
+    rows.push_back({"Sign out of Plex", "", "Disconnect this device from your Plex account."});
     rows.push_back({}); // reserved legacy row index
     rows.push_back({"Transcode when software decoding",st.transcode_software?"On":"Off","Request server video conversion if desktop hardware decoding is unavailable."});
     rows.push_back({"Show server name on Home",st.show_home_server?"On":"Off","Show the active server beside your profile on Home."});
@@ -357,6 +359,8 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Plex server address",room?"Leave room first":!ctx_.auth.known_server?"Sign in online first":ctx_.auth.manual_endpoint.empty()?"Automatic":ctx_.auth.manual_endpoint,"Optional address for your previously authorized server. HTTP on a private IP sends your server token without encryption."});
     rows.push_back({"Local connections only",st.plex_local_only?"On":"Off","Restrict PMS connections to local routes. Changing this reconnects the app."});
     rows.push_back({"Reconnect to Plex",room?"Leave room first":ctx_.connection_label(),"Reconnect using local discovery and saved endpoints. No active room may be interrupted."});
+    rows.push_back({"Emby account",ctx_.emby_status(),"Manage Emby users and profile matching."});
+    rows.push_back({"Allow insecure connections",st.emby_allow_insecure?"On":"Off","Allow unencrypted HTTP for Emby. HTTPS certificates are always verified."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profile, connection, history and software"};
     r.fill_round_rect({kMargin-12,150,398,620},22,theme::kPanel);

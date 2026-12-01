@@ -82,6 +82,10 @@ Enable Allow sleep timer in Playback settings to show the clock button before In
 - Record opens recording options for the current program. In the guide, Yellow opens program options; OK on a future program opens recording options.
 - Recordings → Manage rule edits preferences, priority or deletes a rule. History and Calendar show server-reported events. Select Schedule recording or Save changes to commit recording options.
 
+## Emby sign-in
+
+On the setup screen, scan the Plex code and/or fill the Emby form. Choose Continue when ready. Select an Emby field with OK, enter text, and select Done or press Green. The setup keyboard is always available; Settings → Account → Emby account respects the desktop keyboard preference. Find local servers lists LAN addresses. Back cancels editing. When both providers are signed in, review suggested profile matches. OK changes the linked user or toggles an Emby-only profile; Left/Right moves between the panels. Add more users with Add Emby user. Auto-match checks unlinked profiles again. Continue saves matching. Plex administrators can edit matching from Settings → Account → Emby account. Reconnect and Sign out affect the selected Emby user.
+
 ## Plex connections
 
 Settings → Account → Reconnect to Plex retries the connection. Local connections only disables remote direct and Relay fallback. Plex server address opens the address editor; Green saves and Back cancels. Clear the address and save to restore automatic discovery. Leave an active room before changing connections.

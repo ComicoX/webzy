@@ -8,6 +8,7 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 |---|---|
 | `src/app`, `src/screens`, `src/ui` | App state, navigation, screens, rendering and artwork |
 | `src/provider` | Shared catalog, media models and provider identities |
+| `src/emby` | Emby authentication, saved sessions and profile links |
 | `src/plex` | Plex authentication, libraries, metadata, playback and Live TV APIs |
 | `src/net` | HTTP, TLS and WebSocket transport |
 | `src/owp`, `src/watch_together` | Open Watch Party protocol, matching and synchronization |
@@ -26,7 +27,7 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 
 ## Providers
 
-Each catalog is bound to a provider, server and user. The registry keeps independent connections; workers capture a connection rather than following changes to the registry. Media and library references include that scope. Artwork and library preferences use scoped keys. Plex-specific features and playback retain their typed Plex connection. Plex is currently the only implemented provider.
+Each catalog is bound to a provider, server and user. The registry keeps independent connections; workers capture a connection rather than following changes to the registry. Media and library references include that scope. Artwork and library preferences use scoped keys. Plex-specific features and playback retain their typed Plex connection. Emby has an authenticated registry entry but no browsing or playback operations yet. Its owner-only `emby-auth.json` holds verified Emby users and links keyed by Plex account namespace/profile UUID and exact Emby server/user IDs. Activate only the selected profile’s Emby connection; standalone Emby profiles have no Plex registry entry. Unique ASCII case-insensitive name matches are suggested in setup or Settings; only saving the exact user link grants access.
 
 ## Plex connections
 

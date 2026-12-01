@@ -257,7 +257,7 @@ void HomeScreen::on_key(Key k) {
                 else if (t.kind == 3) { ctx_.watch.reset(); ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_, false)); }
                 else {
                     ctx_.sign_out_plex();
-                    ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));
+                    ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));
                 }
             }
             break;

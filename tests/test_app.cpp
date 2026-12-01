@@ -92,7 +92,7 @@ struct Rig {
     void sign_in() {
         app->start(); tick();
         http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"tok-xyz"})");
-        tick(2000); tick(); tick(); tick(); tick();
+        tick(2000); tick(); key(Key::Green); tick(); tick(); tick(); tick();
     }
 };
 
@@ -243,7 +243,7 @@ void test_sign_in_and_home() {
     CHECK(t.shows("AB12"), "still waiting while the PIN is unclaimed");
 
     t.http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"tok-xyz"})");
-    t.tick(2000); t.tick(); t.tick(); t.tick(); t.tick();
+    t.tick(2000); t.tick(); CHECK(t.shows("Continue")&&t.shows("Emby"),"Plex linking waits for shared setup Continue"); t.key(Key::Green); t.tick(); t.tick(); t.tick(); t.tick();
     CHECK(t.shows("Continue Watching"), "home screen reached after the PIN is claimed");
     CHECK(!t.shows("Home Server"), "home hides the server name by default");
     CHECK(t.shows("Alpha") && t.shows("Show A") && t.shows("Show B"), "continue-watching titles");
@@ -1362,6 +1362,213 @@ void test_offline_plex_restart(){
     offline.sign_out_plex();CHECK(!app::load_auth(t.storage).known_server,"sign out removes cached PMS token");
 }
 
+void emby_fixture(Rig& t){
+    t.http.on("GET","/emby/System/Info/Public",200,R"({"Id":"emby-srv","ServerName":"Emby test","Version":"4.9.0.0"})");
+    t.http.on("POST","/emby/Users/AuthenticateByName",200,R"({"ServerId":"emby-srv","User":{"Id":"emby-user","Name":"Viewer"},"AccessToken":"emby-token"})");
+    t.http.on("GET","/emby/Users/emby-user",200,R"({"Id":"emby-user","Name":"Viewer"})");
+    t.http.on("POST","/emby/Sessions/Logout",204,"");
+}
+void test_emby_authentication(){
+    CHECK(emby::normalize_address("http://192.168.1.10:8096/")==std::optional<std::string>("http://192.168.1.10:8096/emby"),"Emby LAN URL normalized");
+    CHECK(emby::normalize_address("https://example.com/media/emby/")==std::optional<std::string>("https://example.com/media/emby"),"Emby reverse proxy URL normalized");
+    for(auto invalid:{"ftp://example.com","https://user@host","https://host/../emby","https://host?token=foo","http://host:0","https://host/%2femby","http://host\\bad","https://host/./emby"})CHECK(!emby::normalize_address(invalid),"unsafe Emby URL rejected");
+    Rig t;emby_fixture(t);t.http.fail("plex.tv");t.app->start();t.tick();
+    CHECK(t.shows("Emby")&&t.shows("Sign in to Plex")&&t.shows("Allow insecure connections"),"Shared setup accessible without Plex cloud");
+    auto& c=t.app->context();c.set_desktop_fullscreen=[](bool){return true;};c.settings.desktop_onscreen_keyboard=false;
+    auto edit=[&](const std::string& value){t.key(Key::Ok);CHECK(t.app->top()->wants_text_input(),"Emby field accepts physical keyboard");CHECK(t.shows("Shift")&&t.shows("Symbols"),"Initial setup always shows virtual keyboard");t.app->top()->on_text(value);t.key(Key::Green);};
+    edit("https://emby.example.com");t.key(Key::Down);edit("Viewer");t.key(Key::Down);t.key(Key::Ok);t.app->top()->on_text("private-test-password");
+    CHECK(!t.shows_part("private-test-password")&&t.shows_part("********"),"Emby password is masked");t.key(Key::Green);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+    auto saved=emby::Profiles::load(t.storage,c.auth);CHECK(saved.selected(c.auth)&&saved.selected(c.auth)->session.token=="emby-token"&&c.catalog(provider::Kind::Emby)&&!c.server,"Emby-only authenticated connection");
+    CHECK(t.storage.read("emby-auth.json")&&t.storage.read("emby-auth.json")->find("private-test-password")==std::string::npos&&!app::load_auth(t.storage).token.size(),"Emby password never persisted or mixed with Plex");
+    bool auth_request=false;for(const auto& req:t.http.log)if(req.url.find("AuthenticateByName")!=std::string::npos){auto j=util::parse_json(req.body);auth_request=req.method=="POST"&&req.https_only&&!req.follow_redirects&&req.max_body_bytes>0&&j&&j->get("Pw").as_string()=="private-test-password"&&FakeHttp::header(req,"X-Emby-Authorization").find("DeviceId=")!=std::string::npos&&FakeHttp::header(req,"X-Emby-Token").empty();}
+    CHECK(auth_request,"Emby login uses bounded redirect-free authenticated API request");
+    CHECK(!c.catalog(provider::Kind::Emby)->libraries(),"Emby library checkpoint not advertised as available");
+    t.key(Key::Ok);CHECK(t.shows("Emby account")&&t.shows("Connected")&&!t.shows("Match profiles")&&!t.app->context().server,"Emby-only Continue skips Plex and matching");
+    int pins=t.http.count("/pins"),logins=t.http.count("AuthenticateByName");t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();t.tick();
+    CHECK(t.shows("Connected")&&t.http.count("/pins")==pins&&t.http.count("AuthenticateByName")==logins,"Emby-only restart restores token without PIN or password");
+    t.http.on("GET","/emby/System/Info/Public",200,R"({"Id":"different","ServerName":"Wrong"})");auto before=t.http.count("/emby/Users/emby-user");t.key(Key::Ok);t.tick();CHECK(t.shows("Saved Emby server identity does not match.")&&t.http.count("/emby/Users/emby-user")==before&&!t.app->context().catalog(provider::Kind::Emby),"Emby token never sent to mismatched server");
+    emby_fixture(t);t.key(Key::Ok);t.tick();CHECK(t.shows("Connected"),"Emby reconnect restores correct server");
+    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Ok);CHECK(t.app->context().emby_auth.valid(),"Emby signout cancellation");t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();CHECK(!t.storage.read("emby-auth.json")&&t.http.count("/Sessions/Logout")==1,"Emby signout revokes token and clears local session");
+    // Both connections: Plex is unchanged by Emby signout and vice versa.
+    Rig both;emby_fixture(both);both.sign_in();auto& ctx=both.app->context();auto plex=ctx.server;auto plex_auth=both.storage.read("auth.json");
+    ctx.settings.emby_allow_insecure=true;ctx.save_settings();auto login=emby::authenticate(both.http,ctx.identity,"http://192.168.1.10:8096","Viewer","",true);
+    CHECK(login,"Emby authentication independent of Plex");
+    if(login){ctx.emby_profiles.put(*login);ctx.emby_profiles.links[emby::plex_profile_key(ctx.auth,ctx.auth.profile_uuid)]=login->scope().key();ctx.emby_profiles.save(both.storage);CHECK(ctx.bind_emby(*login),"matched providers independently connected");}
+    auto saved_profiles=ctx.emby_profiles;ctx.sign_out_plex();CHECK(!ctx.server&&!ctx.catalog(provider::Kind::Emby)&&!emby::Profiles::load(both.storage,ctx.auth).entries.empty(),"Plex signout preserves stored Emby credentials but ends matched access");
+    if(plex_auth)both.storage.write("auth.json",*plex_auth);saved_profiles.save(both.storage);both.app.reset();both.app=std::make_unique<app::App>(both.exec,both.http,both.r,both.storage,both.player,plex::ClientIdentity{});both.app->start();for(int i=0;i<5;++i)both.tick();auto& restored=both.app->context();CHECK(restored.server&&restored.catalog(provider::Kind::Emby),"both matched providers restored simultaneously");
+    both.http.on("GET","/home/users",200,R"({"users":[]})");restored.nav.push(std::make_unique<screens::SettingsScreen>(restored));both.tick();both.key(Key::Left);for(int i=0;i<5;++i)both.key(Key::Down);both.key(Key::Right);for(int i=0;i<6;++i)both.key(Key::Down);CHECK(both.shows("Emby account"),"Emby account available in Settings");both.key(Key::Ok);both.tick();CHECK(both.shows("Match profiles"),"settings opens profile matching");for(int i=0;i<3;++i)both.key(Key::Down);both.key(Key::Ok);CHECK(both.shows("Emby test"),"saved Emby account accessible");both.key(Key::Down);both.key(Key::Ok);both.key(Key::Right);both.key(Key::Ok);both.tick();CHECK(restored.server&&restored.auth.token==app::load_auth(both.storage).token&&!restored.catalog(provider::Kind::Emby),"Emby signout preserves Plex session");
+    // Failed login, redirects and expired saved credentials.
+    both.http.on("POST","AuthenticateByName",401,"");CHECK(!emby::authenticate(both.http,restored.identity,"https://emby.example.com","Viewer","bad"),"invalid credentials rejected");
+    both.http.on("GET","/System/Info/Public",302,"");int auths=both.http.count("AuthenticateByName");CHECK(!emby::authenticate(both.http,restored.identity,"https://emby.example.com","Viewer","bad")&&both.http.count("AuthenticateByName")==auths,"redirect refused before sending credentials");
+    emby_fixture(both);if(login){saved_profiles.save(both.storage);both.http.on("GET","/emby/Users/emby-user",401,"");both.app.reset();both.app=std::make_unique<app::App>(both.exec,both.http,both.r,both.storage,both.player,plex::ClientIdentity{});both.app->start();for(int i=0;i<5;++i)both.tick();CHECK(both.app->context().server&&!both.app->context().emby_auth.valid()&&!both.storage.read("emby-auth.json"),"revoked Emby token cleared without affecting Plex");}
+}
+
+void test_emby_profile_matching(){
+    Rig t;emby_fixture(t);t.sign_in();auto& c=t.app->context();
+    c.auth.profile_uuid="u-admin";c.save_auth();
+    t.http.on("GET","/home/users",200,kHomeUsers);
+    t.http.on("POST","/home/users/u-admin/switch",200,R"({"authToken":"admin-token"})");
+    t.http.on("POST","/home/users/u-kid/switch?pin=1234",200,R"({"authToken":"kid-token"})");
+    auto a=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    auto b=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","other-user","Guest","other-token"};
+    t.http.on("GET","/emby/Users/other-user",200,R"({"Id":"other-user","Name":"Guest"})");
+    CHECK(c.emby_profiles.put(a)&&c.emby_profiles.put(b),"multiple exact Emby identities can be stored");
+    CHECK(!c.bind_emby(a),"unmatched Plex profile cannot bind a saved Emby session");
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();
+    CHECK(t.shows("Match profiles")&&t.shows("Plex only")&&t.shows("Emby-only profiles")&&t.shows("Off"),"matching starts with explicit no-access defaults");
+    t.key(Key::Right);t.key(Key::Left);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.key(Key::Down); // admin linked, kid stays Plex-only
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok); // Guest becomes a standalone profile
+    t.key(Key::Green);t.tick();t.tick();
+    CHECK(c.catalog(provider::Kind::Emby)&&c.catalog(provider::Kind::Emby)->scope()==a.scope(),"save matching activates only selected Plex profile's Emby user");
+    auto persisted=emby::Profiles::load(t.storage,c.auth);CHECK(persisted.selected(c.auth)&&persisted.selected(c.auth)->session.scope()==a.scope()&&persisted.find(b.scope().key())&&persisted.find(b.scope().key())->standalone,"exact mappings and standalone choice persist");
+    auto previous=c.catalog(provider::Kind::Emby);
+    c.nav.push(std::make_unique<screens::ProfileScreen>(c,false));t.tick();t.tick();CHECK(!t.shows_part("Emby only")&&!t.shows_part("Plex + Emby")&&!t.shows_part("Plex only")&&t.shows("Guest"),"explicit standalone user appears beside Plex profiles");
+    t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows_part("Enter PIN"),"Plex PIN still protects profile selection");
+    t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Left);t.key(Key::Left);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+    CHECK(c.auth.profile_uuid=="u-kid"&&!c.catalog(provider::Kind::Emby)&&!c.providers.current(previous),"switching to unmatched profile immediately removes old Emby access");
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();CHECK(t.shows("Only the Plex administrator can manage profile matching.")&&!t.shows("Viewer"),"unmatched nonadmin cannot assign saved users");t.key(Key::Back);
+    c.nav.push(std::make_unique<screens::ProfileScreen>(c,false));t.tick();t.tick();t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
+    CHECK(c.standalone_emby()&&!c.server&&!c.catalog()&&c.catalog(provider::Kind::Emby)&&c.catalog(provider::Kind::Emby)->scope()==b.scope(),"standalone profile disconnects Plex and uses only its own Emby session");
+    t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();for(int i=0;i<5;++i)t.tick();auto& r=t.app->context();
+    CHECK(r.standalone_emby()&&!r.server&&r.catalog(provider::Kind::Emby)&&r.catalog(provider::Kind::Emby)->scope()==b.scope(),"Emby-only selection persists across restart even with Plex credentials");
+    t.http.on("GET","/emby/Users/other-user",401,"");t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();for(int i=0;i<5;++i)t.tick();auto& revoked=t.app->context();
+    CHECK(revoked.standalone_emby()&&!revoked.server&&!revoked.catalog(provider::Kind::Emby)&&!revoked.emby_profiles.find(b.scope().key())&&revoked.emby_profiles.find(a.scope().key()),"revoked standalone token never falls through to saved Plex or other Emby account");
+    auto changed=revoked.auth;changed.account_scope=app::random_client_id();changed.profile_uuid="u-admin";auto state=revoked.emby_profiles;state.standalone_selected.clear();CHECK(!state.selected(changed),"different Plex account namespace cannot inherit a link");
+}
+
+void test_emby_name_matching(){
+    CHECK(util::lowercase_trimmed("Alice")==util::lowercase_trimmed("aLiCE"),"ASCII case-insensitive profile matching");
+    CHECK(util::lowercase_trimmed("ȘTEFAN")==util::lowercase_trimmed("Ștefan"),"ASCII lowercase preserves accented characters");
+    CHECK(util::lowercase_trimmed("ȘTEFAN")!=util::lowercase_trimmed("ștefan"),"non-ASCII case is unchanged");
+    CHECK(util::lowercase_trimmed(" STRAẞE ")!=util::lowercase_trimmed("strasse"),"no character expansion during lowercase conversion");
+    CHECK(util::lowercase_trimmed(" \tALICE\r\n")==util::lowercase_trimmed("alice"),"ASCII whitespace trimmed");
+    CHECK(util::lowercase_trimmed("Ștefan")!=util::lowercase_trimmed("Stefan"),"different accented names remain distinct");
+    CHECK(util::lowercase_trimmed(" \t ").empty(),"blank names are not matchable");
+    CHECK(util::lowercase_trimmed(std::string_view("a\0b",3)).empty(),"embedded NUL is not a matchable name");
+    Rig t;emby_fixture(t);t.sign_in();auto& c=t.app->context();
+    c.auth.profile_uuid="u-admin";c.save_auth();t.http.on("GET","/home/users",200,kHomeUsers);
+    const auto admin=emby::plex_profile_key(c.auth,"u-admin"),kid=emby::plex_profile_key(c.auth,"u-kid");
+    auto a=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","  cOSMIN  ","emby-token"};
+    auto b=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","kid-a","Kids","kid-token"};
+    auto d=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","kid-b","kids","other-token"};
+    c.emby_profiles.put(a);c.emby_profiles.put(b);c.emby_profiles.put(d);
+    // Re-signing in creates a different local namespace; old mappings must not
+    // suppress a new suggestion, nor grant access before confirmation.
+    auto old=c.auth;old.account_scope=app::random_client_id();
+    const auto old_admin=emby::plex_profile_key(old,"u-admin");
+    t.http.on("GET","/emby/Users/emby-user",200,R"({"Id":"emby-user","Name":"  cOSMIN  "})");
+    c.emby_profiles.links[old_admin]=a.scope().key();
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();
+    CHECK(t.shows("Suggested match")&&t.shows("Plex only")&&!c.emby_profiles.selected(c.auth)&&!c.catalog(provider::Kind::Emby),"unique normalized name suggested without granting access; duplicate name unmatched");
+    t.key(Key::Back);CHECK(!c.emby_profiles.links.contains(admin),"cancel discards suggested links");
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();t.key(Key::Green);t.tick();
+    auto saved=emby::Profiles::load(t.storage,c.auth);
+    CHECK(saved.linked(admin)==a.scope().key()&&saved.linked(kid).empty()&&saved.linked(old_admin)==a.scope().key(),"confirm saves only unambiguous exact identity; previous namespace remains isolated");
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();
+    t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);t.key(Key::Green);t.tick();saved=emby::Profiles::load(t.storage,c.auth);
+    CHECK(saved.links.contains(admin)&&saved.links.at(admin).empty()&&!c.catalog(provider::Kind::Emby),"explicit Plex-only choice persists");
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();CHECK(!t.shows("Suggested match"),"saved Plex-only choice never silently rematched");
+    for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Suggested match")&&!c.catalog(provider::Kind::Emby),"explicit Auto-match reconsiders Plex-only choice without granting access");
+    t.key(Key::Back);CHECK(c.emby_profiles.links.at(admin).empty(),"cancel Auto-match preserves saved choice");
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();
+    for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);t.tick();
+    CHECK(c.emby_profiles.linked(admin)==a.scope().key()&&c.emby_profiles.linked(kid).empty(),"confirmed Auto-match restores unique link only");
+    // A real initial dual-provider login with differently cased server names,
+    // including the stale mapping left by a previous Plex login.
+    Rig dual;emby_fixture(dual);auto& dc=dual.app->context();
+    auto initial_user=a;initial_user.user_name="COSMIN";
+    dc.emby_profiles.put(initial_user);dc.emby_profiles.links[old_admin]=initial_user.scope().key();dc.emby_profiles.save(dual.storage);
+    dual.http.on("POST","/emby/Users/AuthenticateByName",200,R"({"ServerId":"emby-srv","User":{"Id":"emby-user","Name":"COSMIN"},"AccessToken":"emby-token"})");
+    dual.http.on("GET","/home/users",200,kHomeUsers);
+    dual.app->start();dual.tick();
+    auto edit=[&](const std::string& value){dual.key(Key::Ok);dual.app->top()->on_text(value);dual.key(Key::Green);};
+    edit("https://emby.example.com");dual.key(Key::Down);edit("COSMIN");dual.key(Key::Down);edit("pw");
+    dual.http.on("GET","/pins/777",200,R"({"id":777,"authToken":"tok-xyz"})");dual.tick(2000);dual.tick();
+    for(int i=0;i<3;++i)dual.key(Key::Down);dual.key(Key::Ok);dual.tick();dual.key(Key::Ok);dual.tick();dual.tick();
+    CHECK(dual.shows("Match profiles")&&dual.shows("Suggested match")&&!dc.catalog(provider::Kind::Emby),"fresh dual login suggests same profile name in different case despite old mapping");
+    dual.key(Key::Green);dual.tick();
+    CHECK(dc.emby_profiles.linked(emby::plex_profile_key(dc.auth,"u-admin"))==initial_user.scope().key(),"initial matching saves exact case-insensitive suggestion");
+    // Merely having previously saved, unassigned Emby credentials is not a dual login.
+    Rig plex;emby_fixture(plex);auto& pc=plex.app->context();pc.emby_profiles.put(a);pc.emby_profiles.save(plex.storage);
+    plex.http.on("GET","/home/users",200,kHomeUsers);plex.app->start();plex.tick();
+    plex.http.on("GET","/pins/777",200,R"({"id":777,"authToken":"tok-xyz"})");plex.tick(2000);plex.tick();plex.key(Key::Green);plex.tick();plex.tick();
+    CHECK(plex.shows("Who's watching?")&&!plex.shows("Match profiles")&&!pc.catalog(provider::Kind::Emby),"Plex-only Continue skips matching even with saved unassigned Emby users");
+}
+
+void test_emby_only_profiles_and_migration(){
+    Rig t;emby_fixture(t);auto a=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    auto b=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","guest","Guest","guest-token"};
+    t.http.on("GET","/emby/Users/guest",200,R"({"Id":"guest","Name":"Guest"})");
+    emby::Profiles profiles;profiles.put(a,true);profiles.put(b,true);profiles.standalone_selected=a.scope().key();profiles.save(t.storage);
+    t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();for(int i=0;i<3;++i)t.tick();
+    auto& c=t.app->context();CHECK(c.catalog(provider::Kind::Emby)&&c.auth.token.empty()&&t.shows("Emby profiles"),"Emby-only setup has its own profile management");
+    for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.shows("Emby profiles")&&t.shows("Guest")&&t.shows("Emby test"),"Emby-only users can be managed without Plex");
+    t.key(Key::Green);t.tick();CHECK(t.shows("Who's watching?")&&t.shows("Guest"),"Emby-only picker lists multiple users");t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<3;++i)t.tick();
+    CHECK(c.catalog(provider::Kind::Emby)&&c.catalog(provider::Kind::Emby)->scope()==b.scope()&&c.auth.token.empty()&&!c.server&&t.http.count("/api/v2/pins")==0,"switching standalone Emby users never authenticates Plex");
+    app::MemoryStorage legacy;legacy.write("emby-auth.json",R"({"endpoint":"https://emby.example.com/emby","serverId":"emby-srv","serverName":"Emby test","userId":"emby-user","userName":"Viewer","token":"emby-token"})");
+    app::AuthState auth;auto emby_only=emby::Profiles::load(legacy,auth);CHECK(emby_only.selected(auth)&&emby_only.selected(auth)->session.scope()==a.scope(),"legacy Emby-only session migrates without another login");
+    auth.token="plex-token";auth.account_scope=app::random_client_id();auth.profile_uuid="profile";auto dual=emby::Profiles::load(legacy,auth);CHECK(dual.entries.size()==1&&!dual.selected(auth)&&!dual.entries.front().standalone,"legacy dual session requires explicit mapping rather than granting all Plex profiles access");
+}
+
+void test_emby_setup_and_connection_policy(){
+    const auto hint=emby::parse_lan_reply(R"({"Address":"http://192.168.1.10:8096","Id":"emby-srv","Name":"Living room"})","192.168.1.10");
+    CHECK(hint&&hint->address=="192.168.1.10:8096/emby"&&hint->id=="emby-srv","Emby LAN discovery suggests HTTPS-first address");
+    CHECK(!emby::parse_lan_reply(R"({"Address":"http://192.168.1.99:8096","Id":"emby-srv","Name":"Wrong"})","192.168.1.10"),"discovery refuses unrelated advertised origin");
+    CHECK(!emby::parse_lan_reply(R"({"Address":"http://8.8.8.8:8096","Id":"emby-srv","Name":"Remote"})","8.8.8.8"),"discovery refuses public sender");
+    CHECK(!emby::parse_lan_reply(R"({"Address":"http://user@192.168.1.10:8096","Id":"emby-srv"})","192.168.1.10"),"discovery rejects embedded credentials");
+    Rig t;emby_fixture(t);auto& c=t.app->context();
+    c.emby_discovery=[] {return std::vector<emby::LanServer>{{"192.168.1.10:8096/emby","emby-srv","Living room"}};};
+    c.set_desktop_fullscreen=[](bool){return true;};c.settings.desktop_onscreen_keyboard=false;
+    t.app->start();t.tick();CHECK(t.shows("192.168.1.10:8096/emby")&&t.shows("AB12"),"single LAN address prefilled alongside Plex QR");
+    t.key(Key::Down);t.key(Key::Ok);t.app->top()->on_text("Viewer");t.key(Key::Green);
+    t.key(Key::Down);t.key(Key::Ok);t.app->top()->on_text("dual-password");
+    t.http.on("GET","/pins/777",200,R"({"id":777,"authToken":"tok-xyz"})");t.tick(2000);t.tick();
+    CHECK(t.app->top()->wants_text_input()&&t.shows("Symbols")&&!t.shows_part("dual-password"),"Plex pairing does not interrupt Emby password editor");
+    CHECK(c.auth.token.empty(),"Plex token waits for explicit setup completion");
+    t.key(Key::Green);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(c.catalog(provider::Kind::Emby)&&t.shows("Continue")&&t.shows("Plex account linked"),"both logins complete on same setup screen");
+    t.http.on("GET","/home/users",200,R"({"users":[]})");
+    t.key(Key::Ok);for(int i=0;i<3;++i)t.tick();CHECK(t.shows("Match profiles")&&!c.catalog(provider::Kind::Emby),"dual Continue requires explicit profile matching");
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.shows("Add Emby user"),"initial matching can add another Emby user");
+    t.http.on("POST","/emby/Users/AuthenticateByName",200,R"({"ServerId":"emby-srv","User":{"Id":"emby-user-2","Name":"Guest"},"AccessToken":"guest-token"})");
+    t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Symbols"),"additional login during setup always has virtual keyboard");t.app->top()->on_text("Guest");t.key(Key::Green);
+    t.key(Key::Down);t.key(Key::Ok);t.app->top()->on_text("guest-password");t.key(Key::Green);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.shows("Match profiles")&&c.emby_profiles.entries.size()==2&&!c.catalog(provider::Kind::Emby),"second Emby user saved separately without inheriting access");
+    t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows_part("Emby user for Plex"),"OK opens an explicit Emby user selection list");t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Viewer")&&t.shows("Emby test"),"mapping selects authenticated Emby user");t.key(Key::Green);t.tick();CHECK(t.shows("Who's watching?"),"matching leads to profile selection");t.key(Key::Ok);for(int i=0;i<6;++i)t.tick();CHECK(c.server&&c.catalog(provider::Kind::Emby)&&t.shows("Continue Watching"),"matched profile connects both providers");
+    auto saved=emby::Profiles::load(t.storage,c.auth);CHECK(saved.selected(c.auth)&&saved.selected(c.auth)->session.endpoint=="https://192.168.1.10:8096/emby","scheme-free address saves verified HTTPS endpoint");
+    Rig multi;emby_fixture(multi);multi.app->context().emby_discovery=[] {return std::vector<emby::LanServer>{{"192.168.1.10:8096/emby","first","First"},{"192.168.1.11:8096/emby","second","Second"}};};
+    multi.app->start();multi.tick();CHECK(multi.shows("Address or hostname")&&multi.shows("Local servers (2)"),"multiple LAN servers require selection");
+    for(int i=0;i<4;++i)multi.key(Key::Down);multi.key(Key::Ok);CHECK(multi.shows("Local Emby servers"),"LAN chooser opens");multi.key(Key::Down);multi.key(Key::Ok);CHECK(multi.shows("192.168.1.11:8096/emby"),"remote selects exact local server");
+    // The setup checkbox is reachable by remote and writes the same setting as Account.
+    multi.key(Key::Down);multi.key(Key::Down);multi.key(Key::Down);multi.key(Key::Ok);
+    CHECK(multi.app->context().settings.emby_allow_insecure&&app::load_settings(multi.storage).emby_allow_insecure,"setup checkbox enables and persists HTTP permission");
+    multi.key(Key::Ok);CHECK(!multi.app->context().settings.emby_allow_insecure,"setup checkbox can turn HTTP off");
+    Rig policy;emby_fixture(policy);auto& pc=policy.app->context();
+    policy.http.fail("https://lan.example:8096");
+    auto auths=policy.http.count("AuthenticateByName");
+    CHECK(!emby::authenticate(policy.http,pc.identity,"lan.example:8096","Viewer","pw")&&policy.http.count("http://lan.example")==0&&policy.http.count("AuthenticateByName")==auths,"default refuses HTTP fallback before sending credentials");
+    CHECK(!emby::authenticate(policy.http,pc.identity,"http://lan.example:8096","Viewer","pw")&&policy.http.count("http://lan.example")==0,"explicit HTTP requires permission too");
+    CHECK(!emby::authenticate(policy.http,pc.identity,"https://lan.example:8096","Viewer","pw",true)&&policy.http.count("http://lan.example")==0,"explicit HTTPS is never downgraded");
+    auto login=emby::authenticate(policy.http,pc.identity,"lan.example:8096","Viewer","pw",true);
+    CHECK(login&&login->endpoint=="http://lan.example:8096/emby"&&policy.http.count("AuthenticateByName")==auths+1,"opt-in allows HTTP fallback only after HTTPS probe fails");
+    if(login){
+        CHECK(!emby::restore(policy.http,pc.identity,*login)&&!emby::logout(policy.http,pc.identity,*login),"saved HTTP token is not sent when insecure connections are disabled");
+        pc.toggle_emby_insecure();CHECK(pc.settings.emby_allow_insecure&&app::load_settings(policy.storage).emby_allow_insecure,"insecure permission persists");
+        pc.emby_profiles.put(*login,true);pc.emby_profiles.standalone_selected=login->scope().key();CHECK(pc.bind_emby(*login)&&pc.emby_profiles.save(policy.storage),"opt-in authorizes verified HTTP session");
+        pc.toggle_emby_insecure();CHECK(!pc.catalog(provider::Kind::Emby)&&pc.emby_auth.valid(),"disabling insecure disconnects HTTP without deleting saved session");
+    }
+    // Settings still provides an independent sign-in and respects the desktop keyboard preference.
+    Rig settings;emby_fixture(settings);settings.sign_in();auto& sc=settings.app->context();
+    sc.set_desktop_fullscreen=[](bool){return true;};sc.settings.desktop_onscreen_keyboard=false;
+    sc.nav.push(std::make_unique<screens::SettingsScreen>(sc));settings.tick();settings.key(Key::Left);for(int i=0;i<5;++i)settings.key(Key::Down);settings.key(Key::Right);
+    for(int i=0;i<7;++i)settings.key(Key::Down);CHECK(settings.shows("Allow insecure connections"),"HTTP permission accessible in Settings Account");settings.key(Key::Ok);CHECK(sc.settings.emby_allow_insecure&&app::load_settings(settings.storage).emby_allow_insecure,"Settings toggles same Emby HTTP permission");
+    settings.http.on("GET","/home/users",200,R"({"users":[]})");settings.key(Key::Up);settings.key(Key::Ok);settings.tick();CHECK(settings.shows("Match profiles"),"Settings Emby login remains available");settings.key(Key::Down);settings.key(Key::Ok);CHECK(settings.shows("Emby account"),"Add Emby user opens account login");settings.key(Key::Ok);CHECK(settings.app->top()->wants_text_input()&&settings.shows("Done")&&!settings.shows("Symbols"),"Settings login respects desktop virtual keyboard preference");
+    Rig wrong;emby_fixture(wrong);auto& wc=wrong.app->context();
+    CHECK(!emby::authenticate(wrong.http,wc.identity,"192.168.1.10:8096","Viewer","pw",true,"wrong-id")&&wrong.http.count("AuthenticateByName")==0,"discovered identity checked before password transmission");
+    wrong.http.on("POST","AuthenticateByName",401,"");CHECK(!emby::authenticate(wrong.http,wc.identity,"192.168.1.10:8096","Viewer","pw",true)&&wrong.http.count("http://192.168.1.10")==0,"HTTPS credential rejection never falls back to HTTP");
+}
+
 void test_expired_token_and_signout() {
     {
         Rig t;
@@ -1412,7 +1619,7 @@ void test_profiles() {
     t.http.on("POST", "/home/users/u-admin/switch", 200, R"({"authToken":"admin-token"})");
     t.app->start(); t.tick();
     t.http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"acct-token"})");
-    t.tick(2000); t.tick(); t.tick();
+    t.tick(2000); t.tick(); t.key(Key::Green); t.tick(); t.tick();
     CHECK(t.shows("Who's watching?"), "profile picker shown when the account has several profiles");
     CHECK(t.shows("Cosmin") && t.shows("Kids") && t.shows("PIN"), "profiles listed, protected one marked");
     t.key(Key::Right);
@@ -2767,6 +2974,11 @@ void test_threaded_home() {
 }  // namespace
 
 void run_app_tests() {
+    test_emby_authentication();
+    test_emby_setup_and_connection_policy();
+    test_emby_profile_matching();
+    test_emby_name_matching();
+    test_emby_only_profiles_and_migration();
     test_provider_isolation();
     test_threaded_home();
     test_sign_in_and_home();

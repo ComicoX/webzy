@@ -24,11 +24,13 @@ App::App(util::Executor& exec, net::IHttpClient& http, ui::IRenderer& renderer, 
       ctx_(exec, http, renderer, storage, images_, player, with_client_id(identity, load_or_create_auth(storage)),
            load_or_create_auth(storage)) {
     ctx_.settings = load_settings(storage);
+    ctx_.emby_profiles=emby::Profiles::load(storage,ctx_.auth);
 }
 
 App::~App(){if(ctx_.glasshouse_bridge)ctx_.storage.remove("glasshouse-status.json");}
 
 void App::start() {
+    ctx_.refresh_emby_selection();
     if(ctx_.settings.auto_check_updates&&!ctx_.update_repository.empty()&&!ctx_.update_check_started){
         ctx_.update_check_started=true;auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version();
         ctx_.exec.async<util::Result<UpdateRelease>>([http,repo,version]{return check_update(*http,repo,version);},[this](auto r){if(r){ctx_.update_release=std::move(*r);ctx_.startup_update_prompt=!ctx_.update_prompt_handled&&ctx_.update_release->available&&bool(ctx_.install_update);}},life_);
@@ -113,6 +115,8 @@ void App::poll_glasshouse(){
     auto complete=[&](const char* result){glasshouse_last_id_=cmd.request_id;glasshouse_last_result_=result;glasshouse_pending_.reset();};
     if(cmd.expires<now){complete("expired");return;}
     if(dynamic_cast<screens::BootScreen*>(top()))return;
+    // Do not discard an account screen with a credential request in flight.
+    if(ctx_.emby_busy&&dynamic_cast<screens::EmbyAccountScreen*>(top())&&cmd.action!="refresh"){complete("busy");return;}
     if(ctx_.auth.token.empty()||!ctx_.server){complete("notReady");return;}
     if(!cmd.scope.empty()&&cmd.scope!=glasshouse_scope(ctx_.auth)){complete("scopeMismatch");return;}
     auto* home=dynamic_cast<screens::HomeScreen*>(top());

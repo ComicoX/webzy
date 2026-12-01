@@ -29,6 +29,8 @@ Webzy targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64
 
 Common text subtitles render locally; desktop libmpv also renders embedded bitmap subtitles such as PGS. On webOS, bitmap subtitles use Plex server rendering, subject to the server transcoding setting. Advanced audio output and hardware stability still need validation. Firmware support and playback capabilities vary. See [supported features and limitations](docs/features.md).
 
+The 1.0.6 development build supports signing in to Plex, Emby or both, with profile matching, Emby-only profiles and Emby LAN discovery.
+
 ## Getting started
 
 ### Install a published release

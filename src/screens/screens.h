@@ -35,25 +35,51 @@ std::string item_subtitle(const plex::MediaItem& it);
 std::string item_ratings(const plex::MediaItem& it,bool include_personal=true);
 double item_progress(const plex::MediaItem& it);  // 0..1, or -1 when not started
 
-class LoginScreen final : public ui::Screen {
+class EmbyAccountScreen : public ui::Screen {
 public:
-    using Screen::Screen;
+    EmbyAccountScreen(AppContext& c,bool root=false,bool setup=false,bool add=false,bool force_keyboard=false):Screen(c),root_(root),setup_(setup),add_(add),force_keyboard_(force_keyboard){}
+    void on_enter() override;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+    bool wants_text_input() const override {return editing_>=0&&!ctx_.emby_busy;}
+    void on_text(const std::string&) override;
+protected:
+    void submit();void retry();void signout();void leave();void open_edit(int index);
+    void discover(bool select);
+    void draw_account(ui::IRenderer&,ui::Rect);
+    void draw_overlays(ui::IRenderer&);
+    bool modal()const{return editing_>=0||confirm_||selecting_server_;}
+    bool has_session() const {return !add_&&ctx_.emby_auth.valid();}
+    int last_option()const{return has_session()?(setup_?2:root_&&ctx_.auth.token.empty()?4:3):(setup_?5:6);}
+    bool keyboard() const {return root_||setup_||force_keyboard_||!ctx_.set_desktop_fullscreen||ctx_.settings.desktop_onscreen_keyboard;}
+    std::vector<std::string> fields_{"","",""};std::string draft_,error_,discovered_id_;
+    std::vector<emby::LanServer> servers_;
+    int focus_=0,editing_=-1,key_=0,server_focus_=0;
+    bool root_,setup_,add_,force_keyboard_,added_during_setup_=false,replace_=false,shift_=false,symbols_=false,confirm_=false,scanning_=false,selecting_server_=false;
+};
+
+// One setup page: Plex pairing and Emby sign-in proceed independently.
+class LoginScreen final : public EmbyAccountScreen {
+public:
+    explicit LoginScreen(AppContext& c):EmbyAccountScreen(c,true,true){}
     void on_enter() override;
     void on_key(Key k) override;
     void update(int dt_ms) override;
     void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
 private:
-    void create_pin();
+    void create_pin();void proceed();
     plex::Pin pin_;
     bool have_pin_ = false, creating_ = false, polling_ = false;
     int poll_ms_ = 0, retry_ms_ = 0;
-    std::string error_;
+    std::string plex_error_,plex_token_;
 };
 
 class ProfileScreen final : public ui::Screen {
 public:
     // automatic: shown right after sign-in; skipped when the account has no other profiles.
-    ProfileScreen(AppContext& c, bool automatic) : Screen(c), automatic_(automatic), grid_(5, 0), pad_(3, 12) {}
+    ProfileScreen(AppContext& c, bool automatic, bool force_choice=false) : Screen(c), automatic_(automatic), force_choice_(force_choice), grid_(5, 0), pad_(3, 12) {}
     void on_enter() override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
@@ -62,11 +88,43 @@ private:
     void select(int index);
     void submit_switch(const std::string& pin);
     void proceed();
-    bool automatic_, loaded_ = false, busy_ = false, pin_mode_ = false;
+    bool select_plex_mode();
+    bool automatic_, force_choice_, loaded_ = false, busy_ = false, pin_mode_ = false;
     std::vector<plex::HomeUser> users_;
+    std::vector<std::string> standalone_;
     std::string error_, pin_;
-    int target_ = -1;
+    int target_ = -1, first_row_=0;
+    void reveal_focus(){first_row_=std::clamp(first_row_,std::max(0,grid_.row()-1),grid_.row());}
     ui::FocusGrid grid_, pad_;
+};
+
+// Explicit device-local matching, never a name-based account merge.
+class ProfileMatchScreen final : public ui::Screen {
+public:
+    ProfileMatchScreen(AppContext& c,bool initial):Screen(c),initial_(initial){}
+    void on_enter() override;
+    void on_resume() override;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    void change(int dir);
+    void finish();
+    void sync_entries();
+    void suggest_matches(bool reconsider_unlinked=false);
+    bool mixed() const { return !ctx_.auth.token.empty(); }
+    int last_action() const { return static_cast<int>(users_.size()+entries_.size())+(mixed()?3:2); }
+    void reveal_focus();
+    bool initial_,loaded_=false,allowed_=false;
+    int focus_=0,first_plex_=0,first_emby_=0;
+    std::vector<plex::HomeUser> users_;
+    std::map<std::string,std::string> links_;
+    std::map<std::string,std::string> suggestions_;
+    std::map<std::string,bool> standalone_;
+    std::vector<std::string> entries_;
+    ui::OptionsMenu account_choices_;
+    std::vector<std::string> choice_keys_;
+    std::string error_;
 };
 
 class BootScreen final : public ui::Screen {
@@ -75,7 +133,7 @@ public:
     void on_enter() override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
-    void focus_hit(int id) override {if(id==0||id==1)focus_=id;}
+    void focus_hit(int id) override {if(id>=0&&id<=2)focus_=id;}
 private:
     void connect();
     bool busy_ = false;
