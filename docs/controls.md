@@ -44,6 +44,12 @@ Settings → Playback lists Skip intro and Skip credits immediately after Video 
 
 Open Filters / sort with Yellow (F3) or click the button. Choose a sort order, watched status or server-provided genre; filters can be combined. Additional pages and artwork are prefetched while browsing.
 
+Use Settings → Interface → Show Collections / Show Playlists to hide or restore either navigation entry. Both default to On.
+
+Open **Collections** from a library using Up from its first poster row, then Left from Filters / sort and OK; the Collections button is also clickable. Select a collection to browse its contents, then select a title to open its normal details. Back returns through the collection and library screens.
+
+Open **Playlists** from the Home drawer. Choose an existing Plex video playlist and select an item to start playback from that entry, or use Up from the first row and OK on **Play all** to begin at the first entry. The player follows the playlist’s server-defined order from the selected position, including repeated titles and mixed movies/episodes. Previous item, Next item and Play queue are available for the relevant entries. The existing autoplay toggle and countdown also apply to playlists; Back or Cancel on Up Next stops advancement. Playback starts from zero for each entry, never wraps, and does not change the stored playlist or the room’s media.
+
 In Discover, Yellow (F3) or Filters / Sort opens Type, Genre and Sort. Active filters display a continuous poster grid. Move Down to browse further pages; available catalog sections and recommendation pages load as the selection approaches the end. The grid stops when available provider pages are exhausted.
 
 The Live TV navigation entry is hidden until the connected server reports a configured DVR. Availability is refreshed when returning to Home.

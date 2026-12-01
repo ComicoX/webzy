@@ -5,6 +5,7 @@
 - Added support for stopping playback remotely from the Plex Dashboard, including displaying the administrator's message.
 - Improved playback status, audio/subtitle reporting and session cleanup in the Plex Dashboard.
 - Added an episode play queue, Up Next and configurable autoplay countdowns (Instant, 5, 10, 15 or 30 seconds).
+- Added library Collections and video Playlists, with ordered playlist playback, Play all, play queue and Up Next, plus independent visibility settings.
 
 ## 1.0.3
 

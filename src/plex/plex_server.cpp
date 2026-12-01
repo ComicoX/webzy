@@ -1,6 +1,7 @@
 #include "plex/plex_server.h"
 
 #include <algorithm>
+#include <set>
 
 #include "plex/parse.h"
 #include "plex/plex_tv.h"
@@ -19,12 +20,13 @@ Result<T> http_fail(const net::HttpResponse& r) {
 }
 }  // namespace
 
-Result<Json> PlexServer::get_json(const std::string& path, const util::Params& q, net::Cancelled cancelled) {
+Result<Json> PlexServer::get_json(const std::string& path, const util::Params& q, net::Cancelled cancelled,size_t max_body_bytes) {
     if (cancelled && cancelled()) return Result<Json>::fail("cancelled");
     net::HttpRequest rq;
     rq.url = util::with_query(base_ + path, q);
     rq.headers = common_headers(id_, token_);
     rq.cancelled = std::move(cancelled);
+    rq.max_body_bytes=max_body_bytes;
     auto r = http_.send(rq);
     if (rq.cancelled && rq.cancelled()) return Result<Json>::fail("cancelled");
     if (!r.ok()) return http_fail<Json>(r);
@@ -143,6 +145,87 @@ Result<Page> PlexServer::library_items(const std::string& section_id, int start,
         if(library_cache_.size()>16){auto oldest=std::min_element(library_cache_.begin(),library_cache_.end(),[](const auto& a,const auto& b){return a.second.fetched<b.second.fetched;});library_cache_.erase(oldest);}
     }
     return Result<Page>::ok(std::move(page));
+}
+
+Result<std::vector<MediaItem>> PlexServer::group_items(Group group,const std::string& id,net::Cancelled cancelled){
+    using R=Result<std::vector<MediaItem>>;
+    if(group!=Group::Playlists&&id.empty())return R::fail("Missing Plex group identity");
+    std::string path;util::Params q;
+    switch(group){
+        case Group::Collections:path="/library/sections/"+util::url_encode(id)+"/collections";break;
+        case Group::CollectionItems:path="/library/collections/"+util::url_encode(id)+"/items";break;
+        case Group::Playlists:path="/playlists";q.emplace_back("playlistType","video");break;
+        case Group::PlaylistItems:path="/playlists/"+util::url_encode(id)+"/items";break;
+    }
+    constexpr int page_size=100, max_items=10000;
+    constexpr size_t max_body=8*1024*1024;
+    std::vector<MediaItem> out;
+    std::set<std::string> seen_entries;
+    std::set<std::pair<std::string,std::string>> seen_playlist_entries;
+    std::set<std::vector<std::pair<std::string,std::string>>> seen_pages;
+    std::optional<int64_t> expected_total;
+    int start=0;
+    for(int page_no=0;page_no<=100;++page_no){
+        if(cancelled&&cancelled())return R::fail("cancelled");
+        auto params=q;params.emplace_back("X-Plex-Container-Start",std::to_string(start));params.emplace_back("X-Plex-Container-Size",std::to_string(page_size));
+        auto j=get_json(path,params,cancelled,max_body);
+        if(start==0&&group==Group::Collections){
+            // PMS documents /collections; the typed library query also supports collections
+            // (type 18), and works on servers that do not return collection metadata here.
+            bool wrong_type=false;
+            if(j){const auto probe=parse_page(*j);wrong_type=!probe.items.empty()&&std::none_of(probe.items.begin(),probe.items.end(),[](const auto& it){return it.type=="collection";});}
+            if((!j&&(j.http_status==400||j.http_status==404))||wrong_type){
+                path="/library/sections/"+util::url_encode(id)+"/all";
+                q.emplace_back("type","18");params.emplace_back("type","18");
+                j=get_json(path,params,cancelled,max_body);
+            }
+        }
+        if(!j&&j.http_status==404&&start==0&&group==Group::CollectionItems){
+            // Some older PMS versions expose collection contents via metadata children.
+            path="/library/metadata/"+util::url_encode(id)+"/children";
+            j=get_json(path,params,cancelled,max_body);
+        }
+        if(!j)return R::fail(j.error,j.http_status);
+        const auto& mc=j->get("MediaContainer");
+        if(!mc.is_object())return R::fail("Invalid Plex group response");
+        auto page=parse_page(*j);int n=int(page.items.size());
+        if(!mc.get("totalSize").is_null()){
+            auto total=flex_int(mc.get("totalSize"),-1);
+            if(total<0)return R::fail("Invalid Plex list size");
+            if(total>max_items)return R::fail("Plex list exceeds 10000 entries");
+            if(expected_total&&*expected_total!=total)return R::fail("Plex list changed while loading; reopen it");
+            expected_total=total;
+        }
+        const bool has_offset=!mc.get("offset").is_null();
+        if(has_offset&&flex_int(mc.get("offset"),-1)!=start)return R::fail("Plex returned an unexpected page");
+        if(n==0){if(expected_total&&start<*expected_total)return R::fail("Incomplete Plex list");return R::ok(std::move(out));}
+        if(n>max_items-start)return R::fail("Plex list exceeds 10000 entries");
+        if(expected_total&&start+n>*expected_total)return R::fail("Inconsistent Plex list size");
+        // Do not collapse repeated video entries by media identity. If the server ignores
+        // pagination and gives neither an offset nor distinct entry IDs, reject ambiguity.
+        if(!has_offset){
+            std::vector<std::pair<std::string,std::string>> page_ids;
+            for(const auto& it:page.items)page_ids.emplace_back(it.rating_key,it.playlist_item_id);
+            if(!seen_pages.insert(std::move(page_ids)).second)return R::fail("Plex repeated a page");
+        }
+        for(auto& it:page.items){
+            if(it.rating_key.empty())continue;
+            if(group==Group::Collections&&it.type!="collection")continue;
+            if(group==Group::Playlists&&(it.type!="playlist"||(!it.playlist_type.empty()&&it.playlist_type!="video")))continue;
+            if(group==Group::PlaylistItems&&!it.playable())continue;
+            if(group==Group::CollectionItems&&!(it.playable()||it.type=="show"||it.type=="season"))continue;
+            if(group==Group::PlaylistItems){
+                if(!it.playlist_item_id.empty()&&!seen_playlist_entries.emplace(it.playlist_item_id,it.rating_key).second)return R::fail("Plex repeated a playlist entry");
+                // The queue is a presentation/identity snapshot. Playback always hydrates the
+                // selected rating key; retaining every stream/extra in a long list is wasteful.
+                it.parts={};it.versions={};it.extras={};it.people={};it.markers={};
+            }else if(!seen_entries.insert(it.rating_key).second)continue;
+            out.push_back(std::move(it));
+        }
+        start+=n;
+        if(expected_total?start>=*expected_total:n<page_size)return R::ok(std::move(out));
+    }
+    return R::fail("Plex list exceeds the supported page limit");
 }
 
 Result<std::vector<Hub>> PlexServer::home_hubs(int count) {

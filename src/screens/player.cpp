@@ -119,7 +119,7 @@ void PlayerScreen::on_enter() {
 }
 void PlayerScreen::start_initial_playback(){
     apply_initial_choices();apply_server_track_preferences();
-    if(ctx_.watch && ctx_.watch->active()) { if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;} start_party(); return; }
+    if(ctx_.watch && ctx_.watch->active()) { episode_queue_.clear();playlist_position_=-1;if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;} start_party(); return; }
     load_adjacent_episodes();
     if(server_bitmap_selected())mode_=Mode::Transcode;
     start(start_ms_);
@@ -476,6 +476,12 @@ void PlayerScreen::update(int dt_ms) {
 }
 
 void PlayerScreen::load_adjacent_episodes(){
+    if(playlist_position_>=0&&playlist_position_<int(episode_queue_.size())){
+        queue_index_=playlist_position_;
+        if(playlist_position_>0)previous_episode_=episode_queue_[playlist_position_-1];
+        if(playlist_position_+1<int(episode_queue_.size()))next_episode_=episode_queue_[playlist_position_+1];
+        return;
+    }
     if(item_.type!="episode"||item_.grandparent_rating_key.empty())return;
     queue_loading_=true;
     auto srv=server_;auto show=item_.grandparent_rating_key;auto current=item_.rating_key;
@@ -494,17 +500,19 @@ void PlayerScreen::load_adjacent_episodes(){
         episode_queue_=std::move(items);
     },life_);
 }
-void PlayerScreen::switch_episode(const std::optional<plex::MediaItem>& target){
+void PlayerScreen::switch_episode(const std::optional<plex::MediaItem>& target,int position){
     if(!target||finished_||server_stopped_||terminal_pending_||completion_pending_||completion_waiting_for_queue_||episode_switch_pending_||party_playback_||(ctx_.watch&&ctx_.watch->active()))return;
     if(up_next_cleanup_pending_){up_next_ms_=0;return;}
-    episode_switch_pending_=true;episode_notice_="Loading episode…";auto srv=server_;auto preview=*target;auto generation=++episode_switch_generation_;
-    ctx_.exec.async<util::Result<plex::MediaItem>>([srv,preview]{return srv->metadata(preview.rating_key);},[this,preview,generation](auto result){
+    if(playlist_position_>=0){if(position<0)position=playlist_position_+1;if(position<0||position>=int(episode_queue_.size())||episode_queue_[position].rating_key!=target->rating_key)return;}
+    episode_switch_pending_=true;episode_notice_=playlist_position_>=0?"Loading item…":"Loading episode…";auto srv=server_;auto preview=*target;auto generation=++episode_switch_generation_;
+    ctx_.exec.async<util::Result<plex::MediaItem>>([srv,preview]{return srv->metadata(preview.rating_key);},[this,preview,generation,position](auto result){
         if(generation!=episode_switch_generation_)return;
         episode_switch_pending_=false;
         if(finished_||server_stopped_||terminal_pending_||completion_pending_||completion_waiting_for_queue_)return;
         if(!up_next_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error))return;
-        if(!result||result->rating_key!=preview.rating_key||result->type!="episode"||result->parts.empty()) {episode_notice_="Could not load episode";overlay_ms_=4000;if(up_next_){up_next_=false;error_=episode_notice_;}return;}
+        if(!result||result->rating_key!=preview.rating_key||result->type!=preview.type||result->parts.empty()) {episode_notice_=playlist_position_>=0?"Could not load playlist item":"Could not load episode";overlay_ms_=4000;if(up_next_){up_next_=false;error_=episode_notice_;}return;}
         if(ctx_.watch&&ctx_.watch->active()){episode_notice_.clear();return;}
+        if(playlist_position_>=0){playlist_destination_=position;finish(std::move(*result));return;}
         if(result->grandparent_rating_key.empty())result->grandparent_rating_key=item_.grandparent_rating_key;
         if(result->grandparent_title.empty())result->grandparent_title=preview.grandparent_title;
         if(!result->parent_index_known){result->parent_index=preview.parent_index;result->parent_index_known=preview.parent_index_known;}
@@ -575,7 +583,7 @@ void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_cr
     stream_started_=false;server_decision_.transcode_session.clear();
     if(retain){finished_=false;return;}
     up_next_=false;
-    if(next)ctx_.nav.replace(std::make_unique<PlayerScreen>(ctx_,std::move(*next),0,server_));
+    if(next)ctx_.nav.replace(std::make_unique<PlayerScreen>(ctx_,std::move(*next),0,server_,std::string{},playlist_position_>=0?std::move(episode_queue_):std::vector<plex::MediaItem>{},playlist_destination_,playlist_title_));
     else ctx_.nav.pop();
 }
 
@@ -857,7 +865,7 @@ void PlayerScreen::on_key(Key k) {
     if(server_stopped_){if(k==Key::Ok||k==Key::Back)finish();return;}
     if(up_next_){if(k==Key::Back){finish();return;}if(k==Key::Left||k==Key::Right)up_next_focus_=1-up_next_focus_;if(k==Key::Ok){if(up_next_focus_==1)finish();else switch_episode(next_episode_);}return;}
     if(completion_pending_||completion_waiting_for_queue_||terminal_pending_)return;
-    if(queue_open_){if(k==Key::Back){queue_open_=false;return;}if(k==Key::Up)queue_index_=std::max(0,queue_index_-1);if(k==Key::Down)queue_index_=std::min(int(episode_queue_.size())-1,queue_index_+1);if(k==Key::Ok&&queue_index_>=0&&queue_index_<int(episode_queue_.size())){auto target=episode_queue_[queue_index_];queue_open_=false;if(target.rating_key!=item_.rating_key)switch_episode(target);}return;}
+    if(queue_open_){if(k==Key::Back){queue_open_=false;return;}if(k==Key::Up)queue_index_=std::max(0,queue_index_-1);if(k==Key::Down)queue_index_=std::min(int(episode_queue_.size())-1,queue_index_+1);if(k==Key::Ok&&queue_index_>=0&&queue_index_<int(episode_queue_.size())){auto target=episode_queue_[queue_index_];queue_open_=false;if(playlist_position_>=0?queue_index_!=playlist_position_:target.rating_key!=item_.rating_key)switch_episode(target,queue_index_);}return;}
     if(terminal_pending_||(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return;
     if(subtitle_timing_open_){
         const bool unavailable=mode_==Mode::Transcode&&!external_sub_id_;
@@ -927,9 +935,9 @@ void PlayerScreen::activate_control() {
         case PlayerControls::Quality: open_menu(0);break;
         case PlayerControls::Info: controls_.info=!controls_.info;diagnostic_ms_=0;break;
         case PlayerControls::Room: on_key(Key::Blue);break;
-        case PlayerControls::Previous: switch_episode(previous_episode_);break;
+        case PlayerControls::Previous: switch_episode(previous_episode_,playlist_position_-1);break;
         case PlayerControls::Next: switch_episode(next_episode_);break;
-        case PlayerControls::Queue: skip_focus_=false;preview_.cancel();controls_.info=false;queue_open_=true;queue_index_=int(std::find_if(episode_queue_.begin(),episode_queue_.end(),[&](const auto& e){return e.rating_key==item_.rating_key;})-episode_queue_.begin());break;
+        case PlayerControls::Queue: skip_focus_=false;preview_.cancel();controls_.info=false;queue_open_=true;queue_index_=playlist_position_>=0?playlist_position_:int(std::find_if(episode_queue_.begin(),episode_queue_.end(),[&](const auto& e){return e.rating_key==item_.rating_key;})-episode_queue_.begin());break;
         default:break;
     }
 }
@@ -1056,7 +1064,7 @@ void PlayerScreen::draw(IRenderer& r) {
         r.draw_text(util::format_clock(p), kBarX, kBarY + 24, 30, theme::kText);
         r.draw_text(util::format_clock(dur), kBarX + kBarW, kBarY + 24, 30, theme::kTextDim, Align::Right);
     }
-    if(!subtitle_timing_open_&&(menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0)))) controls_.draw(r,paused,party_playback_,[this](Rect rc,int id){add_hit(rc,id);},false,previous_episode_.has_value(),next_episode_.has_value(),!party_playback_&&!episode_queue_.empty());
+    if(!subtitle_timing_open_&&(menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0)))) controls_.draw(r,paused,party_playback_,[this](Rect rc,int id){add_hit(rc,id);},false,previous_episode_.has_value(),next_episode_.has_value(),!party_playback_&&!episode_queue_.empty(),playlist_position_>=0);
     if(!episode_notice_.empty()&&overlay_ms_>0)r.draw_text(episode_notice_,kScreenW/2,850,28,theme::kText,Align::Center);
     if(controls_.info&&!menu_.is_open()) {
         if(diagnostic_ms_<=0){diagnostic_lines_=ctx_.player.playback_details();diagnostic_ms_=1000;}
@@ -1101,16 +1109,16 @@ void PlayerScreen::draw(IRenderer& r) {
 void PlayerScreen::draw_up_next(IRenderer& r){
     r.clear({0,0,0,255});
     if(!next_episode_)return;
-    if(up_next_total_==0){r.draw_text("Starting next episode…",kScreenW/2,500,40,theme::kText,Align::Center);return;}
+    if(up_next_total_==0){r.draw_text(playlist_position_>=0?"Starting next item…":"Starting next episode…",kScreenW/2,500,40,theme::kText,Align::Center);return;}
     const auto& e=*next_episode_;
     if(auto tex=ctx_.images.get(server_->image_url(e.landscape_image(),1280,720),1280))r.draw_texture_cover(tex,{850,110,980,550});
     r.fill_rect({0,0,850,1080},{10,13,18,255});
     r.draw_text("UP NEXT",100,170,32,theme::kAccent);
-    r.draw_text(e.grandparent_title,100,235,38,theme::kTextDim,Align::Left,740);
+    r.draw_text(playlist_position_>=0?playlist_title_:e.grandparent_title,100,235,38,theme::kTextDim,Align::Left,740);
     r.draw_text(e.pretty_title(),100,300,52,theme::kText,Align::Left,760);
-    r.draw_text("Season "+std::to_string(e.parent_index)+" · Episode "+std::to_string(e.index),100,380,30,theme::kTextDim);
+    r.draw_text(e.type=="episode"?(playlist_position_>=0&&!e.grandparent_title.empty()?e.grandparent_title+" · ":std::string{})+"Season "+std::to_string(e.parent_index)+" · Episode "+std::to_string(e.index):item_subtitle(e),100,380,30,theme::kTextDim,Align::Left,740);
     int y=440;for(const auto& line:wrap_text(r,e.summary,30,720,5)){r.draw_text(line,100,y,30,theme::kText);y+=40;}
-    r.draw_text((episode_switch_pending_||up_next_ms_==0)?"Loading episode…":up_next_cleanup_pending_?"Preparing next episode…":"Playing in "+std::to_string((up_next_ms_+999)/1000)+" seconds",100,720,34,theme::kText);
+    r.draw_text((episode_switch_pending_||up_next_ms_==0)?(playlist_position_>=0?"Loading item…":"Loading episode…"):up_next_cleanup_pending_?(playlist_position_>=0?"Preparing next item…":"Preparing next episode…"):"Playing in "+std::to_string((up_next_ms_+999)/1000)+" seconds",100,720,34,theme::kText);
     r.fill_round_rect({100,790,720,8},4,theme::kPanelLight);
     if(up_next_total_>0&&up_next_ms_>0)r.fill_round_rect({100,790,std::max(1,720*up_next_ms_/up_next_total_),8},4,theme::kAccent);
     Rect play{100,850,340,80},cancel{460,850,340,80};
@@ -1121,7 +1129,7 @@ void PlayerScreen::draw_episode_queue(IRenderer& r){
     r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,180});
     r.fill_round_rect({860,75,980,930},22,theme::kPanel);
     r.draw_text("Play queue",900,105,44,theme::kText);
-    r.draw_text(item_.grandparent_title,900,165,27,theme::kTextDim,Align::Left,850);
+    r.draw_text(playlist_position_>=0?playlist_title_:item_.grandparent_title,900,165,27,theme::kTextDim,Align::Left,850);
     int first=std::max(0,std::min(queue_index_-3,int(episode_queue_.size())-6));
     for(int i=first;i<std::min(first+6,int(episode_queue_.size()));++i){
         const auto& e=episode_queue_[i];Rect row{890,215+(i-first)*120,920,108};
@@ -1129,7 +1137,7 @@ void PlayerScreen::draw_episode_queue(IRenderer& r){
         if(i==queue_index_)r.fill_round_rect({row.x,row.y+10,5,88},2,theme::kAccent);
         if(auto tex=ctx_.images.get(server_->image_url(e.landscape_image(),320,180),320))r.draw_texture_cover(tex,{row.x+12,row.y+9,160,90});
         r.draw_text(e.pretty_title(),row.x+190,row.y+12,30,theme::kText,Align::Left,710);
-        r.draw_text("S"+std::to_string(e.parent_index)+" E"+std::to_string(e.index)+(e.rating_key==item_.rating_key?" · Now playing":""),row.x+190,row.y+56,25,theme::kTextDim);
+        r.draw_text((e.type=="episode"?"S"+std::to_string(e.parent_index)+" E"+std::to_string(e.index):item_subtitle(e))+((playlist_position_>=0?i==playlist_position_:e.rating_key==item_.rating_key)?" · Now playing":""),row.x+190,row.y+56,25,theme::kTextDim);
         add_hit(row,4200+i);
     }
     r.draw_text("Back: close",900,955,25,theme::kTextDim);

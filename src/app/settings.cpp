@@ -47,6 +47,8 @@ PlaybackSettings load_settings(Storage& st) {
             s.home_rows = int(std::clamp<int64_t>(j->get("homeRows").as_int(1),1,3));
             for(const auto& v:j->get("hiddenProfiles").items()) s.hidden_profiles.push_back(v.as_string());
             s.show_home_server = j->get("showHomeServer").as_bool(false);
+            s.show_collections = j->get("showCollections").as_bool(true);
+            s.show_playlists = j->get("showPlaylists").as_bool(true);
             s.desktop_fullscreen = j->get("desktopFullscreen").as_bool(false);
             s.allow_direct_play = j->get("allowDirectPlay").as_bool(true);
             s.allow_direct_stream = j->get("allowDirectStream").as_bool(true);
@@ -83,6 +85,8 @@ void save_settings(Storage& st, const PlaybackSettings& s) {
     auto profiles=util::Json::array();for(const auto& v:s.hidden_profiles)profiles.push(util::Json::string(v));
     j.set("hiddenProfiles",std::move(profiles));
     j.set("showHomeServer", util::Json::boolean(s.show_home_server));
+    j.set("showCollections", util::Json::boolean(s.show_collections));
+    j.set("showPlaylists", util::Json::boolean(s.show_playlists));
     j.set("desktopFullscreen", util::Json::boolean(s.desktop_fullscreen));
     j.set("allowDirectPlay", util::Json::boolean(s.allow_direct_play));
     j.set("allowDirectStream", util::Json::boolean(s.allow_direct_stream));

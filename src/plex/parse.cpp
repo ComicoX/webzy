@@ -25,6 +25,8 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     MediaItem it;
     it.rating_key = flex_string(m.get("ratingKey"));
     it.type = m.get("type").as_string();
+    it.playlist_type=m.get("playlistType").as_string();
+    it.playlist_item_id=flex_string(m.get("playlistItemID"));
     it.title = m.get("title").as_string();
     it.alternate_display_title=m.get("displayTitle").as_string();
     if(it.alternate_display_title.empty()||util::looks_like_media_filename(it.alternate_display_title))it.alternate_display_title=m.get("originalTitle").as_string();
@@ -44,6 +46,7 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     auto genre=[&](const Json& g){if(!g.get("tag").as_string().empty())it.genres.push_back(g.get("tag").as_string());};
     const auto& genres=m.get("Genre");if(genres.is_object())genre(genres);else for(const auto& g:genres.items())genre(g);
     it.thumb = m.get("thumb").as_string();
+    if(it.thumb.empty())it.thumb=m.get("composite").as_string();
     it.art = m.get("art").as_string();
     auto image=[&](const Json& x){auto type=x.get("type").as_string(),url=x.get("url").as_string();if(url.empty())url=x.get("key").as_string();if(it.thumb.empty()&&(type=="coverPoster"||type=="coverArt"||type=="poster"))it.thumb=url;if(it.art.empty()&&(type=="background"||type=="art"||type=="backdrop"))it.art=url;};
     const auto& images=m.get("Image");if(images.is_object())image(images);else for(const auto& x:images.items())image(x);

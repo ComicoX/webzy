@@ -31,6 +31,8 @@ public:
     util::Result<std::vector<std::pair<std::string,std::string>>> library_genres(const std::string& section_id);
     std::optional<Page> cached_library_page(const std::string& section_id, int size, const util::Params& filters = {}) const;
     util::Result<Page> library_items(const std::string& section_id, int start, int size, const util::Params& filters = {});
+    enum class Group { Collections, CollectionItems, Playlists, PlaylistItems };
+    util::Result<std::vector<MediaItem>> group_items(Group group,const std::string& id={},net::Cancelled cancelled={});
     util::Result<std::vector<Hub>> home_hubs(int count = 12);
     util::Result<std::vector<MediaItem>> continue_watching(int count = 20);
     util::Result<MediaItem> metadata(const std::string& rating_key, net::Cancelled cancelled = {}, bool include_extras=false);
@@ -108,7 +110,7 @@ public:
     std::string direct_play_url(const MediaItem& item, const std::string& session = {}) const;  // empty when the item has no part
 
 private:
-    util::Result<util::Json> get_json(const std::string& path, const util::Params& q = {}, net::Cancelled cancelled = {});
+    util::Result<util::Json> get_json(const std::string& path, const util::Params& q = {}, net::Cancelled cancelled = {},size_t max_body_bytes=0);
     struct CachedPage { Page page; std::chrono::steady_clock::time_point fetched; };
     std::mutex stream_queue_mutex_, stream_send_mutex_;
     struct StreamSelection { int id; std::string playback_session; };

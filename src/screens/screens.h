@@ -101,6 +101,7 @@ private:
     void load_cloud_shelves();
     void replace_shelf_group(std::vector<plex::Hub> hubs, int group);
     bool drawer_open_=false;
+    bool returning_from_settings_=false;
     int drawer_return_row_=1;
     int drawer_logo_=0;
     std::vector<plex::Hub> discovery_;
@@ -163,6 +164,8 @@ private:
 class LibraryScreen final : public ui::Screen {
 public:
     LibraryScreen(AppContext& c, plex::Library lib) : Screen(c), lib_(std::move(lib)), grid_(kCols, 0) {}
+    LibraryScreen(AppContext& c,plex::Library lib,plex::PlexServer::Group group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(group){}
+    ~LibraryScreen() override { *group_cancel_=true; }
     void on_enter() override;
     void on_resume() override { refresh(); }  // watched state may have changed
     void on_key(Key k) override;
@@ -173,7 +176,7 @@ private:
     static constexpr int kCols = 7, kPage = 60, kVisibleRows = 2;
     int sort_=0, watch_filter_=0, genre_=0;
     std::vector<std::pair<std::string,std::string>> genres_;
-    bool genres_loaded_=false, filter_focus_=false;
+    bool genres_loaded_=false, filter_focus_=false, collections_focus_=false;
     
     ui::OptionsMenu filters_menu_;
     util::Params filters() const;
@@ -191,6 +194,10 @@ private:
     std::string error_;
     ui::FocusGrid grid_;
     int first_row_ = 0;
+    std::optional<plex::PlexServer::Group> group_;
+    bool group_play_pending_=false;
+    std::shared_ptr<std::atomic_bool> group_cancel_=std::make_shared<std::atomic_bool>(false);
+    void activate_item();
 };
 
 class DetailScreen final : public ui::Screen {
@@ -410,8 +417,9 @@ private:
 class PlayerScreen final : public ui::Screen {
 public:
     PlayerScreen(AppContext& c, plex::MediaItem item, int64_t start_ms,
-                 std::shared_ptr<plex::PlexServer> server = {}, std::string ref = {})
-        : Screen(c), item_(std::move(item)), start_ms_(start_ms), server_(server?std::move(server):c.server), party_ref_(std::move(ref)), adapter_(c.player) {}
+                 std::shared_ptr<plex::PlexServer> server = {}, std::string ref = {},
+                 std::vector<plex::MediaItem> queue={}, int queue_position=-1, std::string queue_title={})
+        : Screen(c), item_(std::move(item)), start_ms_(start_ms), server_(server?std::move(server):c.server), party_ref_(std::move(ref)), adapter_(c.player) {episode_queue_=std::move(queue);playlist_position_=queue_position;playlist_title_=std::move(queue_title);}
     ~PlayerScreen() override;
     void on_enter() override;
     void on_key(Key k) override;
@@ -461,10 +469,11 @@ private:
     bool server_stopped_=false, terminal_pending_=false;
     void finish(std::optional<plex::MediaItem> next = {}, bool completed_credits=false, bool retain=false);
     void load_adjacent_episodes();
-    void switch_episode(const std::optional<plex::MediaItem>& target);
+    void switch_episode(const std::optional<plex::MediaItem>& target,int position=-1);
     std::optional<plex::MediaItem> previous_episode_, next_episode_;
     std::vector<plex::MediaItem> episode_queue_;
-    int queue_index_=0;
+    int queue_index_=0, playlist_position_=-1, playlist_destination_=-1;
+    std::string playlist_title_;
     bool queue_open_=false, queue_loading_=false, up_next_=false, up_next_cleanup_pending_=false;
     bool completion_pending_=false, completion_waiting_for_queue_=false, credits_completion_=false;
     int up_next_ms_=0, up_next_total_=0, up_next_focus_=0;

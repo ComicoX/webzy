@@ -27,8 +27,8 @@ public:
     void down(){if(focus<0)focus=Play;}
     void move(int dir,bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false){focus=std::clamp(focus+dir,0,int(actions(room,guide,previous,next,queue).size())-1);}
     bool hit(int id,bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false){if(id<HitBase||id>=HitBase+int(actions(room,guide,previous,next,queue).size()))return false;focus=id-HitBase;hidden=false;return true;}
-    void draw(IRenderer& r,bool paused,bool room,const std::function<void(Rect,int)>& hit,bool guide=false,bool previous=false,bool next=false,bool queue=false) const {
-        const char* labels[]={paused?"Play":"Pause","Subtitles","Audio","Quality","Info","Room","Guide","Previous episode","Next episode","Play queue"};
+    void draw(IRenderer& r,bool paused,bool room,const std::function<void(Rect,int)>& hit,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool playlist=false) const {
+        const char* labels[]={paused?"Play":"Pause","Subtitles","Audio","Quality","Info","Room","Guide",playlist?"Previous item":"Previous episode",playlist?"Next item":"Next episode","Play queue"};
         auto a=actions(room,guide,previous,next,queue);int count=int(a.size()), gap=14;
         int expanded=focus>=0&&focus<count&&(a[focus]==Previous||a[focus]==Next||a[focus]==Queue)?320:212;
         int x=(kScreenW-count*72-(count-1)*gap-(focus>=0?expanded-72:0))/2;

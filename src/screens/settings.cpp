@@ -25,6 +25,8 @@ size_t lang_index(const std::string& code) {
 void SettingsScreen::change(int dir) {
     auto& st = ctx_.settings;
     const int marker_row=relay_row()+14+bool(ctx_.set_desktop_fullscreen)+2*bool(ctx_.has_updater());
+    if(row_==marker_row+4){st.show_collections=!st.show_collections;ctx_.save_settings();return;}
+    if(row_==marker_row+5){st.show_playlists=!st.show_playlists;ctx_.save_settings();return;}
     if(row_==marker_row+2){st.autoplay_next=!st.autoplay_next;ctx_.save_settings();return;}
     if(row_==marker_row+3){language_choice_=countdown_index(st.autoplay_countdown);return;}
     if(row_==marker_row||row_==marker_row+1){language_choice_=row_==marker_row?st.skip_intro:st.skip_credits;return;}
@@ -81,7 +83,7 @@ std::vector<int> SettingsScreen::group_rows() const {
         case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,rr+3};
-        case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));return rows;}
+        case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
         case 4:return {rr};
         case 5:{std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}return rows;}
         default:return {};
@@ -199,8 +201,10 @@ void SettingsScreen::draw(IRenderer& r) {
     if(ctx_.has_updater())rows.push_back({"Check for updates at startup",st.auto_check_updates?"On":"Off","Check GitHub when Webzy starts. Installation always requires your approval."});
     rows.push_back({"Skip intro",skip_options[st.skip_intro],"Off, manual button, or automatically skip Plex-detected intros."});
     rows.push_back({"Skip credits",skip_options[st.skip_credits],"Off, manual button, or automatically skip Plex-detected credits."});
-    rows.push_back({"Autoplay next episode",st.autoplay_next?"On":"Off","Automatically advance to the next episode after completion."});
-    rows.push_back({"Autoplay countdown",countdown_labels[countdown_index(st.autoplay_countdown)],"Time to choose Play now or Cancel before the next episode starts."});
+    rows.push_back({"Autoplay next episode",st.autoplay_next?"On":"Off","Automatically advance to the next episode or playlist item after completion."});
+    rows.push_back({"Autoplay countdown",countdown_labels[countdown_index(st.autoplay_countdown)],"Time to choose Play now or Cancel before the next episode or playlist item starts."});
+    rows.push_back({"Show Collections",st.show_collections?"On":"Off","Show the Collections button in movie and TV libraries."});
+    rows.push_back({"Show Playlists",st.show_playlists?"On":"Off","Show Playlists in the navigation drawer."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
     for(int i=0;i<(6);++i){

@@ -186,6 +186,14 @@ void run_plex_tests() {
         app::MemoryStorage storage;app::PlaybackSettings st;st.relay_configured=true;st.relay_url="wss://relay.example/v1/ws";st.desktop_hwdec=false;st.hidden_home_hubs={"movie.recentlyadded"};st.allow_direct_play=false;st.subtitle_size=150;
         app::save_settings(storage,st);auto saved=app::load_settings(storage);
         CHECK(saved.relay_configured&&saved.relay_url==st.relay_url&&!saved.desktop_hwdec&&saved.hidden_home_hubs==st.hidden_home_hubs&&!saved.allow_direct_play&&saved.subtitle_size==150,"new preferences roundtrip");
+        storage.write("settings.json", "{\"quality\":0}");
+        auto legacy=app::load_settings(storage);
+        CHECK(legacy.show_collections&&legacy.show_playlists,"legacy settings retain visible collection and playlist navigation");
+        for(bool collections:{false,true})for(bool playlists:{false,true}){
+            legacy.show_collections=collections;legacy.show_playlists=playlists;app::save_settings(storage,legacy);
+            auto visibility=app::load_settings(storage);
+            CHECK(visibility.show_collections==collections&&visibility.show_playlists==playlists,"independent visibility preferences roundtrip");
+        }
         saved.relay_url.clear();app::save_settings(storage,saved);CHECK(app::load_settings(storage).relay_configured&&app::load_settings(storage).relay_url.empty(),"explicit disabled relay persists");
     }
 

@@ -404,6 +404,124 @@ void test_episode_queue_and_autoplay(){
     }
 }
 
+void test_collection_playlist_visibility(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    CHECK(c.settings.show_collections&&c.settings.show_playlists,"both navigation entries visible by default");
+    t.key(Key::Ok);CHECK(t.shows("Playlists"),"playlist drawer entry visible");
+    for(int i=0;i<20;++i)t.key(Key::Down);
+    t.key(Key::Ok);CHECK(t.shows("Settings"),"settings opens from drawer");
+    t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
+    for(int i=0;i<3;++i)t.key(Key::Down);
+    CHECK(t.shows("Show Collections")&&t.shows("Show Playlists"),"independent controls in Interface");
+    t.key(Key::Ok);
+    CHECK(!c.settings.show_collections&&c.settings.show_playlists,"remote hides collections only");
+    t.frame();const int y=t.r.text_y("Show Playlists");
+    if(y>=0)t.app->on_pointer_click(700,y+10);
+    auto saved=app::load_settings(t.storage);
+    CHECK(!saved.show_collections&&!saved.show_playlists,"pointer hides playlists and both settings persist");
+    t.key(Key::Back);t.key(Key::Ok);
+    CHECK(t.shows("Settings")&&!t.shows("Playlists"),"hidden playlist absent from drawer");
+    t.key(Key::Ok);CHECK(t.shows("Video quality"),"drawer keeps Settings focused after visibility changes");
+    t.key(Key::Back);t.key(Key::Ok);for(int i=0;i<20;++i)t.key(Key::Up);
+    for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.shows("Filters / sort")&&!t.shows("Collections"),"hidden collections leaves normal library filters");
+    t.frame();t.app->on_pointer_click(1100,125);t.tick();
+    CHECK(t.shows("Filters / sort")&&!t.shows("Collections"),"hidden collection control has no pointer hit");
+    t.key(Key::Up);t.key(Key::Left);t.key(Key::Ok);
+    CHECK(t.shows("Sort")&&t.http.count("/library/sections/1/collections")==0,"remote cannot focus hidden collections; filters still open");
+    t.key(Key::Back);t.key(Key::Back);t.key(Key::Ok);for(int i=0;i<20;++i)t.key(Key::Down);t.key(Key::Ok);
+    t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
+    for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);
+    CHECK(!c.settings.show_collections&&c.settings.show_playlists,"restore playlists independently");
+    t.key(Key::Up);t.key(Key::Ok);
+    saved=app::load_settings(t.storage);
+    CHECK(saved.show_collections&&saved.show_playlists,"restore both visibility settings");
+    t.key(Key::Back);t.key(Key::Ok);CHECK(t.shows("Playlists"),"playlist entry returns without restart");
+    for(int i=0;i<20;++i)t.key(Key::Up);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.shows("Collections"),"collection button returns without restart");
+}
+
+void test_collections_and_playlists(){
+    using Group=plex::PlexServer::Group;
+    auto page=[](const std::string& entries,int total,int offset){
+        return R"({"MediaContainer":{"totalSize":)"+std::to_string(total)+",\"offset\":"+std::to_string(offset)+",\"Metadata\":["+entries+"]}}";
+    };
+    const std::string movie=R"({"ratingKey":"801","type":"movie","title":"Playlist Movie","year":2024,"duration":120000,"playlistItemID":100,"Media":[{"Part":[{"key":"/library/parts/801/file.mkv"}]}]})";
+    const std::string episode=R"({"ratingKey":"802","type":"episode","title":"Playlist Episode","grandparentTitle":"Playlist Show","grandparentRatingKey":"800","parentIndex":2,"index":3,"duration":120000,"viewOffset":42000,"playlistItemID":101,"Media":[{"Part":[{"key":"/library/parts/802/file.mkv"}]}]})";
+    std::string repeated=movie;repeated.replace(repeated.find("100,"),4,"102,");
+    {
+        Rig t;t.sign_in();
+        t.http.on("GET","/library/sections/1/collections",200,page(R"({"ratingKey":601,"type":"collection","title":"Movie Night","thumb":"/library/collections/601/composite/1","leafCount":2})",1,0));
+        t.http.on("GET","/library/collections/601/items?X-Plex-Container-Start=0",200,page(R"({"ratingKey":"101","type":"movie","title":"Alpha"})",2,0));
+        t.http.on("GET","/library/collections/601/items?X-Plex-Container-Start=1",200,page(R"({"ratingKey":"90","type":"show","title":"Show A"})",2,1));
+        t.key(Key::Ok);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+        CHECK(t.shows("Collections")&&t.shows("Filters / sort"),"library retains filters alongside Collections");
+        t.key(Key::Up);t.key(Key::Left);t.key(Key::Ok);t.tick();
+        CHECK(t.shows("Movie Night")&&t.shows("Movies · Collections"),"remote opens library-scoped collections");
+        t.frame();t.app->on_pointer_click(180,280);t.tick();
+        CHECK(t.shows("Movie Night")&&t.shows("Alpha")&&t.shows("Show A")&&t.http.count("/library/collections/601/items?")==2,"collection contents follow server order and paging");
+        t.key(Key::Ok);t.tick();CHECK(t.shows("A film."),"collection member opens normal movie details");
+        t.key(Key::Back);t.tick();CHECK(t.shows("Movie Night")&&t.shows("Alpha"),"Back restores collection contents");
+        t.key(Key::Back);t.tick();CHECK(t.shows("Movies · Collections"),"Back restores library collection list");
+    }
+    auto open_playlist=[&](Rig& t,int seconds){
+        t.sign_in();auto& c=t.app->context();c.settings.autoplay_next=true;c.settings.autoplay_countdown=seconds;
+        t.http.on("GET","/playlists?playlistType=video",200,page(R"({"ratingKey":"701","type":"playlist","title":"Weekend Mix","playlistType":"video","composite":"/playlists/701/composite/1","leafCount":3},{"ratingKey":"702","type":"playlist","title":"Music only","playlistType":"audio"})",2,0));
+        t.http.on("GET","/playlists/701/items?X-Plex-Container-Start=0",200,page(movie+","+episode,3,0));
+        t.http.on("GET","/playlists/701/items?X-Plex-Container-Start=2",200,page(repeated,3,2));
+        t.http.on("GET","/library/metadata/801",200,page(movie,1,0));
+        t.http.on("GET","/library/metadata/802",200,page(episode,1,0));
+        t.key(Key::Ok);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+        CHECK(t.shows("Playlists")&&t.shows("Weekend Mix")&&!t.shows("Music only"),"drawer opens only video playlists");
+        t.key(Key::Ok);t.tick();
+        CHECK(t.shows("Play all")&&t.shows("Playlist Movie")&&t.shows("Playlist Show")&&t.shows("3 items"),"playlist contents preserve server order including repeated titles");
+        CHECK(t.http.count("/playlists/701/items?")==2,"playlist snapshot loads all reported pages");
+    };
+    auto settle=[](Rig& t){for(int i=0;i<6;++i)t.tick();};
+    auto eof=[&](Rig& t){t.player.seek_ms(t.player.duration_ms()-1);t.tick(1);settle(t);};
+    {
+        Rig t;open_playlist(t,5);const int leaf_requests=t.http.count("/allLeaves");
+        t.key(Key::Up);t.key(Key::Ok);settle(t);
+        CHECK(t.player.last_url.find("/801/")!=std::string::npos&&t.player.state()==webzy::PlaybackState::Playing,"Play all starts first playlist entry");
+        eof(t);CHECK(t.shows("UP NEXT")&&t.shows("Playlist Episode")&&t.shows("Weekend Mix")&&t.shows("Playing in 5 seconds"),"movie completion offers playlist episode rather than same-show sequence");
+        t.key(Key::Ok);settle(t);
+        CHECK(t.player.last_url.find("/802/")!=std::string::npos&&t.player.position_ms()==0&&t.http.count("/allLeaves")==leaf_requests,"playlist uses exact server order and overrides episode neighbors");
+        t.key(Key::Down);for(int i=0;i<7;++i)t.key(Key::Right);t.key(Key::Ok);
+        CHECK(t.shows("Play queue")&&t.shows("Weekend Mix")&&t.shows("Playlist Episode")&&t.shows_part("Now playing"),"mixed playlist queue shows active entry");
+        t.key(Key::Down);t.key(Key::Ok);settle(t);
+        CHECK(t.player.last_url.find("/801/")!=std::string::npos,"queue selection plays repeated movie at its later position");
+        t.key(Key::Down);for(int i=0;i<5;++i)t.key(Key::Right);
+        CHECK(t.shows("Previous item"),"playlist uses generic neighbor controls");
+        t.key(Key::Ok);settle(t);CHECK(t.player.last_url.find("/802/")!=std::string::npos,"Previous item selects exact earlier occurrence");
+        eof(t);t.tick(5000);settle(t);CHECK(t.player.last_url.find("/801/")!=std::string::npos,"countdown advances from episode to repeated movie");
+        eof(t);CHECK(t.player.state()==webzy::PlaybackState::Idle&&!t.shows("UP NEXT")&&t.shows("Weekend Mix"),"last repeated movie does not wrap playlist to first occurrence");
+    }
+    {
+        Rig t;open_playlist(t,0);t.key(Key::Ok);settle(t);
+        t.http.on("POST","/:/timeline",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Playlist stop"}})");eof(t);
+        CHECK(t.shows("Playlist stop")&&t.player.last_url.find("/801/")!=std::string::npos&&!t.shows("UP NEXT"),"administrator termination prevents playlist autoplay");
+    }
+    {
+        Rig t;open_playlist(t,0);t.frame();t.app->on_pointer_click(650,280);settle(t);
+        CHECK(t.player.last_url.find("/801/")!=std::string::npos,"pointer starts selected repeated playlist entry");
+        eof(t);CHECK(t.player.state()==webzy::PlaybackState::Idle&&!t.shows("UP NEXT"),"selected last entry has no successor");
+    }
+    {
+        FakeHttp http;plex::PlexServer srv(http,plex::ClientIdentity{},"https://pms.example","server-token");
+        http.on("GET","/library/sections/1/collections",200,page(movie,1,0));
+        http.on("GET","/library/sections/1/all",200,page(R"({"ratingKey":"601","type":"collection","title":"Typed collection"})",1,0));
+        auto groups=srv.group_items(Group::Collections,"1");
+        CHECK(groups&&groups->size()==1&&groups->front().rating_key=="601"&&http.count("type=18")==1,"collection listing falls back to typed library metadata instead of treating movies as collections");
+        http.on("GET","/library/collections/601/items",404,"");http.on("GET","/library/metadata/601/children",200,page(movie,1,0));
+        auto collection=srv.group_items(Group::CollectionItems,"601");CHECK(collection&&collection->size()==1,"collection legacy children fallback");
+        http.on("GET","/playlists/701/items",200,R"({"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"801","type":"movie","playlistItemID":"100"}]}})");
+        auto repeated_page=srv.group_items(Group::PlaylistItems,"701");CHECK(!repeated_page,"repeated playlist page fails rather than inventing entries");
+        auto count=http.log.size();auto cancelled=srv.group_items(Group::Playlists,"",[]{return true;});CHECK(!cancelled&&http.log.size()==count,"cancelled group fetch does not start network request");
+        auto parsed=plex::parse_item(*util::parse_json(R"({"type":"playlist","ratingKey":701,"playlistType":"video","composite":"/playlists/701/composite/1"})"));
+        CHECK(parsed.rating_key=="701"&&parsed.thumb=="/playlists/701/composite/1"&&parsed.playlist_type=="video","playlist composite and identity parsed");
+    }
+}
+
 void test_stop_notice_layout(){
     NullRenderer r;
     auto lines=ui::wrap_server_notice(r,"Întreținere\nReveniți mâine",32,1400,7);
@@ -885,7 +1003,7 @@ void test_expired_token_and_signout() {
         t.app->start(); t.tick(); t.tick(); t.tick();
         CHECK(t.shows("Continue Watching"), "saved token reconnects straight to home");
         CHECK(t.http.count("/pins") == 0, "no PIN requested when already signed in");
-        t.key(Key::Ok); for (int i = 0; i < 6; ++i) t.key(Key::Down);
+        t.key(Key::Ok); for (int i = 0; i < 7; ++i) t.key(Key::Down);
         t.key(Key::Ok);t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);
         CHECK(t.shows("Sign out of Plex?"),"sign out requires confirmation");t.key(Key::Ok);CHECK(t.shows("Settings"),"cancel sign out");t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);
         CHECK(t.shows("Sign in to Plex"), "Sign out returns to the login screen");
@@ -939,8 +1057,8 @@ void test_profiles() {
     for (auto& rq : t.http.log) if (rq.url.find("/resources") != std::string::npos && FakeHttp::header(rq, "X-Plex-Token") == "kid-token") resources_with_kid = true;
     CHECK(resources_with_kid, "server discovery uses the profile token");
 
-    // Switch back from Home: Search, Movies, TV Shows, Switch profile
-    t.key(Key::Ok); for (int i = 0; i < 5; ++i) t.key(Key::Down);
+    // Switch back from Home: Search, Discover, Watchlist, Movies, TV Shows, Playlists, Switch profile
+    t.key(Key::Ok); for (int i = 0; i < 6; ++i) t.key(Key::Down);
     t.key(Key::Ok);
     CHECK(t.shows("Who's watching?"), "Switch profile reopens the picker");
     t.key(Key::Left); t.key(Key::Ok);                // Cosmin (unprotected)
@@ -1268,7 +1386,7 @@ void test_software_transcode(){
 void test_settings_and_quality() {
     Rig t;
     t.sign_in();
-    t.key(Key::Ok); for (int i = 0; i < 6; ++i) t.key(Key::Down);    // Settings
+    t.key(Key::Ok); for (int i = 0; i < 7; ++i) t.key(Key::Down);    // Settings
     t.key(Key::Ok);
     CHECK(t.shows("Settings") && t.shows("Video quality") && t.shows_part("Original (Direct Play)"), "settings screen");
     t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok); // quality dropdown -> 20 Mbps
@@ -1611,6 +1729,8 @@ void run_app_tests() {
     test_show_resume_selection();
     test_continue_watching_episode_navigation();
     test_episode_queue_and_autoplay();
+    test_collections_and_playlists();
+    test_collection_playlist_visibility();
     test_plex_skip_markers();
     test_stop_notice_layout();
     test_plex_server_stop();

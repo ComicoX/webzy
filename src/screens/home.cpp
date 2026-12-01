@@ -32,7 +32,15 @@ void HomeScreen::on_enter() {
     load_cloud_shelves();
     load_dvr_availability();
 }
-void HomeScreen::on_resume() { load_continue(); load_discovery(); load_cloud_shelves(); load_dvr_availability(); }
+void HomeScreen::on_resume() {
+    if(returning_from_settings_){
+        returning_from_settings_=false;
+        const auto entries=tiles();
+        auto selected=std::find_if(entries.begin(),entries.end(),[](const Tile& t){return t.kind==5;});
+        if(selected!=entries.end())tile_col_=int(selected-entries.begin());
+    }
+    load_continue(); load_discovery(); load_cloud_shelves(); load_dvr_availability();
+}
 
 void HomeScreen::load_dvr_availability() {
     auto srv = ctx_.server;
@@ -190,6 +198,7 @@ std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     t.push_back({"Watchlist", 8, {}});
     for (const auto& l : libs_) t.push_back({l.title, 1, l});
     if (has_dvr_) t.push_back({"Live TV", 4, {}});
+    if(ctx_.settings.show_playlists)t.push_back({"Playlists", 9, {}});
     if (ctx_.party_transport && !ctx_.party_relay.empty()) t.push_back({"Watch Together", 6, {}});
     if (!ctx_.auth.account_token.empty()) t.push_back({"Switch profile", 3, {}});
     t.push_back({"Settings", 5, {}});
@@ -231,7 +240,8 @@ void HomeScreen::on_key(Key k) {
                 else if (t.kind == 4) { if(ctx_.watch)ctx_.watch->leave(); ctx_.nav.push(std::make_unique<LiveTvScreen>(ctx_)); }
                 else if (t.kind == 6) ctx_.nav.push(std::make_unique<PartyRoomScreen>(ctx_));
                 else if (t.kind == 7 || t.kind == 8) ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,t.kind==8));
-                else if (t.kind == 5) ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_));
+                else if (t.kind == 9) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Playlists","playlist"},plex::PlexServer::Group::Playlists));
+                else if (t.kind == 5) {returning_from_settings_=true;ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_));}
                 else if (t.kind == 1) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_, t.lib));
                 else if (t.kind == 3) { ctx_.watch.reset(); ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_, false)); }
                 else {

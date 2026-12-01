@@ -80,7 +80,7 @@ struct PlaybackMarker {
 };
 struct MediaItem {
     std::string rating_key, type, title, summary, content_rating;
-    std::string thumb, art;
+    std::string thumb, art, playlist_type, playlist_item_id;
     std::string parent_rating_key, parent_title, grandparent_rating_key, grandparent_title, grandparent_thumb;
     int year = 0, index = 0, parent_index = 0, leaf_count = 0, viewed_leaf_count = 0, view_count = 0;
     int64_t duration_ms = 0, view_offset_ms = 0;
