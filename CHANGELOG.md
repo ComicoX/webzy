@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.6
+
+- Bound artwork cache records as well as textures, remove evicted entries and avoid allocating records for deferred requests. Track resident texture count and bytes, release textures when the cache is destroyed, and retain bounded failure backoff.
+- Avoid unnecessary unfocused card text measurements and obsolete seek-preview fetches after artwork eviction.
+
 ## 1.0.5
 
 - Remember explicitly selected movie and episode versions locally, with independent server/profile preferences, stable multipart identity matching and restoration for queue playback.

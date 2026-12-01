@@ -15,6 +15,12 @@ Webzy is a C++20 application with a platform-independent application core and pl
 
 The application thread owns UI state; worker tasks perform blocking network and media operations and deliver completion back to the owner. The platform-neutral playback interface keeps Plex and room logic independent of the decoder. Test vectors are vendored separately from the application binary.
 
+## Artwork cache lifecycle
+
+`ui::ImageCache` keeps the existing 160-texture / 48 MiB default GPU allocation estimates, with an independent maximum of 512 negative-cache records plus the active requests and resident textures. Deferred requests do not create records. Eviction destroys the least recently used texture and removes its key; subsequent visits can reuse the existing disk cache. Resident texture counts and byte estimates are maintained incrementally. In-flight records are not evicted. Recent failures retain their bounded retry backoff and HTTP status; old negative records may be discarded under pressure. The cache destroys remaining textures on the owner thread before the renderer is destroyed. Worker decoding, lifetime fencing, the 128 MiB compressed disk cache, and visible-first artwork scheduling are unchanged.
+
+The player distinguishes in-flight direct thumbnail probes from missing or evicted records, preserving serialized probes without restarting obsolete targets. Unfocused cards skip the separate marquee width calculation; truncation still uses the renderer's normal text path.
+
 ## Update architecture
 
 `src/app/update.*` validates release versions and platform manifests from the official GitHub repository. `src/screens/update.cpp` handles confirmation and status. The desktop and webOS platform adapters own package download, SHA-256 verification, installation and relaunch handoff. Preserve this separation; do not install silently or treat a submitted installer request as completed installation. The tag workflow in `.github/workflows/release.yml` generates manifests from actual binary artifacts using `tools/make-release-assets.py`. See [release process](releases.md).

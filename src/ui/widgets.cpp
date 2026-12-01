@@ -72,8 +72,8 @@ void draw_background(IRenderer& r) {
 
 namespace {
 void card_label(IRenderer& r,const std::string& text,Rect rc,int px,Color color,bool focused,Align align){
-    const int overflow=r.text_width(text,px)-rc.w;
-    if(focused&&overflow>0){using namespace std::chrono;const auto ms=duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();const int travel=overflow*20;const int phase=int(ms%(2*travel+2400));const int offset=std::clamp((phase<1200+travel?phase-1200:2*travel+2400-phase-1200)/20,0,overflow);r.draw_marquee(text,rc,px,color,offset);}
+    const int overflow=focused?r.text_width(text,px)-rc.w:0;
+    if(overflow>0){using namespace std::chrono;const auto ms=duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();const int travel=overflow*20;const int phase=int(ms%(2*travel+2400));const int offset=std::clamp((phase<1200+travel?phase-1200:2*travel+2400-phase-1200)/20,0,overflow);r.draw_marquee(text,rc,px,color,offset);}
     else r.draw_text(text,align==Align::Center?rc.x+rc.w/2:rc.x,rc.y,px,color,align,rc.w);
 }
 void draw_badges(IRenderer& r, Rect img, const CardBadge& b) {

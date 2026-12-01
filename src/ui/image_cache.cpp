@@ -121,6 +121,10 @@ void write_disk(const std::string& dir, const std::string& url, const std::strin
 
 namespace ui {
 
+ImageCache::~ImageCache(){
+    for(const auto& [_, e]:map_) if(e.tex) r_.destroy_texture(e.tex);
+}
+
 std::string ImageCache::disk_artwork_key(const std::string& url){return url.empty()?std::string{}:disk_key(url);}
 
 void ImageCache::prefetch_disk(std::vector<std::string> urls){
@@ -149,6 +153,9 @@ int ImageCache::get_encoded(const std::string& key,std::string_view bytes,int ma
 bool ImageCache::failed(const std::string& url,int max_side) const {
     auto it=map_.find(std::to_string(max_side)+":"+url);return it!=map_.end()&&it->second.failed;
 }
+bool ImageCache::loading(const std::string& url,int max_side) const {
+    auto it=map_.find(std::to_string(max_side)+":"+url);return it!=map_.end()&&it->second.loading;
+}
 int ImageCache::cached_texture(const std::string& url,int max_side){
     auto it=map_.find(std::to_string(max_side)+":"+url);
     if(it==map_.end()||!it->second.tex)return 0;
@@ -165,12 +172,19 @@ void ImageCache::forget_missing(const std::string& url,int max_side){
     if(it!=map_.end()&&!it->second.loading&&it->second.failed&&it->second.status==404)map_.erase(it);
 }
 int ImageCache::get_impl(const std::string& url,int max_side,std::string_view encoded) {
-    if (url.empty()) return 0;
+    if (url.empty() || !max_) return 0;
     const std::string key=std::to_string(max_side)+":"+url;
-    Entry& e = map_[key];
-    e.used = ++clock_;
-    if (e.tex) return e.tex;
-    if (e.loading || (e.failed && (e.attempts>=3 || std::chrono::steady_clock::now()<e.retry)) || pending_>=parallel_) return 0;
+    auto found=map_.find(key);
+    if(found!=map_.end()){
+        auto& current=found->second;
+        current.used=++clock_;
+        if(current.tex) return current.tex;
+        if(current.loading || (current.failed && (current.attempts>=3 || std::chrono::steady_clock::now()<current.retry))) return 0;
+    }
+    // An off-screen request refused by the worker budget needs no cache entry.
+    if(pending_>=parallel_) return 0;
+    Entry& e=map_[key];
+    e.used=++clock_;
     e.failed=false; ++e.attempts;
     ++pending_;
     e.loading = true;
@@ -195,23 +209,30 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
             if(loaded.response.ok())tex=loaded.prepared?r_.upload_image(loaded.image):r_.create_texture_sized(reinterpret_cast<const uint8_t*>(loaded.response.body.data()),loaded.response.body.size(),max_side);
             if (tex) {
                 en.bytes=r_.texture_bytes(tex);
-                if(en.bytes>max_bytes_){r_.destroy_texture(tex);en.bytes=0;en.failed=true;en.attempts=3;return;}
-                bytes_+=en.bytes;en.attempts=0;en.tex=tex;en.used=++clock_;evict(key);
+                if(en.bytes>max_bytes_){r_.destroy_texture(tex);en.bytes=0;en.failed=true;en.attempts=3;trim_records();return;}
+                bytes_+=en.bytes;++textures_;en.attempts=0;en.tex=tex;en.used=++clock_;evict(key);
             }
             else {
                 if(loaded.preview&&en.attempts==1)WLOG_W("seek preview image: HTTP %d, %zu bytes, %s",loaded.response.status,loaded.bytes,
                     !loaded.response.ok()?"request failed":loaded.prepared&&!loaded.image?"decode failed":"texture creation failed");
                 en.failed=true;en.retry=std::chrono::steady_clock::now()+std::chrono::seconds(5*en.attempts);
             }
+            trim_records();
         },
         life_);
     return 0;
 }
 
-size_t ImageCache::texture_count() const {
-    size_t n = 0;
-    for (const auto& kv : map_) n += kv.second.tex != 0;
-    return n;
+void ImageCache::trim_records(){
+    // Bound negative-cache records too, without discarding in-flight callbacks.
+    constexpr size_t negative_budget=512;
+    while(map_.size()>textures_+pending_+negative_budget){
+        auto victim=map_.end();
+        for(auto it=map_.begin();it!=map_.end();++it)
+            if(!it->second.tex&&!it->second.loading&&(victim==map_.end()||it->second.used<victim->second.used))victim=it;
+        if(victim==map_.end())break;
+        map_.erase(victim);
+    }
 }
 
 void ImageCache::evict(const std::string& keep) {
@@ -221,8 +242,8 @@ void ImageCache::evict(const std::string& keep) {
             if (it->second.tex && it->first != keep && (victim == map_.end() || it->second.used < victim->second.used)) victim = it;
         if (victim == map_.end()) return;
         r_.destroy_texture(victim->second.tex);
-        bytes_-=victim->second.bytes;victim->second.bytes=0;
-        victim->second.tex = 0;  // can be fetched again if it is needed later
+        bytes_-=victim->second.bytes;--textures_;
+        map_.erase(victim); // can be fetched again if needed, without retaining its URL
     }
 }
 

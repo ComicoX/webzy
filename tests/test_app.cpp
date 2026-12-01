@@ -2469,6 +2469,21 @@ void test_image_cache_eviction() {
     CHECK(http.count("img3")==img3_before,"artwork concurrency reserves a worker for metadata");
     exec.drain_main();CHECK(prepared.uploaded==2&&prepared.last_size==512,"worker prepared catalog-sized images for upload");
     catalog.get("http://x/img1",800);exec.drain_main();CHECK(prepared.last_size==800&&catalog.texture_count()==3,"different image sizes have independent cache entries");
+    SizedRenderer stress;
+    {
+        ui::ImageCache long_catalog(exec,http,stress,8,512);
+        long_catalog.get("http://x/img-active1");long_catalog.get("http://x/img-active2");
+        for(int i=0;i<2000;++i)long_catalog.get("http://x/img-deferred"+std::to_string(i));
+        CHECK(long_catalog.entry_count()==2&&long_catalog.loading("http://x/img-active1",1600)&&!long_catalog.loading("http://x/img-deferred0",1600),"deferred artwork does not allocate records or masquerade as an active fetch");
+        exec.drain_main();
+        for(int i=0;i<2000;++i){long_catalog.get("http://x/img-catalog"+std::to_string(i));exec.drain_main();}
+        CHECK(long_catalog.entry_count()==8&&long_catalog.texture_count()==8&&long_catalog.resident_bytes()==512&&!long_catalog.loading("http://x/img-active1",1600)&&!long_catalog.response_status("http://x/img-active1",1600),"long catalog bounds records and texture memory; evicted entries are not in flight");
+        for(int i=0;i<700;++i){long_catalog.get("http://x/bad"+std::to_string(i));exec.drain_main();}
+        CHECK(long_catalog.entry_count()<=520&&long_catalog.texture_count()==8,"failed URL records bounded separately from ready textures");
+        CHECK(long_catalog.response_status("http://x/bad699",1600)==404,"recent failure status remains visible");
+    }
+    CHECK(stress.created==stress.destroyed,"cache teardown frees every resident texture");
+
 }
 
 // Same app, but with real worker threads (run under ThreadSanitizer to catch data races).

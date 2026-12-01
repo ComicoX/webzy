@@ -1346,11 +1346,10 @@ int PlayerScreen::preview_texture(int64_t ms, std::string* ready_key){
     // queue dozens of new URLs while waiting to learn whether the first exists.
     if(!probe.url.empty()){
         const auto status=ctx_.images.response_status(probe.url,size);
-        if(!status){
-            const int tex=ctx_.images.get(probe.url,size);
-            return probe.url==url?ready(tex,url):0;
-        }
-        if(*status==404){
+        // An evicted or deferred probe is not in flight. Do not fetch an old
+        // target again just to discover its status; prefer the current target.
+        if(!status&&ctx_.images.loading(probe.url,size))return 0;
+        if(status&&*status==404){
             probe.direct_unavailable=true;
             WLOG_I("seek preview image: unavailable for this playback; no further direct requests");
             return 0;
