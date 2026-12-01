@@ -7,6 +7,7 @@
 
 #include "app/auth_state.h"
 #include "app/settings.h"
+#include "app/sleep_timer.h"
 #include "app/update.h"
 #include "app/storage.h"
 #include "net/http.h"
@@ -57,6 +58,10 @@ struct AppContext {
     plex::PlexTv tv;
     app::AuthState auth;
     app::PlaybackSettings settings;
+    app::SleepTimer sleep_timer;
+    std::function<app::SleepTimer::TimePoint()> sleep_now=[] {return app::SleepTimer::Clock::now();};
+    // Installed only by the TV entry point; invoked off the UI thread after playback cleanup.
+    std::function<util::Result<bool>()> request_tv_power_off;
     std::vector<std::pair<std::string,std::string>> home_shelves;
     std::function<bool(bool)> set_desktop_fullscreen; // empty on TV; returns whether window change succeeded
     std::function<void(bool)> set_desktop_hwdec;

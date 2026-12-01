@@ -1747,6 +1747,140 @@ void open_alpha_player(Rig& t) {
     t.key(Key::Ok);                                                // Resume from 2:00
 }
 
+void test_sleep_timer(){
+    using Clock=app::SleepTimer::Clock;
+    auto settle=[](Rig& t){for(int i=0;i<8;++i)t.tick();};
+    auto focus_timer=[](Rig& t){
+        t.key(Key::Up);t.key(Key::Down);
+        const int steps=dynamic_cast<screens::LivePlayerScreen*>(t.app->top())?5:4;
+        for(int i=0;i<steps;++i)t.key(Key::Right);
+    };
+    auto open_timer=[&](Rig& t){focus_timer(t);t.key(Key::Ok);};
+    auto choose_minutes=[&](Rig& t,int index){open_timer(t);for(int i=0;i<index;++i)t.key(Key::Down);t.key(Key::Ok);};
+    auto open_movie=[&](Rig& t,Clock::time_point& now,int quality=0){
+        t.sign_in();auto& c=t.app->context();c.sleep_now=[&now]{return now;};c.settings.quality=quality;c.settings.allow_sleep_timer=true;
+        t.http.on("GET","/transcode/universal/decision",200,"{}");t.http.on("GET","/transcode/universal/stop",200,"");
+        open_alpha_player(t);settle(t);
+    };
+    {
+        Rig t;t.sign_in();auto& c=t.app->context();
+        CHECK(!c.settings.allow_sleep_timer&&!app::load_settings(t.storage).allow_sleep_timer,"sleep timer permission defaults Off");
+        c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+        // Playback group is the default selected group. Reach the new row by its label.
+        for(int i=0;i<30&&!t.shows("Allow sleep timer");++i)t.key(Key::Down);
+        const int y=t.r.text_y("Allow sleep timer");CHECK(y>=0,"Playback settings offers sleep timer permission");
+        if(y>=0){t.app->on_pointer_click(700,y+15);t.tick();}
+        CHECK(c.settings.allow_sleep_timer&&app::load_settings(t.storage).allow_sleep_timer,"permission On persists through settings action");
+        c.sleep_timer.set(15,c.sleep_now());t.frame();if(y>=0){t.app->on_pointer_click(700,y+15);t.tick();}
+        CHECK(!c.settings.allow_sleep_timer&&!app::load_settings(t.storage).allow_sleep_timer&&!c.sleep_timer.active(),"permission Off persists and cancels pending timer");
+        t.key(Key::Back);open_alpha_player(t);settle(t);
+        t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);
+        CHECK(t.shows("Info")&&!t.shows_part("Sleep timer"),"permission Off removes button from navigation");
+        t.key(Key::Left);CHECK(t.shows("Quality"),"permission Off keeps adjacent Quality and Info actions");t.key(Key::Ok);
+        CHECK(!t.shows_part("Sleep timer"),"permission Off does not leave a Quality menu entry");
+        ui::PlayerControls controls;
+        auto live=controls.actions(false,true,false,false,false,false,true);
+        auto disabled=controls.actions(false,true);
+        auto room=controls.actions(true,false,false,false,false,false,true);
+        CHECK(std::find(live.begin(),live.end(),ui::PlayerControls::Timer)!=live.end()&&std::find(live.begin(),live.end(),ui::PlayerControls::Timer)+1==std::find(live.begin(),live.end(),ui::PlayerControls::Info),"enabled Live TV button precedes Info");
+        CHECK(std::find(disabled.begin(),disabled.end(),ui::PlayerControls::Timer)==disabled.end()&&std::find(room.begin(),room.end(),ui::PlayerControls::Timer)==room.end(),"disabled and room rows have no timer action");
+    }
+    {
+        app::SleepTimer timer;Clock::time_point now{};
+        CHECK(!timer.active()&&!timer.turn_off_tv()&&timer.remaining(now)=="Off","sleep timer is initially Off and not a power-off action");
+        for(int minutes:app::SleepTimer::minutes){
+            CHECK(timer.set(minutes,now)&&timer.choice()==minutes,"all offered sleep durations are valid");
+            if(minutes){CHECK(!timer.due(now+std::chrono::minutes(minutes)-std::chrono::milliseconds(1)),"sleep timer never fires early");CHECK(timer.due(now+std::chrono::minutes(minutes)),"sleep timer fires at monotonic deadline");}
+        }
+        CHECK(!timer.set(13,now)&&!timer.set(app::SleepTimer::EndOfTitle,now,false),"unsupported duration or Live TV end-of-title is rejected");
+        CHECK(timer.set(app::SleepTimer::EndOfTitle,now)&&timer.at_end()&&!timer.due(now+std::chrono::hours(24)),"end of title waits for actual completion, not a guessed duration");
+    }
+    {
+        Rig t;Clock::time_point now{};open_movie(t,now);auto& c=t.app->context();
+        t.key(Key::Yellow);CHECK(!t.shows_part("Sleep timer"),"combined quality/audio/subtitles options have no sleep timer footer");t.key(Key::Back);
+        focus_timer(t);CHECK(t.shows("Sleep timer"),"dedicated timer action follows Quality in VOD");
+        t.key(Key::Right);CHECK(t.shows("Info"),"timer is directly before Info");t.key(Key::Left);t.key(Key::Ok);
+        CHECK(t.shows("Sleep timer")&&t.shows("* Off")&&t.shows_part("15 minutes")&&t.shows_part("30 minutes")&&t.shows_part("45 minutes")&&t.shows_part("60 minutes")&&t.shows_part("90 minutes")&&t.shows_part("120 minutes")&&t.shows_part("End of current movie or episode"),"sleep menu presents all standalone VOD durations");
+        CHECK(!t.shows_part("On expiry")&&!t.shows_part("Turn off TV"),"desktop never offers TV power off");
+        t.key(Key::Down);t.key(Key::Ok);CHECK(c.sleep_timer.choice()==15&&t.shows("Sleep timer · 15:00"),"remote arms timer and displays remaining time");
+        open_timer(t);t.key(Key::Down);t.key(Key::Back);CHECK(c.sleep_timer.choice()==15,"Back closes timer without applying focused duration");
+        t.key(Key::PlayPause);t.tick();const auto pos=t.player.position_ms();
+        const auto related_before=t.http.count("/library/metadata/101/related");
+        now+=std::chrono::minutes(15)-std::chrono::seconds(1);t.tick();
+        CHECK(t.player.state()==webzy::PlaybackState::Paused&&t.shows("Sleep timer · 0:01"),"timer counts down even while paused");
+        now+=std::chrono::seconds(1);settle(t);
+        CHECK(t.player.state()==webzy::PlaybackState::Idle&&!c.sleep_timer.active()&&t.http.count("state=stopped")==1&&t.http.count("time="+std::to_string(pos)+"&state=stopped")==1,"timed stop retires actual position exactly once");
+        CHECK(t.http.count("/:/scrobble")==0&&t.http.count("/library/metadata/101/related")==related_before,"early timer expiry neither forces watched nor opens post-play");
+    }
+    {
+        Rig t;Clock::time_point now{};open_movie(t,now);auto& c=t.app->context();
+        t.key(Key::Down);t.key(Key::Up);t.frame();
+        // Six collapsed 72px controls with 14px gaps, fifth action is the timer.
+        t.app->on_pointer_click(1089,1017);t.tick();CHECK(t.shows("Sleep timer")&&t.shows("* Off"),"pointer opens the dedicated timer action");
+        t.frame();const int row=t.r.text_y("  30 minutes");CHECK(row>=0,"pointer can see duration row");if(row>=0)t.app->on_pointer_click(1250,row+8);t.tick();
+        CHECK(c.sleep_timer.choice()==30,"pointer arms timer through dedicated timer panel");
+        open_timer(t);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);now+=std::chrono::hours(1);t.tick();
+        CHECK(!c.sleep_timer.active()&&t.player.state()==webzy::PlaybackState::Playing,"Off cancels the running timer");
+        choose_minutes(t,1);t.key(Key::Back);t.key(Key::Back);settle(t);
+        CHECK(!c.sleep_timer.active(),"leaving playback clears the session timer");
+    }
+    for(bool accepted:{true,false}){
+        Rig t;Clock::time_point now{};open_movie(t,now,1);auto& c=t.app->context();int requests=0;bool clean=false;
+        c.request_tv_power_off=[&]{++requests;clean=t.player.state()==webzy::PlaybackState::Idle&&t.http.count("state=stopped")==1&&t.http.count("/transcode/universal/stop")==1;return accepted?util::Result<bool>::ok(true):util::Result<bool>::fail("Denied");};
+        open_timer(t);CHECK(t.shows_part("On expiry: Stop playback"),"TV sleep defaults to stop playback");
+        t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows_part("On expiry: Turn off TV"),"TV-only option selects standby action");
+        t.key(Key::Up);t.key(Key::Down);t.key(Key::Ok);CHECK(c.sleep_timer.choice()==15&&c.sleep_timer.turn_off_tv(),"TV timer retains selected standby action");
+        auto outstanding=c.sleep_timer.track_cleanup();now+=std::chrono::minutes(15);settle(t);
+        CHECK(t.player.state()==webzy::PlaybackState::Idle&&requests==0,"power-off waits for outstanding cleanup after the local engine stops");
+        outstanding.reset();settle(t);CHECK(requests==1&&clean,"power-off requested once only after VOD stopped timeline and exact transcoder cleanup");
+        if(!accepted){CHECK(t.shows("Playback stopped. TV power-off was not confirmed."),"TV permission failure remains visible without restarting playback");t.key(Key::Ok);settle(t);}
+        CHECK(requests==1&&t.player.state()==webzy::PlaybackState::Idle&&!dynamic_cast<screens::PlayerScreen*>(t.app->top()),"completed or acknowledged sleep action exits playback without retry");
+    }
+    {
+        Rig t;Clock::time_point now{};open_movie(t,now);auto& c=t.app->context();int power=0;
+        c.request_tv_power_off=[&]{++power;return util::Result<bool>::ok(true);};
+        c.sleep_timer.set_turn_off_tv(true);c.sleep_timer.set(15,now);
+        t.http.on("POST","state=stopped",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Administrator stop"}})");
+        now+=std::chrono::minutes(15);settle(t);
+        CHECK(power==0&&t.shows("Administrator stop")&&t.shows("Playback stopped by Plex"),"administrator termination on retirement supersedes sleep power-off");
+    }
+    const std::string first=R"({"ratingKey":"901","type":"episode","title":"Timer first","grandparentRatingKey":"900","parentIndex":1,"index":1,"duration":120000,"Media":[{"Part":[{"key":"/library/parts/901/file.mkv"}]}]})";
+    const std::string second=R"({"ratingKey":"902","type":"episode","title":"Timer next","grandparentRatingKey":"900","parentIndex":1,"index":2,"duration":120000,"Media":[{"Part":[{"key":"/library/parts/902/file.mkv"}]}]})";
+    auto page=[](const std::string& entries){return "{\"MediaContainer\":{\"Metadata\":["+entries+"]}}";};
+    auto open_episode=[&](Rig& t,Clock::time_point& now,int countdown){
+        t.sign_in();auto& c=t.app->context();c.sleep_now=[&now]{return now;};c.settings.autoplay_countdown=countdown;c.settings.autoplay_next=true;c.settings.allow_sleep_timer=true;
+        t.http.on("GET","/library/metadata/900/allLeaves",200,page(first+","+second));t.http.on("GET","/library/metadata/902",200,page(second));
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,plex::parse_item(*util::parse_json(first)),0));settle(t);
+    };
+    auto eof=[&](Rig& t){t.player.seek_ms(t.player.duration_ms()-1);t.tick(1);settle(t);};
+    {
+        Rig t;Clock::time_point now{};open_episode(t,now,0);auto& c=t.app->context();
+        choose_minutes(t,7);CHECK(c.sleep_timer.at_end(),"remote selects end-of-title mode");eof(t);
+        CHECK(t.player.last_url.find("/901/")!=std::string::npos&&t.player.state()==webzy::PlaybackState::Idle&&!t.shows("UP NEXT")&&t.http.count("/:/scrobble")==1,"end of episode completes normally but suppresses autoplay");
+    }
+    {
+        Rig t;Clock::time_point now{};open_episode(t,now,0);auto& c=t.app->context();
+        choose_minutes(t,1);eof(t);CHECK(t.player.last_url.find("/902/")!=std::string::npos&&c.sleep_timer.choice()==15,"timed sleep survives autoplay player replacement");
+        now+=std::chrono::minutes(15);settle(t);CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.http.count("state=stopped")==2&&!c.sleep_timer.active(),"continued timer expires on the next episode");
+    }
+    {
+        Rig t;Clock::time_point now{};open_episode(t,now,30);auto& c=t.app->context();c.sleep_timer.set(15,now);eof(t);
+        CHECK(t.shows("UP NEXT"),"countdown active before timer expiry");now+=std::chrono::minutes(15);settle(t);t.tick(30000);
+        CHECK(t.player.last_url.find("/901/")!=std::string::npos&&t.player.state()==webzy::PlaybackState::Idle&&!t.shows("UP NEXT"),"timer expiry during Up Next prevents a delayed next episode");
+    }
+    {
+        Rig t;Clock::time_point now{};t.sign_in();auto& c=t.app->context();c.sleep_now=[&now]{return now;};c.settings.allow_sleep_timer=true;
+        t.http.on("GET","/transcode/universal/decision",200,"{}");t.http.on("GET","/transcode/universal/stop",200,"");t.http.on("GET","/:/timeline",200,"");
+        plex::TuneResult tune;tune.rating_key="991";tune.session_path="/livetv/sessions/timer";tune.session_id="live-timer";
+        c.nav.push(std::make_unique<screens::LivePlayerScreen>(c,tune,plex::Program{},plex::Channel{},std::nullopt));settle(t);
+        int power=0;bool clean=false;c.request_tv_power_off=[&]{++power;clean=t.player.state()==webzy::PlaybackState::Idle&&t.http.count("state=stopped")==1&&t.http.count("/transcode/universal/stop")==1;return util::Result<bool>::ok(true);};
+        focus_timer(t);CHECK(t.shows("Sleep timer"),"Live TV dedicated timer follows Guide");t.key(Key::Right);CHECK(t.shows("Info"),"Live TV timer immediately precedes Info");t.key(Key::Left);t.key(Key::Ok);CHECK(t.shows("Sleep timer")&&!t.shows_part("End of current movie or episode"),"Live TV offers elapsed durations only");
+        t.key(Key::Right);t.key(Key::Ok);t.key(Key::Up);t.key(Key::Down);t.key(Key::Ok);
+        CHECK(c.sleep_timer.choice()==15&&c.sleep_timer.turn_off_tv(),"Live TV exposes TV sleep action");
+        now+=std::chrono::minutes(15);settle(t);CHECK(power==1&&clean,"Live TV retires tuner and exact transcoder before standby");
+    }
+}
+
 void test_software_transcode(){
     Rig t;t.sign_in();auto& ctx=t.app->context();
     ctx.set_desktop_hwdec=[](bool){};ctx.set_desktop_fullscreen=[](bool){return true;};
@@ -2209,6 +2343,7 @@ void run_app_tests() {
     test_continue_watching_episode_navigation();
     test_episode_queue_and_autoplay();
     test_cinema_experience();
+    test_sleep_timer();
     test_collections_and_playlists();
     test_collection_playlist_visibility();
     test_plex_skip_markers();

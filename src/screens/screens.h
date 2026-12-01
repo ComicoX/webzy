@@ -18,6 +18,7 @@
 #include "plex/models.h"
 #include "ui/focus.h"
 #include "ui/options_menu.h"
+#include "ui/sleep_timer.h"
 #include "ui/screen.h"
 #include "watch_together/player_adapter.h"
 
@@ -424,11 +425,15 @@ public:
     void on_pointer_move(int x,int y) override { if(guide_)guide_->on_pointer_move(x,y);else Screen::on_pointer_move(x,y); }
     bool on_pointer_click(int x, int y) override;
 private:
+    ui::SleepStop sleep_stop_;
+    bool sleep_menu_=false;
+    void expire_sleep_timer();
+
     ui::SeekPreview preview_;
     std::optional<int64_t> committed_seek_;
     int committed_seek_ms_=0;
     void seek_relative(int64_t delta_ms);
-    void release_tuner();
+    void release_tuner(bool sleep=false);
     void request_stream(std::optional<int> offset);   // (re)start the HLS stream with the current quality
     void open_menu(int column = -1);
     void activate_control();
@@ -490,6 +495,10 @@ public:
     bool on_pointer_click(int x, int y) override;
     void on_scroll(int dy) override;
 private:
+    ui::SleepStop sleep_stop_;
+    bool sleep_menu_=false;
+    void expire_sleep_timer(bool credits=false);
+
     ui::SeekPreview preview_;
     std::optional<int64_t> hover_preview_,released_preview_;
     int released_preview_ms_=0,hover_preview_ms_=0;

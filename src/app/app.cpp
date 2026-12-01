@@ -44,6 +44,9 @@ void App::apply_nav() {
         auto req = std::move(ctx_.nav.queue().front());
         ctx_.nav.queue().erase(ctx_.nav.queue().begin());
         using Op = ui::Navigator::Op;
+        // Replacement between VOD players is an episode/playlist/cinema continuation.
+        // Every other navigation starts a different session or leaves playback.
+        if(!(req.op==Op::Replace&&dynamic_cast<screens::PlayerScreen*>(top())&&dynamic_cast<screens::PlayerScreen*>(req.screen.get())))ctx_.sleep_timer.reset();
         switch (req.op) {
             case Op::Push: if(auto* s=top()) s->cancel_input(); stack_.push_back(std::move(req.screen)); WLOG_I("screen push: %s", typeid(*stack_.back()).name()); stack_.back()->on_enter(); break;
             case Op::Pop:

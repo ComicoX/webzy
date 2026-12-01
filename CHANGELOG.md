@@ -2,6 +2,7 @@
 
 ## 1.0.5
 
+- Added an optional dedicated sleep timer control with timed or end-of-title expiration and a webOS TV standby action.
 - Added optional cinema mode with grouped trailer/pre-roll settings, manual Watch Trailer, and post-play recommendations after movies and confirmed series finales, with a compact skip prompt and stable recommendation navigation.
 - Added Plex-generated seek previews with BIF prefetch and improved quick-seek visibility, chapter artwork, timeline markers and a horizontal chapter shelf below playback controls. Seek previews sit directly above the timeline without flashing between layouts while loading; unavailable previews do not trigger repeated requests. Previews disappear one second after seeking or pointer inactivity.
 - Added personal star ratings, continuously scrolling account watch history and a compact More menu for ratings, Watchlist and Continue Watching actions.

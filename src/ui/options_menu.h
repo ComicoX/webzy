@@ -20,6 +20,9 @@ public:
 
     void open(const Columns& cols, int column = -1);   // the cursor starts on each column's current entry
     void set_titles(std::array<std::string,3> titles){titles_=std::move(titles);}
+    // Optional footer action (column 3, value 0) without changing the existing three-column layout.
+    void set_footer(std::string label) {footer_=std::move(label);footer_focus_=false;}
+    void focus_footer() {if(!footer_.empty())footer_focus_=true;}
     void close() { open_ = false; }
     bool is_open() const { return open_; }
 
@@ -33,6 +36,8 @@ public:
 
 private:
     bool open_ = false;
+    std::string footer_;
+    bool footer_focus_=false;
     int col_ = 0;
     int single_ = -1;
     std::array<int, 3> idx_{{0, 0, 0}};

@@ -43,6 +43,7 @@ struct PlaybackSettings {
     int cinema_trailer_count = 2;
     bool cinema_prerolls = false;
     bool post_play_recommendations = true;
+    bool allow_sleep_timer = false;
     bool autoplay_next = true;
     int autoplay_countdown = 10;
     int skip_intro = 1;

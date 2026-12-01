@@ -25,6 +25,7 @@
 #ifdef WEBZY_WEBOS
 #include "platform/webos/native_diagnostics.h"
 #include "platform/webos/update_install.h"
+#include "platform/webos/tv_power.h"
 #if !defined(WEBZY_HAVE_DEMUX)
 #error "webOS requires the native FFmpeg playback backend"
 #endif
@@ -238,6 +239,7 @@ int main(int argc,char** argv) {
             application.context().glasshouse_bridge=true;
             application.context().glasshouse_pid=static_cast<int>(getpid());
             application.context().install_update=platform::webos::install_update;
+            application.context().request_tv_power_off=platform::webos::request_power_off;
 #else
             application.context().update_platform="linux-x86_64";
 #ifdef WEBZY_DESKTOP_UPDATER

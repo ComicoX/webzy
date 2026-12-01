@@ -64,6 +64,7 @@ PlaybackSettings load_settings(Storage& st) {
             if(j->get("cinemaMode").is_bool())s.cinema_trailers=j->get("cinemaMode").as_bool();
             else if(!s.cinema_trailers&&s.cinema_prerolls){s.cinema_trailers=true;s.cinema_trailer_count=0;}
             s.post_play_recommendations=j->get("postPlayRecommendations").as_bool(true);
+            s.allow_sleep_timer=j->get("allowSleepTimer").as_bool(false);
             s.autoplay_next = j->get("autoplayNext").as_bool(true);
             const auto countdown = j->get("autoplayCountdown").as_int(10);
             if(countdown==0||countdown==5||countdown==10||countdown==15||countdown==30)s.autoplay_countdown=int(countdown);
@@ -108,6 +109,7 @@ void save_settings(Storage& st, const PlaybackSettings& s) {
     j.set("cinemaTrailerCount",util::Json::integer(s.cinema_trailer_count));
     j.set("cinemaPrerolls",util::Json::boolean(s.cinema_prerolls));
     j.set("postPlayRecommendations",util::Json::boolean(s.post_play_recommendations));
+    j.set("allowSleepTimer",util::Json::boolean(s.allow_sleep_timer));
     j.set("autoplayNext",util::Json::boolean(s.autoplay_next));
     j.set("autoplayCountdown",util::Json::integer(s.autoplay_countdown));
     j.set("skipIntro", util::Json::integer(s.skip_intro));

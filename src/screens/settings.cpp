@@ -29,6 +29,7 @@ void SettingsScreen::change(int dir) {
     if(row_==marker_row+8){st.cinema_trailers=!st.cinema_trailers;ctx_.save_settings();return;}
     if(row_==marker_row+9){language_choice_=st.cinema_trailer_count;return;}
     if(row_==marker_row+10){st.cinema_prerolls=!st.cinema_prerolls;ctx_.save_settings();return;}
+    if(row_==marker_row+12){st.allow_sleep_timer=!st.allow_sleep_timer;if(!st.allow_sleep_timer)ctx_.sleep_timer.reset();ctx_.save_settings();return;}
     if(row_==marker_row+11){st.post_play_recommendations=!st.post_play_recommendations;ctx_.save_settings();return;}
     if(row_==marker_row+7){if(ctx_.server)ctx_.nav.push(std::make_unique<WatchHistoryScreen>(ctx_));return;}
     if(row_==marker_row+6){language_choice_=st.skip_commercials;return;}
@@ -87,7 +88,7 @@ void SettingsScreen::on_text(const std::string& text){
 std::vector<int> SettingsScreen::group_rows() const {
     const int rr=relay_row();
     switch(group_){
-        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);return rows;}
+        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+12);rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,rr+3};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
@@ -218,6 +219,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Number of trailers",st.cinema_trailer_count?std::to_string(st.cinema_trailer_count):"None","Number of trailers before the movie. None allows pre-roll only."});
     rows.push_back({"Cinema pre-rolls",st.cinema_prerolls?"On":"Off","Play server-configured pre-rolls before a new movie."});
     rows.push_back({"Post-play recommendations",st.post_play_recommendations?"On":"Off","Show related titles after a movie or the final episode of a series."});
+    rows.push_back({"Allow sleep timer",st.allow_sleep_timer?"On":"Off","Show the sleep timer button in playback controls. When Off, sleep timers are unavailable."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account"};
     r.fill_round_rect({kMargin-20,150,420,55+100*(6)},22,theme::kPanel);
     for(int i=0;i<(6);++i){
