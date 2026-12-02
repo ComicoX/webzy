@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/widgets.h"
 #include "ui/input.h"
+#include "util/strutil.h"
 #include <algorithm>
 #include <functional>
 namespace ui {
@@ -60,6 +61,46 @@ public:
         }
     }
 };
+// Common VOD chrome. Controllers supply playback state and provider-specific details.
+inline constexpr Rect vod_timeline{kMargin,kScreenH-165,kScreenW-2*kMargin,10};
+inline void draw_vod_header(IRenderer& r,const std::string& title,const std::string& subtitle,const std::string& state,const std::string& mode,int lift=0){
+    r.fill_gradient({0,kScreenH-440-lift,kScreenW,440+lift},{0,0,0,0},{0,0,0,235});
+    r.draw_text(title,kMargin,kScreenH-310-lift,46,theme::kText,Align::Left,1250);
+    if(!subtitle.empty())r.draw_text(subtitle,kMargin,kScreenH-255-lift,30,theme::kTextDim,Align::Left,1250);
+    r.draw_text(state,kScreenW-kMargin,kScreenH-310-lift,34,theme::kAccent,Align::Right);
+    r.draw_text(mode,kScreenW-kMargin,kScreenH-260-lift,26,theme::kTextDim,Align::Right);
+}
+inline int vod_seek_x(int64_t position,int64_t duration){return vod_timeline.x+int(vod_timeline.w*double(std::clamp<int64_t>(position,0,std::max<int64_t>(0,duration)))/std::max<int64_t>(1,duration));}
+inline void draw_vod_bar(IRenderer& r,int64_t position,int64_t duration,int lift=0){
+    auto bar=vod_timeline;bar.y-=lift;r.fill_rect(bar,theme::kBar);
+    r.fill_rect({bar.x,bar.y,vod_seek_x(position,duration)-bar.x,bar.h},theme::kAccent);
+}
+inline void draw_vod_clock(IRenderer& r,int64_t position,int64_t duration,bool focused,int lift=0){
+    const int y=vod_timeline.y-lift;
+    if(focused)r.fill_round_rect({vod_seek_x(position,duration)-10,y-6,22,22},11,theme::kText);
+    r.draw_text(util::format_clock(position),vod_timeline.x,y+24,30,theme::kText);
+    r.draw_text(util::format_clock(duration),vod_timeline.x+vod_timeline.w,y+24,30,theme::kTextDim,Align::Right);
+}
+inline void draw_vod_seek_time(IRenderer& r,int64_t target,int64_t duration,int lift=0){
+    const auto time=util::format_clock(target);
+    const int w=std::max(80,r.text_width(time,24)+24);
+    const int cx=std::clamp(vod_seek_x(target,duration),vod_timeline.x+w/2,vod_timeline.x+vod_timeline.w-w/2);
+    const int y=vod_timeline.y-lift;
+    r.fill_round_rect({cx-w/2,y-50,w,38},8,{13,15,19,235});
+    r.draw_text(time,cx,y-44,24,theme::kText,Align::Center);
+}
+inline void draw_subtitle_timing(IRenderer& r,int delay,int focus,bool unavailable,const std::function<void(Rect,int)>& hit){
+    r.fill_round_rect({480,70,960,260},22,{13,15,19,235});
+    r.draw_text("Subtitle timing",960,92,36,theme::kText,Align::Center);
+    if(unavailable)r.draw_text("Server-rendered subtitles cannot be adjusted locally",960,158,28,theme::kTextDim,Align::Center,900);
+    else {
+        r.draw_text(std::string(delay>0?"+":"")+std::to_string(delay)+" ms",960,148,42,theme::kAccent,Align::Center);
+        r.draw_text(delay==0?"Original timing":delay>0?"Subtitles appear later":"Subtitles appear earlier",960,200,25,theme::kTextDim,Align::Center);
+        const char* labels[]={"Earlier","Later","Reset"};
+        for(int i=0;i<3;++i){Rect rc{510+i*220,240,210,64};draw_button(r,rc,labels[i],focus==i);hit(rc,2110+i);}
+    }
+    Rect close{1170,240,240,64};draw_button(r,close,"Done",focus==3||unavailable);hit(close,2113);
+}
 inline void draw_playback_info(IRenderer& r,const std::vector<std::string>& lines){
     std::vector<std::string> rows;
     for(const auto& line:lines){auto wrapped=wrap_text(r,line,20,1100,4);rows.insert(rows.end(),wrapped.begin(),wrapped.end());}

@@ -341,7 +341,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Hidden profiles",std::to_string(st.hidden_profiles.size())+" hidden","Hide profiles from this device only. Restore them here."});
     if(ctx_.has_updater())rows.push_back({"Software update",ctx_.update_repository.empty()?"Not configured":ctx_.update_release&&ctx_.update_release->available?"Available":"Check","Check for updates, install and relaunch Webzy."});
     rows.push_back({"Allow app audio downmix",st.allow_audio_downmix?"On":"Off",ctx_.identity.platform=="webOS"?"On uses stereo PCM with audio boost. Off prefers native audio and disables boost.":"On uses mpv safe channel layouts. Off prefers the original layout; your audio device may still downmix."});
-    rows.push_back({"Allow server side transcoding",st.allow_server_transcoding?"On":"Off","Permit Plex conversion and server-rendered subtitles. Off uses direct playback only (Live TV requires server streaming)."});
+    rows.push_back({"Allow server side transcoding",st.allow_server_transcoding?"On":"Off","Permit server conversion and server-rendered subtitles. Off uses direct playback only (Live TV requires server streaming)."});
     if(ctx_.has_updater())rows.push_back({"Check for updates at startup",st.auto_check_updates?"On":"Off","Check GitHub when Webzy starts. Installation always requires your approval."});
     rows.push_back({"Skip intro",skip_options[st.skip_intro],"Off, manual button, or automatically skip Plex-detected intros."});
     rows.push_back({"Skip credits",skip_options[st.skip_credits],"Off, manual button, or automatically skip Plex-detected credits."});

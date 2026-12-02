@@ -51,7 +51,8 @@ struct FrameEngine : webzy::MockPlaybackEngine {
     void seek_ms(int64_t p) override { ++seek_calls; MockPlaybackEngine::seek_ms(p); }
     bool seek_pending() const override { return pending_seek; }
     std::string last_url;
-    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; ++loads; return webzy::MockPlaybackEngine::load(src); }
+    bool reject_next_original=false;
+    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; ++loads; if(reject_next_original&&!src.hls){reject_next_original=false;return false;} return webzy::MockPlaybackEngine::load(src); }
     std::vector<uint8_t> px = std::vector<uint8_t>(16 * 9 * 4, 0);
     bool video_frame(webzy::VideoFrame& f) override {
         if (!frames) return false;
@@ -1453,10 +1454,105 @@ void test_emby_library(){
     mixed.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":3100000000}})");
     mixed.key(Key::Down);mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==1&&mixed.player.last_url.starts_with(s.endpoint+"/Videos/101/")&&mixed.player.position_ms()==310000,"choosing Emby uses Emby resume, not Plex");mixed.key(Key::Back);mixed.tick();
     mc.settings.shared_content_preference=2;mc.save_settings();CHECK(app::load_settings(mixed.storage).shared_content_preference==2,"source preference persists");mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==2&&mixed.player.last_url.starts_with(s.endpoint+"/Videos/101/"),"Emby preference selects Emby");mixed.key(Key::Back);mixed.tick();
-    mc.settings.quality=1;const int before=mixed.player.loads;mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==before&&mixed.shows_part("Emby transcoding is not available"),"forced transcoding does not silently play another source or ignore quality");mixed.key(Key::Back);mixed.tick();mc.settings.quality=0;
+    mc.settings.quality=1;const int before=mixed.player.loads;mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==before&&mixed.shows_part("No compatible Emby stream"),"unavailable transcoding does not silently play another source or ignore quality");mixed.key(Key::Back);mixed.tick();mc.settings.quality=0;
     mc.settings.shared_content_preference=1;mixed.key(Key::Ok);mixed.tick();CHECK(dynamic_cast<screens::PlayerScreen*>(mixed.app->top()),"Plex preference starts regular Plex player");
     mc.providers.disconnect(provider::Kind::Emby);
     CHECK(!mc.catalog(provider::Kind::Emby),"unmatched profile has no Emby connection");
+}
+void test_emby_stream_controls(){
+    Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
+    const auto session=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    c.emby_profiles.put(session,true);c.emby_profiles.standalone_selected=session.scope().key();c.emby_profiles.save(t.storage);
+    t.app->start();for(int i=0;i<5;++i)t.tick();
+    auto cat=c.catalog(provider::Kind::Emby);CHECK(bool(cat),"Emby stream test has active profile");if(!cat)return;
+    provider::Ref ref{session.scope(),provider::Resource::Item,"101"};
+    t.http.on("GET","/emby/Items/101/PlaybackInfo",200,R"({"PlaySessionId":"stream-test","MediaSources":[{"Id":"movie-source","Protocol":"File","Container":"mkv","SupportsDirectPlay":true,"SupportsDirectStream":true,"SupportsTranscoding":true,"RunTimeTicks":72000000000,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Index":1,"Type":"Audio","Codec":"aac","DisplayTitle":"English audio"},{"Index":4,"Type":"Audio","Codec":"ac3","DisplayTitle":"Romanian audio"},{"Index":6,"Type":"Subtitle","Codec":"srt","DisplayTitle":"English subtitles"},{"Index":8,"Type":"Subtitle","Codec":"pgs","DisplayTitle":"Bitmap subtitles"},{"Index":9,"Type":"Subtitle","Codec":"srt","IsExternal":true,"DisplayTitle":"External subtitles"}]}]})");
+    t.http.on("DELETE","/Videos/ActiveEncodings",204,"");
+    emby::PlaybackOptions opt;opt.native=true;
+    auto direct=emby::prepare_playback(*cat,ref,true,opt);
+    CHECK(direct&&!direct->source.hls&&direct->source.start_ms==120000&&direct->source.preferred_audio_index==1&&direct->source.preferred_subtitle_index==-2,"original Emby file uses resume and explicit default track indexes");
+    opt.audio_index=4;opt.subtitle_index=6;
+    auto text=emby::prepare_playback(*cat,ref,true,opt);
+    CHECK(text&&!text->source.hls&&text->source.preferred_audio_index==4&&text->source.preferred_subtitle_index==6,"embedded native text track can stay local");
+    opt.subtitle_index=8;
+    auto bitmap=emby::prepare_playback(*cat,ref,true,opt);
+    CHECK(bitmap&&bitmap->source.hls&&bitmap->offset_ms==120000&&bitmap->source.start_ms==0&&bitmap->source.url.find("SubtitleMethod=Encode")!=std::string::npos&&bitmap->source.url.find("SubtitleStreamIndex=8")!=std::string::npos,"native bitmap subtitles request server rendering");
+    opt.transcode=false;CHECK(!emby::prepare_playback(*cat,ref,true,opt),"server rendering respects transcoding permission");
+    opt.transcode=true;opt.subtitle_index=-2;opt.quality_kbps=4000;opt.max_width=1280;opt.max_height=720;opt.position_ms=170000;
+    auto hls=emby::prepare_playback(*cat,ref,true,opt);
+    CHECK(hls&&hls->source.hls&&hls->offset_ms==170000&&hls->source.url.find("StartTimeTicks=1700000000")!=std::string::npos&&hls->source.url.find("AudioStreamIndex=4")!=std::string::npos&&hls->source.url.find("MaxWidth=1280")!=std::string::npos&&hls->source.url.find("EnableAutoStreamCopy=false")!=std::string::npos,"quality limit and selected audio go to HLS with exact offset");
+    opt.quality_kbps=0;opt.force_hls=true;opt.max_width=opt.max_height=0;
+    auto remux=emby::prepare_playback(*cat,ref,true,opt);
+    CHECK(remux&&remux->source.hls&&remux->remux_requested&&remux->source.url.find("EnableAutoStreamCopy=true")!=std::string::npos,"original-quality HLS can request compatible stream copy");
+    opt.audio_index=33;CHECK(!emby::prepare_playback(*cat,ref,true,opt),"unknown track index is rejected rather than substituted");
+    // Explicitly rejected original playback must not be sent as Static=true.
+    t.http.on("GET","/emby/Items/202/PlaybackInfo",200,R"({"PlaySessionId":"stream-remux","MediaSources":[{"Id":"remux-source","Protocol":"File","Container":"mkv","SupportsDirectPlay":false,"SupportsDirectStream":true,"SupportsTranscoding":false}]})");
+    const provider::Ref remux_ref{session.scope(),provider::Resource::Item,"202"};emby::PlaybackOptions copy_opt;
+    auto copy_only=emby::prepare_playback(*cat,remux_ref,false,copy_opt);
+    CHECK(copy_only&&copy_only->source.hls&&copy_only->remux_requested,"explicit Direct Play rejection uses eligible server remux");
+    copy_opt.direct_stream=false;CHECK(!emby::prepare_playback(*cat,remux_ref,false,copy_opt),"copy-only source respects Direct Stream permission");
+    copy_opt.direct_stream=true;copy_opt.force_encode=true;CHECK(!emby::prepare_playback(*cat,remux_ref,false,copy_opt),"forced encoding does not silently request copy-only stream");
+
+    using Clock=app::SleepTimer::Clock;Clock::time_point now{};c.sleep_now=[&]{return now;};
+    c.settings.allow_sleep_timer=true;c.settings.quality=0;
+    c.nav.push(screens::emby_player(c,ref,true));t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.shows("Direct Play")&&t.shows("PLAYING"),"Emby uses shared playback header and mode label");
+    t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);
+    CHECK(t.shows("Sleep timer"),"Emby timer follows Quality in the shared action row");t.key(Key::Ok);
+    CHECK(t.shows_part("End of current movie or episode")&&t.shows_part("15 minutes"),"Emby uses the shared sleep menu");t.key(Key::Down);t.key(Key::Ok);
+    CHECK(c.sleep_timer.choice()==15&&t.shows("Sleep timer · 15:00"),"Emby arms and displays timer");
+    t.key(Key::Yellow);CHECK(t.shows_part("20 Mbps")&&t.shows_part("Romanian audio")&&t.shows_part("Subtitle appearance"),"Emby options share quality, audio and subtitle UI");t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.player.last_url.find("/master.m3u8?")!=std::string::npos&&t.player.last_url.find("StartTimeTicks=1200000000")!=std::string::npos&&c.sleep_timer.choice()==15,"quality change preserves Emby position and timer");
+    t.key(Key::Up);t.app->on_key_down(Key::Right,false);CHECK(t.player.seek_calls==0&&t.shows("SEEK PREVIEW"),"HLS seeks preview before release");t.app->on_key_up(Key::Right);t.tick();
+    CHECK(t.player.last_url.find("StartTimeTicks=1500000000")!=std::string::npos&&t.http.count("/Videos/ActiveEncodings")==1&&c.sleep_timer.choice()==15,"HLS seek replaces stream at released offset and retires prior encoding");
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.player.last_url.find("AudioStreamIndex=4")!=std::string::npos&&t.player.last_url.find("StartTimeTicks=1500000000")!=std::string::npos,"Emby audio selection preserves HLS offset");
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.player.last_url.find("SubtitleStreamIndex=6")!=std::string::npos&&t.player.last_url.find("SubtitleMethod=Encode")!=std::string::npos,"Emby HLS subtitle selection requests burn-in");
+    t.key(Key::PlayPause);CHECK(t.player.state()==webzy::PlaybackState::Paused,"Emby paused state remains usable after stream changes");
+    now+=std::chrono::minutes(15)-std::chrono::seconds(1);t.tick();CHECK(t.shows("Sleep timer · 0:01"),"timer counts down during Emby pause");
+    const auto cleanup=t.http.count("/Videos/ActiveEncodings");int standby=0;
+    c.request_tv_power_off=[&]{++standby;CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.http.count("/Videos/ActiveEncodings")==cleanup+1,"Emby standby happens after exact encoding cleanup");return util::Result<bool>::ok(true);};
+    c.sleep_timer.set_turn_off_tv(true);now+=std::chrono::seconds(1);for(int i=0;i<6;++i)t.tick();
+    CHECK(standby==1&&!c.sleep_timer.active()&&t.player.state()==webzy::PlaybackState::Idle,"Emby sleep expiry stops playback and requests standby once");
+    for(const auto& req:t.http.log)if(req.url.find("/Videos/ActiveEncodings")!=std::string::npos)CHECK(req.method=="DELETE"&&req.url.find("PlaySessionId=")!=std::string::npos&&FakeHttp::header(req,"X-Emby-Token")==session.token&&!req.follow_redirects,"Emby encoding cleanup is authenticated and session-scoped");
+    c.settings.allow_sleep_timer=false;c.settings.quality=0;c.nav.push(screens::emby_player(c,ref,true));t.tick();t.tick();t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);CHECK(t.shows("Info")&&!t.shows("Sleep timer"),"disabled timer remains hidden in Emby");
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Subtitle timing"),"Emby uses shared subtitle timing panel");t.key(Key::Ok);CHECK(t.player.last_subtitle_delay==-250,"local subtitle timing uses same 250ms step");t.key(Key::Back);
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Subtitle appearance"),"Emby opens shared subtitle appearance panel");t.key(Key::Right);CHECK(t.player.appearance_size==125&&app::load_settings(t.storage).subtitle_size==125,"Emby subtitle style updates engine and settings");t.key(Key::Back);t.key(Key::Back);
+}
+void test_emby_standalone_playback_settings(){
+    Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
+    const emby::Session session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    c.emby_profiles.put(session,true);c.emby_profiles.standalone_selected=session.scope().key();c.emby_profiles.save(t.storage);
+    t.app->start();for(int i=0;i<5;++i)t.tick();
+    CHECK(c.catalog(provider::Kind::Emby)&&!c.catalog()&&!c.server,"standalone Emby playback has no Plex server");
+    if(!c.catalog(provider::Kind::Emby))return;
+    const provider::Ref ref{session.scope(),provider::Resource::Item,"101"};
+    t.http.on("GET","/emby/Items/101/PlaybackInfo",200,R"({"PlaySessionId":"standalone","MediaSources":[{"Id":"movie-source","Protocol":"File","Container":"mkv","SupportsDirectPlay":true,"SupportsDirectStream":true,"SupportsTranscoding":true,"RunTimeTicks":72000000000}]})");
+    t.http.on("DELETE","/Videos/ActiveEncodings",204,"");
+    auto verify_em = [&](size_t first){
+        for(size_t i=first;i<t.http.log.size();++i)CHECK(t.http.log[i].url.starts_with(session.endpoint+"/"),"standalone playback makes only Emby requests");
+    };
+    for(int quality=0;quality<int(app::quality_options().size());++quality)for(int mask=0;mask<8;++mask){
+        c.settings.quality=quality;c.settings.allow_direct_play=(mask&1)!=0;c.settings.allow_direct_stream=(mask&2)!=0;c.settings.allow_server_transcoding=(mask&4)!=0;
+        const bool direct=quality==0&&c.settings.allow_direct_play;
+        const bool playable=direct||c.settings.allow_server_transcoding;
+        const auto first=t.http.log.size();const int loads=t.player.loads;
+        c.nav.push(screens::emby_player(c,ref,true));for(int i=0;i<3;++i)t.tick();
+        CHECK(t.player.loads==loads+(playable?1:0),"Emby-only quality and delivery permissions respected");
+        if(playable){CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.player.last_url.starts_with(session.endpoint+"/Videos/101/"),"Emby-only playback remains on Emby");CHECK((t.player.last_url.find("Static=true")!=std::string::npos)==direct,"Emby-only selects correct delivery mode");}
+        else CHECK(t.shows_part("No compatible")&&t.player.state()==webzy::PlaybackState::Idle,"incompatible settings give Emby error without fallback");
+        c.nav.pop();t.tick();t.tick();verify_em(first);
+    }
+    c.settings.quality=0;c.settings.allow_direct_play=true;c.settings.allow_direct_stream=true;c.settings.allow_server_transcoding=true;
+    auto first=t.http.log.size();int loads=t.player.loads;t.player.reject_next_original=true;
+    c.nav.push(screens::emby_player(c,ref,true));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.player.loads==loads+2&&t.player.state()==webzy::PlaybackState::Playing&&t.player.last_url.starts_with(session.endpoint+"/Videos/101/master.m3u8?")&&t.player.last_url.find("EnableAutoStreamCopy=false")!=std::string::npos,"failed original retries only on Emby with encoding");
+    c.nav.pop();t.tick();t.tick();verify_em(first);
+    t.http.on("GET","/emby/Items/101/PlaybackInfo",500,"unavailable");first=t.http.log.size();loads=t.player.loads;
+    c.nav.push(screens::emby_player(c,ref,true));for(int i=0;i<3;++i)t.tick();
+    CHECK(t.player.loads==loads&&t.shows("Playback failed"),"failed Emby negotiation does not launch a different provider");
+    c.nav.pop();t.tick();verify_em(first);
 }
 void test_unified_provider_home_search(){
     const auto s=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
@@ -3102,6 +3198,8 @@ void test_threaded_home() {
 void run_app_tests() {
     test_emby_authentication();
     test_emby_library();
+    test_emby_stream_controls();
+    test_emby_standalone_playback_settings();
     test_unified_provider_home_search();
     test_emby_setup_and_connection_policy();
     test_emby_profile_matching();

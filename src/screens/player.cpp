@@ -17,7 +17,7 @@ namespace screens {
 using namespace ui;
 
 namespace {
-constexpr int kBarX = kMargin, kBarW = kScreenW - 2 * kMargin, kBarY = kScreenH - 165;
+constexpr int kBarX = vod_timeline.x, kBarW = vod_timeline.w, kBarY = vod_timeline.y;
 constexpr int kPartyHit = 901, kPartyActionHit = 2000, kSkipHit = 902;
 constexpr int kChapterHit=5000, kChapterShelf=4999;
 std::string new_decision_id(){
@@ -1463,17 +1463,10 @@ void PlayerScreen::draw(IRenderer& r) {
     const bool show_preview=thumb_at&&!chapters_open_&&!menu_.is_open()&&!subtitle_appearance_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!party_panel_&&!queue_open_&&!terminal_pending_&&!completion_pending_&&!completion_waiting_for_queue_&&server_;
     if(!show_preview)last_seek_preview_key_.clear();
     if (menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
-        r.fill_gradient({0, kScreenH - 440-lift, kScreenW, 440+lift}, {0, 0, 0, 0}, {0, 0, 0, 235});
-        r.draw_text(item_title(item_), kMargin, kScreenH - 310-lift, 46, theme::kText, Align::Left, 1250);
-        const std::string sub = item_subtitle(item_);
-        if (!sub.empty()) r.draw_text(sub, kMargin, kScreenH - 255-lift, 30, theme::kTextDim, Align::Left, 1250);
-        r.draw_text(preview_.target()?"SEEK PREVIEW":(committed_seek_||ctx_.player.buffering())?"BUFFERING":paused ? "PAUSED" : "PLAYING", kScreenW - kMargin, kScreenH - 310-lift, 34, theme::kAccent, Align::Right);
         const std::string mode = mode_ == Mode::Direct ? "Direct Play" : (server_decision_.mode.empty()||server_decision_.mode=="Server decision unavailable"?std::string("HLS  "):server_decision_.mode+"  ") + app::quality_options()[quality_].label;
-        r.draw_text(mode, kScreenW - kMargin, kScreenH - 260-lift, 26, theme::kTextDim, Align::Right);
-
+        draw_vod_header(r,item_title(item_),item_subtitle(item_),preview_.target()?"SEEK PREVIEW":(committed_seek_||ctx_.player.buffering())?"BUFFERING":paused?"PAUSED":"PLAYING",mode,lift);
         const int64_t p = preview_.target().value_or(committed_seek_.value_or(pos())), dur = std::max<int64_t>(duration(), 1);
-        r.fill_rect({kBarX, bar_y, kBarW, 10}, theme::kBar);
-        r.fill_rect({kBarX, bar_y, static_cast<int>(static_cast<int64_t>(kBarW) * std::min(p, dur) / dur), 10}, theme::kAccent);
+        draw_vod_bar(r,p,dur,lift);
         if(has_chapters())for(const auto& c:item_.chapters)if(c.start_ms>0&&c.start_ms<dur)r.fill_rect({kBarX+int(kBarW*double(c.start_ms)/dur),bar_y-2,2,14},theme::kTextDim);
         if(show_preview){
             const int seek_x=kBarX+int(kBarW*double(std::clamp<int64_t>(*thumb_at,0,dur))/dur);
@@ -1489,16 +1482,10 @@ void PlayerScreen::draw(IRenderer& r) {
             }else{
                 // No image: keep only a compact time bubble above the scrub
                 // point, rather than reserving a blank thumbnail's space.
-                const auto time=util::format_clock(*thumb_at);
-                const int w=std::max(80,r.text_width(time,24)+24);
-                const int cx=std::clamp(seek_x,kBarX+w/2,kBarX+kBarW-w/2);
-                r.fill_round_rect({cx-w/2,bar_y-50,w,38},8,{13,15,19,235});
-                r.draw_text(time,cx,bar_y-44,24,theme::kText,Align::Center);
+                draw_vod_seek_time(r,*thumb_at,dur,lift);
             }
         }
-        if(controls_.focus<0)r.fill_round_rect({kBarX+static_cast<int>(static_cast<int64_t>(kBarW)*std::clamp<int64_t>(p,0,dur)/dur)-10,bar_y-6,22,22},11,theme::kText);
-        r.draw_text(util::format_clock(p), kBarX, bar_y + 24, 30, theme::kText);
-        r.draw_text(util::format_clock(dur), kBarX + kBarW, bar_y + 24, 30, theme::kTextDim, Align::Right);
+        draw_vod_clock(r,p,dur,controls_.focus<0,lift);
         draw_sleep_remaining(r,ctx_,bar_y+27);
     }
     if(!subtitle_timing_open_&&(menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0)))){
@@ -1549,15 +1536,7 @@ void PlayerScreen::draw(IRenderer& r) {
         draw_playback_info(r,lines);
     }
     if(subtitle_timing_open_){
-        r.fill_round_rect({480,70,960,260},22,{13,15,19,235});
-        r.draw_text("Subtitle timing",960,92,36,theme::kText,Align::Center);
-        if(mode_==Mode::Transcode&&!external_sub_id_){r.draw_text("Server-rendered subtitles cannot be adjusted locally",960,158,28,theme::kTextDim,Align::Center,900);}
-        else {
-            r.draw_text(std::string(subtitle_delay_ms_>0?"+":"")+std::to_string(subtitle_delay_ms_)+" ms",960,148,42,theme::kAccent,Align::Center);
-            r.draw_text(subtitle_delay_ms_==0?"Original timing":subtitle_delay_ms_>0?"Subtitles appear later":"Subtitles appear earlier",960,200,25,theme::kTextDim,Align::Center);
-            for(auto [rc,id,label]:std::initializer_list<std::tuple<Rect,int,const char*>>{{{510,240,210,64},2110,"Earlier"},{{730,240,210,64},2111,"Later"},{{950,240,210,64},2112,"Reset"}}){draw_button(r,rc,label,subtitle_timing_focus_==id-2110);add_hit(rc,id);}
-        }
-        Rect close{1170,240,240,64};draw_button(r,close,"Done",subtitle_timing_focus_==3|| (mode_==Mode::Transcode&&!external_sub_id_));add_hit(close,2113);return;
+        draw_subtitle_timing(r,subtitle_delay_ms_,subtitle_timing_focus_,mode_==Mode::Transcode&&!external_sub_id_,[this](Rect rc,int id){add_hit(rc,id);});return;
     }
     menu_.draw(r, [this](Rect rc, int id) { add_hit(rc, id); });
     if(queue_open_)draw_episode_queue(r);

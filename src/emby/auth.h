@@ -20,13 +20,32 @@ bool address_allowed(const std::string& canonical,bool allow_insecure);
 util::Result<Session> authenticate(net::IHttpClient&,const plex::ClientIdentity&,const std::string& address,const std::string& username,const std::string& password,bool allow_insecure=false,const std::string& expected_server={});
 util::Result<Session> restore(net::IHttpClient&,const plex::ClientIdentity&,Session session,bool allow_insecure=false);
 util::Result<bool> logout(net::IHttpClient&,const plex::ClientIdentity&,const Session&,bool allow_insecure=false);
-// Only static, original-file video playback. Never open a server filesystem path.
+// Scoped file playback. Never open server filesystem paths or arbitrary media URLs.
+struct PlaybackOptions {
+    bool direct_play=true, direct_stream=true, transcode=true, hls=true, native=false, downmix=true;
+    bool force_hls=false, force_encode=false, subtitles_on=false;
+    int quality_kbps=0, max_width=0, max_height=0;
+    int audio_index=-1, subtitle_index=-1; // -1 automatic, -2 subtitles off
+    int64_t position_ms=-1; // -1 uses saved position or zero
+    std::string audio_lang, subtitle_lang, media_source_id, previous_session;
+};
+struct PlaybackTrack {
+    int index=-1;
+    std::string type, label, codec, language;
+    bool external=false;
+};
 struct DirectPlayback {
     provider::MediaItem item;
     webzy::PlaybackSource source;
     std::string media_source_id, play_session_id;
+    std::vector<PlaybackTrack> tracks;
+    int audio_index=-1, subtitle_index=-2;
+    int64_t offset_ms=0, duration_ms=0;
+    bool remux_requested=false;
 };
 util::Result<DirectPlayback> prepare_direct(provider::Catalog&,const provider::Ref&,bool resume,net::Cancelled cancelled={});
+util::Result<DirectPlayback> prepare_playback(provider::Catalog&,const provider::Ref&,bool resume,const PlaybackOptions&,net::Cancelled cancelled={});
+void stop_encoding(provider::Catalog&,const std::string& play_session_id);
 // Catalog bound to the verified session and application-owned transport.
 std::shared_ptr<provider::Catalog> connection(net::IHttpClient&, const plex::ClientIdentity&, const Session&);
 }

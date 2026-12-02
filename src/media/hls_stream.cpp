@@ -23,7 +23,7 @@ std::string origin(const std::string& u){
     if(host.empty()||host.find_first_of("@ %")!=host.npos)return {};
     return u.substr(0,end);
 }
-std::string token(const std::string& u){auto q=u.find('?');if(q==u.npos)return {};for(size_t a=q+1;a<u.size();){auto b=u.find('&',a);auto part=u.substr(a,b-a);if(part.rfind("X-Plex-Token=",0)==0)return part;if(b==u.npos)break;a=b+1;}return {};}
+std::string token(const std::string& u){auto q=u.find('?');if(q==u.npos)return {};for(size_t a=q+1;a<u.size();){auto b=u.find('&',a);auto part=u.substr(a,b-a);if(part.rfind("X-Plex-Token=",0)==0||part.rfind("api_key=",0)==0)return part;if(b==u.npos)break;a=b+1;}return {};}
 std::string resolve(const std::string& base,const std::string& ref){
     auto o=origin(base);if(o.empty()||ref.empty()||ref.find_first_of("\r\n\t\\# ")!=ref.npos||ref.find('\0')!=ref.npos)return {};
     if(ref.rfind("//",0)==0)return {};
