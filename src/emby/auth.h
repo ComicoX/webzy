@@ -2,6 +2,8 @@
 #include "provider/catalog.h"
 #include "plex/models.h"
 #include "playback/playback_engine.h"
+#include "plex/preview_images.h"
+#include "util/executor.h"
 namespace emby {
 struct Session {
     std::string endpoint, server_id, server_name, user_id, user_name, token;
@@ -42,10 +44,27 @@ struct DirectPlayback {
     int audio_index=-1, subtitle_index=-2;
     int64_t offset_ms=0, duration_ms=0;
     bool remux_requested=false;
+    bool preview_allowed=false;
 };
 util::Result<DirectPlayback> prepare_direct(provider::Catalog&,const provider::Ref&,bool resume,net::Cancelled cancelled={});
 util::Result<DirectPlayback> prepare_playback(provider::Catalog&,const provider::Ref&,bool resume,const PlaybackOptions&,net::Cancelled cancelled={});
 void stop_encoding(provider::Catalog&,const std::string& play_session_id);
+enum class CheckIn { Started, Progress, Stopped };
+struct PlaybackReport {
+    provider::Ref item;
+    std::string media_source_id, play_session_id;
+    int audio_index=-1, subtitle_index=-2;
+    std::optional<int64_t> position_ms;
+    bool paused=false, hls=false, remux_requested=false, failed=false;
+    std::string event="TimeUpdate";
+    int subtitle_delay_ms=0;
+};
+util::Result<bool> report_playback(provider::Catalog&,CheckIn,const PlaybackReport&);
+// Queue check-ins and encoding retirement in order for this authenticated connection.
+void queue_checkin(std::shared_ptr<provider::Catalog>,util::Executor&,CheckIn,PlaybackReport,bool retire_encoding=false,std::function<void()> done={});
+std::optional<plex::BifIndex> preview_index(provider::Catalog&,const provider::Ref&,const std::string& media_source,net::Cancelled={});
+util::Result<bool> set_watched(provider::Catalog&,const provider::Ref&,bool);
+util::Result<std::vector<provider::MediaItem>> episode_queue(provider::Catalog&,const provider::Ref& series,net::Cancelled cancelled={});
 // Catalog bound to the verified session and application-owned transport.
 std::shared_ptr<provider::Catalog> connection(net::IHttpClient&, const plex::ClientIdentity&, const Session&);
 }

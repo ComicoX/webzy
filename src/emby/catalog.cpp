@@ -5,6 +5,9 @@
 #include <limits>
 #include <ctime>
 #include <random>
+#include <tuple>
+#include <mutex>
+#include <deque>
 
 namespace emby {
 namespace {
@@ -33,7 +36,7 @@ std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
     }
     m.added_at=created_at(text(j,"DateCreated"));m.title=text(j,"Name");m.summary=text(j,"Overview");m.content_rating=text(j,"OfficialRating");m.year=number(j,"ProductionYear");m.index=number(j,"IndexNumber");m.parent_index=number(j,"ParentIndexNumber");m.index_known=j.get("IndexNumber").is_integer();m.parent_index_known=j.get("ParentIndexNumber").is_integer();m.episode_numbers_known=m.index_known&&m.parent_index_known;
     m.parent_rating_key=text(j,"SeasonId");if(m.parent_rating_key.empty())m.parent_rating_key=text(j,"ParentId");m.parent_title=text(j,"SeasonName");m.grandparent_rating_key=text(j,"SeriesId");m.grandparent_title=text(j,"SeriesName");m.duration_ms=ticks(j,"RunTimeTicks");
-    const auto& u=j.get("UserData");m.last_viewed_at=created_at(text(u,"LastPlayedDate"));m.view_offset_ms=ticks(u,"PlaybackPositionTicks");if(m.duration_ms)m.view_offset_ms=std::min(m.view_offset_ms,m.duration_ms);m.view_count=u.get("Played").as_bool()?std::max(1,number(u,"PlayCount")):0;
+    const auto& u=j.get("UserData");m.last_viewed_at=created_at(text(u,"LastPlayedDate"));m.view_offset_ms=ticks(u,"PlaybackPositionTicks");if(m.duration_ms)m.view_offset_ms=std::min(m.view_offset_ms,m.duration_ms);m.view_count=u.get("Played").as_bool()?std::max(1,number(u,"PlayCount")):0;m.watchlist_known=u.get("IsFavorite").is_bool();m.watchlisted=u.get("IsFavorite").as_bool();
     m.leaf_count=number(j,"RecursiveItemCount");if(m.leaf_count&&u.get("UnplayedItemCount").is_integer())m.viewed_leaf_count=std::max(0,m.leaf_count-number(u,"UnplayedItemCount"));else if(u.get("Played").as_bool())m.viewed_leaf_count=m.leaf_count;
     if(j.get("CommunityRating").is_number())m.audience_rating=std::clamp(j.get("CommunityRating").as_double(),0.,10.);
     for(const auto& g:j.get("Genres").items())if(g.is_string()&&m.genres.size()<32)m.genres.push_back(g.as_string());
@@ -49,8 +52,24 @@ std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
     }
     return m;
 }
+std::vector<Chapter> chapters(const util::Json& arr,int64_t duration,const std::string& item_id,bool images){
+    std::vector<Chapter> out;int index=0;
+    for(const auto& row:arr.items()){
+        if(index>=1000)break;
+        const int n=index++;const auto& t=row.get("StartPositionTicks");auto marker=text(row,"MarkerType");
+        if(!t.is_integer()||t.as_int()<0||(!marker.empty()&&marker!="Chapter")||(row.get("MarkerType").is_integer()&&row.get("MarkerType").as_int()!=0))continue;
+        const auto ms=t.as_int()/10000;if(duration>0&&ms>=duration)continue;
+        auto title=text(row,"Name");if(title.empty())title="Chapter "+std::to_string(n+1);
+        const auto& idx=row.get("ChapterIndex");int image_index=idx.is_integer()&&idx.as_int()>=0&&idx.as_int()<1000?int(idx.as_int()):n;
+        out.push_back({ms,title,images&&!text(row,"ImageTag").empty()?image(item_id,"Chapter/"+std::to_string(image_index)):std::string{}});
+    }
+    std::stable_sort(out.begin(),out.end(),[](auto& a,auto& b){return a.start_ms<b.start_ms;});
+    out.erase(std::unique(out.begin(),out.end(),[](auto& a,auto& b){return a.start_ms==b.start_ms;}),out.end());return out;
+}
 class EmbyCatalog final: public Catalog {
     net::IHttpClient& http_; plex::ClientIdentity identity_;Session session_;Scope scope_;
+    struct Job {CheckIn kind;PlaybackReport report;bool retire;std::function<void()> done;};
+    std::mutex report_mutex_;std::deque<Job> reports_;bool report_running_=false;
     std::string user_path() const{return "/Users/"+session_.user_id;}
     util::Result<util::Json> get(const std::string& path,const util::Params& q={},net::Cancelled cancelled={},bool array=false){
         net::HttpRequest req;req.url=util::with_query(session_.endpoint+path,q);req.headers=artwork_headers();req.headers.emplace_back("Accept","application/json");req.follow_redirects=false;req.https_only=session_.endpoint.starts_with("https://");req.max_body_bytes=8*1024*1024;req.timeout_ms=10000;req.cancelled=std::move(cancelled);
@@ -99,7 +118,7 @@ public:
     util::Result<Page> library_page(const Ref& ref,int start,int size,const util::Params& filters)override{return page(ref,start,size,false,filters);}
     std::optional<Page> cached_page(const Ref&,int,const util::Params&)const override{return {};}
     util::Result<MediaItem> item(const Ref& ref,net::Cancelled cancel)override{
-        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");auto j=get(user_path()+"/Items/"+ref.id,{},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");return util::Result<MediaItem>::ok(std::move(*m));
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);return util::Result<MediaItem>::ok(std::move(*m));
     }
     util::Result<DirectPlayback> prepare_playback(const Ref& ref,bool resume,const PlaybackOptions& opt,net::Cancelled cancel){
         using R=util::Result<DirectPlayback>;
@@ -127,6 +146,10 @@ public:
             if(duration>0&&start>=duration)start=opt.position_ms>=0?std::max<int64_t>(0,duration-1):0;
             if(start>604800000)continue;
             out.duration_ms=duration;
+            // Item-level preview resources are ambiguous for alternate versions.
+            out.preview_allowed=sources.size()==1;
+            if(media.get("Chapters").is_array())out.item.chapters=chapters(media.get("Chapters"),duration,ref.id,out.preview_allowed);
+            else if(!out.preview_allowed)out.item.chapters.clear();
             std::unordered_set<int> indexes;bool invalid=false;
             for(const auto& stream:media.get("MediaStreams").items()){
                 auto type=text(stream,"Type");if(type!="Audio"&&type!="Subtitle")continue;
@@ -183,6 +206,68 @@ public:
         if(fallback)return R::ok(std::move(*fallback));
         return R::fail(opt.transcode?"No compatible Emby stream for the selected quality or tracks.":"No compatible original Emby file. Server transcoding is disabled.");
     }
+    util::Result<bool> mutate(const std::string& method,const std::string& path,const std::string& body={}){
+        net::HttpRequest req;req.method=method;req.url=session_.endpoint+path;req.headers=artwork_headers();
+        if(!body.empty()){req.headers.emplace_back("Content-Type","application/json");req.body=body;}
+        req.follow_redirects=false;req.https_only=session_.endpoint.starts_with("https://");req.timeout_ms=5000;req.max_body_bytes=64*1024;
+        auto res=http_.send(req);return res.ok()?util::Result<bool>::ok(true):util::Result<bool>::fail("Emby update failed.",res.status);
+    }
+    util::Result<bool> report(CheckIn kind,const PlaybackReport& r){
+        if(!owns(r.item,Resource::Item)||!safe_id(r.item.id)||!safe_id(r.media_source_id)||!safe_id(r.play_session_id))return util::Result<bool>::fail("Invalid Emby playback identity.");
+        auto j=util::Json::object();auto str=[&](const char* key,const std::string& value){j.set(key,util::Json::string(value));};
+        str("ItemId",r.item.id);str("MediaSourceId",r.media_source_id);str("PlaySessionId",r.play_session_id);
+        str("PlayMethod",r.hls?(r.remux_requested?"DirectStream":"Transcode"):"DirectPlay");
+        j.set("CanSeek",util::Json::boolean(true));j.set("IsPaused",util::Json::boolean(r.paused));
+        if(r.position_ms&&*r.position_ms>=0&&*r.position_ms<=std::numeric_limits<int64_t>::max()/10000)j.set("PositionTicks",util::Json::integer(*r.position_ms*10000));else if(kind==CheckIn::Stopped)j.set("PositionTicks",util::Json::integer(0));
+        if(r.audio_index>=0)j.set("AudioStreamIndex",util::Json::integer(r.audio_index));
+        if(r.subtitle_index!=-1)j.set("SubtitleStreamIndex",util::Json::integer(r.subtitle_index==-2?-1:r.subtitle_index));
+        if(!r.hls)j.set("SubtitleOffset",util::Json::number(r.subtitle_delay_ms/1000.0));
+        if(kind==CheckIn::Progress)str("EventName",r.event);
+        if(kind==CheckIn::Stopped)j.set("Failed",util::Json::boolean(r.failed));
+        auto types=util::Json::array();types.push(util::Json::string("Video"));j.set("QueueableMediaTypes",std::move(types));
+        return mutate("POST",kind==CheckIn::Started?"/Sessions/Playing":kind==CheckIn::Progress?"/Sessions/Playing/Progress":"/Sessions/Playing/Stopped",j.dump());
+    }
+    util::Result<bool> user_state(const Ref& ref,bool value){
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<bool>::fail("Invalid Emby item identity.");
+        return mutate(value?"POST":"DELETE",user_path()+"/PlayedItems/"+ref.id);
+    }
+    util::Result<std::vector<MediaItem>> queue(const Ref& series,net::Cancelled cancel){
+        using R=util::Result<std::vector<MediaItem>>;
+        if(!owns(series,Resource::Item)||!safe_id(series.id))return R::fail("Invalid series.");
+        std::vector<MediaItem> out;std::unordered_set<std::string> seen;
+        for(int page_no=0;page_no<101;++page_no){
+            if(cancel&&cancel())return R::fail("Cancelled.");
+            auto j=get(user_path()+"/Items",{{"ParentId",series.id},{"Recursive","true"},{"IncludeItemTypes","Episode"},{"StartIndex",std::to_string(out.size())},{"Limit",std::to_string(page_limit)},{"Fields","Overview,ParentId,ProviderIds"},{"EnableUserData","true"}},cancel);
+            if(!j)return R::fail(j.error,j.http_status);const auto& arr=j->get("Items");int total=number(*j,"TotalRecordCount");
+            if(!arr.is_array()||arr.size()>page_limit||!j->get("TotalRecordCount").is_integer()||total>child_limit||out.size()+arr.size()>size_t(total)||(arr.size()==0&&out.size()<size_t(total)))return R::fail("Incomplete Emby episode queue.");
+            for(const auto& row:arr.items()){auto m=parse_item(row,scope_);if(!m||m->type!="episode"||m->grandparent_rating_key!=series.id||!seen.insert(m->rating_key).second)return R::fail("Unexpected Emby episode.");out.push_back(std::move(*m));}
+            if(out.size()==size_t(total)){
+                // Only known episode numbers can establish ordered neighbors.
+                std::erase_if(out,[](const auto& m){return !m.episode_numbers_known;});
+                std::stable_sort(out.begin(),out.end(),[](const auto& a,const auto& b){return std::tie(a.parent_index,a.index)<std::tie(b.parent_index,b.index);});
+                for(size_t i=1;i<out.size();++i)if(out[i-1].parent_index==out[i].parent_index&&out[i-1].index==out[i].index)return R::fail("Ambiguous Emby episode order.");
+                return R::ok(std::move(out));
+            }
+        }return R::fail("Emby episode queue exceeds limit.");
+    }
+    void enqueue(std::shared_ptr<provider::Catalog> self,util::Executor& exec,CheckIn kind,PlaybackReport r,bool retire,std::function<void()> done){
+        {
+            std::lock_guard lock(report_mutex_);
+            if(kind==CheckIn::Progress&&!reports_.empty()&&reports_.back().kind==CheckIn::Progress&&reports_.back().report.play_session_id==r.play_session_id){reports_.back().report=std::move(r);return;}
+            reports_.push_back({kind,std::move(r),retire,std::move(done)});
+            if(report_running_)return;report_running_=true;
+        }
+        exec.submit([this,self=std::move(self)]{
+            for(;;){Job job;{std::lock_guard lock(report_mutex_);if(reports_.empty()){report_running_=false;return;}job=std::move(reports_.front());reports_.pop_front();}
+                report(job.kind,job.report);if(job.retire)stop_encoding(job.report.play_session_id);if(job.done)job.done();
+            }
+        });
+    }
+    std::optional<plex::BifIndex> preview(const Ref& ref,const std::string& source,net::Cancelled cancelled){
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id)||!safe_id(source))return {};
+        net::HttpRequest req;req.url=util::with_query(session_.endpoint+"/Videos/"+ref.id+"/index.bif",{{"Width","320"},{"MediaSourceId",source}});req.headers=artwork_headers();req.follow_redirects=false;req.https_only=session_.endpoint.starts_with("https://");req.timeout_ms=10000;req.max_body_bytes=plex::BifIndex::max_bytes;req.cancelled=std::move(cancelled);
+        auto response=http_.send(req);return response.ok()?plex::BifIndex::parse(std::move(response.body)):std::nullopt;
+    }
     void stop_encoding(const std::string& sid){
         if(!safe_id(sid))return;
         net::HttpRequest req;req.method="DELETE";req.url=util::with_query(session_.endpoint+"/Videos/ActiveEncodings",{{"DeviceId",identity_.client_id},{"PlaySessionId",sid}});req.headers=artwork_headers();req.follow_redirects=false;req.https_only=session_.endpoint.starts_with("https://");req.timeout_ms=5000;req.max_body_bytes=64*1024;http_.send(req);
@@ -236,7 +321,10 @@ public:
         Hub h;h.title="Library";h.identifier="emby.search";h.source=scope_;h.items=std::move(*items);return R::ok({std::move(h)});
     }
     std::string artwork_url(const Ref& ref,const std::string& path,int width,int height)const override{
-        if(!owns(ref,Resource::Item)||!safe_id(ref.id)||!path.starts_with("/Items/"))return {};auto end=path.find('/',7);if(end==path.npos||!safe_id(path.substr(7,end-7)))return {};auto suffix=path.substr(end);if(suffix!="/Images/Primary"&&suffix!="/Images/Backdrop/0")return {};
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id)||!path.starts_with("/Items/"))return {};auto end=path.find('/',7);if(end==path.npos||!safe_id(path.substr(7,end-7)))return {};auto suffix=path.substr(end);if(suffix!="/Images/Primary"&&suffix!="/Images/Backdrop/0"){
+            constexpr std::string_view prefix="/Images/Chapter/";
+            if(!suffix.starts_with(prefix)||path.substr(7,end-7)!=ref.id||!plex::numeric_path_component(std::string_view(suffix).substr(prefix.size())))return {};
+        }
         return util::with_query(session_.endpoint+path,{{"MaxWidth",std::to_string(std::clamp(width,1,1920))},{"MaxHeight",std::to_string(std::clamp(height,1,1080))}});
     }
 };
@@ -252,5 +340,11 @@ util::Result<DirectPlayback> prepare_playback(provider::Catalog& catalog,const p
     return emby->prepare_playback(ref,resume,opt,std::move(cancelled));
 }
 void stop_encoding(provider::Catalog& catalog,const std::string& sid){if(auto* e=dynamic_cast<EmbyCatalog*>(&catalog))e->stop_encoding(sid);}
+void queue_checkin(std::shared_ptr<provider::Catalog> c,util::Executor& exec,CheckIn k,PlaybackReport r,bool retire,std::function<void()> done){if(auto* e=dynamic_cast<EmbyCatalog*>(c.get()))e->enqueue(std::move(c),exec,k,std::move(r),retire,std::move(done));else if(done)done();}
+std::optional<plex::BifIndex> preview_index(provider::Catalog& c,const provider::Ref& ref,const std::string& source,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->preview(ref,source,std::move(cancel));return {};}
+util::Result<bool> report_playback(provider::Catalog& c,CheckIn k,const PlaybackReport& r){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->report(k,r);return util::Result<bool>::fail("Not an Emby connection.");}
+util::Result<bool> set_watched(provider::Catalog& c,const provider::Ref& ref,bool b){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->user_state(ref,b);return util::Result<bool>::fail("Not an Emby connection.");}
+util::Result<std::vector<provider::MediaItem>> episode_queue(provider::Catalog& c,const provider::Ref& ref,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->queue(ref,std::move(cancel));return util::Result<std::vector<provider::MediaItem>>::fail("Not an Emby connection.");}
+
 std::shared_ptr<provider::Catalog> connection(net::IHttpClient& http,const plex::ClientIdentity& id,const Session& s){return s.valid()?std::make_shared<EmbyCatalog>(http,id,s):nullptr;}
 }

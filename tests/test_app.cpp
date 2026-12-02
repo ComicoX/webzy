@@ -1554,6 +1554,40 @@ void test_emby_standalone_playback_settings(){
     CHECK(t.player.loads==loads&&t.shows("Playback failed"),"failed Emby negotiation does not launch a different provider");
     c.nav.pop();t.tick();verify_em(first);
 }
+void test_emby_lifecycle_chapters(){
+    Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
+    const emby::Session session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    c.emby_profiles.put(session,true);c.emby_profiles.standalone_selected=session.scope().key();c.emby_profiles.save(t.storage);
+    t.http.on("POST","/Sessions/Playing",204,"");
+    t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":1200000000},"Chapters":[{"Name":"Opening","StartPositionTicks":0,"ImageTag":"c0"},{"Name":"Journey","StartPositionTicks":2000000000,"ImageTag":"c1"},{"Name":"Arrival","StartPositionTicks":3000000000,"ImageTag":"c2"},{"Name":"Intro marker","MarkerType":"IntroStart","StartPositionTicks":300000000}]})");
+    t.http.on("GET","/Videos/101/index.bif",200,test_bif({0,20,40,120,150,200,300}));
+    t.http.on("POST","/PlayedItems/101",200,"{}");t.http.on("DELETE","/PlayedItems/101",204,"");
+    t.app->start();for(int i=0;i<5;++i)t.tick();auto cat=c.catalog(provider::Kind::Emby);if(!cat){CHECK(false,"Emby lifecycle catalog");return;}
+    const provider::Ref ref{session.scope(),provider::Resource::Item,"101"};
+    CHECK(emby::set_watched(*cat,ref,true)&&emby::set_watched(*cat,ref,false),"Emby watched mutations use selected account");
+    auto foreign=ref;foreign.scope.user="guest";CHECK(!emby::set_watched(*cat,foreign,true),"foreign watched mutation rejected");
+    c.nav.push(screens::emby_player(c,ref,true));for(int i=0;i<3;++i)t.tick();
+    auto reports=[&](const std::string& path){std::vector<util::Json> out;for(const auto& req:t.http.log)if(req.url.ends_with(path)){auto j=util::parse_json(req.body);if(j)out.push_back(*j);CHECK(req.method=="POST"&&FakeHttp::header(req,"X-Emby-Token")==session.token&&!req.follow_redirects,"scoped lifecycle request");}return out;};
+    auto starts=reports("/Sessions/Playing");CHECK(starts.size()==1&&starts[0].get("PositionTicks").as_int()==1200000000&&starts[0].get("PlaySessionId").as_string()=="play-movie","Emby start uses actual resume and session identity");
+    t.tick(10000);auto progress=reports("/Sessions/Playing/Progress");CHECK(!progress.empty()&&progress.back().get("PositionTicks").as_int()==1300000000,"Emby heartbeat reports elapsed position");
+    t.key(Key::PlayPause);progress=reports("/Sessions/Playing/Progress");CHECK(!progress.empty()&&progress.back().get("IsPaused").as_bool(),"Emby pause reported immediately");
+    t.key(Key::Up);t.app->on_key_down(Key::Right,false);for(int i=0;i<4;++i){t.frame();t.tick();}t.frame();
+    CHECK(t.player.seek_calls==0&&t.http.count("/Videos/101/index.bif")==1,"Emby preview fetched once without seeking");
+    for(const auto& req:t.http.log)if(req.url.find("/index.bif")!=std::string::npos)CHECK(req.url.find("Width=320")!=std::string::npos&&FakeHttp::header(req,"X-Emby-Token")==session.token&&!req.follow_redirects,"authenticated bounded Emby BIF");
+    t.app->on_key_up(Key::Right);t.tick();CHECK(t.player.seek_calls==1,"Emby seek commits on release");
+    t.key(Key::Down);t.key(Key::Down);CHECK(t.shows("Journey")&&!t.shows("Intro marker"),"Emby chapter shelf excludes nonchapter markers");
+    t.key(Key::Right);t.key(Key::Ok);CHECK(t.player.position_ms()==200000,"Emby chapter seeks to actual timestamp");
+    auto last=t.player.position_ms();c.nav.pop();t.tick();auto stops=reports("/Sessions/Playing/Stopped");CHECK(stops.size()==1&&stops[0].get("PositionTicks").as_int()==last*10000&&stops[0].get("ItemId").as_string()=="101","Emby stop reports final confirmed position once");
+    t.http.on("GET","ParentId=200&Recursive=true",200,R"({"Items":[{"Id":"203","Type":"Episode","Name":"Next season","IndexNumber":1,"ParentIndexNumber":2,"SeriesId":"200","SeriesName":"Emby Show"},{"Id":"202","Type":"Episode","Name":"Pilot","IndexNumber":1,"ParentIndexNumber":1,"SeriesId":"200","SeriesName":"Emby Show"}],"TotalRecordCount":2})");
+    t.http.on("GET","/emby/Users/emby-user/Items/203",200,R"({"Id":"203","Type":"Episode","Name":"Next season","IndexNumber":1,"ParentIndexNumber":2,"SeriesId":"200","SeriesName":"Emby Show"})");
+    t.http.on("GET","/emby/Items/203/PlaybackInfo",200,R"({"PlaySessionId":"play-next","MediaSources":[{"Id":"next-source","Protocol":"File","Container":"mp4","SupportsDirectPlay":true,"RunTimeTicks":60000000000}]})");
+    c.settings.autoplay_next=true;c.settings.autoplay_countdown=5;c.nav.push(screens::emby_player(c,{session.scope(),provider::Resource::Item,"202"},false));for(int i=0;i<4;++i)t.tick();
+    t.tick(6000000);CHECK(t.shows("UP NEXT")&&t.shows("Next season"),"Emby autoplay advances across seasons");t.key(Key::Ok);for(int i=0;i<3;++i)t.tick();
+    CHECK(t.player.last_url.find("/Videos/203/")!=std::string::npos&&t.player.position_ms()==0,"Emby next episode starts from zero without Plex");
+    c.nav.pop();t.tick();
+    size_t stop_at=0,start_at=0;for(size_t i=0;i<t.http.log.size();++i){const auto& req=t.http.log[i];if(req.url.ends_with("/Sessions/Playing/Stopped")&&req.body.find("play-episode")!=std::string::npos)stop_at=i;if(req.url.ends_with("/Sessions/Playing")&&req.body.find("play-next")!=std::string::npos)start_at=i;}
+    CHECK(stop_at>0&&start_at>stop_at,"outgoing Emby stop precedes next session start");
+}
 void test_unified_provider_home_search(){
     const auto s=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
     auto fixture=[](Rig& t){
@@ -3200,6 +3234,7 @@ void run_app_tests() {
     test_emby_library();
     test_emby_stream_controls();
     test_emby_standalone_playback_settings();
+    test_emby_lifecycle_chapters();
     test_unified_provider_home_search();
     test_emby_setup_and_connection_policy();
     test_emby_profile_matching();

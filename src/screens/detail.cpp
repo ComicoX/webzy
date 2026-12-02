@@ -62,6 +62,7 @@ std::vector<DetailScreen::Button> DetailScreen::buttons() const {
                 b.push_back({"Resume from "+util::format_clock(item_.view_offset_ms),item_.view_offset_ms,false});
                 b.push_back({"Start over",0,false});
             }else b.push_back({"Play",0,false});
+            if(loaded_)b.push_back({item_.watched()?"Mark unwatched":"Mark watched",0,true});
         }
         return b;
     }
@@ -547,6 +548,16 @@ void DetailScreen::toggle_watched(bool season) {
 }
 void DetailScreen::apply_watched(plex::MediaItem target){
     if(watched_busy_)return;
+    if(emby_detail()){
+        auto catalog=ctx_.providers.find(target.source);if(!catalog||!catalog->owns(target.ref(),provider::Resource::Item))return;
+        watched_busy_=true;const auto ref=target.ref();const bool watched=!target.watched();
+        ctx_.exec.async<util::Result<bool>>([catalog,ref,watched]{return emby::set_watched(*catalog,ref,watched);},[this,catalog,ref,watched](auto r){
+            watched_busy_=false;if(!ctx_.providers.current(catalog))return;if(!r){error_="Could not update watched state: "+r.error;return;}error_.clear();
+            auto update=[&](plex::MediaItem& e){if(e.ref()==ref){e.view_offset_ms=0;e.view_count=watched?1:0;}};
+            update(item_);for(auto& e:children_)update(e);for(auto& e:episodes_)update(e);
+            if(tv_view_)load_emby_episode();else load();
+        },life_);return;
+    }
     watched_busy_=true;++season_generation_;auto srv=ctx_.server;const auto key=target.rating_key;const bool was_watched=target.watched();
     ctx_.exec.async<util::Result<bool>>([srv,key,was_watched]{return was_watched?srv->mark_unwatched(key):srv->mark_watched(key);},[this,target,was_watched](auto r){
         watched_busy_=false;

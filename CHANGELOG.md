@@ -2,7 +2,8 @@
 
 ## 1.0.6
 
-- Added Emby playback.
+- Added Emby playback progress, watched status, episode queues, autoplay, chapters and seek previews.
+- Added Emby Direct Play, transcoding and track selection.
 - Consistent TV audio across playback qualities
 - Unified Plex and Emby Home and search.
 - Added Emby library browsing, merged Plex/Emby video libraries and playback source preference.
