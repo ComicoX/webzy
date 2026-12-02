@@ -15,9 +15,8 @@ jobs:
       - name: Validate private TLS dependency staging
         run: python3 tests/test_tls_staging.py
       - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk fontconfig libavformat-dev libavcodec-dev libswresample-dev libavutil-dev ffmpeg xvfb xauth
+        timeout-minutes: 12
+        run: ./scripts/ci-linux-deps.sh ci
       - name: Build and test
         run: ./scripts/dev-desktop.sh test
       - name: Unicode font coverage
