@@ -57,7 +57,12 @@ const plex::MediaItem* DetailScreen::selected_overview_season() const {
 std::vector<DetailScreen::Button> DetailScreen::buttons() const {
     std::vector<Button> b;
     if(emby_detail()){
-        if(item_.playable())b.push_back({"Play",0,false});
+        if(item_.playable()){
+            if(item_.view_offset_ms>0&&(item_.duration_ms==0||item_.view_offset_ms<item_.duration_ms)){
+                b.push_back({"Resume from "+util::format_clock(item_.view_offset_ms),item_.view_offset_ms,false});
+                b.push_back({"Start over",0,false});
+            }else b.push_back({"Play",0,false});
+        }
         return b;
     }
     if (!item_.playable()) {
@@ -433,7 +438,7 @@ void DetailScreen::select_episode(int index){
         if(in_children_&&shelf_!=0){if(shelf_count()==0)select_shelf(0);else kids_.set_count(shelf_count());}
         for(auto& e:children_)if(e.rating_key==item_.rating_key)e=item_;
         for(auto& e:episodes_)if(e.rating_key==item_.rating_key)e=item_;
-        if(pending_play_){const auto start=pending_primary_&&!buttons().empty()?buttons().front().start_ms:*pending_play_;pending_play_.reset();play_selected(start);}
+        if(pending_play_){const auto start=pending_primary_&&!buttons().empty()?buttons().front().start_ms:*pending_play_;pending_play_.reset();play_selected(start,pending_primary_);}
     },life_);
 }
 void DetailScreen::load() {
@@ -566,7 +571,14 @@ void DetailScreen::refresh_seasons(){
     },life_);
 }
 void DetailScreen::play_selected(int64_t start,bool primary){
-    if(emby_detail()){hint_="Emby playback is not available yet.";return;}
+    if(emby_detail()){
+        if(!item_.playable())return;
+        if(!ctx_.providers.find(item_.source)){error_="Emby connection unavailable";return;}
+        if(ctx_.watch&&ctx_.watch->active()){error_="Watch Together requires Plex playback";return;}
+        if(!loaded_){hint_="Still loading, try again in a moment";return;}
+        hint_.clear();error_.clear();ctx_.nav.push(emby_player(ctx_,item_.ref(),primary||start>0));return;
+    }
+    source_resume_=primary||start>0;
     if(!loaded_){if(tv_view_&&!error_.empty())return;if(tv_view_){pending_play_=start;pending_primary_=primary;hint_="Loading episode…";}else hint_="Still loading, try again in a moment";return;}
     if(item_.type=="episode"&&item_.rating_key==episode_alternate_key_&&episode_alternate_&&ctx_.providers.find(episode_alternate_->scope)&&ctx_.settings.shared_content_preference!=1&&(!ctx_.watch||!ctx_.watch->active())){offer_sources(start,*episode_alternate_);return;}
     auto catalog=alternate_?ctx_.providers.find(alternate_->scope):nullptr;
@@ -591,9 +603,10 @@ void DetailScreen::offer_sources(int64_t start,const provider::Ref& alternate){
 }
 void DetailScreen::choose_source(int value){
     const bool emby_available=play_alternate_&&play_catalog_&&ctx_.providers.current(play_catalog_)&&play_catalog_->owns(*play_alternate_,provider::Resource::Item);
+    auto selected=play_alternate_;
     play_catalog_.reset();play_alternate_.reset();
     if(value==1){play_plex(source_start_);return;}
-    if(value==2){error_=emby_available?"Emby playback is not available yet.":"Emby connection unavailable";hint_.clear();}
+    if(value==2){hint_.clear();if(!emby_available){error_="Emby connection unavailable";return;}error_.clear();ctx_.nav.push(emby_player(ctx_,*selected,source_resume_));}
 }
 void DetailScreen::play_plex(int64_t start){
     if(!ctx_.accepts_plex(item_.source))return;
@@ -830,7 +843,7 @@ void DetailScreen::draw(IRenderer& r) {
     }
     if (!loaded_ && error_.empty() && (!tv_view_||!children_.empty())) r.draw_text("Loading...", x, posterY + posterH - 115, 24, theme::kTextDim);
     if (!error_.empty()) r.draw_text(error_, x, tv_view_?posterY+posterH-120:posterY+posterH+10, 24, theme::kAccent, Align::Left, w);
-    else if(emby_detail()&&item_.playable()&&hint_.empty())r.draw_text("Emby playback is not available yet.",x,tv_view_?posterY+posterH-120:posterY+posterH+10,24,theme::kTextDim,Align::Left,w);
+
     else if (!hint_.empty()) r.draw_text(hint_, x, tv_view_?posterY+posterH-120:posterY+posterH+10, 24, theme::kTextDim, Align::Left, w);
 
     if(episode_layout){

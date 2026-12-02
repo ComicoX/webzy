@@ -4,6 +4,7 @@
 #include <unordered_set>
 #include <limits>
 #include <ctime>
+#include <random>
 
 namespace emby {
 namespace {
@@ -100,6 +101,38 @@ public:
     util::Result<MediaItem> item(const Ref& ref,net::Cancelled cancel)override{
         if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");auto j=get(user_path()+"/Items/"+ref.id,{},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");return util::Result<MediaItem>::ok(std::move(*m));
     }
+    util::Result<DirectPlayback> prepare_direct(const Ref& ref,bool resume,net::Cancelled cancel){
+        using R=util::Result<DirectPlayback>;
+        auto metadata=item(ref,cancel);
+        if(!metadata)return R::fail(metadata.error,metadata.http_status);
+        if(metadata->type!="movie"&&metadata->type!="episode")return R::fail("This Emby item is not a video.");
+        if(cancel&&cancel())return R::fail("Cancelled.");
+        auto info=get("/Items/"+ref.id+"/PlaybackInfo",{{"UserId",session_.user_id}},cancel);
+        if(!info)return R::fail(info.error,info.http_status);
+        if(!info->get("ErrorCode").is_null())return R::fail("Emby denied playback or has no compatible stream.");
+        const auto& sources=info->get("MediaSources");
+        if(!sources.is_array()||sources.size()>128)return R::fail("Invalid Emby playback information.");
+        auto sid=text(*info,"PlaySessionId");
+        if(sid.empty()){std::random_device random;for(int i=0;i<32;++i)sid+="0123456789abcdef"[random()&15];}
+        if(!safe_id(sid))return R::fail("Invalid Emby playback session.");
+        for(const auto& media:sources.items()){
+            auto id=text(media,"Id");auto protocol=text(media,"Protocol");auto container=util::lowercase_trimmed(text(media,"Container"));
+            // File streams only: do not use arbitrary DirectStreamUrl, Path, headers,
+            // external playlists, live sources, or opening/closing tokens.
+            if(!safe_id(id)||(!protocol.empty()&&protocol!="File")||media.get("IsRemote").as_bool()||media.get("RequiresOpening").as_bool()||media.get("RequiresClosing").as_bool()||media.get("IsInfiniteStream").as_bool()||media.get("RequiredHttpHeaders").size())continue;
+            if(!media.get("SupportsDirectStream").as_bool()&&!media.get("SupportsDirectPlay").as_bool())continue;
+            if(container!="mkv"&&container!="mp4"&&container!="mov"&&container!="m4v"&&container!="webm"&&container!="ts"&&container!="mpegts"&&container!="m2ts"&&container!="avi"&&container!="asf"&&container!="wmv"&&container!="mpeg"&&container!="mpg")continue;
+            const auto source_item=text(media,"ItemId"),source_server=text(media,"ServerId");
+            if((!source_item.empty()&&source_item!=ref.id)||(!source_server.empty()&&source_server!=scope_.server))continue;
+            DirectPlayback out;out.item=std::move(*metadata);out.media_source_id=id;out.play_session_id=sid;
+            auto duration=ticks(media,"RunTimeTicks");if(!duration)duration=out.item.duration_ms;
+            auto start=resume?out.item.view_offset_ms:0;
+            if(duration>0&&start>=duration)start=0;
+            out.source={util::with_query(session_.endpoint+"/Videos/"+ref.id+"/stream",{{"Static","true"},{"MediaSourceId",id},{"PlaySessionId",sid},{"DeviceId",identity_.client_id},{"api_key",session_.token}}),start,duration};
+            return R::ok(std::move(out));
+        }
+        return R::fail("No compatible original Emby file. Transcoding is not supported yet.");
+    }
     util::Result<std::vector<MediaItem>> child_items(const Ref& ref,net::Cancelled cancel)override{
         std::vector<MediaItem> out;std::unordered_set<std::string> seen;
         for(int i=0;i<101;++i){if(cancel&&cancel())return util::Result<std::vector<MediaItem>>::fail("Cancelled.");auto p=page(ref,int(out.size()),page_limit,true,{},cancel);if(!p)return util::Result<std::vector<MediaItem>>::fail(p.error,p.http_status);if(p->total>child_limit)return util::Result<std::vector<MediaItem>>::fail("Emby season or series exceeds browsing limit.");for(auto& m:p->items){if(!seen.insert(m.rating_key).second)return util::Result<std::vector<MediaItem>>::fail("Emby returned repeated items.");out.push_back(std::move(m));}if(int(out.size())>=p->total){
@@ -153,6 +186,11 @@ public:
         return util::with_query(session_.endpoint+path,{{"MaxWidth",std::to_string(std::clamp(width,1,1920))},{"MaxHeight",std::to_string(std::clamp(height,1,1080))}});
     }
 };
+}
+util::Result<DirectPlayback> prepare_direct(provider::Catalog& catalog,const provider::Ref& ref,bool resume,net::Cancelled cancelled){
+    auto* emby=dynamic_cast<EmbyCatalog*>(&catalog);
+    if(!emby||!catalog.owns(ref,provider::Resource::Item))return util::Result<DirectPlayback>::fail("Invalid Emby playback connection.");
+    return emby->prepare_direct(ref,resume,std::move(cancelled));
 }
 std::shared_ptr<provider::Catalog> connection(net::IHttpClient& http,const plex::ClientIdentity& id,const Session& s){return s.valid()?std::make_shared<EmbyCatalog>(http,id,s):nullptr;}
 }

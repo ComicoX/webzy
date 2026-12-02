@@ -30,9 +30,9 @@ public:
     void down(){if(focus<0)focus=Play;}
     void move(int dir,bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool chapters=false,bool timer=false){focus=std::clamp(focus+dir,0,int(actions(room,guide,previous,next,queue,chapters,timer).size())-1);}
     bool hit(int id,bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool chapters=false,bool timer=false){if(id<HitBase||id>=HitBase+int(actions(room,guide,previous,next,queue,chapters,timer).size()))return false;focus=id-HitBase;hidden=false;return true;}
-    void draw(IRenderer& r,bool paused,bool room,const std::function<void(Rect,int)>& hit,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool playlist=false,bool chapters=false,int y=985,bool timer=false) const {
+    void draw(IRenderer& r,bool paused,bool room,const std::function<void(Rect,int)>& hit,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool playlist=false,bool chapters=false,int y=985,bool timer=false,bool basic=false) const {
         const char* labels[]={paused?"Play":"Pause","Subtitles","Audio","Quality","Info","Room","Guide",playlist?"Previous item":"Previous episode",playlist?"Next item":"Next episode","Play queue","Record","Chapters","Sleep timer"};
-        auto a=actions(room,guide,previous,next,queue,chapters,timer);int count=int(a.size()), gap=14;
+        auto a=basic?std::vector<int>{Play,Info}:actions(room,guide,previous,next,queue,chapters,timer);int count=int(a.size()), gap=14;
         int expanded=focus>=0&&focus<count&&(a[focus]==Previous||a[focus]==Next||a[focus]==Queue||a[focus]==Timer)?320:212;
         int x=(kScreenW-count*72-(count-1)*gap-(focus>=0?expanded-72:0))/2;
         for(int i=0;i<count;++i){

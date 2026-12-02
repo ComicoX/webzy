@@ -6,7 +6,7 @@
 namespace media {
 // TV-only reference gain: +12 dB, bounded by the PCM peak limiter.
 inline constexpr int kMaxPcmGain=800;
-inline int native_audio_gain(int percent) { return 400+(std::clamp(percent,100,400)-100)*4/3; }
+inline int native_audio_gain(int percent) { return 2*std::clamp(percent,100,400); }
 // S16LE stereo samples. Apply linear gain below a soft knee; compress louder peaks
 // monotonically into the available headroom. No gain at unity. No integer overflow.
 inline void apply_pcm_gain(std::vector<unsigned char>& bytes, int percent) {

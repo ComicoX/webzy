@@ -28,6 +28,10 @@ void redact_param(std::string& s, const std::string& key) {
 
 std::string redact_secrets(std::string s) {
     redact_param(s, "X-Plex-Token=");
+    redact_param(s, "api_key=");
+    redact_param(s, "ApiKey=");
+    redact_param(s, "X-Emby-Token=");
+    redact_param(s, "X-Emby-Token: ");
     redact_param(s, "pin=");
     redact_param(s, "X-Plex-Token: ");
     redact_param(s, "authToken\":\"");

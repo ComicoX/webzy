@@ -29,6 +29,9 @@ namespace screens {
 using ui::AppContext;
 using ui::Key;
 
+// Emby original-file playback uses the same native/desktop engine and controls.
+std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume);
+
 // Shared text helpers for cards and lists.
 std::string item_title(const plex::MediaItem& it);
 std::string item_subtitle(const plex::MediaItem& it);
@@ -360,6 +363,7 @@ private:
     std::string episode_alternate_key_;
     std::shared_ptr<provider::Catalog> play_catalog_;
     int64_t source_start_=0;
+    bool source_resume_=true;
     bool source_checking_=false;
     unsigned source_generation_=0;
     void refresh_seasons();

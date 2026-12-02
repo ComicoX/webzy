@@ -21,7 +21,7 @@ void retain_preview(provider::MediaItem& fresh,const provider::MediaItem& old){
 }
 }
 // Emby uses the same detail, shelf and episode-browser presentation as Plex.
-// This loader is read-only until Emby playback and user-state support land.
+// User-state mutations remain separate from library browsing.
 void DetailScreen::load_emby(){
     if(emby_loading_)return;
     auto catalog=ctx_.providers.find(item_.source);if(!catalog)return;

@@ -193,7 +193,7 @@ void run_plex_tests() {
     // Native PCM gain is exercised as a pure helper, without claiming FFmpeg/TV playback.
     {
         std::vector<unsigned char> pcm={0x10,0x27,0xf0,0xd8,0xff,0x7f,0x00,0x80,0x00,0x00};
-        CHECK(media::native_audio_gain(100)==400&&media::native_audio_gain(250)==600&&media::native_audio_gain(400)==800,"TV gain is louder at 100% and increases to the existing cap");
+        CHECK(media::native_audio_gain(100)==200&&media::native_audio_gain(250)==500&&media::native_audio_gain(400)==800,"TV PCM gain doubles the selected boost");
         auto original=pcm;media::apply_pcm_gain(pcm,100);CHECK(pcm==original,"unity PCM gain preserves samples exactly");
         media::apply_pcm_gain(pcm,150);
         auto sample=[&](int i){int n=int(pcm[2*i])|(int(pcm[2*i+1])<<8);return n>=32768?n-65536:n;};
@@ -202,7 +202,8 @@ void run_plex_tests() {
         CHECK(sample(4)==0,"PCM boost preserves silence");
         pcm={0xe8,0x03};media::apply_pcm_gain(pcm,400);CHECK(sample(0)==4000,"400% boosts quiet PCM fourfold");
         pcm={0xe8,0x03};media::apply_pcm_gain(pcm,media::native_audio_gain(400));CHECK(sample(0)==8000,"maximum native setting boosts quiet samples eightfold");
-        CHECK(media::native_audio_gain(-1)==400&&media::native_audio_gain(999)==800,"native gain clamps out-of-range settings");
+        pcm={0xe8,0x03};media::apply_pcm_gain(pcm,media::native_audio_gain(100));CHECK(sample(0)==2000,"default TV setting doubles quiet samples");
+        CHECK(media::native_audio_gain(-1)==200&&media::native_audio_gain(999)==800,"native gain clamps out-of-range settings");
     }
     {
         auto metadata=util::parse_json(R"({"ratingKey":"7","type":"movie","lastViewedAt":44,"Role":[{"id":12,"tag":"A Person","role":"Lead","thumb":"/photo/12"}],"Director":{"id":"13","tag":"A Director"},"Extras":{"Metadata":{"ratingKey":"8","type":"clip","title":"Trailer"}}})");

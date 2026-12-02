@@ -1022,9 +1022,9 @@ void test_audio_boost_dropdown(){
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Back);
     CHECK(app::load_settings(t.storage).audio_boost==150,"Back cancels uncommitted boost selection");
     t.key(Key::Down);CHECK(t.shows("Allow app audio downmix"),"audio settings expose downmix toggle");
-    CHECK(t.shows_part("On uses mpv")&&!t.shows_part("On allows stereo PCM"),"desktop audio settings describe desktop only");
+    CHECK(t.shows_part("On uses mpv")&&!t.shows_part("On uses stereo PCM"),"desktop audio settings describe desktop only");
     ctx.identity.platform="webOS";
-    CHECK(t.shows_part("On allows stereo PCM")&&!t.shows_part("On uses mpv"),"TV audio settings describe TV only");
+    CHECK(t.shows_part("On uses stereo PCM")&&!t.shows_part("On uses mpv"),"TV audio settings describe TV only");
     ctx.identity.platform="Linux";
     t.key(Key::Ok);CHECK(!app::load_settings(t.storage).allow_audio_downmix,"downmix toggle persists off");
     t.key(Key::Ok);CHECK(app::load_settings(t.storage).allow_audio_downmix,"downmix toggle persists on");
@@ -1382,6 +1382,8 @@ void emby_library_fixture(Rig& t){
     t.http.on("GET","ParentId=201&",200,R"({"Items":[{"Id":"202","Type":"Episode","Name":"Pilot","IndexNumber":1,"ParentIndexNumber":1,"SeriesId":"200","SeriesName":"Emby Show","SeasonId":"201","UserData":{"Played":true}}],"TotalRecordCount":1})");
     t.http.on("GET","/emby/Users/emby-user/Items/202",200,R"({"Id":"202","Type":"Episode","Name":"Pilot","Overview":"Episode synopsis","IndexNumber":1,"ParentIndexNumber":1,"SeriesId":"200","SeriesName":"Emby Show","SeasonId":"201","UserData":{"Played":true}})");
     t.http.on("GET","/emby/Items/101/Images/",200,"IMG");
+    t.http.on("GET","/emby/Items/101/PlaybackInfo",200,R"({"PlaySessionId":"play-movie","MediaSources":[{"Id":"movie-source","Protocol":"File","Container":"mkv","SupportsDirectStream":true,"RunTimeTicks":72000000000,"Path":"/private/movies/alpha.mkv","DirectStreamUrl":"https://untrusted.example/stream"}]})");
+    t.http.on("GET","/emby/Items/202/PlaybackInfo",200,R"({"PlaySessionId":"play-episode","MediaSources":[{"Id":"episode-source","Protocol":"File","Container":"mp4","SupportsDirectPlay":true,"RunTimeTicks":60000000000}]})");
 }
 void open_home_destination(Rig& t,const std::string& title){
     t.frame();t.app->on_pointer_click(100,65);t.tick();t.frame();
@@ -1414,10 +1416,25 @@ void test_emby_library(){
     if(page&&!page->items.empty()) {auto item=page->items[0];CHECK(cat->artwork_url(item.ref(),"https://evil.example/x",10,10).empty()&&cat->artwork_url(item.ref(),"/Items/101/Images/Primary?api_key=evil",10,10).empty(),"artwork rejects arbitrary destinations and query strings");}
     open_home_destination(t,"Movies");CHECK(t.shows("Emby Alpha"),"shared library grid renders Emby title");t.tick();t.frame();t.tick();t.frame();
     bool art=false;for(const auto& req:t.http.log)if(req.url.find("/emby/Items/101/Images/")!=std::string::npos)art=FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects&&req.https_only&&req.url.find("emby-token")==std::string::npos;CHECK(art,"Emby artwork uses scoped token header without redirect or URL token");
-    t.key(Key::Ok);t.tick();CHECK(t.shows("Movie synopsis")&&t.shows_part("Actor A")&&t.shows("Emby playback is not available yet."),"movie details hydrated with cast and no playback");
-    t.key(Key::Ok);CHECK(t.player.loads==0&&t.http.count("/library/metadata/101")==0,"Emby title never enters Plex playback or metadata");
-    t.key(Key::Back);t.key(Key::Back);t.tick();open_home_destination(t,"TV Shows");CHECK(t.shows("Emby Show"),"series library browse");t.key(Key::Ok);t.tick();CHECK(t.shows("Season 1"),"series seasons visible");t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();CHECK(t.shows("Pilot")&&t.shows("Episode synopsis"),"shared episode browser hydrates selected episode");t.frame();CHECK(t.r.green_badges>0,"episode watched indicator displayed");t.key(Key::Ok);CHECK(t.player.loads==0,"Emby episode playback remains disabled");
-    c.providers.disconnect(provider::Kind::Emby);t.frame();CHECK(t.shows("Item connection unavailable")&&!t.shows("Episode synopsis"),"revoked connection hides old detail immediately");
+    t.key(Key::Ok);t.tick();CHECK(t.shows("Movie synopsis")&&t.shows_part("Actor A")&&t.shows("Resume from 2:00"),"movie details hydrated with cast and resume");
+    t.key(Key::Ok);t.tick();CHECK(t.player.loads==1&&t.player.state()==webzy::PlaybackState::Playing&&t.player.position_ms()==120000&&t.player.last_url.starts_with(s.endpoint+"/Videos/101/stream?")&&t.player.last_url.find("MediaSourceId=movie-source")!=std::string::npos&&t.player.last_url.find("Static=true")!=std::string::npos&&t.player.last_url.find("api_key=emby-token")!=std::string::npos&&t.http.count("/library/metadata/101")==0,"Emby resumes original file on its own server");
+    t.key(Key::PlayPause);CHECK(t.player.state()==webzy::PlaybackState::Paused,"Emby pause");
+    t.app->on_key_down(Key::Right,false);CHECK(t.player.seek_calls==0,"Emby seek preview does not seek before release");t.app->on_key_up(Key::Right);CHECK(t.player.seek_calls==1&&t.player.position_ms()==150000,"Emby seek commits on release");
+    t.key(Key::PlayPause);CHECK(t.player.state()==webzy::PlaybackState::Playing,"Emby resume playback");
+    t.key(Key::Back);CHECK(t.player.state()==webzy::PlaybackState::Idle,"Emby Back stops the engine");
+    // Queue a preparation but leave before the executor delivers it.
+    t.app->on_key(Key::Ok);t.app->on_key(Key::Back);t.tick();CHECK(t.player.loads==1&&t.player.state()==webzy::PlaybackState::Idle,"cancelled Emby launch cannot load a late result");
+    t.tick();
+    t.key(Key::Right);t.key(Key::Ok);t.tick();CHECK(t.player.loads==2&&t.player.position_ms()==0,"Emby Start over uses zero");t.key(Key::Back);
+    for(const auto& req:t.http.log)if(req.url.find("/PlaybackInfo")!=std::string::npos)CHECK(FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects&&req.https_only&&req.url.find("emby-token")==std::string::npos,"Emby playback info uses authenticated same-origin request");
+    t.key(Key::Back);t.key(Key::Back);t.tick();open_home_destination(t,"TV Shows");CHECK(t.shows("Emby Show"),"series library browse");t.key(Key::Ok);t.tick();CHECK(t.shows("Season 1"),"series seasons visible");t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();CHECK(t.shows("Pilot")&&t.shows("Episode synopsis"),"shared episode browser hydrates selected episode");t.frame();CHECK(t.r.green_badges>0,"episode watched indicator displayed");t.key(Key::Ok);t.tick();CHECK(t.player.loads==3&&t.player.last_url.find("/Videos/202/stream?")!=std::string::npos,"Emby episode starts with its scoped source");
+    c.providers.disconnect(provider::Kind::Emby);t.tick();CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.shows("Playback failed"),"disconnect stops active Emby playback");t.key(Key::Back);t.frame();CHECK(t.shows("Item connection unavailable")&&!t.shows("Episode synopsis"),"revoked connection hides old detail immediately");
+    // Refuse stale/foreign references and incompatible media before engine load.
+    const auto calls=t.http.log.size();auto foreign=provider::Ref{s.scope(),provider::Resource::Item,"101"};foreign.scope.user="guest";
+    CHECK(!emby::prepare_direct(*cat,foreign,true)&&t.http.log.size()==calls,"foreign playback reference rejected before network");
+    t.http.on("GET","/emby/Items/101/PlaybackInfo",200,R"({"MediaSources":[{"Id":"remote-source","Protocol":"Http","Container":"mkv","SupportsDirectStream":true,"IsRemote":true,"DirectStreamUrl":"https://untrusted.example/video"}]})");
+    CHECK(!emby::prepare_direct(*cat,{s.scope(),provider::Resource::Item,"101"},true),"remote media source not opened from server-provided URL");
+    c.nav.push(screens::emby_player(c,{s.scope(),provider::Resource::Item,"101"},true));t.tick();CHECK(t.player.loads==3&&t.shows("Playback failed"),"revoked connection cannot start playback");t.key(Key::Back);
     // A paged library advances by actual returned item count and never conflates
     // two providers with identical IDs. Server-side filters are explicitly mapped.
     t.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","Name":"First"}],"TotalRecordCount":2})");
@@ -1433,8 +1450,10 @@ void test_emby_library(){
     mixed.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","Name":"Emby Alpha","ProviderIds":{"Imdb":"tt123"}},{"Id":"102","Type":"Movie","Name":"Only Emby","ProviderIds":{"Tmdb":"995"}}],"TotalRecordCount":2})");
     open_home_destination(mixed,"Movies");CHECK(mixed.shows("Alpha")&&mixed.shows("Beta")&&mixed.shows("Only Emby")&&!mixed.shows("Emby Alpha"),"merged grid keeps Plex metadata and distinct scoped local IDs");
     mixed.key(Key::Ok);mixed.tick();mixed.key(Key::Ok);mixed.tick();CHECK(mixed.shows("Play from")&&mixed.shows_part("Plex")&&mixed.shows_part("Emby"),"Ask offers both playback sources");
-    mixed.key(Key::Down);mixed.key(Key::Ok);CHECK(mixed.shows("Emby playback is not available yet.")&&mixed.player.loads==0,"choosing Emby never silently plays Plex");
-    mc.settings.shared_content_preference=2;mc.save_settings();CHECK(app::load_settings(mixed.storage).shared_content_preference==2,"source preference persists");mixed.key(Key::Ok);CHECK(mixed.shows("Emby playback is not available yet.")&&mixed.player.loads==0,"Emby preference selects Emby");
+    mixed.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":3100000000}})");
+    mixed.key(Key::Down);mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==1&&mixed.player.last_url.starts_with(s.endpoint+"/Videos/101/")&&mixed.player.position_ms()==310000,"choosing Emby uses Emby resume, not Plex");mixed.key(Key::Back);mixed.tick();
+    mc.settings.shared_content_preference=2;mc.save_settings();CHECK(app::load_settings(mixed.storage).shared_content_preference==2,"source preference persists");mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==2&&mixed.player.last_url.starts_with(s.endpoint+"/Videos/101/"),"Emby preference selects Emby");mixed.key(Key::Back);mixed.tick();
+    mc.settings.quality=1;const int before=mixed.player.loads;mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==before&&mixed.shows_part("Emby transcoding is not available"),"forced transcoding does not silently play another source or ignore quality");mixed.key(Key::Back);mixed.tick();mc.settings.quality=0;
     mc.settings.shared_content_preference=1;mixed.key(Key::Ok);mixed.tick();CHECK(dynamic_cast<screens::PlayerScreen*>(mixed.app->top()),"Plex preference starts regular Plex player");
     mc.providers.disconnect(provider::Kind::Emby);
     CHECK(!mc.catalog(provider::Kind::Emby),"unmatched profile has no Emby connection");
@@ -2994,6 +3013,7 @@ void test_redaction() {
     const std::string s = util::redact_secrets("GET https://x/y?pin=1234&X-Plex-Token=SECRET&a=1 {\"authToken\":\"TOK\"}");
     CHECK(s.find("1234") == std::string::npos && s.find("SECRET") == std::string::npos && s.find("TOK") == std::string::npos, "secrets redacted");
     CHECK(s.find("a=1") != std::string::npos, "other parameters kept");
+    CHECK(util::redact_secrets("https://x/stream?api_key=emby-secret&Static=true").find("emby-secret")==std::string::npos,"Emby stream token redacted");
 }
 
 void test_image_cache_eviction() {

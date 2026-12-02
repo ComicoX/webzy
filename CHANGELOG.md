@@ -2,6 +2,8 @@
 
 ## 1.0.6
 
+- Added Emby playback.
+- Consistent TV audio across playback qualities
 - Unified Plex and Emby Home and search.
 - Added Emby library browsing, merged Plex/Emby video libraries and playback source preference.
 - Added shared Plex and Emby setup, case-insensitive profile matching, Emby-only profiles and LAN discovery.

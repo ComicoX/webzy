@@ -330,7 +330,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Allow Direct Play",st.allow_direct_play?"On":"Off","Use the original file when quality allows (except Watch Together, which requires direct playback)."});
     rows.push_back({"Allow Direct Stream",st.allow_direct_stream?"On":"Off","Allow the server to remux media without re-encoding when possible."});
     rows.push_back({"Subtitle size",std::to_string(st.subtitle_size)+"%","Desktop subtitle scale and server-rendered VOD subtitle size."});
-    rows.push_back({"Audio boost",std::to_string(st.audio_boost)+"%",ctx_.identity.platform=="webOS"?"100% prefers native audio; higher boost uses PCM when downmix is allowed.":"Adjust software PCM volume amplification."});
+    rows.push_back({"Audio boost",std::to_string(st.audio_boost)+"%",ctx_.identity.platform=="webOS"?"100% applies 200% PCM gain on TV. Requires app audio downmix.":"Adjust software PCM volume amplification."});
     if(ctx_.set_desktop_fullscreen)rows.push_back({"On-screen keyboard",st.desktop_onscreen_keyboard?"On":"Off","Show the virtual keyboard in search and address or account editors."});
     rows.push_back({"Home recommendations",st.hidden_home_hubs.empty()?"All visible":std::to_string(st.hidden_home_hubs.size())+" hidden","Choose which recommendation shelves appear on Home."});
     rows.push_back({"Sign out of Plex", "", "Disconnect this device from your Plex account."});
@@ -340,7 +340,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Home rows",std::to_string(st.home_rows),"One or two shelves with a preview; three shelves without preview."});
     rows.push_back({"Hidden profiles",std::to_string(st.hidden_profiles.size())+" hidden","Hide profiles from this device only. Restore them here."});
     if(ctx_.has_updater())rows.push_back({"Software update",ctx_.update_repository.empty()?"Not configured":ctx_.update_release&&ctx_.update_release->available?"Available":"Check","Check for updates, install and relaunch Webzy."});
-    rows.push_back({"Allow app audio downmix",st.allow_audio_downmix?"On":"Off",ctx_.identity.platform=="webOS"?"On allows stereo PCM fallback and audio boost. Off refuses multichannel downmix and disables boost.":"On uses mpv safe channel layouts. Off prefers the original layout; your audio device may still downmix."});
+    rows.push_back({"Allow app audio downmix",st.allow_audio_downmix?"On":"Off",ctx_.identity.platform=="webOS"?"On uses stereo PCM with audio boost. Off prefers native audio and disables boost.":"On uses mpv safe channel layouts. Off prefers the original layout; your audio device may still downmix."});
     rows.push_back({"Allow server side transcoding",st.allow_server_transcoding?"On":"Off","Permit Plex conversion and server-rendered subtitles. Off uses direct playback only (Live TV requires server streaming)."});
     if(ctx_.has_updater())rows.push_back({"Check for updates at startup",st.auto_check_updates?"On":"Off","Check GitHub when Webzy starts. Installation always requires your approval."});
     rows.push_back({"Skip intro",skip_options[st.skip_intro],"Off, manual button, or automatically skip Plex-detected intros."});
