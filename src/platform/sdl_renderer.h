@@ -44,6 +44,7 @@ public:
     void draw_video(const uint8_t* rgba, int w, int h, int stride, ui::Rect dst) override;
     void draw_bitmap_overlay(const uint8_t* rgba,int w,int h,ui::Rect dst) override;
     void present() override;
+    void clear_cached_rendering() override;
 
     static std::string find_font();  // $WEBZY_FONT, else a common system font; empty if none
 

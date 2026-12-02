@@ -52,6 +52,28 @@ std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
     }
     return m;
 }
+// Only presentation metadata: do not copy source URLs or file paths into the catalog.
+void describe_source(MediaItem& item,const util::Json& j){
+    const util::Json* media=nullptr;
+    for(const auto& source:j.get("MediaSources").items()){
+        auto protocol=text(source,"Protocol");
+        if((!protocol.empty()&&protocol!="File")||source.get("IsRemote").as_bool()||source.get("RequiresOpening").as_bool())continue;
+        media=&source;break;
+    }
+    const auto& streams=media&&media->get("MediaStreams").is_array()?media->get("MediaStreams"):j.get("MediaStreams");
+    MediaPart part;
+    for(const auto& stream:streams.items()){
+        auto type=text(stream,"Type");
+        if(type=="Video"&&!item.width&&!item.height){item.width=number(stream,"Width");item.height=number(stream,"Height");item.video_codec=text(stream,"Codec");}
+        if(type!="Audio"||part.streams.size()>=128)continue;
+        MediaStream audio;audio.type=2;audio.codec=text(stream,"Codec");audio.channels=number(stream,"Channels");audio.language_code=util::lowercase_trimmed(text(stream,"Language"));
+        audio.is_default=stream.get("IsDefault").as_bool();
+        const auto& idx=stream.get("Index");if(idx.is_integer()&&idx.as_int()>=0&&idx.as_int()<65536)audio.index=int(idx.as_int());
+        if(media&&media->get("DefaultAudioStreamIndex").is_integer()&&audio.index>=0)audio.selected=audio.index==media->get("DefaultAudioStreamIndex").as_int();
+        part.streams.push_back(std::move(audio));
+    }
+    if(!part.streams.empty())item.parts.push_back(std::move(part));
+}
 std::vector<Chapter> chapters(const util::Json& arr,int64_t duration,const std::string& item_id,bool images){
     std::vector<Chapter> out;int index=0;
     for(const auto& row:arr.items()){
@@ -118,7 +140,7 @@ public:
     util::Result<Page> library_page(const Ref& ref,int start,int size,const util::Params& filters)override{return page(ref,start,size,false,filters);}
     std::optional<Page> cached_page(const Ref&,int,const util::Params&)const override{return {};}
     util::Result<MediaItem> item(const Ref& ref,net::Cancelled cancel)override{
-        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);return util::Result<MediaItem>::ok(std::move(*m));
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters,MediaSources,MediaStreams"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);if(m->playable())describe_source(*m,*j);return util::Result<MediaItem>::ok(std::move(*m));
     }
     util::Result<DirectPlayback> prepare_playback(const Ref& ref,bool resume,const PlaybackOptions& opt,net::Cancelled cancel){
         using R=util::Result<DirectPlayback>;

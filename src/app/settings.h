@@ -16,6 +16,7 @@ struct LanguageOption { const char* code; const char* name; };  // ISO 639-2 cod
 const std::vector<LanguageOption>& language_options();           // [0] = automatic
 
 struct PlaybackSettings {
+    int live_quality = -1;            // -1 = use video quality; otherwise quality_options index
     int quality = 0;                 // index into quality_options(); 0 = original (Direct Play)
     std::string audio_lang;          // "" = automatic (the server's / file's default)
     bool subtitles_on = false;
@@ -27,7 +28,9 @@ struct PlaybackSettings {
     bool desktop_onscreen_keyboard=true;
     std::vector<std::string> hidden_home_hubs;
     int home_rows = 1;
-    std::vector<std::string> hidden_profiles;
+    std::vector<std::string> hidden_profiles; // scoped Plex profile keys (legacy UUIDs migrate in management)
+    int profile_setup_mode=0; // 1 Plex, 2 Emby, 3 both, 4 pending profile selection
+    std::string admin_profile; // single device-local administrator; empty for legacy installations
     bool show_home_server = false;
     bool show_collections = false;
     bool show_playlists = false;
@@ -39,6 +42,7 @@ struct PlaybackSettings {
     webzy::SubtitleStyle subtitle_style;
     int audio_boost = 100;
     bool auto_check_updates = true;
+    bool ask_profile_at_launch = false;
     bool plex_local_only = false;
     bool emby_allow_insecure = false;
     int shared_content_preference = 0; // 0 Ask, 1 Plex, 2 Emby
@@ -59,5 +63,13 @@ struct PlaybackSettings {
 
 PlaybackSettings load_settings(Storage& st);
 void save_settings(Storage& st, const PlaybackSettings& s);
+// Commit device profile policy without copying the current profile's personal settings.
+bool begin_profile_setup(Storage& st, int mode);
+bool save_profile_policy(Storage& st, const std::string& administrator, const std::vector<std::string>& hidden, bool choose_profile);
+// Device settings remain in settings.json; personal overrides are keyed by authenticated profile.
+PlaybackSettings load_profile_settings(Storage& st, const std::string& profile);
+void save_profile_settings(Storage& st, const std::string& profile, const PlaybackSettings& s, bool administrator);
+inline int live_quality_index(const PlaybackSettings& s) { return s.live_quality < 0 ? s.quality : s.live_quality; }
+
 
 }  // namespace app

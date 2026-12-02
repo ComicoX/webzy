@@ -82,9 +82,9 @@ Enable Allow sleep timer in Playback settings to show the clock button before In
 - Record opens recording options for the current program. In the guide, Yellow opens program options; OK on a future program opens recording options.
 - Recordings → Manage rule edits preferences, priority or deletes a rule. History and Calendar show server-reported events. Select Schedule recording or Save changes to commit recording options.
 
-## Emby sign-in
+## Sign-in and profiles
 
-On the setup screen, scan the Plex code and/or fill the Emby form. Choose Continue when ready. Select an Emby field with OK, enter text, and select Done or press Green. The setup keyboard is always available; Settings → Account → Emby account respects the desktop keyboard preference. Find local servers lists LAN addresses. Back cancels editing. When both providers are signed in, review suggested profile matches. OK changes the linked user or toggles an Emby-only profile; Left/Right moves between the panels. Add more users with Add Emby user. Auto-match checks unlinked profiles again. Continue saves matching. Plex administrators can edit matching from Settings → Account → Emby account. Reconnect and Sign out affect the selected Emby user.
+On the setup screen, scan the Plex code and/or fill the Emby form. Choose Continue when ready. Select an Emby field with OK, enter text, and select Done or press Green. The setup keyboard is always available; Settings → Account → Emby account respects the desktop keyboard preference. Find local servers lists LAN addresses. Back cancels editing. Continue opens Profile management. Use the arrow keys to select a profile or control and OK to change visibility, administrator or a linked account. Add Emby user adds another Emby login; Auto-match is available with both providers. Continue or Green saves; Back cancels changes. The administrator can reopen the page from Settings → Account → Profile management. Reconnect and Sign out affect the selected Emby user.
 
 ## Plex connections
 
@@ -95,3 +95,5 @@ Settings → Account → Reconnect to Plex retries the connection. Local connect
 Settings → Account → Software update checks manually. Check for updates at startup toggles automatic checks. Confirm Yes to install an available update; No or Back cancels. The installed version appears in Settings. See [updates](releases.md#update-behavior).
 
 If a Plex administrator stops playback, OK or Back dismisses the notice and returns to the previous screen.
+
+Open Movies, TV Shows or Search from the drawer. Home includes both providers’ Continue Watching and Recently Added shelves. Use OK to open titles, seasons and episodes; Back returns to the previous view. Shared titles offer Plex or Emby when playing with the default Ask preference. Change the preference in Settings → Playback. Emby uses the same playback controls, quality, audio/subtitle menus and sleep timer as Plex. Left/Right previews and seeks on release. Press Down twice to open available chapters. Previous/Next, Play queue and Up Next use the Emby series order. Server-rendered subtitles cannot be adjusted locally.

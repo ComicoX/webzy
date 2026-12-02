@@ -98,6 +98,7 @@ util::Result<Session> authenticate(net::IHttpClient& http,const plex::ClientIden
     auto reply=http.send(r);if(!reply.ok())return failure<Session>(reply);
     auto a=util::parse_json(reply.body);if(!a||a->get("ServerId").as_string()!=s->server_id)return util::Result<Session>::fail("Emby server identity changed during login.");
     s->user_id=a->get("User").get("Id").as_string();s->user_name=a->get("User").get("Name").as_string();s->token=a->get("AccessToken").as_string();
+    s->admin=a->get("User").get("Policy").get("IsAdministrator").as_bool();
     if(!s->valid())return util::Result<Session>::fail("Emby returned an incomplete session.");
     return s;
 }
@@ -109,6 +110,7 @@ util::Result<Session> restore(net::IHttpClient& http,const plex::ClientIdentity&
     auto r=http.send(request(s.endpoint,"/Users/"+util::url_encode(s.user_id),id,s.token));if(!r.ok())return failure<Session>(r);
     auto j=util::parse_json(r.body);if(!j||j->get("Id").as_string()!=s.user_id||(!j->get("ServerId").as_string().empty()&&j->get("ServerId").as_string()!=s.server_id))return util::Result<Session>::fail("Saved Emby user identity does not match.");
     if(j->get("Policy").get("IsDisabled").as_bool())return util::Result<Session>::fail("Emby user is disabled.",401);
+    s.admin=j->get("Policy").get("IsAdministrator").as_bool();
     s.server_name=verified->server_name;s.user_name=j->get("Name").as_string();
     if(!s.valid())return util::Result<Session>::fail("Invalid Emby session metadata.");
     return util::Result<Session>::ok(std::move(s));

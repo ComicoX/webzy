@@ -40,7 +40,7 @@ double item_progress(const plex::MediaItem& it);  // 0..1, or -1 when not starte
 
 class EmbyAccountScreen : public ui::Screen {
 public:
-    EmbyAccountScreen(AppContext& c,bool root=false,bool setup=false,bool add=false,bool force_keyboard=false,bool return_to_library=false):Screen(c),root_(root),setup_(setup),add_(add),force_keyboard_(force_keyboard),return_to_library_(return_to_library){}
+    EmbyAccountScreen(AppContext& c,bool root=false,bool setup=false,bool add=false,bool force_keyboard=false,bool return_to_library=false,bool manage_after_add=false):Screen(c),root_(root),setup_(setup),add_(add),force_keyboard_(force_keyboard),return_to_library_(return_to_library),manage_after_add_(manage_after_add){}
     void on_enter() override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
@@ -59,7 +59,7 @@ protected:
     std::vector<std::string> fields_{"","",""};std::string draft_,error_,discovered_id_;
     std::vector<emby::LanServer> servers_;
     int focus_=0,editing_=-1,key_=0,server_focus_=0;
-    bool root_,setup_,add_,force_keyboard_,return_to_library_,added_during_setup_=false,replace_=false,shift_=false,symbols_=false,confirm_=false,scanning_=false,selecting_server_=false;
+    bool root_,setup_,add_,force_keyboard_,return_to_library_,manage_after_add_,added_during_setup_=false,replace_=false,shift_=false,symbols_=false,confirm_=false,scanning_=false,selecting_server_=false;
 };
 
 // One setup page: Plex pairing and Emby sign-in proceed independently.
@@ -92,6 +92,7 @@ private:
     void submit_switch(const std::string& pin);
     void proceed();
     bool select_plex_mode();
+    bool finish_choice();
     bool automatic_, force_choice_, loaded_ = false, busy_ = false, pin_mode_ = false;
     std::vector<plex::HomeUser> users_;
     std::vector<std::string> standalone_;
@@ -104,7 +105,7 @@ private:
 // Explicit device-local matching, never a name-based account merge.
 class ProfileMatchScreen final : public ui::Screen {
 public:
-    ProfileMatchScreen(AppContext& c,bool initial):Screen(c),initial_(initial){}
+    ProfileMatchScreen(AppContext& c,bool initial,bool initial_emby=true):Screen(c),initial_(initial),show_emby_(initial?initial_emby:!c.emby_profiles.entries.empty()){}
     void on_enter() override;
     void on_resume() override;
     void on_key(Key k) override;
@@ -115,11 +116,19 @@ private:
     void finish();
     void sync_entries();
     void suggest_matches(bool reconsider_unlinked=false);
-    bool mixed() const { return !ctx_.auth.token.empty(); }
-    int last_action() const { return static_cast<int>(users_.size()+entries_.size())+(mixed()?3:2); }
+    bool mixed() const { return show_emby_&&!ctx_.auth.token.empty(); }
+    int last_action() const { return static_cast<int>(users_.size()+entries_.size())+(show_emby_?(mixed()?3:2):0); }
+    std::string row_profile(int row) const;
+    int linked_plex_row(const std::string& emby_key) const;
+    int max_column() const;
+    void toggle_visibility();
+    void choose_admin();
+    void ensure_admin();
     void reveal_focus();
-    bool initial_,loaded_=false,allowed_=false;
-    int focus_=0,first_plex_=0,first_emby_=0;
+    bool initial_,show_emby_,loaded_=false,allowed_=false;
+    int focus_=0,column_=0,first_plex_=0,first_emby_=0;
+    std::string administrator_;
+    std::map<std::string,bool> hidden_;
     std::vector<plex::HomeUser> users_;
     std::map<std::string,std::string> links_;
     std::map<std::string,std::string> suggestions_;
@@ -809,21 +818,30 @@ private:
 class SettingsScreen final : public ui::Screen {
 public:
     explicit SettingsScreen(AppContext& c,bool connection_only=false):Screen(c),connection_only_(connection_only){if(connection_only_){group_=5;row_=marker_row()+14;}}
+    void on_enter() override;
+    void on_resume() override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
     bool wants_text_input() const override { return editing_relay_; }
     void on_text(const std::string& text) override;
     void focus_hit(int id) override;
-    bool on_pointer_click(int x,int y) override {if(subtitle_appearance_.is_open()){if(subtitle_appearance_.click(hit_at(x,y),ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}return true;}if(profile_setting_>=0&&hit_at(x,y)<600)return true;if(shelf_setting_>=0&&hit_at(x,y)<500)return true;if(signout_choice_>=0&&hit_at(x,y)<400)return true;if(language_choice_>=0&&hit_at(x,y)<300)return true;if(editing_relay_&&hit_at(x,y)<100)return true;return Screen::on_pointer_click(x,y);}
+    bool on_pointer_click(int x,int y) override {if(subtitle_appearance_.is_open()){if(subtitle_appearance_.click(hit_at(x,y),ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}return true;}if(shelf_setting_>=0&&hit_at(x,y)<500)return true;if(reset_choice_>=0){int id=hit_at(x,y);if(id!=700&&id!=701)return true;}if(signout_choice_>=0&&hit_at(x,y)<400)return true;if(language_choice_>=0&&hit_at(x,y)<300)return true;if(editing_relay_&&hit_at(x,y)<100)return true;return Screen::on_pointer_click(x,y);}
 private:
     ui::SubtitleAppearance subtitle_appearance_;
     int row_count() const { return 11 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec) + bool(ctx_.set_desktop_fullscreen); }
-    std::vector<int> group_rows() const;
+    std::vector<int> group_rows(int group) const;
+    std::vector<int> group_rows() const { return group_rows(group_); }
+    std::vector<int> available_groups() const;
+    bool personal_row(int row) const;
+    void move_group(int dir);
+    int choice_count() const;
+    int live_quality_row() const { return marker_row()+20; }
+    int ask_profile_row() const { return marker_row()+21; }
     void select_group(int group);
     int group_=0,language_choice_=-1,setting_first_=0;
-    int signout_choice_=-1;
+    int signout_choice_=-1,reset_choice_=-1;
+    int reset_row() const {return marker_row()+22;}
     int shelf_setting_=-1;
-    int profile_setting_=-1;bool profiles_loading_=false;std::string profile_error_;std::vector<plex::HomeUser> profiles_;
     bool group_focus_=false;
     bool editing_relay_=false,editing_pms_=false;
     bool connection_only_=false;

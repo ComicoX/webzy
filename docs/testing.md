@@ -42,6 +42,10 @@ The default `./scripts/deploy-tv.sh` command checks the installed version, depen
 
 Before publishing, check actual video and audio on supported devices, remote and pointer navigation, sign-in and profile changes, seeking, track changes, episode switching, progress, Live TV tuning and cleanup, remote Plex stop, and Watch Together with compatible clients. Include long playback sessions and verify that leaving playback releases resources.
 
+Check initial Profile management with Plex only, Emby only and both providers; hiding/restoring profiles, administrator transfer, restart during setup, separate Live TV and VOD quality defaults, regular profile restrictions, preference isolation, startup profile selection and offline startup with the picker disabled. For mixed and Emby-only profiles, verify playback, progress, track changes and session cleanup on the selected server.
+
+Check App information and reset on a disposable installation, including cancellation, administrator access, cache removal and a fresh sign-in after restart.
+
 Headless and fake-firmware tests do not verify on-screen rendering, audible output or physical-device compatibility.
 
 ## Update acceptance checklist

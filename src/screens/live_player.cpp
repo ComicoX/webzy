@@ -18,7 +18,7 @@ constexpr int kBarX = kMargin, kBarW = kScreenW - 2 * kMargin, kBarY = kScreenH 
 LivePlayerScreen::~LivePlayerScreen(){close_guide();if(!finished_){release_tuner();ctx_.player.stop();}}
 
 void LivePlayerScreen::on_enter() {
-    quality_ = std::clamp(ctx_.settings.quality, 0, static_cast<int>(app::quality_options().size()) - 1);
+    quality_ = std::clamp(app::live_quality_index(ctx_.settings), 0, static_cast<int>(app::quality_options().size()) - 1);
     ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
     ctx_.player.set_presentation_preferences(ctx_.settings.subtitle_size,ctx_.player.handles_transcoded_audio_gain()?ctx_.settings.audio_boost:100);
     ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);
@@ -90,8 +90,7 @@ void LivePlayerScreen::menu_select(int col, int value) {
     if (col == 0) {
         if (value == quality_) return;
         quality_ = value;
-        ctx_.settings.quality = quality_;  // also the new default, like the Settings screen
-        ctx_.save_settings();
+        if(ctx_.settings_admin()){ctx_.settings.live_quality=quality_;ctx_.save_settings();}
         // Keep the viewing position: stay time-shifted if we are behind live, else rejoin the live edge.
         std::optional<int> off;
         if (tune_.buffer) {

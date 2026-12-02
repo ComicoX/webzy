@@ -2,6 +2,11 @@
 
 ## 1.0.6
 
+- Unified profile management with hidden profiles and a selectable local administrator.
+- Improved profile focus and source selection with resolution and audio details.
+- Added app information and factory reset for administrators.
+- Added separate Live TV quality.
+- Added per-profile settings, admin controls and an optional startup profile picker.
 - Added Emby playback progress, watched status, episode queues, autoplay, chapters and seek previews.
 - Added Emby Direct Play, transcoding and track selection.
 - Consistent TV audio across playback qualities

@@ -8,7 +8,7 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 |---|---|
 | `src/app`, `src/screens`, `src/ui` | App state, navigation, screens, rendering and artwork |
 | `src/provider` | Shared catalog, media models and provider identities |
-| `src/emby` | Emby authentication, saved sessions and profile links |
+| `src/emby` | Emby authentication, catalog, saved sessions and profile links |
 | `src/plex` | Plex authentication, libraries, metadata, playback and Live TV APIs |
 | `src/net` | HTTP, TLS and WebSocket transport |
 | `src/owp`, `src/watch_together` | Open Watch Party protocol, matching and synchronization |
@@ -27,7 +27,11 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 
 ## Providers
 
-Each catalog is bound to a provider, server and user. The registry keeps independent connections; workers capture a connection rather than following changes to the registry. Media and library references include that scope. Artwork and library preferences use scoped keys. Plex-specific features and playback retain their typed Plex connection. Emby has an authenticated registry entry but no browsing or playback operations yet. Its owner-only `emby-auth.json` holds verified Emby users and links keyed by Plex account namespace/profile UUID and exact Emby server/user IDs. Activate only the selected profile’s Emby connection; standalone Emby profiles have no Plex registry entry. Unique ASCII case-insensitive name matches are suggested in setup or Settings; only saving the exact user link grants access.
+Each catalog is bound to a provider, server and user. The registry keeps independent connections; workers capture a connection rather than following changes to the registry. Media and library references include that scope. Artwork and library preferences use scoped keys. Plex-specific features and playback retain their typed Plex connection. Plex and Emby video catalogs share the library and detail screens. Combined grids, Home and search merge only unambiguous external-ID matches and retain the separate source references. Home and search load providers independently. Glasshouse remains Plex-only. Emby playback uses PlaybackInfo and original-file or MPEG-TS HLS URLs on the verified server. Plex and Emby share the VOD timeline, controls, options, subtitle appearance and sleep timer; their server-specific controllers stay separate. Emby progress reporting remains separate. Its owner-only `emby-auth.json` holds verified Emby users and links keyed by Plex account namespace/profile UUID and exact Emby server/user IDs. Activate only the selected profile’s Emby connection; standalone Emby profiles have no Plex registry entry. Unique ASCII case-insensitive name matches are suggested in setup or Settings; only saving the exact user link grants access.
+
+## Profile preferences
+
+`settings.json` retains device-wide administrator policy and legacy personal defaults. `profile-settings.json` stores allowlisted preferences by Plex account/profile or standalone Emby server/user identity. Switching profiles reloads preferences; profile overrides cannot change device policy. A single device-local administrator scope controls Settings visibility. Existing installations retain the previous server-role rules until a local administrator is selected. Pending initial management and profile selection are persisted to prevent bypass on restart.
 
 ## Plex connections
 

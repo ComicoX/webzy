@@ -67,6 +67,14 @@ SdlRenderer::~SdlRenderer() {
     if (subtitle_overlay_) SDL_DestroyTexture(subtitle_overlay_);
 }
 
+void SdlRenderer::clear_cached_rendering() {
+    for(auto& kv:text_cache_)SDL_DestroyTexture(kv.second.tex);
+    text_cache_.clear();width_cache_.clear();fit_cache_.clear();
+    if(video_)SDL_DestroyTexture(video_);
+    if(subtitle_overlay_)SDL_DestroyTexture(subtitle_overlay_);
+    video_=nullptr;subtitle_overlay_=nullptr;
+    video_w_=video_h_=subtitle_w_=subtitle_h_=0;
+}
 void SdlRenderer::refresh_density() {
     int w=0,h=0;
     if(SDL_GetRendererOutputSize(r_,&w,&h)!=0 || w<=0 || h<=0) return;

@@ -50,9 +50,11 @@ void EmbyAccountScreen::submit(){
         const bool standalone=ctx_.auth.token.empty();
         if(!profiles.put(*result,standalone)){error_="Too many Emby users.";return;}
         if(standalone&&!add_)profiles.standalone_selected=result->scope().key();
+        if(setup_&&!app::begin_profile_setup(ctx_.storage,2)){error_="Could not save profile setup.";return;}
         if(!profiles.save(ctx_.storage)){error_="Could not save the Emby session.";return;}
+        if(setup_)ctx_.settings.profile_setup_mode=2;
         ctx_.emby_profiles=std::move(profiles);
-        if(add_){ctx_.refresh_emby_selection();ctx_.nav.pop();return;}
+        if(add_){ctx_.refresh_emby_selection();if(manage_after_add_)ctx_.nav.replace(std::make_unique<ProfileMatchScreen>(ctx_,false));else ctx_.nav.pop();return;}
         if(!ctx_.bind_emby(*result)){error_="Could not connect Emby.";return;}
         added_during_setup_=setup_;fields_[0]=result->endpoint;fields_[1]=result->user_name;focus_=setup_?90:0;
     },life_);

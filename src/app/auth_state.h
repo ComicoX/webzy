@@ -16,7 +16,9 @@ struct AuthState {
     std::string account_token;  // the signing-in account's token; needed to switch profiles
     std::string server_id;
     std::string profile_uuid, profile_name;
+    std::optional<bool> profile_admin; // cached role from the Plex Home response
     std::string account_scope; // opaque device-local namespace for an account without a profile UUID
+    bool administrator() const { return !token.empty() && profile_admin.value_or(token==account_token); }
     provider::Scope scope() const {
         if(token.empty())return {};
         return {provider::Kind::Plex,server_id,profile_uuid.empty()?(account_scope.empty()?std::string{}:"account:"+account_scope):"profile:"+profile_uuid};
@@ -44,6 +46,7 @@ inline AuthState load_auth(Storage& st) {
             a.account_token = j->get("accountToken").as_string();
             a.profile_uuid = j->get("profileUuid").as_string();
             a.profile_name = j->get("profileName").as_string();
+            if(j->get("profileAdmin").is_bool() && j->get("roleProfile").as_string()==a.profile_uuid) a.profile_admin=j->get("profileAdmin").as_bool();
             a.account_scope = j->get("accountScope").as_string();
             if(a.account_scope.size()!=32||a.account_scope.find_first_not_of("0123456789abcdef")!=std::string::npos)a.account_scope.clear();
             a.server_id = j->get("serverId").as_string();
@@ -71,6 +74,7 @@ inline void save_auth(Storage& st, AuthState& a) {
     j.set("accountToken", util::Json::string(a.account_token));
     j.set("profileUuid", util::Json::string(a.profile_uuid));
     j.set("profileName", util::Json::string(a.profile_name));
+    if(a.profile_admin){j.set("profileAdmin",util::Json::boolean(*a.profile_admin));j.set("roleProfile",util::Json::string(a.profile_uuid));}
     if(a.known_server&&a.known_server->client_identifier==a.server_id){
         const auto& s=*a.known_server;auto k=util::Json::object();k.set("id",util::Json::string(s.client_identifier));k.set("profile",util::Json::string(a.profile_uuid));k.set("name",util::Json::string(s.name));k.set("accessToken",util::Json::string(s.access_token));k.set("owned",util::Json::boolean(s.owned));k.set("manualEndpoint",util::Json::string(a.manual_endpoint));k.set("historyAccount",util::Json::integer(a.history_account));auto cs=util::Json::array();
         for(const auto& c:s.connections){auto v=util::Json::object();v.set("uri",util::Json::string(c.uri));v.set("local",util::Json::boolean(c.local));v.set("relay",util::Json::boolean(c.relay));cs.push(std::move(v));}k.set("connections",std::move(cs));j.set("knownServer",std::move(k));

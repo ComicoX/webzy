@@ -121,6 +121,24 @@ void write_disk(const std::string& dir, const std::string& url, const std::strin
 
 namespace ui {
 
+ImageCache::DiskUsage ImageCache::disk_usage() const {
+    if(disk_.empty())return {};
+    std::lock_guard lock(disk_mutex);
+    const auto& index=index_for(disk_);
+    return {index.bytes,index.files.size()};
+}
+bool ImageCache::clear(){
+    if(pending_||disk_prefetch_busy_)return false;
+    disk_prefetch_.clear();
+    for(const auto& [_, e]:map_)if(e.tex)r_.destroy_texture(e.tex);
+    map_.clear();textures_=0;bytes_=0;clock_=0;
+    if(disk_.empty())return true;
+    std::lock_guard lock(disk_mutex);
+    std::error_code ec;
+    fs::remove_all(disk_,ec);
+    indexes.erase(disk_);
+    return !ec;
+}
 ImageCache::~ImageCache(){
     for(const auto& [_, e]:map_) if(e.tex) r_.destroy_texture(e.tex);
 }

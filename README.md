@@ -29,7 +29,7 @@ Webzy targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64
 
 Common text subtitles render locally; desktop libmpv also renders embedded bitmap subtitles such as PGS. On webOS, bitmap subtitles use Plex server rendering, subject to the server transcoding setting. Advanced audio output and hardware stability still need validation. Firmware support and playback capabilities vary. See [supported features and limitations](docs/features.md).
 
-The 1.0.6 development build supports signing in to Plex, Emby or both, with profile matching, Emby-only profiles and Emby LAN discovery.
+The 1.0.6 development build supports signing in to Plex, Emby or both, with unified profile management, optional profile matching, Emby-only profiles and Emby LAN discovery. Home, search, Movies and TV Shows combine connected libraries, using Plex metadata for matching titles. Emby-only profiles use the same browsing UI. Emby supports movie and episode Direct Play, HLS transcoding, track selection, progress reporting, episode queues, autoplay, chapters and seek previews.
 
 ## Getting started
 
@@ -92,7 +92,7 @@ Webzy prefers local Plex connections and can start without internet after online
 
 Discover and Watchlist use the active Plex profile's cloud token, independently of the selected Plex Media Server. Search combines titles in the connected library with the Plex cloud catalog. Cloud titles are matched automatically by Plex and external identifiers, with local metadata verification; matches open local playback details. Focused catalog entries load additional metadata, and the Watchlist button reflects the available account state. Discover does not stream external providers. On desktop, type or paste in Search. Settings → Interface → On-screen keyboard hides the virtual keyboard.
 
-VOD settings include Direct Play, Direct Stream, subtitle size and audio boost. Desktop applies subtitle scale and audio gain locally for Direct Play; transcoded VOD sends these settings to the Plex server. Native gain above 100% uses stereo PCM conversion and a soft limiter when downmix is allowed; 100% prefers supported compressed audio. Turning off downmix disables native boost and refuses multichannel PCM fallback. Desktop downmix Off prefers the original layout, but the audio device or libmpv can still negotiate fewer channels. Native Direct Play composites supported subtitle formats locally; Plex transcoded VOD can request server-burned subtitles. Watch Together requires Direct Play and ignores the server-transcoding preference.
+VOD settings include Direct Play, Direct Stream, subtitle size and audio boost. Desktop applies subtitle scale and audio gain locally for Direct Play; transcoded VOD sends these settings to the Plex server. On webOS, audio boost uses stereo PCM with a soft limiter when downmix is allowed; 100% corresponds to 200% gain for original and transcoded playback. Turning off downmix disables native boost and refuses multichannel PCM fallback. Desktop downmix Off prefers the original layout, but the audio device or libmpv can still negotiate fewer channels. Native Direct Play composites supported subtitle formats locally; Plex transcoded VOD can request server-burned subtitles. Watch Together requires Direct Play and ignores the server-transcoding preference.
 
 Home recommendation shelves can be hidden using their `...` menu (Yellow on the remote); restore all shelves from the same menu.
 

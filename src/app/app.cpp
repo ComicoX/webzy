@@ -25,22 +25,72 @@ App::App(util::Executor& exec, net::IHttpClient& http, ui::IRenderer& renderer, 
            load_or_create_auth(storage)) {
     ctx_.settings = load_settings(storage);
     ctx_.emby_profiles=emby::Profiles::load(storage,ctx_.auth);
+    if(!ctx_.auth.token.empty()&&ctx_.auth.account_scope.empty())ctx_.save_auth();
+    ctx_.activate_profile_settings();
 }
 
 App::~App(){if(ctx_.glasshouse_bridge)ctx_.storage.remove("glasshouse-status.json");}
 
 void App::start() {
-    ctx_.refresh_emby_selection();
+    const int setup=ctx_.settings.profile_setup_mode;
+    if((setup==1||setup==3)&&!ctx_.auth.token.empty()){ctx_.nav.reset(std::make_unique<screens::ProfileMatchScreen>(ctx_,true,setup==3));apply_nav();return;}
+    if(setup==2&&ctx_.auth.token.empty()&&!ctx_.emby_profiles.entries.empty()){ctx_.refresh_emby_selection();ctx_.nav.reset(std::make_unique<screens::ProfileMatchScreen>(ctx_,true,true));apply_nav();return;}
+    const bool choose=(setup==4||ctx_.settings.ask_profile_at_launch||(!ctx_.standalone_emby()&&!ctx_.auth.token.empty()&&ctx_.plex_profile_hidden(ctx_.auth.profile_uuid)))&&(!ctx_.auth.token.empty()||!ctx_.emby_profiles.entries.empty());
+    if(!choose)ctx_.refresh_emby_selection();
     if(ctx_.settings.auto_check_updates&&!ctx_.update_repository.empty()&&!ctx_.update_check_started){
         ctx_.update_check_started=true;auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version();
         ctx_.exec.async<util::Result<UpdateRelease>>([http,repo,version]{return check_update(*http,repo,version);},[this](auto r){if(r){ctx_.update_release=std::move(*r);ctx_.startup_update_prompt=!ctx_.update_prompt_handled&&ctx_.update_release->available&&bool(ctx_.install_update);}},life_);
     }
-    ctx_.nav.reset(std::make_unique<screens::BootScreen>(ctx_));
+    if(choose)ctx_.nav.reset(std::make_unique<screens::ProfileScreen>(ctx_,true,true));
+    else ctx_.nav.reset(std::make_unique<screens::BootScreen>(ctx_));
     apply_nav();
     publish_glasshouse_status();
 }
 
+void App::begin_reset(){
+    ctx_.reset_app_requested=false;
+    if(!ctx_.settings_admin()||ctx_.update_install_submitted)return;
+    resetting_=true;reset_failed_=false;
+    // Destroy the screens first, invalidating their lifetime tokens. Pending player
+    // cleanup is allowed to finish, but no old account may reattach or navigate.
+    stack_.clear();ctx_.nav.queue().clear();
+    ctx_.watch.reset();ctx_.sleep_timer.reset();
+    ++ctx_.emby_generation;ctx_.emby_busy=false;
+    ctx_.disconnect_plex();ctx_.providers.disconnect(provider::Kind::Emby);
+    ctx_.player.stop();
+    glasshouse_pending_.reset();glasshouse_last_id_.clear();glasshouse_last_result_.clear();glasshouse_status_.clear();
+}
+void App::finish_reset(){
+    if(reset_failed_||!ctx_.exec.idle())return;
+    // Workers may have been writing cache entries. Do not delete until they and
+    // their owner-thread callbacks are finished. Suppress stale navigation.
+    ctx_.nav.queue().clear();
+    const bool data=ctx_.storage.reset_app_data();
+    const bool cache=images_.clear();
+    const bool logs=util::log_clear();
+    ctx_.renderer.clear_cached_rendering();
+    const auto client=ctx_.identity.client_id;
+    ctx_.auth={};ctx_.auth.client_id=client;
+    ctx_.emby_profiles={};ctx_.emby_auth={};ctx_.emby_error.clear();
+    ctx_.settings=PlaybackSettings{};ctx_.settings_profile.clear();ctx_.home_shelves.clear();
+    ctx_.plex_route.clear();ctx_.cloud_status=ui::AppContext::CloudStatus::Unknown;
+    ctx_.party_relay=ctx_.default_party_relay;
+    ctx_.update_release.reset();ctx_.startup_update_prompt=false;ctx_.update_check_started=false;ctx_.update_prompt_handled=false;
+    ctx_.restart_after_update=false;ctx_.quit=false;
+    if(!data||!cache||!logs){reset_failed_=true;return;}
+    if(ctx_.set_desktop_hwdec)ctx_.set_desktop_hwdec(ctx_.settings.desktop_hwdec);
+    if(ctx_.set_desktop_fullscreen&&ctx_.set_desktop_fullscreen(ctx_.settings.desktop_fullscreen))ctx_.desktop_fullscreen_active=ctx_.settings.desktop_fullscreen;
+    ctx_.player.set_preferences(ctx_.settings.audio_lang,ctx_.settings.subtitles_on,ctx_.settings.subtitle_lang);
+    ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);
+    ctx_.player.set_presentation_preferences(ctx_.settings.subtitle_size,ctx_.settings.audio_boost);
+    ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
+    ctx_.player.set_subtitle_delay_ms(0);
+    ctx_.save_auth(); // keep only the installation's device identifier
+    resetting_=false;start();
+}
 void App::apply_nav() {
+    if(ctx_.reset_app_requested){begin_reset();}
+    if(resetting_){ctx_.nav.queue().clear();return;}
     // Screens may enqueue more requests from on_enter (e.g. Boot -> Login), so loop until empty.
     while (!ctx_.nav.queue().empty()) {
         auto req = std::move(ctx_.nav.queue().front());
@@ -80,12 +130,13 @@ bool App::exit_key(ui::Key k){if(!exit_confirm_)return false;
     return true;
 }
 void App::on_key(ui::Key k, bool repeat) {
+    if(resetting_){if(!repeat&&reset_failed_&&k==ui::Key::Ok)reset_failed_=false;return;}
     if(exit_confirm_){if(!repeat)exit_key(k);return;}
     if (ui::Screen* s = top(); s && (!repeat || s->accepts_repeat(k))) s->on_key(k);
     apply_nav();intercept_quit();
 }
 
-void App::on_key_down(ui::Key k, bool repeat) { if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
+void App::on_key_down(ui::Key k, bool repeat) { if(resetting_){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
 void App::on_key_up(ui::Key k) { if(exit_confirm_)return;if(auto* s=top()) s->on_key_up(k); apply_nav(); }
 void App::cancel_input() { if(auto* s=top()) s->cancel_input(); }
 
@@ -94,6 +145,7 @@ void App::on_pointer_move(int x, int y) {
     if (ui::Screen* s = top()) s->on_pointer_move(x, y);
 }
 void App::on_pointer_click(int x, int y) {
+    if(resetting_){if(reset_failed_&&x>=720&&x<1200&&y>=635&&y<715)reset_failed_=false;return;}
     if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270){exit_yes_=x>=970;exit_key(ui::Key::Ok);}return;}
     if (ui::Screen* s = top()) s->on_pointer_click(x, y);
     apply_nav();
@@ -163,11 +215,13 @@ void App::publish_glasshouse_status(){
 }
 void App::tick(int dt_ms) {
     ctx_.exec.drain_main();
+    if(resetting_){finish_reset();return;}
     if (ctx_.watch) ctx_.watch->tick(dt_ms);
     apply_nav();
+    if(resetting_){finish_reset();return;}
     if(ctx_.startup_update_prompt && !exit_confirm_ && (dynamic_cast<screens::HomeScreen*>(top())||dynamic_cast<screens::LoginScreen*>(top()))){
         ctx_.startup_update_prompt=false;
-        if(ctx_.settings.auto_check_updates&&ctx_.update_release&&ctx_.update_release->available&&!ctx_.update_install_submitted){ctx_.nav.push(std::make_unique<screens::UpdateScreen>(ctx_,true));apply_nav();}
+        if(ctx_.settings_admin()&&ctx_.settings.auto_check_updates&&ctx_.update_release&&ctx_.update_release->available&&!ctx_.update_install_submitted){ctx_.nav.push(std::make_unique<screens::UpdateScreen>(ctx_,true));apply_nav();}
     }
     if (ui::Screen* s = top()) s->update(dt_ms);
     apply_nav();
@@ -175,6 +229,13 @@ void App::tick(int dt_ms) {
 }
 
 void App::draw() {
+    if(resetting_){using namespace ui;auto& r=ctx_.renderer;
+        r.clear(theme::kBg);
+        r.draw_text(reset_failed_?"Could not reset Webzy":"Resetting Webzy…",960,405,48,theme::kText,Align::Center);
+        r.draw_text(reset_failed_?"Some local data could not be removed. Check storage permissions and retry.":"Clearing local accounts, settings and cache.",960,495,30,theme::kTextDim,Align::Center);
+        if(reset_failed_){r.fill_round_rect({720,635,480,80},14,theme::kAccent);r.draw_text("Retry",960,655,32,theme::kAccentText,Align::Center);}
+        r.present();return;
+    }
     if (ui::Screen* s = top()) { s->begin_frame(); s->draw(ctx_.renderer); }
     if(exit_confirm_){auto& r=ctx_.renderer;using namespace ui;
         r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);r.fill_round_rect({560,365,800,350},24,theme::kPanel);

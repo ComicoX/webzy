@@ -73,6 +73,7 @@ struct Rig {
         http.on("POST", "/api/v2/pins", 201, R"({"id":777,"code":"AB12"})");
         http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":null})");
         http.on("GET", "/resources", 200, kResources);
+        http.on("GET", "/home/users", 200, R"({"users":[]})");
         http.on("GET", "/identity", 200, R"({"MediaContainer":{"machineIdentifier":"srv-1"}})");
         http.on("GET", "/library/sections", 200, kSections);
         http.on("GET", "discover.provider.plex.tv/library/sections", 404, "not found");
@@ -94,7 +95,9 @@ struct Rig {
     void sign_in() {
         app->start(); tick();
         http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"tok-xyz"})");
-        tick(2000); tick(); key(Key::Green); tick(); tick(); tick(); tick();
+        tick(2000); tick(); key(Key::Green); tick(); tick();
+        if(dynamic_cast<screens::ProfileMatchScreen*>(app->top()))key(Key::Green);
+        for(int i=0;i<6;++i)tick();
     }
 };
 
@@ -245,7 +248,9 @@ void test_sign_in_and_home() {
     CHECK(t.shows("AB12"), "still waiting while the PIN is unclaimed");
 
     t.http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"tok-xyz"})");
-    t.tick(2000); t.tick(); CHECK(t.shows("Continue")&&t.shows("Emby"),"Plex linking waits for shared setup Continue"); t.key(Key::Green); t.tick(); t.tick(); t.tick(); t.tick();
+    t.tick(2000); t.tick(); CHECK(t.shows("Continue")&&t.shows("Emby"),"Plex linking waits for shared setup Continue"); t.key(Key::Green); t.tick(); t.tick();
+    CHECK(t.shows("Profile management")&&t.shows("Plex profiles")&&!t.shows("Emby profiles"),"Plex-only setup includes profile management");
+    t.key(Key::Green);for(int i=0;i<6;++i)t.tick();
     CHECK(t.shows("Continue Watching"), "home screen reached after the PIN is claimed");
     CHECK(!t.shows("Home Server"), "home hides the server name by default");
     CHECK(t.shows("Alpha") && t.shows("Show A") && t.shows("Show B"), "continue-watching titles");
@@ -646,13 +651,13 @@ void test_episode_queue_and_autoplay(){
     }
     {
         Rig t;t.sign_in();auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
-        for(int i=0;i<7;++i)t.key(Key::Down);CHECK(t.shows("Autoplay next episode"),"autoplay toggle in Playback settings");t.key(Key::Ok);
-        CHECK(!app::load_settings(t.storage).autoplay_next,"autoplay toggle persists");t.key(Key::Down);t.key(Key::Ok);
+        for(int i=0;i<8;++i)t.key(Key::Down);CHECK(t.shows("Autoplay next episode"),"autoplay toggle in Playback settings");t.key(Key::Ok);
+        CHECK(!t.app->context().stored_settings().autoplay_next,"autoplay toggle persists");t.key(Key::Down);t.key(Key::Ok);
         CHECK(t.shows("Instant")&&t.shows("5 seconds")&&t.shows("10 seconds")&&t.shows("15 seconds")&&t.shows("30 seconds"),"all countdown options exposed");
-        t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(app::load_settings(t.storage).autoplay_countdown==30,"countdown persists selection");
-        t.key(Key::Ok);t.key(Key::Up);t.key(Key::Back);CHECK(app::load_settings(t.storage).autoplay_countdown==30,"cancel retains saved countdown");
-        for(int seconds:{0,5,10,15,30}){c.settings.autoplay_countdown=seconds;c.save_settings();CHECK(app::load_settings(t.storage).autoplay_countdown==seconds,"all supported countdowns round-trip");}
-        c.settings.autoplay_countdown=17;c.save_settings();CHECK(app::load_settings(t.storage).autoplay_countdown==10,"invalid stored countdown falls back to default");
+        t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(t.app->context().stored_settings().autoplay_countdown==30,"countdown persists selection");
+        t.key(Key::Ok);t.key(Key::Up);t.key(Key::Back);CHECK(t.app->context().stored_settings().autoplay_countdown==30,"cancel retains saved countdown");
+        for(int seconds:{0,5,10,15,30}){c.settings.autoplay_countdown=seconds;c.save_settings();CHECK(t.app->context().stored_settings().autoplay_countdown==seconds,"all supported countdowns round-trip");}
+        c.settings.autoplay_countdown=17;c.save_settings();CHECK(t.app->context().stored_settings().autoplay_countdown==10,"invalid stored countdown falls back to default");
     }
 }
 
@@ -667,7 +672,7 @@ void test_collection_playlist_visibility(){
     CHECK(c.settings.show_collections&&!c.settings.show_playlists,"remote enables collections independently");
     t.frame();const int enable_y=t.r.text_y("Show Playlists");
     if(enable_y>=0)t.app->on_pointer_click(700,enable_y+10);
-    const auto enabled=app::load_settings(t.storage);
+    const auto enabled=t.app->context().stored_settings();
     CHECK(enabled.show_collections&&enabled.show_playlists,"pointer enables playlists and both settings persist");
     t.key(Key::Back);t.key(Key::Ok);CHECK(t.shows("Playlists"),"playlist drawer entry visible after enabling");
     for(int i=0;i<20;++i)t.key(Key::Down);
@@ -679,7 +684,7 @@ void test_collection_playlist_visibility(){
     CHECK(!c.settings.show_collections&&c.settings.show_playlists,"remote hides collections only");
     t.frame();const int y=t.r.text_y("Show Playlists");
     if(y>=0)t.app->on_pointer_click(700,y+10);
-    auto saved=app::load_settings(t.storage);
+    auto saved=t.app->context().stored_settings();
     CHECK(!saved.show_collections&&!saved.show_playlists,"pointer hides playlists and both settings persist");
     t.key(Key::Back);t.key(Key::Ok);
     CHECK(t.shows("Settings")&&!t.shows("Playlists"),"hidden playlist absent from drawer");
@@ -696,7 +701,7 @@ void test_collection_playlist_visibility(){
     for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);
     CHECK(!c.settings.show_collections&&c.settings.show_playlists,"restore playlists independently");
     t.key(Key::Up);t.key(Key::Ok);
-    saved=app::load_settings(t.storage);
+    saved=t.app->context().stored_settings();
     CHECK(saved.show_collections&&saved.show_playlists,"restore both visibility settings");
     t.key(Key::Back);t.key(Key::Ok);CHECK(t.shows("Playlists"),"playlist entry returns without restart");
     for(int i=0;i<20;++i)t.key(Key::Up);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
@@ -928,8 +933,8 @@ void test_plex_skip_markers(){
     CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.http.count("/:/scrobble")==watched+1,"explicit final credits skip finishes and marks watched");
     c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
     CHECK(t.shows("Skip intro")&&t.shows("Skip credits"),"Playback settings expose both marker preferences");
-    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);CHECK(!app::load_settings(t.storage).skip_intro&&app::load_settings(t.storage).skip_credits,"settings toggle intro independently");
-    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);CHECK(!app::load_settings(t.storage).skip_credits,"settings toggle credits independently");
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);CHECK(!t.app->context().stored_settings().skip_intro&&t.app->context().stored_settings().skip_credits,"settings toggle intro independently");
+    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);CHECK(!t.app->context().stored_settings().skip_credits,"settings toggle credits independently");
     t.key(Key::Back);open(2000);CHECK(!t.shows("Skip intro"),"disabled intro hidden inside marker");
     t.tick(90000);CHECK(!t.shows("Skip credits"),"disabled credits hidden inside marker");
     t.key(Key::Back);
@@ -975,16 +980,16 @@ void test_home_layout_and_profiles(){
     CHECK(t.r.has("Continue Watching")&&t.r.has("Recently Added Movies")&&!t.r.has("Recommended"),"recent shelf immediately follows continue watching");
     ctx.settings.home_rows=3;ctx.save_settings();t.frame();
     CHECK(t.r.has("Continue Watching")&&t.r.has("Recently Added Movies")&&t.r.has("Recommended")&&std::count(t.r.texts.begin(),t.r.texts.end(),"Recently Added Movies")==1,"three rows deduplicate shelves and preserve priority");
-    CHECK(!t.r.has("CONTINUE WATCHING")&&app::load_settings(t.storage).home_rows==3,"three rows hide preview and persist");
-    t.http.on("GET","/home/users",200,kHomeUsers);ctx.auth.profile_uuid="u-admin";
+    CHECK(!t.r.has("CONTINUE WATCHING")&&t.app->context().stored_settings().home_rows==3,"three rows hide preview and persist");
+    t.http.on("GET","/home/users",200,kHomeUsers);ctx.auth.profile_uuid="u-admin";ctx.settings.admin_profile=ctx.plex_settings_profile("u-admin");ctx.save_settings();
     ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
-    CHECK(t.shows("Profiles on this device")&&t.shows("Visible   Kids"),"settings loads profile visibility choices");
-    t.key(Key::Down);t.key(Key::Ok);CHECK(app::load_settings(t.storage).hidden_profiles==std::vector<std::string>{"u-kid"},"profile hide persists by UUID");
-    t.key(Key::Back);t.key(Key::Back);ctx.nav.push(std::make_unique<screens::ProfileScreen>(ctx,false));t.tick();t.tick();
+    CHECK(t.shows("Profile management")&&t.shows("Kids")&&t.shows("Visible"),"settings loads profile visibility choices");
+    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);CHECK(t.app->context().stored_settings().hidden_profiles==std::vector<std::string>{ctx.plex_settings_profile("u-kid")},"profile hide persists by scoped identity");
+    t.key(Key::Back);ctx.nav.push(std::make_unique<screens::ProfileScreen>(ctx,false));t.tick();t.tick();
     CHECK(t.shows("Cosmin")&&!t.shows("Kids"),"hidden profile excluded from picker");
     t.key(Key::Back);
-    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
-    CHECK(app::load_settings(t.storage).hidden_profiles.empty(),"restore all profiles persists");
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);
+    CHECK(t.app->context().stored_settings().hidden_profiles.empty(),"restore hidden profile persists");
 }
 void test_desktop_instance(){
 #ifndef WEBZY_WEBOS
@@ -1019,16 +1024,16 @@ void test_audio_boost_dropdown(){
     t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows("100%")&&t.shows("150%")&&t.shows("200%"),"Audio boost uses a dropdown with selectable levels");
     t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
-    CHECK(app::load_settings(t.storage).audio_boost==150,"Audio boost dropdown saves chosen value");
+    CHECK(t.app->context().stored_settings().audio_boost==150,"Audio boost dropdown saves chosen value");
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Back);
-    CHECK(app::load_settings(t.storage).audio_boost==150,"Back cancels uncommitted boost selection");
+    CHECK(t.app->context().stored_settings().audio_boost==150,"Back cancels uncommitted boost selection");
     t.key(Key::Down);CHECK(t.shows("Allow app audio downmix"),"audio settings expose downmix toggle");
     CHECK(t.shows_part("On uses mpv")&&!t.shows_part("On uses stereo PCM"),"desktop audio settings describe desktop only");
     ctx.identity.platform="webOS";
     CHECK(t.shows_part("On uses stereo PCM")&&!t.shows_part("On uses mpv"),"TV audio settings describe TV only");
     ctx.identity.platform="Linux";
-    t.key(Key::Ok);CHECK(!app::load_settings(t.storage).allow_audio_downmix,"downmix toggle persists off");
-    t.key(Key::Ok);CHECK(app::load_settings(t.storage).allow_audio_downmix,"downmix toggle persists on");
+    t.key(Key::Ok);CHECK(!t.app->context().stored_settings().allow_audio_downmix,"downmix toggle persists off");
+    t.key(Key::Ok);CHECK(t.app->context().stored_settings().allow_audio_downmix,"downmix toggle persists on");
 }
 
 void test_cloud_home_shelves(){
@@ -1056,7 +1061,7 @@ void test_cloud_catalog_and_relay(){
     t.key(Key::Ok);
     CHECK(t.app->top()->wants_text_input(),"relay editor supports desktop text input");
     t.app->top()->on_text("relay.example");t.key(Key::Green);
-    CHECK(ctx.party_relay=="wss://relay.example/v1/ws"&&app::load_settings(t.storage).relay_configured,"bare host normalizes and persists");
+    CHECK(ctx.party_relay=="wss://relay.example/v1/ws"&&t.app->context().stored_settings().relay_configured,"bare host normalizes and persists");
     t.key(Key::Back);t.key(Key::Ok);CHECK(t.shows("Watch Together"),"configured relay enables navigation");t.key(Key::Back);
     ctx.set_desktop_fullscreen=[](bool){return true;};ctx.settings.desktop_onscreen_keyboard=false;
     ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);
@@ -1366,8 +1371,8 @@ void test_offline_plex_restart(){
 
 void emby_fixture(Rig& t){
     t.http.on("GET","/emby/System/Info/Public",200,R"({"Id":"emby-srv","ServerName":"Emby test","Version":"4.9.0.0"})");
-    t.http.on("POST","/emby/Users/AuthenticateByName",200,R"({"ServerId":"emby-srv","User":{"Id":"emby-user","Name":"Viewer"},"AccessToken":"emby-token"})");
-    t.http.on("GET","/emby/Users/emby-user",200,R"({"Id":"emby-user","Name":"Viewer"})");
+    t.http.on("POST","/emby/Users/AuthenticateByName",200,R"({"ServerId":"emby-srv","User":{"Id":"emby-user","Name":"Viewer","Policy":{"IsAdministrator":true}},"AccessToken":"emby-token"})");
+    t.http.on("GET","/emby/Users/emby-user",200,R"({"Id":"emby-user","Name":"Viewer","Policy":{"IsAdministrator":true}})");
     t.http.on("POST","/emby/Sessions/Logout",204,"");
 }
 void emby_library_fixture(Rig& t){
@@ -1449,11 +1454,16 @@ void test_emby_library(){
     t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"999","Type":"Movie"})");CHECK(!cat->item({s.scope(),provider::Resource::Item,"101"}),"metadata ID mismatch rejected");
     Rig mixed;emby_fixture(mixed);emby_library_fixture(mixed);mixed.sign_in();auto& mc=mixed.app->context();mc.emby_profiles.put(s);mc.emby_profiles.links[emby::plex_profile_key(mc.auth,mc.auth.profile_uuid)]=s.scope().key();CHECK(mc.bind_emby(s),"matched profile binds catalog");mixed.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"size":2,"totalSize":2,"Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha","Guid":[{"id":"imdb://tt123"}]},{"ratingKey":"102","type":"movie","title":"Beta"}]}})");
     mixed.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","Name":"Emby Alpha","ProviderIds":{"Imdb":"tt123"}},{"Id":"102","Type":"Movie","Name":"Only Emby","ProviderIds":{"Tmdb":"995"}}],"TotalRecordCount":2})");
+    mixed.http.on("GET","/library/metadata/101",200,kMetaStreams);
+    mixed.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","MediaSources":[{"Id":"movie-source","Protocol":"File","DefaultAudioStreamIndex":2,"MediaStreams":[{"Type":"Video","Width":3840,"Height":2160},{"Type":"Audio","Index":1,"Codec":"aac","Channels":2},{"Type":"Audio","Index":2,"Codec":"truehd","Channels":8}]}]})");
     open_home_destination(mixed,"Movies");CHECK(mixed.shows("Alpha")&&mixed.shows("Beta")&&mixed.shows("Only Emby")&&!mixed.shows("Emby Alpha"),"merged grid keeps Plex metadata and distinct scoped local IDs");
+    const auto negotiations=mixed.http.count("/PlaybackInfo");
     mixed.key(Key::Ok);mixed.tick();mixed.key(Key::Ok);mixed.tick();CHECK(mixed.shows("Play from")&&mixed.shows_part("Plex")&&mixed.shows_part("Emby"),"Ask offers both playback sources");
+    CHECK(mixed.shows_part("Plex · 1080p · E-AC3 6ch")&&mixed.shows_part("Emby · 4K · TrueHD 8ch"),"Ask shows actual resolution and default audio codec for both sources");
+    CHECK(mixed.http.count("/PlaybackInfo")==negotiations&&mixed.player.loads==0,"source picker reads metadata without negotiating or starting playback");
     mixed.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":3100000000}})");
     mixed.key(Key::Down);mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==1&&mixed.player.last_url.starts_with(s.endpoint+"/Videos/101/")&&mixed.player.position_ms()==310000,"choosing Emby uses Emby resume, not Plex");mixed.key(Key::Back);mixed.tick();
-    mc.settings.shared_content_preference=2;mc.save_settings();CHECK(app::load_settings(mixed.storage).shared_content_preference==2,"source preference persists");mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==2&&mixed.player.last_url.starts_with(s.endpoint+"/Videos/101/"),"Emby preference selects Emby");mixed.key(Key::Back);mixed.tick();
+    mc.settings.shared_content_preference=2;mc.save_settings();CHECK(mixed.app->context().stored_settings().shared_content_preference==2,"source preference persists");mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==2&&mixed.player.last_url.starts_with(s.endpoint+"/Videos/101/"),"Emby preference selects Emby");mixed.key(Key::Back);mixed.tick();
     mc.settings.quality=1;const int before=mixed.player.loads;mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==before&&mixed.shows_part("No compatible Emby stream"),"unavailable transcoding does not silently play another source or ignore quality");mixed.key(Key::Back);mixed.tick();mc.settings.quality=0;
     mc.settings.shared_content_preference=1;mixed.key(Key::Ok);mixed.tick();CHECK(dynamic_cast<screens::PlayerScreen*>(mixed.app->top()),"Plex preference starts regular Plex player");
     mc.providers.disconnect(provider::Kind::Emby);
@@ -1518,7 +1528,7 @@ void test_emby_stream_controls(){
     for(const auto& req:t.http.log)if(req.url.find("/Videos/ActiveEncodings")!=std::string::npos)CHECK(req.method=="DELETE"&&req.url.find("PlaySessionId=")!=std::string::npos&&FakeHttp::header(req,"X-Emby-Token")==session.token&&!req.follow_redirects,"Emby encoding cleanup is authenticated and session-scoped");
     c.settings.allow_sleep_timer=false;c.settings.quality=0;c.nav.push(screens::emby_player(c,ref,true));t.tick();t.tick();t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);CHECK(t.shows("Info")&&!t.shows("Sleep timer"),"disabled timer remains hidden in Emby");
     t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Subtitle timing"),"Emby uses shared subtitle timing panel");t.key(Key::Ok);CHECK(t.player.last_subtitle_delay==-250,"local subtitle timing uses same 250ms step");t.key(Key::Back);
-    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Subtitle appearance"),"Emby opens shared subtitle appearance panel");t.key(Key::Right);CHECK(t.player.appearance_size==125&&app::load_settings(t.storage).subtitle_size==125,"Emby subtitle style updates engine and settings");t.key(Key::Back);t.key(Key::Back);
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Subtitle appearance"),"Emby opens shared subtitle appearance panel");t.key(Key::Right);CHECK(t.player.appearance_size==125&&t.app->context().stored_settings().subtitle_size==125,"Emby subtitle style updates engine and settings");t.key(Key::Back);t.key(Key::Back);
 }
 void test_emby_standalone_playback_settings(){
     Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
@@ -1616,7 +1626,7 @@ void test_unified_provider_home_search(){
     mixed.key(Key::Back);mixed.key(Key::Back);mixed.tick();
     c.providers.disconnect(provider::Kind::Emby);mixed.frame();mixed.tick(700);mixed.tick();CHECK(!mixed.shows("Only Emby Result")&&mixed.shows("Alpha"),"disconnect clears Emby search results");
     mixed.key(Key::Back);mixed.tick();CHECK(!mixed.shows("Only Emby Resume")&&!mixed.shows("New Emby Movie"),"disconnect clears Emby home results");
-    Rig only;fixture(only);auto& ec=only.app->context();ec.settings.home_rows=3;ec.emby_profiles.put(s,true);ec.emby_profiles.standalone_selected=s.scope().key();ec.emby_profiles.save(only.storage);only.app->start();for(int i=0;i<8;++i)only.tick();
+    Rig only;fixture(only);auto& ec=only.app->context();ec.settings.home_rows=3;ec.save_settings();ec.emby_profiles.put(s,true);ec.emby_profiles.standalone_selected=s.scope().key();ec.emby_profiles.save(only.storage);only.app->start();for(int i=0;i<8;++i)only.tick();
     CHECK(only.shows("Continue Watching")&&only.shows("Emby Alpha")&&only.shows("New Emby Movie")&&only.shows("Emby Show"),"Emby-only Home has real resume and latest shelves");
     open_home_destination(only,"Search");only.app->top()->on_text("alp");only.tick(700);only.tick();CHECK(only.shows("Emby Alpha")&&only.shows("Only Emby Result")&&!only.shows("Cloud Only")&&only.http.count("/hubs/search")==0,"Emby-only search without Plex");
     for(const auto& req:only.http.log)if(req.url.find("SearchTerm=alp")!=std::string::npos)CHECK(FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects&&req.https_only&&req.url.find("emby-token")==std::string::npos,"Emby search authenticated only in headers");
@@ -1637,7 +1647,8 @@ void test_emby_authentication(){
     bool auth_request=false;for(const auto& req:t.http.log)if(req.url.find("AuthenticateByName")!=std::string::npos){auto j=util::parse_json(req.body);auth_request=req.method=="POST"&&req.https_only&&!req.follow_redirects&&req.max_body_bytes>0&&j&&j->get("Pw").as_string()=="private-test-password"&&FakeHttp::header(req,"X-Emby-Authorization").find("DeviceId=")!=std::string::npos&&FakeHttp::header(req,"X-Emby-Token").empty();}
     CHECK(auth_request,"Emby login uses bounded redirect-free authenticated API request");
     CHECK(c.catalog(provider::Kind::Emby)!=nullptr,"Emby catalog is available after authentication");
-    t.key(Key::Ok);t.tick();CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&!t.shows("Match profiles")&&!t.app->context().server,"Emby-only Continue skips Plex and matching");
+    t.key(Key::Ok);t.tick();CHECK(t.shows("Profile management")&&t.shows("Emby profiles")&&!t.shows("Plex profiles"),"Emby-only setup manages accounts without Plex");
+    t.key(Key::Green);t.tick();t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&c.settings_admin()&&!c.server,"Emby-only setup assigns first administrator and opens Home");
     int pins=t.http.count("/pins"),logins=t.http.count("AuthenticateByName");t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();t.tick();
     CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&t.http.count("/pins")==pins&&t.http.count("AuthenticateByName")==logins,"Emby-only restart restores token without PIN or password");
     open_emby_account(t);CHECK(t.shows("Emby account")&&t.shows("Connected"),"Emby account management remains accessible");
@@ -1651,7 +1662,7 @@ void test_emby_authentication(){
     if(login){ctx.emby_profiles.put(*login);ctx.emby_profiles.links[emby::plex_profile_key(ctx.auth,ctx.auth.profile_uuid)]=login->scope().key();ctx.emby_profiles.save(both.storage);CHECK(ctx.bind_emby(*login),"matched providers independently connected");}
     auto saved_profiles=ctx.emby_profiles;ctx.sign_out_plex();CHECK(!ctx.server&&!ctx.catalog(provider::Kind::Emby)&&!emby::Profiles::load(both.storage,ctx.auth).entries.empty(),"Plex signout preserves stored Emby credentials but ends matched access");
     if(plex_auth)both.storage.write("auth.json",*plex_auth);saved_profiles.save(both.storage);both.app.reset();both.app=std::make_unique<app::App>(both.exec,both.http,both.r,both.storage,both.player,plex::ClientIdentity{});both.app->start();for(int i=0;i<5;++i)both.tick();auto& restored=both.app->context();CHECK(restored.server&&restored.catalog(provider::Kind::Emby),"both matched providers restored simultaneously");
-    both.http.on("GET","/home/users",200,R"({"users":[]})");restored.nav.push(std::make_unique<screens::SettingsScreen>(restored));both.tick();both.key(Key::Left);for(int i=0;i<5;++i)both.key(Key::Down);both.key(Key::Right);for(int i=0;i<6;++i)both.key(Key::Down);CHECK(both.shows("Emby account"),"Emby account available in Settings");both.key(Key::Ok);both.tick();CHECK(both.shows("Match profiles"),"settings opens profile matching");for(int i=0;i<3;++i)both.key(Key::Down);both.key(Key::Ok);CHECK(both.shows("Emby test"),"saved Emby account accessible");both.key(Key::Down);both.key(Key::Ok);both.key(Key::Right);both.key(Key::Ok);both.tick();CHECK(restored.server&&restored.auth.token==app::load_auth(both.storage).token&&!restored.catalog(provider::Kind::Emby),"Emby signout preserves Plex session");
+    both.http.on("GET","/home/users",200,R"({"users":[]})");restored.nav.push(std::make_unique<screens::SettingsScreen>(restored));both.tick();both.key(Key::Left);for(int i=0;i<5;++i)both.key(Key::Down);both.key(Key::Right);for(int i=0;i<6;++i)both.key(Key::Down);CHECK(both.shows("Emby account"),"Emby account available in Settings");both.key(Key::Ok);both.tick();CHECK(both.shows("Profile management"),"settings opens profile matching");for(int i=0;i<3;++i)both.key(Key::Down);both.key(Key::Ok);CHECK(both.shows("Emby test"),"saved Emby account accessible");both.key(Key::Down);both.key(Key::Ok);both.key(Key::Right);both.key(Key::Ok);both.tick();CHECK(restored.server&&restored.auth.token==app::load_auth(both.storage).token&&!restored.catalog(provider::Kind::Emby),"Emby signout preserves Plex session");
     // Failed login, redirects and expired saved credentials.
     both.http.on("POST","AuthenticateByName",401,"");CHECK(!emby::authenticate(both.http,restored.identity,"https://emby.example.com","Viewer","bad"),"invalid credentials rejected");
     both.http.on("GET","/System/Info/Public",302,"");int auths=both.http.count("AuthenticateByName");CHECK(!emby::authenticate(both.http,restored.identity,"https://emby.example.com","Viewer","bad")&&both.http.count("AuthenticateByName")==auths,"redirect refused before sending credentials");
@@ -1660,28 +1671,33 @@ void test_emby_authentication(){
 
 void test_emby_profile_matching(){
     Rig t;emby_fixture(t);t.sign_in();auto& c=t.app->context();
-    c.auth.profile_uuid="u-admin";c.save_auth();
+    c.auth.profile_uuid="u-admin";c.settings.admin_profile=c.plex_settings_profile("u-admin");c.save_settings();c.save_auth();
     t.http.on("GET","/home/users",200,kHomeUsers);
     t.http.on("POST","/home/users/u-admin/switch",200,R"({"authToken":"admin-token"})");
     t.http.on("POST","/home/users/u-kid/switch?pin=1234",200,R"({"authToken":"kid-token"})");
     auto a=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
     auto b=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","other-user","Guest","other-token"};
     t.http.on("GET","/emby/Users/other-user",200,R"({"Id":"other-user","Name":"Guest"})");
-    CHECK(c.emby_profiles.put(a)&&c.emby_profiles.put(b),"multiple exact Emby identities can be stored");
+    CHECK(c.emby_profiles.put(a,true)&&c.emby_profiles.put(b),"multiple exact Emby identities can be stored, including an initially standalone user");
     CHECK(!c.bind_emby(a),"unmatched Plex profile cannot bind a saved Emby session");
     c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();
-    CHECK(t.shows("Match profiles")&&t.shows("Plex only")&&t.shows("Emby-only profiles")&&t.shows("Off"),"matching starts with explicit no-access defaults");
+    CHECK(t.shows("Profile management")&&t.shows("Plex only")&&t.shows("Emby-only profiles")&&t.shows("Admin"),"matching starts with explicit no-access defaults");
     t.key(Key::Right);t.key(Key::Left);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.key(Key::Down); // admin linked, kid stays Plex-only
-    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok); // Guest becomes a standalone profile
+    CHECK(t.shows("Linked to Cosmin"),"linked Emby account is marked and disabled");
+    t.key(Key::Down); // linked Emby row
+    t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok); // cannot enable standalone or make linked user administrator
+    t.frame();t.app->on_pointer_click(1770,380);t.tick(); // disabled Admin cell
+    t.key(Key::Down);t.key(Key::Ok); // Guest becomes a standalone profile
     t.key(Key::Green);t.tick();t.tick();
     CHECK(c.catalog(provider::Kind::Emby)&&c.catalog(provider::Kind::Emby)->scope()==a.scope(),"save matching activates only selected Plex profile's Emby user");
     auto persisted=emby::Profiles::load(t.storage,c.auth);CHECK(persisted.selected(c.auth)&&persisted.selected(c.auth)->session.scope()==a.scope()&&persisted.find(b.scope().key())&&persisted.find(b.scope().key())->standalone,"exact mappings and standalone choice persist");
+    CHECK(persisted.find(a.scope().key())&&!persisted.find(a.scope().key())->standalone&&app::load_settings(t.storage).admin_profile==c.plex_settings_profile("u-admin"),"linked Emby account loses standalone eligibility and cannot become administrator");
     auto previous=c.catalog(provider::Kind::Emby);
     c.nav.push(std::make_unique<screens::ProfileScreen>(c,false));t.tick();t.tick();CHECK(!t.shows_part("Emby only")&&!t.shows_part("Plex + Emby")&&!t.shows_part("Plex only")&&t.shows("Guest"),"explicit standalone user appears beside Plex profiles");
     t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows_part("Enter PIN"),"Plex PIN still protects profile selection");
     t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Left);t.key(Key::Left);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
     CHECK(c.auth.profile_uuid=="u-kid"&&!c.catalog(provider::Kind::Emby)&&!c.providers.current(previous),"switching to unmatched profile immediately removes old Emby access");
-    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();CHECK(t.shows("Only the Plex administrator can manage profile matching.")&&!t.shows("Viewer"),"unmatched nonadmin cannot assign saved users");t.key(Key::Back);
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();CHECK(t.shows("Only an administrator can manage profiles.")&&!t.shows("Viewer"),"unmatched nonadmin cannot assign saved users");t.key(Key::Back);
     c.nav.push(std::make_unique<screens::ProfileScreen>(c,false));t.tick();t.tick();t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
     CHECK(c.standalone_emby()&&!c.server&&!c.catalog()&&c.catalog(provider::Kind::Emby)&&c.catalog(provider::Kind::Emby)->scope()==b.scope(),"standalone profile disconnects Plex and uses only its own Emby session");
     t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();for(int i=0;i<5;++i)t.tick();auto& r=t.app->context();
@@ -1701,7 +1717,7 @@ void test_emby_name_matching(){
     CHECK(util::lowercase_trimmed(" \t ").empty(),"blank names are not matchable");
     CHECK(util::lowercase_trimmed(std::string_view("a\0b",3)).empty(),"embedded NUL is not a matchable name");
     Rig t;emby_fixture(t);t.sign_in();auto& c=t.app->context();
-    c.auth.profile_uuid="u-admin";c.save_auth();t.http.on("GET","/home/users",200,kHomeUsers);
+    c.auth.profile_uuid="u-admin";c.settings.admin_profile=c.plex_settings_profile("u-admin");c.save_settings();c.save_auth();t.http.on("GET","/home/users",200,kHomeUsers);
     const auto admin=emby::plex_profile_key(c.auth,"u-admin"),kid=emby::plex_profile_key(c.auth,"u-kid");
     auto a=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","  cOSMIN  ","emby-token"};
     auto b=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","kid-a","Kids","kid-token"};
@@ -1741,14 +1757,15 @@ void test_emby_name_matching(){
     edit("https://emby.example.com");dual.key(Key::Down);edit("COSMIN");dual.key(Key::Down);edit("pw");
     dual.http.on("GET","/pins/777",200,R"({"id":777,"authToken":"tok-xyz"})");dual.tick(2000);dual.tick();
     for(int i=0;i<3;++i)dual.key(Key::Down);dual.key(Key::Ok);dual.tick();dual.key(Key::Ok);dual.tick();dual.tick();
-    CHECK(dual.shows("Match profiles")&&dual.shows("Suggested match")&&!dc.catalog(provider::Kind::Emby),"fresh dual login suggests same profile name in different case despite old mapping");
+    CHECK(dual.shows("Profile management")&&dual.shows("Suggested match")&&!dc.catalog(provider::Kind::Emby),"fresh dual login suggests same profile name in different case despite old mapping");
     dual.key(Key::Green);dual.tick();
     CHECK(dc.emby_profiles.linked(emby::plex_profile_key(dc.auth,"u-admin"))==initial_user.scope().key(),"initial matching saves exact case-insensitive suggestion");
     // Merely having previously saved, unassigned Emby credentials is not a dual login.
     Rig plex;emby_fixture(plex);auto& pc=plex.app->context();pc.emby_profiles.put(a);pc.emby_profiles.save(plex.storage);
     plex.http.on("GET","/home/users",200,kHomeUsers);plex.app->start();plex.tick();
     plex.http.on("GET","/pins/777",200,R"({"id":777,"authToken":"tok-xyz"})");plex.tick(2000);plex.tick();plex.key(Key::Green);plex.tick();plex.tick();
-    CHECK(plex.shows("Who's watching?")&&!plex.shows("Match profiles")&&!pc.catalog(provider::Kind::Emby),"Plex-only Continue skips matching even with saved unassigned Emby users");
+    CHECK(plex.shows("Profile management")&&plex.shows("Plex profiles")&&!plex.shows("Emby profiles")&&!plex.shows("Linked Emby user")&&!pc.catalog(provider::Kind::Emby),"Plex-only setup shows visibility and administrator without Emby matching");
+    plex.key(Key::Green);plex.tick();plex.tick();CHECK(plex.shows("Who's watching?"),"Plex-only management continues to profile picker");
 }
 
 void test_emby_only_profiles_and_migration(){
@@ -1784,12 +1801,12 @@ void test_emby_setup_and_connection_policy(){
     t.key(Key::Green);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(c.catalog(provider::Kind::Emby)&&t.shows("Continue")&&t.shows("Plex account linked"),"both logins complete on same setup screen");
     t.http.on("GET","/home/users",200,R"({"users":[]})");
-    t.key(Key::Ok);for(int i=0;i<3;++i)t.tick();CHECK(t.shows("Match profiles")&&!c.catalog(provider::Kind::Emby),"dual Continue requires explicit profile matching");
+    t.key(Key::Ok);for(int i=0;i<3;++i)t.tick();CHECK(t.shows("Profile management")&&!c.catalog(provider::Kind::Emby),"dual Continue requires explicit profile matching");
     t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.shows("Add Emby user"),"initial matching can add another Emby user");
     t.http.on("POST","/emby/Users/AuthenticateByName",200,R"({"ServerId":"emby-srv","User":{"Id":"emby-user-2","Name":"Guest"},"AccessToken":"guest-token"})");
     t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Symbols"),"additional login during setup always has virtual keyboard");t.app->top()->on_text("Guest");t.key(Key::Green);
     t.key(Key::Down);t.key(Key::Ok);t.app->top()->on_text("guest-password");t.key(Key::Green);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
-    CHECK(t.shows("Match profiles")&&c.emby_profiles.entries.size()==2&&!c.catalog(provider::Kind::Emby),"second Emby user saved separately without inheriting access");
+    CHECK(t.shows("Profile management")&&c.emby_profiles.entries.size()==2&&!c.catalog(provider::Kind::Emby),"second Emby user saved separately without inheriting access");
     t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows_part("Emby user for Plex"),"OK opens an explicit Emby user selection list");t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Viewer")&&t.shows("Emby test"),"mapping selects authenticated Emby user");t.key(Key::Green);t.tick();CHECK(t.shows("Who's watching?"),"matching leads to profile selection");t.key(Key::Ok);for(int i=0;i<6;++i)t.tick();CHECK(c.server&&c.catalog(provider::Kind::Emby)&&t.shows("Continue Watching"),"matched profile connects both providers");
     auto saved=emby::Profiles::load(t.storage,c.auth);CHECK(saved.selected(c.auth)&&saved.selected(c.auth)->session.endpoint=="https://192.168.1.10:8096/emby","scheme-free address saves verified HTTPS endpoint");
     Rig multi;emby_fixture(multi);multi.app->context().emby_discovery=[] {return std::vector<emby::LanServer>{{"192.168.1.10:8096/emby","first","First"},{"192.168.1.11:8096/emby","second","Second"}};};
@@ -1818,7 +1835,7 @@ void test_emby_setup_and_connection_policy(){
     sc.set_desktop_fullscreen=[](bool){return true;};sc.settings.desktop_onscreen_keyboard=false;
     sc.nav.push(std::make_unique<screens::SettingsScreen>(sc));settings.tick();settings.key(Key::Left);for(int i=0;i<5;++i)settings.key(Key::Down);settings.key(Key::Right);
     for(int i=0;i<7;++i)settings.key(Key::Down);CHECK(settings.shows("Allow insecure connections"),"HTTP permission accessible in Settings Account");settings.key(Key::Ok);CHECK(sc.settings.emby_allow_insecure&&app::load_settings(settings.storage).emby_allow_insecure,"Settings toggles same Emby HTTP permission");
-    settings.http.on("GET","/home/users",200,R"({"users":[]})");settings.key(Key::Up);settings.key(Key::Ok);settings.tick();CHECK(settings.shows("Match profiles"),"Settings Emby login remains available");settings.key(Key::Down);settings.key(Key::Ok);CHECK(settings.shows("Emby account"),"Add Emby user opens account login");settings.key(Key::Ok);CHECK(settings.app->top()->wants_text_input()&&settings.shows("Done")&&!settings.shows("Symbols"),"Settings login respects desktop virtual keyboard preference");
+    settings.http.on("GET","/home/users",200,R"({"users":[]})");settings.key(Key::Up);settings.key(Key::Ok);settings.tick();CHECK(settings.shows("Emby account"),"Settings Emby login remains available");settings.key(Key::Ok);CHECK(settings.app->top()->wants_text_input()&&settings.shows("Done")&&!settings.shows("Symbols"),"Settings login respects desktop virtual keyboard preference");
     Rig wrong;emby_fixture(wrong);auto& wc=wrong.app->context();
     CHECK(!emby::authenticate(wrong.http,wc.identity,"192.168.1.10:8096","Viewer","pw",true,"wrong-id")&&wrong.http.count("AuthenticateByName")==0,"discovered identity checked before password transmission");
     wrong.http.on("POST","AuthenticateByName",401,"");CHECK(!emby::authenticate(wrong.http,wc.identity,"192.168.1.10:8096","Viewer","pw",true)&&wrong.http.count("http://192.168.1.10")==0,"HTTPS credential rejection never falls back to HTTP");
@@ -1875,6 +1892,7 @@ void test_profiles() {
     t.app->start(); t.tick();
     t.http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":"acct-token"})");
     t.tick(2000); t.tick(); t.key(Key::Green); t.tick(); t.tick();
+    t.key(Key::Green);t.tick();t.tick();
     CHECK(t.shows("Who's watching?"), "profile picker shown when the account has several profiles");
     CHECK(t.shows("Cosmin") && t.shows("Kids") && t.shows("PIN"), "profiles listed, protected one marked");
     t.key(Key::Right);
@@ -2383,7 +2401,7 @@ void test_live_tv_flow() {
     t.http.on("DELETE", "/media/grabbers/operations/op1", 200, "");
     t.sign_in();
     t.app->context().now_epoch = [] { return static_cast<int64_t>(1700000000); };
-    t.app->context().settings.audio_boost=350;t.player.local_gain=true;
+    t.app->context().settings.audio_boost=350;t.app->context().settings.live_quality=3;t.player.local_gain=true;
     t.tick(); t.tick();
     t.key(Key::Ok);
     CHECK(t.shows("Live TV"), "Home drawer offers Live TV when the server has a DVR");
@@ -2413,6 +2431,7 @@ void test_live_tv_flow() {
     t.key(Key::Ok);                    // from start
     t.tick(); t.tick();
     CHECK(t.player.state() == webzy::PlaybackState::Playing, "live stream playing");
+    CHECK(t.player.last_url.find("maxVideoBitrate=8000")!=std::string::npos&&t.app->context().settings.quality==0,"Live TV starts at its independent preferred quality");
     CHECK(t.player.boost==350&&t.player.last_url.find("audioBoost=100")!=std::string::npos,"native live gain applied once locally, no double server boost");
     CHECK(t.player.last_url.find("start.m3u8") != std::string::npos && t.player.last_url.find("offset=1000") != std::string::npos, "stream started at the program start offset");
     t.tick(10000); t.tick();
@@ -2427,13 +2446,13 @@ void test_live_tv_flow() {
     CHECK(!t.shows_part("-16:"), "live Up hides visible timeline controls");
     t.key(Key::Up); CHECK(t.shows_part("-16:"), "live Up reveals hidden controls");
     t.key(Key::Yellow);
-    CHECK(t.shows("Quality") && t.shows_part("* Original (Direct Play)"), "live player has the options menu");
-    for (int i = 0; i < 4; ++i) t.key(Key::Down);
+    CHECK(t.shows("Quality") && t.shows_part("* 8 Mbps (1080p)"), "live player has the options menu");
+    t.key(Key::Down);
     t.key(Key::Ok); t.tick(); t.tick();
     CHECK(t.player.last_url.find("maxVideoBitrate=4000") != std::string::npos && t.player.last_url.find("videoResolution=1280x720") != std::string::npos, "live stream restarted at the chosen quality");
     CHECK(t.player.last_url.find("offset=1010") != std::string::npos, "restart keeps the time-shifted position (10 s further on)");
     auto saved_q = util::parse_json(*t.storage.read("settings.json"));
-    CHECK(saved_q && saved_q->get("quality").as_int() == 4, "live quality choice saved as the default");
+    CHECK(saved_q && saved_q->get("liveQuality").as_int() == 4 && saved_q->get("quality").as_int()==0, "live quality choice saved independently of movie quality");
     const int switch_stopped=t.http.count("state=stopped"), transcoder_stopped=t.http.count("/video/:/transcode/universal/stop");
     t.app->on_key(Key::Blue);
     CHECK(t.shows("Starting Ten...")&&!t.shows("Starting TWO..."),"loading label shows destination channel before tune completes");
@@ -2601,15 +2620,15 @@ void test_sleep_timer(){
     };
     {
         Rig t;t.sign_in();auto& c=t.app->context();
-        CHECK(!c.settings.allow_sleep_timer&&!app::load_settings(t.storage).allow_sleep_timer,"sleep timer permission defaults Off");
+        CHECK(!c.settings.allow_sleep_timer&&!t.app->context().stored_settings().allow_sleep_timer,"sleep timer permission defaults Off");
         c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
         // Playback group is the default selected group. Reach the new row by its label.
         for(int i=0;i<30&&!t.shows("Allow sleep timer");++i)t.key(Key::Down);
         const int y=t.r.text_y("Allow sleep timer");CHECK(y>=0,"Playback settings offers sleep timer permission");
         if(y>=0){t.app->on_pointer_click(700,y+15);t.tick();}
-        CHECK(c.settings.allow_sleep_timer&&app::load_settings(t.storage).allow_sleep_timer,"permission On persists through settings action");
+        CHECK(c.settings.allow_sleep_timer&&t.app->context().stored_settings().allow_sleep_timer,"permission On persists through settings action");
         c.sleep_timer.set(15,c.sleep_now());t.frame();if(y>=0){t.app->on_pointer_click(700,y+15);t.tick();}
-        CHECK(!c.settings.allow_sleep_timer&&!app::load_settings(t.storage).allow_sleep_timer&&!c.sleep_timer.active(),"permission Off persists and cancels pending timer");
+        CHECK(!c.settings.allow_sleep_timer&&!t.app->context().stored_settings().allow_sleep_timer&&!c.sleep_timer.active(),"permission Off persists and cancels pending timer");
         t.key(Key::Back);open_alpha_player(t);settle(t);
         t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);
         CHECK(t.shows("Info")&&!t.shows_part("Sleep timer"),"permission Off removes button from navigation");
@@ -2722,10 +2741,10 @@ void test_software_transcode(){
     Rig t;t.sign_in();auto& ctx=t.app->context();
     ctx.set_desktop_hwdec=[](bool){};ctx.set_desktop_fullscreen=[](bool){return true;};
     ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
-    for(int i=0;i<6;++i)t.key(Key::Down);
+    for(int i=0;i<7;++i)t.key(Key::Down);
     CHECK(!t.shows("Experimental")&&t.shows("Transcode when software decoding"),"desktop hides experimental PGS and offers conversion policy");
     t.key(Key::Ok);
-    CHECK(ctx.settings.transcode_software&&app::load_settings(t.storage).transcode_software,"software conversion setting saved");
+    CHECK(ctx.settings.transcode_software&&t.app->context().stored_settings().transcode_software,"software conversion setting saved");
     t.key(Key::Back);
     open_alpha_player(t);t.tick();
     t.tick(2000);CHECK(t.player.last_url.find("file.mkv")!=std::string::npos,"hardware decoding preserves direct play");
@@ -2744,25 +2763,25 @@ void test_settings_and_quality() {
     CHECK(t.shows("Settings") && t.shows("Video quality") && t.shows_part("Original (Direct Play)"), "settings screen");
     t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok); // quality dropdown -> 20 Mbps
     CHECK(t.shows_part("20 Mbps (1080p)"), "quality changes");
-    for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok); // HEVC off
+    for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Ok); // HEVC off
     CHECK(t.shows_part("Not allowed"),"HEVC changes within Playback group");
     t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok); // Audio language opens menu
     CHECK(t.shows("English")&&t.shows("Romanian"),"language opens a selection list");
     t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("English"),"language choice committed");
     t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok); // subtitles on
-    auto j = util::parse_json(*t.storage.read("settings.json"));
-    CHECK(j && j->get("quality").as_int() == 1 && j->get("audioLang").as_string() == "eng" && j->get("subtitlesOn").as_bool() && !j->get("allowHevc").as_bool(), "settings saved immediately");
+    auto saved=t.app->context().stored_settings();
+    CHECK(saved.quality==1&&saved.audio_lang=="eng"&&saved.subtitles_on&&!saved.allow_hevc,"settings saved immediately");
     t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);
     CHECK(!t.shows("Desktop display"), "fullscreen unavailable without desktop window callback");
     int toggles=0;t.app->context().set_desktop_fullscreen=[&](bool){++toggles;return true;};
     t.key(Key::Left);t.key(Key::Up);t.key(Key::Down);t.key(Key::Right); // reselect Interface after installing callback
     t.key(Key::Ok);
-    CHECK(t.shows_part("Fullscreen") && toggles == 1 && app::load_settings(t.storage).desktop_fullscreen, "fullscreen toggle applied and persisted");
+    CHECK(t.shows_part("Fullscreen") && toggles == 1 && t.app->context().stored_settings().desktop_fullscreen, "fullscreen toggle applied and persisted");
     t.key(Key::Ok);
-    CHECK(t.shows_part("Windowed") && toggles == 2 && !app::load_settings(t.storage).desktop_fullscreen, "windowed toggle applied and persisted");
+    CHECK(t.shows_part("Windowed") && toggles == 2 && !t.app->context().stored_settings().desktop_fullscreen, "windowed toggle applied and persisted");
     t.app->context().set_desktop_fullscreen=[](bool){return false;};t.key(Key::Ok);
-    CHECK(!app::load_settings(t.storage).desktop_fullscreen, "failed window transition not persisted");
-    t.key(Key::Down);t.key(Key::Ok);CHECK(!app::load_settings(t.storage).desktop_onscreen_keyboard,"desktop keyboard toggle persists");
+    CHECK(!t.app->context().stored_settings().desktop_fullscreen, "failed window transition not persisted");
+    t.key(Key::Down);t.key(Key::Ok);CHECK(!t.app->context().stored_settings().desktop_onscreen_keyboard,"desktop keyboard toggle persists");
     t.key(Key::Back);
     CHECK(t.shows("Continue Watching"), "Back returns home");
 
@@ -2920,7 +2939,7 @@ void test_subtitle_appearance(){
     t.frame();CHECK(c.settings.subtitle_style.position==2&&t.r.text_y("This is a subtitle preview.")<bottom,"top setting moves preview upward");
     t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
     CHECK(!c.settings.subtitle_style.respect_ass&&c.settings.subtitle_style.offset==5,"custom text and vertical inset persist");
-    auto saved=app::load_settings(t.storage);
+    auto saved=t.app->context().stored_settings();
     CHECK(saved.subtitle_size==125&&saved.subtitle_style==c.settings.subtitle_style,"appearance settings round trip");
     t.key(Key::Back);CHECK(!t.shows("This is a subtitle preview."),"Back closes editor without leaving settings");
     t.key(Key::Back);open_alpha_player(t);t.tick();
@@ -3227,9 +3246,197 @@ void test_threaded_home() {
     }
 }
 
+
+void test_profile_settings_and_launch(){
+    // Legacy values become defaults, but profile overrides never affect another user or device policy.
+    app::MemoryStorage st;auto legacy=app::PlaybackSettings{};legacy.quality=2;legacy.home_rows=2;legacy.subtitle_lang="rum";app::save_settings(st,legacy);
+    auto admin=app::load_profile_settings(st,"plex-admin");auto guest=app::load_profile_settings(st,"plex-guest");
+    CHECK(admin.live_quality==-1&&app::live_quality_index(admin)==2&&guest.home_rows==2&&guest.subtitle_lang=="rum","legacy profile defaults and Live TV inherit video quality");
+    admin.live_quality=4;admin.ask_profile_at_launch=true;admin.home_rows=3;admin.allow_server_transcoding=false;app::save_profile_settings(st,"plex-admin",admin,true);
+    guest=app::load_profile_settings(st,"plex-guest");guest.home_rows=1;guest.subtitle_lang="eng";guest.allow_server_transcoding=true;guest.quality=0;guest.live_quality=0;guest.ask_profile_at_launch=false;app::save_profile_settings(st,"plex-guest",guest,false);
+    admin=app::load_profile_settings(st,"plex-admin");guest=app::load_profile_settings(st,"plex-guest");
+    CHECK(admin.home_rows==3&&guest.home_rows==1&&admin.subtitle_lang=="rum"&&guest.subtitle_lang=="eng","personal settings isolated between profiles");
+    CHECK(!guest.allow_server_transcoding&&guest.quality==2&&guest.live_quality==4&&guest.ask_profile_at_launch&&app::live_quality_index(guest)==4,"regular profile cannot persist device settings");
+    auto forged=util::parse_json(*st.read("profile-settings.json"));auto entry=forged->get("plex-guest");entry.set("allowServerTranscoding",util::Json::boolean(true));entry.set("quality",util::Json::integer(7));forged->set("plex-guest",entry);st.write("profile-settings.json",forged->dump());
+    CHECK(!app::load_profile_settings(st,"plex-guest").allow_server_transcoding&&app::load_profile_settings(st,"plex-guest").quality==2,"profile file cannot override admin-only values");
+    auto bad=app::load_settings(st);bad.live_quality=99;app::save_settings(st,bad);CHECK(app::load_settings(st).live_quality==-1,"invalid Live TV preference falls back to default");
+
+    Rig t;t.http.on("GET","/home/users",200,R"({"users":[{"uuid":"admin","title":"Admin","admin":true},{"uuid":"guest","title":"Guest","admin":false}]})");
+    t.http.on("POST","/home/users/admin/switch",200,R"({"authToken":"admin-token"})");t.http.on("POST","/home/users/guest/switch",200,R"({"authToken":"guest-token"})");t.sign_in();t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();auto& c=t.app->context();
+    CHECK(c.settings_admin()&&c.auth.profile_uuid=="admin","Plex Home administrator gets device settings");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows("Live TV quality")&&t.shows("Use default"),"Live TV preference offers default and quality choices");
+    for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok);CHECK(c.settings.live_quality==4&&c.settings.quality==0,"Live TV setting does not change movie quality");
+    t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<20;++i)t.key(Key::Down);
+    CHECK(t.shows("Ask profile at launch"),"administrator can find launch preference");t.key(Key::Ok);CHECK(c.settings.ask_profile_at_launch&&c.stored_settings().ask_profile_at_launch,"launch preference toggles and persists from settings");
+    t.key(Key::Back);c.settings.home_rows=3;c.settings.subtitle_lang="rum";c.save_settings();
+    c.nav.push(std::make_unique<screens::ProfileScreen>(c,false));t.tick();t.tick();t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+    CHECK(!c.settings_admin()&&c.auth.profile_uuid=="guest"&&c.settings.home_rows==1&&c.settings.subtitle_lang=="eng","switch loads guest preferences without inheriting administrator changes");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+    CHECK(!t.shows("Video quality")&&!t.shows("Live TV quality")&&!t.shows("Allow Direct Play")&&!t.shows("Watch Together")&&t.shows("Skip intro"),"regular settings hide technical options and retain skip behavior");
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);CHECK(t.shows("Audio language")&&!t.shows("Audio boost")&&!t.shows("Allow app audio downmix"),"regular audio settings only allow language");
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);CHECK(t.shows("Subtitle appearance")&&t.shows("Subtitle language"),"regular profile retains subtitle settings");
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);CHECK(t.shows("Home rows")&&t.shows("Show Collections")&&t.shows("Show Playlists"),"regular profile retains interface preferences");
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);CHECK(t.shows("Watch history")&&!t.shows("Emby account")&&!t.shows("Ask profile at launch")&&!t.shows("Sign out of Plex"),"regular account settings only expose watch history");
+    t.key(Key::Back);c.settings.home_rows=2;c.settings.subtitle_lang="fre";c.save_settings();
+    t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});int connects=t.http.count("/resources");t.app->start();for(int i=0;i<3;++i)t.tick();
+    CHECK(t.shows("Who's watching?")&&t.http.count("/resources")==connects,"ask profile at launch shows picker before server connection");
+    t.key(Key::Left);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();auto& r=t.app->context();
+    CHECK(r.settings_admin()&&r.auth.profile_uuid=="admin"&&r.settings.home_rows==3&&r.settings.subtitle_lang=="rum"&&r.settings.live_quality==4,"admin profile settings and role restore after restart");
+    r.nav.push(std::make_unique<screens::ProfileScreen>(r,false));t.tick();t.tick();t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+    CHECK(!r.settings_admin()&&r.settings.home_rows==2&&r.settings.subtitle_lang=="fre","guest settings survive switch and restart");
+}
+void test_emby_admin_preferences(){
+    Rig t;emby_fixture(t);auto a=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};auto b=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","guest","Guest","guest-token"};
+    t.http.on("GET","/emby/Users/guest",200,R"({"Id":"guest","Name":"Guest","Policy":{"IsAdministrator":false}})");
+    emby::Profiles profiles;profiles.put(a,true);profiles.put(b,true);profiles.standalone_selected=a.scope().key();profiles.save(t.storage);
+    auto defaults=app::PlaybackSettings{};defaults.ask_profile_at_launch=true;app::save_settings(t.storage,defaults);
+    t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();t.tick();
+    CHECK(t.shows("Who's watching?")&&t.shows("Guest")&&!t.app->context().catalog(provider::Kind::Emby),"Emby-only launch picker defers connection");
+    t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();auto& c=t.app->context();CHECK(c.settings_admin()&&!c.server&&c.emby_auth.admin,"verified standalone Emby admin gets device settings");
+    c.settings.home_rows=3;c.save_settings();c.nav.push(std::make_unique<screens::ProfileScreen>(c,false));t.tick();t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+    CHECK(!c.settings_admin()&&c.settings.home_rows==1&&c.emby_auth.user_id=="guest","standalone Emby guest gets independent preferences and restricted settings");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();CHECK(!t.shows("Account")&&!t.shows("App information")&&!t.shows("Video quality")&&t.shows("Skip intro"),"standalone guest does not see empty administrator categories");
+}
+
+void test_profile_management_policy(){
+    Rig t;
+    t.http.on("GET","/home/users",200,R"({"users":[{"uuid":"first","title":"First","admin":false},{"uuid":"owner","title":"Owner","admin":true},{"uuid":"guest","title":"Guest","admin":false}]})");
+    t.http.on("POST","/home/users/first/switch",200,R"({"authToken":"first-token"})");
+    t.http.on("POST","/home/users/owner/switch",200,R"({"authToken":"owner-token"})");
+    t.http.on("POST","/home/users/guest/switch",200,R"({"authToken":"guest-token"})");
+    t.app->start();t.tick();t.http.on("GET","/pins/777",200,R"({"id":777,"authToken":"account-token"})");t.tick(2000);t.tick();t.key(Key::Green);t.tick();t.tick();
+    CHECK(t.shows("Profile management")&&t.shows("Plex profiles")&&t.shows("Admin")&&!t.shows("Add Emby user")&&!t.shows("Linked Emby user"),"Plex-only setup has visibility and admin without Emby controls");
+    CHECK(app::load_settings(t.storage).profile_setup_mode==1,"unfinished setup is persisted");
+    t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();t.tick();t.tick();
+    CHECK(t.shows("Profile management")&&!t.app->context().server,"restart cannot bypass unfinished management");
+    t.key(Key::Ok);CHECK(t.shows("Choose another administrator before hiding this profile."),"default first administrator cannot be hidden");
+    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);t.tick();t.tick();
+    auto& c=t.app->context();const auto first=c.plex_settings_profile("first"),owner=c.plex_settings_profile("owner"),guest=c.plex_settings_profile("guest");
+    auto saved=app::load_settings(t.storage);
+    CHECK(saved.admin_profile==first&&saved.hidden_profiles==std::vector<std::string>{owner}&&saved.profile_setup_mode==4,"first profile is default admin and server admin can be hidden");
+    CHECK(t.shows("Who's watching?")&&t.shows("First")&&t.shows("Guest")&&!t.shows("Owner"),"initial profile picker excludes hidden owner");
+    t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();t.tick();t.tick();
+    CHECK(t.shows("Who's watching?")&&!t.app->context().server&&!t.shows("Owner"),"restart after management cannot bypass required profile choice");
+    t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();auto& r=t.app->context();
+    CHECK(r.settings_admin()&&r.auth.profile_uuid=="first"&&!r.auth.administrator()&&app::load_settings(t.storage).profile_setup_mode==0,"chosen local administrator does not require server administrator role");
+    r.nav.push(std::make_unique<screens::ProfileMatchScreen>(r,false));t.tick();t.tick();
+    // Select the third row's Admin checkbox by pointer. Hide the former admin via the first row's Visible checkbox.
+    t.frame();t.app->on_pointer_click(1478,590);t.tick();t.frame();t.app->on_pointer_click(1360,380);t.tick();
+    t.key(Key::Back);CHECK(app::load_settings(t.storage).admin_profile==first&&!r.plex_profile_hidden("first"),"Back discards local administrator and visibility drafts");
+    r.nav.push(std::make_unique<screens::ProfileMatchScreen>(r,false));t.tick();t.tick();
+    t.frame();t.app->on_pointer_click(1478,590);t.tick();t.frame();t.app->on_pointer_click(1360,380);t.tick();t.key(Key::Green);t.tick();t.tick();
+    CHECK(app::load_settings(t.storage).admin_profile==guest&&r.plex_profile_hidden("first")&&!r.settings_admin()&&!r.server&&t.shows("Who's watching?")&&t.shows("Guest")&&!t.shows("First"),"transferring admin and hiding active profile disconnects it before choosing another");
+    t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();CHECK(r.settings_admin()&&r.auth.profile_uuid=="guest","new administrator can access device settings");
+    r.nav.push(std::make_unique<screens::ProfileMatchScreen>(r,false));t.tick();t.tick();
+    t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);t.tick(); // restore original server owner without assigning admin
+    r.nav.push(std::make_unique<screens::ProfileScreen>(r,false));t.tick();t.tick();
+    CHECK(t.shows("Owner")&&!t.shows("First"),"hidden profile can be restored by administrator");
+    t.key(Key::Left);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+    CHECK(r.auth.profile_uuid=="owner"&&r.auth.administrator()&&!r.settings_admin(),"server owner is a regular app profile unless selected as local admin");
+    r.nav.push(std::make_unique<screens::SettingsScreen>(r));t.tick();CHECK(!t.shows("App information")&&!t.shows("Video quality"),"regular server owner cannot access administrator settings");t.key(Key::Back);
+    r.nav.push(std::make_unique<screens::ProfileMatchScreen>(r,false));t.tick();CHECK(t.shows("Only an administrator can manage profiles."),"regular profile cannot open management directly");
+}
+void test_emby_only_initial_profile_management(){
+    Rig t;emby_fixture(t);t.http.fail("plex.tv");
+    t.app->start();t.tick();auto edit=[&](const std::string& value){t.key(Key::Ok);t.app->top()->on_text(value);t.key(Key::Green);};
+    edit("https://emby.example.com");t.key(Key::Down);edit("Viewer");t.key(Key::Down);edit("pw");for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+    auto& c=t.app->context();CHECK(c.emby_auth.valid(),"initial Emby account authenticated");t.key(Key::Ok);t.tick();
+    CHECK(t.shows("Profile management")&&t.shows("Emby profiles")&&t.shows("Add Emby user")&&!t.shows("Plex profiles")&&!t.shows("Auto-match"),"Emby-only setup offers profile creation and administration without Plex");
+    t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.shows("Add Emby user"),"add second authenticated account during initial setup");
+    t.http.on("POST","/emby/Users/AuthenticateByName",200,R"({"ServerId":"emby-srv","User":{"Id":"guest","Name":"Guest","Policy":{"IsAdministrator":false}},"AccessToken":"guest-token"})");
+    t.http.on("GET","/emby/Users/guest",200,R"({"Id":"guest","Name":"Guest","Policy":{"IsAdministrator":false}})");
+    edit("https://emby.example.com");t.key(Key::Down);edit("Guest");t.key(Key::Down);edit("pw2");for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();
+    CHECK(c.emby_profiles.entries.size()==2&&t.shows("Guest")&&t.shows("Profile management"),"Emby profile list includes separately authenticated users");
+    const auto first=c.emby_profiles.entries.front().key(),guest=c.emby_profiles.entries.back().key();
+    // Hide the guest before saving; the first account remains the only administrator.
+    t.frame();t.app->on_pointer_click(1365,488);t.tick();t.key(Key::Green);t.tick();
+    CHECK(app::load_settings(t.storage).admin_profile==first&&c.emby_profiles.find(guest)&&!c.emby_profiles.find(guest)->standalone&&t.shows("Who's watching?")&&!t.shows("Guest"),"hidden Emby user retained for later restoration but not selectable");
+    t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();CHECK(c.settings_admin()&&!c.server&&c.emby_auth.user_id=="emby-user","first Emby account defaults to device admin");
+    c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.frame();
+    CHECK(t.shows("Guest")&&!t.shows("Plex profiles"),"Emby-only management includes hidden users");
+    t.app->on_pointer_click(1482,488);t.tick(); // second Admin checkbox, automatically restores visibility
+    t.frame();t.app->on_pointer_click(1365,380);t.tick(); // hide former admin
+    t.key(Key::Green);t.tick();
+    CHECK(t.shows("Who's watching?")&&t.shows("Guest")&&!t.shows("Viewer")&&app::load_settings(t.storage).admin_profile==guest,"standalone Emby admin handoff keeps exactly one visible administrator");
+    t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();CHECK(c.settings_admin()&&!c.emby_auth.admin&&c.emby_auth.user_id=="guest"&&!c.server,"Emby user can administer this app without server-admin permissions or Plex");
+    CHECK(t.http.count("/home/users")==0,"Emby-only management never enumerates Plex profiles");
+}
+
+void test_app_information_and_reset(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    c.auth.profile_admin=true;c.save_auth();c.activate_profile_settings();
+    emby::Session em{"https://emby.example.com/emby","emby-srv","Emby","u1","Viewer","emby-token",true};
+    c.emby_profiles.put(em,true);c.emby_profiles.links[emby::plex_profile_key(c.auth,c.auth.profile_uuid)]=em.scope().key();c.emby_profiles.save(t.storage);
+    c.emby_auth=em;c.providers.connect(emby::connection(t.http,c.identity,em));
+    c.settings.home_rows=3;c.settings.live_quality=4;c.settings.ask_profile_at_launch=true;c.settings.emby_allow_insecure=true;c.save_settings();
+    for(auto name:{"preferred-versions.json","channel-favorites.json","library-preferences.json","last-live-channel.json","glasshouse-home.json","party-relay"})t.storage.write(name,"old data");
+    const auto disk=std::filesystem::temp_directory_path()/("webzy-reset-cache-"+app::random_client_id());
+    c.images.configure_disk(disk.string());t.http.on("GET","reset-test-image",200,"IMG");
+    c.images.get("http://x/reset-test-image");t.tick();
+    CHECK(c.images.disk_usage().files==1&&c.images.disk_usage().bytes==3&&c.images.texture_count()>0,"app cache stats reflect persistent and resident artwork");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+    CHECK(t.shows("App information"),"administrator sees App information tab");
+    t.key(Key::Left);for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Right);
+    CHECK(t.shows("Reset app")&&t.shows("Version")&&t.shows("Artwork cache")&&t.shows("Plex + Emby"),"information panel shows stats and connected providers");
+    t.key(Key::Ok);CHECK(t.shows("Reset Webzy?"),"reset requires confirmation");t.key(Key::Ok);
+    CHECK(c.auth.token.size()>0&&c.emby_profiles.entries.size()==1&&t.storage.read("profile-settings.json"),"default Cancel keeps all accounts and preferences");
+    c.images.get("http://x/reset-test-image-2");
+    const auto device=c.identity.client_id;
+    t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
+    CHECK(dynamic_cast<screens::LoginScreen*>(t.app->top())&&c.auth.token.empty()&&c.auth.account_token.empty()&&c.emby_profiles.entries.empty()&&!c.emby_auth.valid()&&!c.catalog()&&!c.catalog(provider::Kind::Emby),"reset returns to fresh sign-in and clears all provider sessions");
+    CHECK(c.settings.home_rows==1&&c.settings.live_quality==-1&&!c.settings.ask_profile_at_launch&&!c.settings.emby_allow_insecure&&c.settings_profile.empty()&&c.settings.admin_profile.empty()&&c.settings.profile_setup_mode==0,"reset restores profile and device settings defaults");
+    CHECK(app::load_auth(t.storage).token.empty()&&app::load_auth(t.storage).client_id==device,"only installation identity remains in auth state");
+    bool removed=true;for(auto name:{"emby-auth.json","settings.json","profile-settings.json","preferred-versions.json","channel-favorites.json","library-preferences.json","last-live-channel.json","glasshouse-home.json","party-relay"})removed=removed&&!t.storage.read(name);
+    CHECK(removed&&!std::filesystem::exists(disk)&&c.images.disk_usage().files==0&&c.images.texture_count()==0,"reset removes persistent settings and both artwork caches");
+    t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();t.tick();
+    CHECK(dynamic_cast<screens::LoginScreen*>(t.app->top())&&!t.app->context().catalog(),"restart after reset cannot restore old accounts");
+    Rig guest;guest.sign_in();auto& g=guest.app->context();g.auth.profile_admin=true;g.settings.admin_profile=g.plex_settings_profile("another-profile");g.save_auth();
+    g.nav.push(std::make_unique<screens::SettingsScreen>(g));guest.tick();
+    CHECK(!guest.shows("App information"),"non-admin cannot see App information");
+    g.reset_app_requested=true;guest.tick();CHECK(!g.auth.token.empty()&&g.server,"non-admin reset request is rejected");
+    std::filesystem::remove_all(disk);
+}
+void test_reset_waits_for_artwork(){
+    struct SlowImageHttp:FakeHttp{
+        std::atomic_bool entered=false,release=false;
+        net::HttpResponse send(const net::HttpRequest& req)override{
+            if(req.url.find("slow-reset-image")!=std::string::npos){entered=true;while(!release.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));return {200,"IMG",{}};}
+            return FakeHttp::send(req);
+        }
+    } http;
+    NullRenderer r;app::MemoryStorage storage;FrameEngine player{0};util::Executor exec(1);
+    app::App a(exec,http,r,storage,player,plex::ClientIdentity{});auto& c=a.context();
+    auto dir=std::filesystem::temp_directory_path()/("webzy-reset-pending-"+app::random_client_id());
+    c.images.configure_disk(dir.string());c.images.get("http://x/slow-reset-image");
+    for(int i=0;i<1000&&!http.entered;++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(http.entered.load(),"artwork worker entered before reset");
+    c.reset_app_requested=true;a.tick(0);a.tick(0);a.draw();
+    CHECK(r.has("Resetting Webzy…")&&!a.top(),"reset waits without displaying old screens while artwork worker runs");
+    http.release=true;
+    for(int i=0;i<1000&&!a.top();++i){a.tick(0);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    CHECK(dynamic_cast<screens::LoginScreen*>(a.top())&&!std::filesystem::exists(dir)&&c.images.entry_count()==0,"late artwork write is removed before setup reopens");
+    exec.stop();std::filesystem::remove_all(dir);
+}
+void test_file_storage_reset(){
+    auto root=std::filesystem::temp_directory_path()/("webzy-reset-files-"+app::random_client_id());
+    app::FileStorage storage(root.string());
+    for(auto name:{"auth.json","emby-auth.json","settings.json","profile-settings.json","library-preferences.json","preferred-versions.json","channel-favorites.json","last-live-channel.json","glasshouse-home.json","glasshouse-status.json","glasshouse-command.json","party-relay","auth.json.tmp","glasshouse-command.json.reading"})storage.write(name,"test");
+    storage.write("unrelated.txt","keep");
+    CHECK(storage.reset_app_data()&&!storage.read("auth.json")&&!storage.read("emby-auth.json")&&!storage.read("profile-settings.json")&&!storage.read("auth.json.tmp")&&!storage.read("glasshouse-command.json.reading")&&storage.read("unrelated.txt")=="keep","file reset removes known app files and temporary credentials without touching unrelated files");
+    std::filesystem::remove_all(root);
+}
+
 }  // namespace
 
 void run_app_tests() {
+    test_app_information_and_reset();
+    test_reset_waits_for_artwork();
+    test_file_storage_reset();
+    test_profile_management_policy();
+    test_emby_only_initial_profile_management();
+    test_profile_settings_and_launch();
+    test_emby_admin_preferences();
     test_emby_authentication();
     test_emby_library();
     test_emby_stream_controls();

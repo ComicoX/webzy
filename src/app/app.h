@@ -31,6 +31,9 @@ public:
 
 private:
     void apply_nav();
+    void begin_reset();
+    void finish_reset();
+    bool resetting_=false,reset_failed_=false;
     void intercept_quit();
     bool exit_key(ui::Key k);
     bool exit_confirm_=false,exit_yes_=false;

@@ -58,6 +58,10 @@ public:
         { std::lock_guard<std::mutex> l(mm_); batch.swap(main_); }
         for (auto& f : batch) f();
     }
+    bool idle() {
+        std::scoped_lock lock(m_, mm_);
+        return work_.empty() && active_ == 0 && main_.empty();
+    }
     bool has_pending_main() {
         std::lock_guard<std::mutex> l(mm_);
         return !main_.empty();
@@ -83,14 +87,17 @@ private:
                 if (stop_) return;
                 fn = std::move(work_.front());
                 work_.pop_front();
+                ++active_;
             }
             fn();
+            { std::lock_guard lock(m_); --active_; }
         }
     }
     std::vector<std::thread> threads_;
     std::mutex m_, mm_;
     std::condition_variable cv_;
     std::deque<std::function<void()>> work_, main_;
+    size_t active_ = 0;
     bool stop_ = false;
 };
 

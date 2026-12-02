@@ -1,6 +1,6 @@
 # Supported features and limitations
 
-Webzy supports Plex on compatible rooted LG webOS 25 TVs and Linux x86-64. Emby and Jellyfin are not supported in this build.
+Webzy supports Plex on compatible rooted LG webOS 25 TVs and Linux x86-64. Emby sign-in, movie/TV browsing and movie/episode playback are available. Jellyfin is not supported.
 
 ## Plex connections
 
@@ -10,7 +10,29 @@ Settings → Account contains the connection status, **Plex server address**, **
 
 Initial sign-in, switching profiles, Discover, Watchlist and other cloud services need internet. Watch history offline requires a verified account ID or known owner account. Reconnect from Settings or the startup error screen; Webzy does not switch routes during playback. Local-only mode limits PMS connections, not cloud features. It restricts room matching to the selected local server.
 
+## Emby connections
+
+Sign in to Plex, Emby or both, then select **Continue** to manage profiles. When both providers are connected, matching names are suggested automatically, ignoring case. **Auto-match** checks unlinked profiles again. Use **Add Emby user** to sign in to additional users. Unmatched Plex profiles cannot access Emby.
+
+Webzy looks for Emby servers on the local IPv4 network. Select a server or enter its address, username and password. Include the port or reverse-proxy path if needed; `/emby` is added automatically. Bare addresses try HTTPS first. **Allow insecure connections** (off by default) permits HTTP, including fallback when a bare address cannot connect over HTTPS. Explicit HTTPS never falls back to HTTP. Certificates are always verified. HTTP exposes credentials on the network; use it only on a trusted LAN.
+
+Emby user sessions and profile matches are saved on this device. Passwords are not saved. Reconnect retries the active session; signing out removes that Emby user and its matches. Existing dual-provider sessions must be matched once after updating. Emby-only profiles do not require Plex.
+
+## Profiles and settings
+
+Use **Settings → Account → Profile management** to hide or restore profiles, choose the device administrator and manage provider links. The same page appears during setup, with only the connected providers shown. The first profile is the default administrator; only one profile can be administrator and it cannot be hidden. Linked Emby accounts cannot also be standalone profiles or administrators. For existing installations, the previous administrator rules apply until the new selection is saved. The administrator has full Settings access. Other profiles can change personal preferences: languages, subtitle appearance, Home layout, recommendations, collections/playlists visibility, marker skipping, autoplay and sleep timer. Personal settings are saved separately for each profile; existing preferences provide the initial defaults.
+
+Connection settings, playback quality defaults, transcoding permissions, device audio/video settings, updates and profile management are shared device settings managed by administrators. In-player quality changes by regular profiles are temporary. Plex PINs are unchanged; these restrictions do not add a new app PIN or replace server access control. Transfer administration before removing the chosen account.
+
+Enable **Settings → Account → Ask profile at launch** to choose a profile on every startup (off by default). Plex profile selection needs internet to check the current profile list and PINs. Leave this option off for offline startup with the last authorized Plex profile.
+
+**Settings → App information** (administrators only) shows the version, playback engine, connected providers and artwork cache usage. **Reset app** clears local accounts, profile links, settings, favorites, cached artwork and application logs, then returns to sign-in. It does not delete media or change server-side watch history.
+
 ## Browsing
+
+Movies and TV Shows combine the connected Plex and Emby libraries. Matching IMDb, TMDb or TVDb IDs produce one entry with Plex artwork and metadata. Ambiguous matches and titles without a shared ID stay separate. Emby-only profiles use the same Home, library and detail screens.
+
+Settings → Playback → Shared content preference defaults to Ask; choose Plex or Emby to skip the prompt for shared titles. The prompt shows source resolution and audio format when available. Emby movies and episodes support original-file playback, pause, seek and resume from a saved Emby position. For shared series, More → Browse Emby episodes opens the Emby season list. Combined libraries currently support basic sorting, watch-status filters and poster/list views; advanced filters and Collections remain available in Plex-only libraries. Home combines Continue Watching and Recently Added from both servers. Search includes both connected libraries and Plex Discover when available. Matches within returned results use Plex metadata and the shared playback preference. Titles without reliable matches remain separate. Emby Continue Watching lists in-progress movies and episodes. Emby supports original files, MPEG-TS HLS, quality and track selection, server-rendered subtitles and the same playback controls, subtitle appearance and sleep timer as Plex. Local subtitle timing is available with Direct Play. The server decides whether compatible streams can be copied without encoding. Emby playback does not require Plex. If the selected quality or delivery permissions rule out a compatible stream, playback reports an Emby error; retries stay on Emby. Emby reports playback start, progress and stop to its own server. Previous/Next, play queue and autoplay follow the Emby episode order. Watched changes stay with the selected provider.
 
 - Plex sign-in, managed profiles, libraries, search, Discover and Watchlist.
 - Home recommendations, Continue Watching and Recently Added. Customize shelves in Interface settings.
@@ -30,7 +52,7 @@ Discover filters browse available catalog pages. If Plex does not expose a brows
 | Multipart titles | Combined timeline and automatic file transitions. Requires known file durations; transitions may buffer. |
 | Queue and autoplay | Previous/Next, play queue and Up Next for episodes and video playlists. No wrap at the end. |
 | Intro, credit and commercial skipping | Uses Plex markers; Off, Manual or Automatic. Intro skipping can exclude season premieres. |
-| Seek thumbnails and chapters | Requires available Plex preview images or chapter metadata. No local thumbnail generation. |
+| Seek thumbnails and chapters | Uses server-provided chapters and seek previews from Plex or Emby. Emby BIF previews require a generated index for an unambiguous media source. No local thumbnail generation. |
 | Cinema | Optional trailers and pre-rolls for movies started from zero; manual trailers and post-play recommendations when available. |
 | Sleep timer | Timed stop or end of current title. Optional TV standby on webOS; firmware support varies. |
 | Remote stop | Plex administrators can stop playback; the supplied reason is displayed until dismissed. |
@@ -43,9 +65,9 @@ Linux uses libmpv, with hardware decoding and software fallback. webOS uses Star
 
 ### Audio routing and gain
 
-- At 100% boost, webOS attempts supported compressed AC3, E-AC3, AAC and DTS input. Unsupported audio, or a signalled native audio failure, can fall back to stereo PCM when permitted.
-- Settings → Audio → Allow app audio downmix defaults to On. Off refuses multichannel PCM fallback and disables TV software boost. Boost above 100% (up to 400% in settings) uses PCM on TV when allowed.
-- Native PCM uses peak-limited gain; it does not change TV system volume. Silent native output without a reported error cannot be detected automatically.
+- On webOS, audio boost uses stereo PCM for original and transcoded playback. The 100–400% setting maps to 200–800% gain with a peak limiter.
+- Allow app audio downmix defaults to On. Off prefers supported native compressed audio, refuses multichannel PCM fallback and disables software boost.
+- Webzy does not change the TV system volume.
 - TrueHD uses PCM; native DTS/DTS-HD and lossless multichannel output are not guaranteed. DTS Restore Plus modifies LG's GStreamer stack, not Webzy's Starfish backend.
 - Linux uses decoded PCM without automatic compressed passthrough. Disabling downmix prefers the original layout, but the audio device may negotiate fewer channels.
 
@@ -60,6 +82,8 @@ On webOS, bitmap subtitles such as PGS and VobSub require Plex server burn-in. L
 Pre-play audio and subtitle selection and online subtitle search are available through More for single-part movies and episodes. For multipart titles, choose tracks during playback.
 
 ## Live TV and DVR
+
+Set **Settings → Playback → Live TV quality** to Use default or a separate quality limit. It does not change movie/episode quality. An administrator’s in-player Live TV quality changes update this preference.
 
 Live TV appears when Plex reports an accessible DVR. It supports the guide, channel favorites and ordering, time-shift, watch from start where available, recording rules, priorities, conflict actions, history and calendar.
 

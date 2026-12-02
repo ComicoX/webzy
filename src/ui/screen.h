@@ -60,6 +60,34 @@ struct AppContext {
     plex::PlexTv tv;
     app::AuthState auth;
     app::PlaybackSettings settings;
+    std::string settings_profile;
+    std::string plex_settings_profile(const std::string& uuid) const {
+        if(auth.token.empty()||auth.account_scope.empty())return {};
+        auto key=util::Json::array();key.push(util::Json::string("plex"));key.push(util::Json::string(auth.account_scope));key.push(util::Json::string(uuid));return key.dump();
+    }
+    std::string selected_settings_profile() const {
+        return standalone_emby()?emby_profiles.standalone_selected:plex_settings_profile(auth.profile_uuid);
+    }
+    bool plex_profile_hidden(const std::string& uuid) const {
+        auto key=plex_settings_profile(uuid);
+        if(!key.empty()&&key==settings.admin_profile)return false;
+        const auto& hidden=settings.hidden_profiles;
+        return std::find(hidden.begin(),hidden.end(),key)!=hidden.end()||(!uuid.empty()&&std::find(hidden.begin(),hidden.end(),uuid)!=hidden.end());
+    }
+    bool settings_admin() const {
+        if(settings.profile_setup_mode>=1&&settings.profile_setup_mode<=3)return true; // setup is not a playable profile
+        if(!settings.admin_profile.empty())return selected_settings_profile()==settings.admin_profile;
+        // Existing installations keep their previous permissions until management is saved.
+        if(standalone_emby())return emby_auth.valid() && emby_auth.scope().key()==emby_profiles.standalone_selected && emby_auth.admin;
+        return auth.token.empty() || auth.administrator();
+    }
+    void activate_profile_settings() {
+        auto key=selected_settings_profile();if(key==settings_profile)return;
+        settings_profile=std::move(key);settings=app::load_profile_settings(storage,settings_profile);
+        home_shelves.clear();sleep_timer.reset();
+    }
+    app::PlaybackSettings stored_settings() const {return app::load_profile_settings(storage,settings_profile);}
+
     app::SleepTimer sleep_timer;
     std::function<app::SleepTimer::TimePoint()> sleep_now=[] {return app::SleepTimer::Clock::now();};
     // Installed only by the TV entry point; invoked off the UI thread after playback cleanup.
@@ -113,7 +141,7 @@ struct AppContext {
     // Switch provider identity before any new screen can access the registry. A late
     // verification response cannot reattach a previously selected user's catalog.
     void refresh_emby_selection() {
-        auto selected=emby_profiles.selected(auth);auto next=selected?selected->session:emby::Session{};
+        auto selected=(!standalone_emby()&&plex_profile_hidden(auth.profile_uuid))?nullptr:emby_profiles.selected(auth);auto next=selected?selected->session:emby::Session{};
         if(next.valid()&&next==emby_auth&&(emby_busy||providers.get(provider::Kind::Emby)))return;
         auto generation=++emby_generation;emby_busy=false;providers.disconnect(provider::Kind::Emby);emby_auth=next;emby_error.clear();
         if(!next.valid())return;
@@ -158,10 +186,12 @@ struct AppContext {
     std::unique_ptr<watch_together::Controller> watch;
     Navigator nav;
     bool quit = false;
+    bool reset_app_requested = false;
+    std::string default_party_relay; // packaged or environment default, not a saved user setting
     std::function<int64_t()> now_epoch = [] { return static_cast<int64_t>(std::time(nullptr)); };  // tests replace it
 
     void save_auth() { app::save_auth(storage, auth); }
-    void save_settings() { app::save_settings(storage, settings); }
+    void save_settings() { app::save_profile_settings(storage,settings_profile,settings,settings_profile.empty()||settings_admin()); }
     // Forget the account entirely (keeps only the client id) and persist.
     void sign_out_plex() {
         watch.reset();
@@ -171,7 +201,7 @@ struct AppContext {
         storage.remove("preferred-versions.json");
         app::clear_legacy_default_library_preferences(storage);
         auth.token.clear(); auth.account_token.clear(); auth.server_id.clear();
-        auth.profile_uuid.clear(); auth.profile_name.clear(); auth.account_scope.clear(); auth.forget_server();
+        auth.profile_uuid.clear(); auth.profile_name.clear(); auth.profile_admin.reset(); auth.account_scope.clear(); auth.forget_server();
         plex_route.clear();cloud_status=CloudStatus::Unknown;
         disconnect_plex();
         save_auth();

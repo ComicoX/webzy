@@ -251,12 +251,15 @@ int main(int argc,char** argv) {
 #endif
 #ifdef WEBZY_HAVE_OWP_SOCKET
             application.context().party_transport=[] { return std::make_unique<net::SocketTransport>(); };
-            if (application.context().settings.relay_configured) application.context().party_relay=application.context().settings.relay_url;
-            else if (const char* url=std::getenv("WEBZY_PARTY_RELAY")) application.context().party_relay=url;
+            auto& ctx=application.context();
+            if(const char* url=std::getenv("WEBZY_PARTY_RELAY"))ctx.default_party_relay=url;
 #ifdef WEBZY_WEBOS
-            else { std::ifstream relay(assets + "/relay.txt"); std::getline(relay, application.context().party_relay); }
-#else
-            else { std::ifstream relay(config_dir + "/party-relay"); std::getline(relay, application.context().party_relay); }
+            else {std::ifstream relay(assets+"/relay.txt");std::getline(relay,ctx.default_party_relay);}
+#endif
+            if(!ctx.default_party_relay.empty()&&!owp::valid_relay_url(ctx.default_party_relay))ctx.default_party_relay.clear();
+            ctx.party_relay=ctx.settings.relay_configured?ctx.settings.relay_url:ctx.default_party_relay;
+#ifndef WEBZY_WEBOS
+            if(!ctx.settings.relay_configured&&!std::getenv("WEBZY_PARTY_RELAY")){std::ifstream relay(config_dir+"/party-relay");std::getline(relay,ctx.party_relay);}
 #endif
             if(!application.context().party_relay.empty()&&!owp::valid_relay_url(application.context().party_relay)){
                 WLOG_W("Invalid Watch Together relay; disabled");application.context().party_relay.clear();

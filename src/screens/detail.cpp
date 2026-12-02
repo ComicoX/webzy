@@ -19,6 +19,35 @@ namespace screens {
 using namespace ui;
 
 namespace {
+// Source-file properties, not the negotiated output of a future transcode.
+std::string source_label(const std::string& name,const provider::MediaItem& item,const std::string& audio_lang={}){
+    auto resolution=util::lowercase_trimmed(item.video_resolution);
+    if(resolution=="4k"||resolution=="uhd"||resolution=="2160"||resolution=="2160p")resolution="4K";
+    else if(resolution=="8k"||resolution=="4320"||resolution=="4320p")resolution="8K";
+    else if(resolution=="1080"||resolution=="720"||resolution=="480"||resolution=="576")resolution+="p";
+    else if(resolution!="1080p"&&resolution!="720p"&&resolution!="480p"&&resolution!="576p"&&resolution!="sd"){
+        if(item.width>=7600||item.height>=4000)resolution="8K";
+        else if(item.width>=3800||item.height>=2000)resolution="4K";
+        else if(item.width>=1900||item.height>=1000)resolution="1080p";
+        else if(item.width>=1250||item.height>=700)resolution="720p";
+        else if(item.height>0)resolution=std::to_string(item.height)+"p";
+        else resolution="";
+    }
+    const provider::MediaStream* audio=nullptr;
+    auto tracks=item.audio_streams();
+    auto choose=[&](auto predicate){if(!audio)for(auto* t:tracks)if(predicate(*t)){audio=t;break;}};
+    if(item.source.kind==provider::Kind::Plex&&item.preplay_tracks.audio_id>0)choose([&](const auto& t){return t.id==item.preplay_tracks.audio_id;});
+    if(item.source.kind==provider::Kind::Emby&&!audio_lang.empty())choose([&](const auto& t){return t.language_code==util::lowercase_trimmed(audio_lang);});
+    choose([](const auto& t){return t.selected;});choose([](const auto& t){return t.is_default;});choose([](const auto&){return true;});
+    auto codec=util::lowercase_trimmed(audio&&!audio->codec.empty()?audio->codec:item.audio_codec);
+    if(codec=="eac3"||codec=="e-ac3")codec="E-AC3";
+    else if(codec=="truehd")codec="TrueHD";
+    else if(codec=="dca")codec="DTS";
+    else if(codec.size()<=16&&codec.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_")==std::string::npos){for(char& c:codec)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));}
+    else codec.clear();
+    if(audio&&audio->channels>0&&audio->channels<=32)codec+=(codec.empty()?"":" ")+std::to_string(audio->channels)+"ch";
+    return name+" · "+(resolution.empty()?"Resolution unknown":resolution)+" · "+(codec.empty()?"Audio unknown":codec);
+}
 constexpr int kPosterW = 360, kPosterH = 540, kPosterY = 170;
 constexpr int kKidW = 160, kKidH = 208, kKidsY = 760;
 void check_icon(IRenderer& r,int cx,int cy,Color ink){
@@ -601,7 +630,7 @@ void DetailScreen::play_selected(int64_t start,bool primary){
     ctx_.exec.async<util::Result<std::optional<provider::Ref>>>([catalog,show,episode]{return provider::matching_episode(*catalog,show,episode);},[this,catalog,srv,generation,episode,start](auto result){
         if(generation!=source_generation_)return;source_checking_=false;hint_.clear();
         if(ctx_.server!=srv||!ctx_.providers.current(catalog)||item_.ref()!=episode.ref())return;
-        if(!result){hint_="Could not check Emby. Choose Plex to play now.";source_start_=start;play_catalog_=nullptr;play_alternate_.reset();detail_option_=DetailOption::Provider;OptionsMenu::Columns cols;cols[0].push_back({"Plex",1,true});version_menu_.set_titles({"Play from", "", ""});version_menu_.open(cols,0);return;}
+        if(!result){hint_="Could not check Emby. Choose Plex to play now.";source_start_=start;play_catalog_=nullptr;play_alternate_.reset();detail_option_=DetailOption::Provider;OptionsMenu::Columns cols;cols[0].push_back({source_label("Plex",item_),1,true});version_menu_.set_titles({"Play from", "", ""});version_menu_.open(cols,0);return;}
         if(*result)offer_sources(start,**result);else play_plex(start);
     },life_);
 }
@@ -609,8 +638,18 @@ void DetailScreen::offer_sources(int64_t start,const provider::Ref& alternate){
     play_catalog_=ctx_.providers.find(alternate.scope);if(!play_catalog_){play_plex(start);return;}
     source_start_=start;play_alternate_=alternate;
     if(ctx_.settings.shared_content_preference==2){choose_source(2);return;}
-    OptionsMenu::Columns cols;cols[0]={{"Plex",1,false},{"Emby",2,false}};
-    detail_option_=DetailOption::Provider;version_menu_.set_titles({"Play from", "", ""});version_menu_.open(cols,0);
+    auto catalog=play_catalog_;auto srv=ctx_.server;auto item=item_.ref();auto generation=++source_generation_;
+    source_checking_=true;hint_="Checking playback sources…";error_.clear();
+    ctx_.exec.async<util::Result<provider::MediaItem>>([catalog,alternate]{return catalog->item(alternate);},[this,catalog,srv,item,alternate,generation](auto result){
+        if(generation!=source_generation_)return;
+        source_checking_=false;hint_.clear();
+        if(ctx_.server!=srv||item_.ref()!=item||!ctx_.accepts_plex(item_.source))return;
+        if(!ctx_.providers.current(catalog)){play_catalog_.reset();play_alternate_.reset();error_="Emby connection unavailable";return;}
+        OptionsMenu::Columns cols;
+        cols[0].push_back({source_label("Plex",item_),1,false});
+        cols[0].push_back({source_label("Emby",result&&result->ref()==alternate?*result:provider::MediaItem{},ctx_.settings.audio_lang),2,false});
+        detail_option_=DetailOption::Provider;version_menu_.set_titles({"Play from", "", ""});version_menu_.open(cols,0);
+    },life_);
 }
 void DetailScreen::choose_source(int value){
     const bool emby_available=play_alternate_&&play_catalog_&&ctx_.providers.current(play_catalog_)&&play_catalog_->owns(*play_alternate_,provider::Resource::Item);

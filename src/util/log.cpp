@@ -7,11 +7,13 @@
 #include <ctime>
 #include <filesystem>
 #include <mutex>
+#include <unistd.h>
 
 namespace util {
 namespace {
 std::mutex g_mu;
 FILE* g_file = nullptr;
+std::string g_path;
 std::atomic<int> g_min{1};  // Info
 
 void redact_param(std::string& s, const std::string& key) {
@@ -43,6 +45,7 @@ void log_set_level(LogLevel min) { g_min = static_cast<int>(min); }
 void log_init(const std::string& path) {
     std::lock_guard<std::mutex> l(g_mu);
     if (g_file) { std::fclose(g_file); g_file = nullptr; }
+    g_path=path;
     if (path.empty()) return;
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
@@ -50,6 +53,18 @@ void log_init(const std::string& path) {
     g_file = std::fopen(path.c_str(), "w");
 }
 
+bool log_clear() {
+    std::lock_guard<std::mutex> l(g_mu);
+    if(g_path.empty())return true;
+    bool ok=true;
+    if(g_file){
+        if(std::fflush(g_file)!=0||::ftruncate(::fileno(g_file),0)!=0||std::fseek(g_file,0,SEEK_SET)!=0)ok=false;
+    }else{
+        std::error_code ec;std::filesystem::remove(g_path,ec);if(ec)ok=false;
+    }
+    std::error_code ec;std::filesystem::remove(g_path+".1",ec);
+    return ok&&!ec;
+}
 void logf(LogLevel level, const char* fmt, ...) {
     if (static_cast<int>(level) < g_min.load()) return;
     char body[2048];

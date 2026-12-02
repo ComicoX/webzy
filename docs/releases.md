@@ -29,7 +29,7 @@ The workflow builds Linux and webOS, verifies artifacts and publishes only when 
 
 ## Update behavior
 
-Settings → Account → Check for updates at startup is on by default. Software update checks manually regardless of that preference. Installation requires Yes on the confirmation prompt.
+Administrators manage software updates. Settings → Account → Check for updates at startup is on by default. Software update checks manually regardless of that preference. Installation requires Yes on the confirmation prompt.
 
 Webzy downloads the matching platform asset over HTTPS, verifies its version, identity and SHA-256, then installs and requests relaunch. The official repository is the trust source; checksums are not separate signatures. Source-only releases cannot be installed. No automatic rollback or privilege escalation is provided.
 

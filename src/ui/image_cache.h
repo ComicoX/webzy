@@ -38,6 +38,10 @@ public:
     size_t texture_count() const { return textures_; }
     size_t entry_count() const { return map_.size(); }
     size_t resident_bytes() const { return bytes_; }
+    struct DiskUsage { uintmax_t bytes=0; size_t files=0; };
+    DiskUsage disk_usage() const;
+    // Owner thread only, after all outstanding work and callbacks have completed.
+    bool clear();
     static std::string disk_artwork_key(const std::string& url);
     static std::string disk_artwork_key(const provider::Scope& scope,const std::string& url);
     void prefetch_disk(std::vector<std::string> urls);

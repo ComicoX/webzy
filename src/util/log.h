@@ -9,6 +9,7 @@ enum class LogLevel { Debug, Info, Warn, Error };
 
 // path empty = stderr only. The previous log is kept as <path>.1.
 void log_init(const std::string& path);
+bool log_clear();
 void log_set_level(LogLevel min);  // default Info; WEBZY_LOG_LEVEL=debug in the desktop app
 void logf(LogLevel level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
 std::string redact_secrets(std::string s);  // X-Plex-Token=..., pin=..., authToken":"..."

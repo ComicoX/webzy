@@ -10,6 +10,7 @@ using namespace ui;
 
 // ---------------------------------------------------------------- Boot
 void BootScreen::on_enter() {
+    ctx_.activate_profile_settings();
     ctx_.refresh_emby_selection();
     if(ctx_.standalone_emby()){ctx_.disconnect_plex();if(ctx_.emby_auth.valid())ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));else ctx_.nav.replace(std::make_unique<ProfileScreen>(ctx_,true,true));return;}
     if (ctx_.auth.token.empty()) { if(!ctx_.emby_profiles.entries.empty())ctx_.nav.replace(std::make_unique<ProfileScreen>(ctx_,true,true));else ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_)); return; }
@@ -50,7 +51,11 @@ void BootScreen::on_key(Key k){
     if(k==Key::Down&&ctx_.emby_auth.valid())focus_=2;
     if(k==Key::Up&&focus_==2)focus_=1;
     if(k==Key::Ok&&focus_==2&&ctx_.emby_auth.valid()){ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));return;}
-    if(k==Key::Green||(k==Key::Ok&&focus_==1)){ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_,true));return;}
+    if(k==Key::Green||(k==Key::Ok&&focus_==1)){
+        if(ctx_.settings_admin())ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_,true));
+        else ctx_.nav.replace(std::make_unique<ProfileScreen>(ctx_,true,true));
+        return;
+    }
     if(k==Key::Ok)connect();
     if(k==Key::Back)ctx_.quit=true;
 }
@@ -59,7 +64,7 @@ void BootScreen::draw(IRenderer& r){
     if(!error_.empty()){
         r.draw_text("Could not connect",960,360,52,theme::kText,Align::Center);
         int y=445;for(auto& l:wrap_text(r,error_,32,1400,3)){r.draw_text(l,960,y,32,theme::kTextDim,Align::Center);y+=44;}
-        Rect retry{480,640,460,80},settings{960,640,480,80};draw_button(r,retry,"Retry",focus_==0);draw_button(r,settings,"Connection settings",focus_==1);add_hit(retry,0);add_hit(settings,1);
+        Rect retry{480,640,460,80},settings{960,640,480,80};draw_button(r,retry,"Retry",focus_==0);draw_button(r,settings,ctx_.settings_admin()?"Connection settings":"Switch profile",focus_==1);add_hit(retry,0);add_hit(settings,1);
         if(ctx_.emby_auth.valid()){Rect emby{720,750,480,80};draw_button(r,emby,"Continue with Emby",focus_==2);add_hit(emby,2);}
     }else r.draw_text("Connecting to your Plex server...",960,480,44,theme::kText,Align::Center);
 }
@@ -121,17 +126,21 @@ void LoginScreen::proceed(){
         if(added_during_setup_){if(auto entry=profiles.find(ctx_.emby_auth.scope().key()))entry->standalone=false;}
         profiles.standalone_selected.clear();
         if(!profiles.save(ctx_.storage)){error_="Could not save profile setup.";return;}
+        if(!app::begin_profile_setup(ctx_.storage,both?3:1)){error_="Could not save profile setup.";return;}
+        ctx_.settings.profile_setup_mode=both?3:1;
         ctx_.emby_profiles=std::move(profiles);
         ctx_.storage.remove("glasshouse-home.json");
         ctx_.storage.remove("preferred-versions.json");
         app::clear_legacy_default_library_preferences(ctx_.storage);
         ctx_.auth.forget_server();ctx_.auth.server_id.clear();ctx_.auth.account_scope.clear();
         ctx_.auth.token=std::move(plex_token_);ctx_.auth.account_token=ctx_.auth.token;
-        ctx_.auth.profile_uuid.clear();ctx_.auth.profile_name.clear();ctx_.save_auth();
+        ctx_.auth.profile_uuid.clear();ctx_.auth.profile_name.clear();ctx_.auth.profile_admin.reset();ctx_.save_auth();
         ctx_.refresh_emby_selection();
-        if(both)ctx_.nav.replace(std::make_unique<ProfileMatchScreen>(ctx_,true));
-        else ctx_.nav.replace(std::make_unique<ProfileScreen>(ctx_,true));
-    }else if(ctx_.emby_auth.valid())ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));
+        ctx_.nav.replace(std::make_unique<ProfileMatchScreen>(ctx_,true,both));
+    }else if(ctx_.emby_auth.valid()){
+        if(!app::begin_profile_setup(ctx_.storage,2)){error_="Could not save profile setup.";return;}
+        ctx_.settings.profile_setup_mode=2;ctx_.activate_profile_settings();ctx_.nav.replace(std::make_unique<ProfileMatchScreen>(ctx_,true,true));
+    }
 }
 void LoginScreen::focus_hit(int id){
     if(modal()||ctx_.emby_busy){EmbyAccountScreen::focus_hit(id);return;}

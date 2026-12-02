@@ -997,8 +997,7 @@ void PlayerScreen::menu_select(int col, int value) {
         if (value == quality_) return;
         quality_ = value;
         mode_ = (ctx_.settings.allow_direct_play && quality_ == 0 && !server_track_override_ && !server_bitmap_selected()) ? Mode::Direct : Mode::Transcode;
-        ctx_.settings.quality = quality_;  // the in-video choice is also the new default, like the Settings screen
-        ctx_.save_settings();
+        if(ctx_.settings_admin()){ctx_.settings.quality=quality_;ctx_.save_settings();}
         WLOG_I("player: quality -> %s (restart at %lldms)", app::quality_options()[quality_].label, (long long)at);
         new_session();
         ctx_.player.stop();

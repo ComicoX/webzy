@@ -19,6 +19,7 @@ std::string pad_label(int i) {
 }  // namespace
 
 void ProfileScreen::on_enter() {
+    loaded_=false;users_.clear();standalone_.clear();error_.clear();
     for(const auto& e:ctx_.emby_profiles.entries)if(e.standalone)standalone_.push_back(e.key());
     if(ctx_.auth.token.empty()){
         loaded_=true;grid_.set_count(static_cast<int>(standalone_.size()));
@@ -35,13 +36,13 @@ void ProfileScreen::on_enter() {
             loaded_ = true;
             if (r) users_ = *r; else { WLOG_W("home users: %s", r.error.c_str()); error_ = r.error; }
             const auto original_count=users_.size();
-            std::erase_if(users_,[this](const auto& u){return std::find(ctx_.settings.hidden_profiles.begin(),ctx_.settings.hidden_profiles.end(),u.uuid)!=ctx_.settings.hidden_profiles.end();});
-            if (automatic_ && !force_choice_&&!ctx_.standalone_emby() && standalone_.empty() && original_count <= 1 && users_.size()==original_count) {
-                if(users_.size()==1&&!users_.front().uuid.empty()){ctx_.auth.profile_uuid=users_.front().uuid;ctx_.auth.profile_name=users_.front().name;ctx_.save_auth();}
+            std::erase_if(users_,[this](const auto& u){return (!ctx_.settings.admin_profile.empty()||!u.admin)&&ctx_.plex_profile_hidden(u.uuid);});
+            if (r && automatic_ && !force_choice_&&!ctx_.standalone_emby() && standalone_.empty() && original_count <= 1 && users_.size()==original_count && (users_.empty()?!ctx_.plex_profile_hidden(""):!users_.front().protected_)) {
+                if(users_.size()==1&&!users_.front().uuid.empty()){ctx_.auth.profile_uuid=users_.front().uuid;ctx_.auth.profile_name=users_.front().name;ctx_.auth.profile_admin=users_.front().admin;ctx_.save_auth();}
                 proceed(); return;
             }
             // A successful empty Plex Home response represents the signing-in account.
-            if(r&&original_count==0&&ctx_.auth.profile_uuid.empty())users_.push_back({"","Plex","",true});
+            if(r&&original_count==0&&ctx_.auth.profile_uuid.empty()&&!ctx_.plex_profile_hidden(""))users_.push_back({"","Plex","",true});
             grid_.set_count(static_cast<int>(users_.size()+standalone_.size()));
             for (size_t i = 0; i < users_.size(); ++i)
                 if (users_[i].uuid == ctx_.auth.profile_uuid) grid_.set_index(static_cast<int>(i));
@@ -57,9 +58,16 @@ bool ProfileScreen::select_plex_mode() {
     if(!next.save(ctx_.storage)){error_="Could not save the selected profile.";return false;}
     ctx_.emby_profiles=std::move(next);return true;
 }
+bool ProfileScreen::finish_choice(){
+    if(ctx_.settings.profile_setup_mode==4){
+        if(!app::begin_profile_setup(ctx_.storage,0)){error_="Could not save the selected profile.";return false;}
+        ctx_.settings.profile_setup_mode=0;
+    }
+    return true;
+}
 void ProfileScreen::proceed() {
-    if(!select_plex_mode())return;
-    ctx_.refresh_emby_selection();ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));
+    if(!select_plex_mode()||!finish_choice())return;
+    ctx_.activate_profile_settings();ctx_.refresh_emby_selection();ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));
 }
 
 void ProfileScreen::select(int i) {
@@ -70,12 +78,13 @@ void ProfileScreen::select(int i) {
         if(!next.save(ctx_.storage)){error_="Could not save the selected profile.";return;}
         ctx_.emby_profiles=std::move(next);
         ctx_.watch.reset();ctx_.images.prefetch_disk({});ctx_.storage.remove("glasshouse-home.json");ctx_.disconnect_plex();
-        ctx_.refresh_emby_selection();
+        if(!finish_choice())return;
+        ctx_.activate_profile_settings();ctx_.refresh_emby_selection();
         ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));return;
     }
     target_ = i;
     error_.clear();
-    if(users_[i].uuid.empty()) {if(ctx_.auth.profile_uuid.empty())proceed();return;}
+    if(users_[i].uuid.empty()) {if(ctx_.auth.profile_uuid.empty()){ctx_.auth.profile_admin=users_[i].admin;ctx_.save_auth();proceed();}return;}
     if (users_[i].protected_) { pin_mode_ = true; pin_.clear(); pad_.set_index(0); }
     else submit_switch({});
 }
@@ -96,6 +105,7 @@ void ProfileScreen::submit_switch(const std::string& pin) {
                 ctx_.auth.token = *r;
                 ctx_.auth.profile_uuid = users_[target_].uuid;
                 ctx_.auth.profile_name = users_[target_].name;
+                ctx_.auth.profile_admin = users_[target_].admin;
                 ctx_.auth.server_id.clear();  // another profile may see different servers
                 ctx_.auth.forget_server();
                 ctx_.save_auth();
@@ -115,7 +125,10 @@ void ProfileScreen::submit_switch(const std::string& pin) {
 
 void ProfileScreen::on_key(Key k) {
     if (busy_) return;
-    if(loaded_&&users_.empty()&&standalone_.empty()&&!ctx_.settings.hidden_profiles.empty()&&k==Key::Ok){ctx_.settings.hidden_profiles.clear();ctx_.save_settings();loaded_=false;standalone_.clear();on_enter();return;}
+    if(loaded_&&users_.empty()&&standalone_.empty()&&k==Key::Ok){
+        on_enter();return;
+    }
+    if(loaded_&&!error_.empty()&&!pin_mode_&&k==Key::Green){on_enter();return;}
     if (pin_mode_) {
         switch (k) {
             case Key::Left: pad_.move(Dir::Left); break;
@@ -173,7 +186,8 @@ void ProfileScreen::draw(IRenderer& r) {
     r.draw_text("Who's watching?", kScreenW / 2, 150, 56, theme::kText, Align::Center);
     if (!loaded_) { r.draw_text("Loading...", kScreenW / 2, 480, 36, theme::kTextDim, Align::Center); return; }
     if (users_.empty()&&standalone_.empty()) {
-        r.draw_text(error_.empty() ? (ctx_.settings.hidden_profiles.empty()?"No profiles found":"No visible profiles — OK to restore") : error_, kScreenW / 2, 480, 34, theme::kTextDim, Align::Center, 1500);
+        r.draw_text(error_.empty() ? (ctx_.settings.hidden_profiles.empty()?"No profiles found":"No visible profiles") : error_, kScreenW / 2, 480, 34, theme::kTextDim, Align::Center, 1500);
+        Rect retry{720,560,480,80};draw_button(r,retry,"Retry",true);add_hit(retry,0);
         return;
     }
     const int n = static_cast<int>(users_.size()+standalone_.size());
@@ -187,7 +201,8 @@ void ProfileScreen::draw(IRenderer& r) {
         if(i<static_cast<int>(users_.size())){
             const auto& u = users_[i];
             const int tex = u.thumb.empty() ? 0 : ctx_.images.get(u.thumb);
-            std::string label=u.protected_?"PIN":(u.admin?"Admin":(u.restricted?"Kids":""));
+            const bool admin=ctx_.settings.admin_profile.empty()?u.admin:ctx_.plex_settings_profile(u.uuid)==ctx_.settings.admin_profile;
+            std::string label=u.protected_?"PIN":(admin?"Admin":(u.restricted?"Kids":""));
             draw_card(r, rc, tex, u.name, label, foc);
         }else if(auto e=ctx_.emby_profiles.find(standalone_[i-users_.size()])){
             draw_card(r,rc,0,e->session.user_name,"",foc);
@@ -218,6 +233,7 @@ void ProfileMatchScreen::suggest_matches(bool reconsider_unlinked){
     // Suggestions are drafts only. Never overwrite an existing nonempty link.
     // Only links belonging to the current Plex profiles can reserve an Emby user.
     suggestions_.clear();
+    if(!mixed())return;
     std::map<std::string,int> plex_names,emby_names;
     std::set<std::string> assigned;
     for(const auto& u:users_){
@@ -248,20 +264,63 @@ void ProfileMatchScreen::reveal_focus(){
     first_plex_=std::clamp(first_plex_,0,std::max(0,p-kMatchVisible));
     first_emby_=std::clamp(first_emby_,0,std::max(0,e-kMatchVisible));
 }
+std::string ProfileMatchScreen::row_profile(int row) const {
+    if(row<0)return {};
+    if(row<int(users_.size()))return ctx_.plex_settings_profile(users_[row].uuid);
+    row-=int(users_.size());return row<int(entries_.size())?entries_[row]:std::string{};
+}
+int ProfileMatchScreen::linked_plex_row(const std::string& emby_key) const {
+    if(!mixed()||emby_key.empty())return -1;
+    for(int i=0;i<int(users_.size());++i){
+        auto key=emby::plex_profile_key(ctx_.auth,users_[i].uuid);
+        if(key.empty())continue;
+        if(auto it=links_.find(key);it!=links_.end()){
+            if(it->second==emby_key)return i;
+        }else if(auto it=suggestions_.find(key);it!=suggestions_.end()&&it->second==emby_key)return i;
+    }
+    return -1;
+}
+int ProfileMatchScreen::max_column() const {
+    if(focus_<int(users_.size()))return mixed()?2:1;
+    if(focus_<int(users_.size()+entries_.size()))return linked_plex_row(row_profile(focus_))>=0?0:1;
+    return 0;
+}
+void ProfileMatchScreen::ensure_admin(){
+    const int n=int(users_.size()+entries_.size());
+    bool found=false;for(int i=0;i<n;++i)if(row_profile(i)==administrator_&&!administrator_.empty())found=true;
+    if(!found)administrator_=n?row_profile(0):std::string{};
+    // Linking the standalone administrator transfers the role to its Plex profile.
+    if(int linked=linked_plex_row(administrator_);linked>=0)administrator_=row_profile(linked);
+    if(hidden_.contains(administrator_))hidden_[administrator_]=false;
+    if(standalone_.contains(administrator_))standalone_[administrator_]=true;
+}
+void ProfileMatchScreen::toggle_visibility(){
+    const auto key=row_profile(focus_);if(key.empty())return;
+    if(linked_plex_row(key)>=0)return;
+    if(key==administrator_){error_="Choose another administrator before hiding this profile.";return;}
+    if(focus_<int(users_.size()))hidden_[key]=!hidden_[key];
+    else standalone_[key]=!standalone_[key];
+    error_.clear();
+}
+void ProfileMatchScreen::choose_admin(){
+    auto key=row_profile(focus_);if(key.empty()||linked_plex_row(key)>=0)return;
+    administrator_=std::move(key);ensure_admin();error_.clear();
+}
 void ProfileMatchScreen::sync_entries(){
     entries_.clear();
-    for(const auto& e:ctx_.emby_profiles.entries){
-        if(ctx_.auth.token.empty()&&!e.standalone)continue;
+    if(show_emby_)for(const auto& e:ctx_.emby_profiles.entries){
         entries_.push_back(e.key());if(!standalone_.contains(e.key()))standalone_[e.key()]=e.standalone;
     }
     std::erase_if(standalone_,[&](const auto& v){return !ctx_.emby_profiles.find(v.first);});
     for(auto& [profile,key]:links_)if(!ctx_.emby_profiles.find(key))key.clear();
-    focus_=std::clamp(focus_,0,last_action());
-    suggest_matches();reveal_focus();
+    // Existing legacy visibility is a draft, migrated to scoped identities on Save.
+    for(const auto& u:users_){auto key=ctx_.plex_settings_profile(u.uuid);if(!hidden_.contains(key))hidden_[key]=ctx_.plex_profile_hidden(u.uuid);}
+    ensure_admin();focus_=std::clamp(focus_,0,last_action());column_=std::min(column_,max_column());
+    suggest_matches();ensure_admin();column_=std::min(column_,max_column());reveal_focus();
 }
 void ProfileMatchScreen::on_enter(){
-    links_=ctx_.emby_profiles.links;error_.clear();
-    if(!initial_&&ctx_.standalone_emby()&&!ctx_.auth.token.empty()){loaded_=true;error_="Select a Plex administrator to manage matching.";return;}
+    links_=ctx_.emby_profiles.links;error_.clear();administrator_=ctx_.settings.admin_profile;
+    if(!initial_&&!ctx_.settings_admin()){loaded_=true;error_="Only an administrator can manage profiles.";return;}
     if(ctx_.auth.token.empty()){loaded_=allowed_=true;sync_entries();return;}
     auto* http=&ctx_.http;auto id=ctx_.identity;auto token=ctx_.auth.account_token;
     ctx_.exec.async<util::Result<std::vector<plex::HomeUser>>>([http,id,token]{return plex::PlexTv(*http,id).home_users(token);},[this](auto result){
@@ -269,157 +328,189 @@ void ProfileMatchScreen::on_enter(){
         if(!result){error_="Could not load Plex profiles.";focus_=0;return;}
         users_=std::move(*result);
         if(users_.empty()&&ctx_.auth.profile_uuid.empty()&&ctx_.auth.token==ctx_.auth.account_token)users_.push_back({"","Plex","",true});
-        allowed_=initial_||std::any_of(users_.begin(),users_.end(),[&](const auto& u){return u.admin&&u.uuid==ctx_.auth.profile_uuid;});
-        if(!allowed_){users_.clear();if(ctx_.emby_auth.valid()){ctx_.nav.replace(std::make_unique<EmbyAccountScreen>(ctx_));return;}error_="Only the Plex administrator can manage profile matching.";return;}
+        allowed_=initial_||ctx_.settings_admin();
+        if(!allowed_){users_.clear();error_="Only an administrator can manage profiles.";return;}
         std::erase_if(users_,[](const auto& u){return u.uuid.empty()&&!u.admin;});sync_entries();
     },life_);
 }
 void ProfileMatchScreen::on_resume(){if(allowed_)sync_entries();}
 void ProfileMatchScreen::finish(){
+    if(!allowed_||(!initial_&&!ctx_.settings_admin()))return;
+    sync_entries();if(administrator_.empty()){error_="Add a profile before continuing.";return;}
     auto next=ctx_.emby_profiles;
+    auto hidden=ctx_.settings.hidden_profiles;
     for(const auto& u:users_){
+        auto profile=ctx_.plex_settings_profile(u.uuid);
+        std::erase(hidden,profile);if(!u.uuid.empty())std::erase(hidden,u.uuid);
+        if(hidden_[profile]&&profile!=administrator_)hidden.push_back(profile);
+        if(!mixed())continue;
         auto key=emby::plex_profile_key(ctx_.auth,u.uuid);if(key.empty())continue;
         if(auto it=links_.find(key);it!=links_.end())next.links[key]=next.find(it->second)?it->second:std::string{};
         else if(auto it=suggestions_.find(key);it!=suggestions_.end()&&next.find(it->second))next.links[key]=it->second;
     }
-    for(auto& e:next.entries)if(auto it=standalone_.find(e.key());it!=standalone_.end())e.standalone=it->second;
-    if(auto selected=next.find(next.standalone_selected);!selected||!selected->standalone)next.standalone_selected.clear();
-    if(!next.save(ctx_.storage)){error_="Could not save profile matching.";return;}
-    ctx_.emby_profiles=std::move(next);if(!initial_)ctx_.refresh_emby_selection();
-    if(initial_||ctx_.auth.token.empty())ctx_.nav.reset(std::make_unique<ProfileScreen>(ctx_,true,true));else ctx_.nav.pop();
+    if(show_emby_)for(auto& e:next.entries)if(auto it=standalone_.find(e.key());it!=standalone_.end())e.standalone=it->second&&linked_plex_row(e.key())<0;
+    // Retain standalone selection until the picker commits the new user; do not
+    // accidentally expose the previous Plex identity when hiding an active user.
+    const bool active_hidden=ctx_.standalone_emby() ? (!next.find(next.standalone_selected)||!next.find(next.standalone_selected)->standalone) :
+        hidden_.contains(ctx_.selected_settings_profile())&&hidden_.at(ctx_.selected_settings_profile());
+    if(show_emby_&&!next.save(ctx_.storage)){error_="Could not save profiles.";return;}
+    const bool choose=initial_||active_hidden||ctx_.auth.token.empty();
+    if(!app::save_profile_policy(ctx_.storage,administrator_,hidden,choose)){
+        if(show_emby_)ctx_.emby_profiles.save(ctx_.storage);
+        error_="Could not save profile settings.";return;
+    }
+    ctx_.emby_profiles=std::move(next);ctx_.settings.admin_profile=administrator_;ctx_.settings.hidden_profiles=std::move(hidden);ctx_.settings.profile_setup_mode=choose?4:0;
+    if(choose){
+        if(active_hidden){ctx_.disconnect_plex();ctx_.refresh_emby_selection();}
+        ctx_.nav.reset(std::make_unique<ProfileScreen>(ctx_,true,mixed()||ctx_.auth.token.empty()));
+    }else{ctx_.refresh_emby_selection();ctx_.nav.pop();}
 }
 void ProfileMatchScreen::change(int dir){
-    if(!allowed_)return;
-    const int p=static_cast<int>(users_.size()), e=static_cast<int>(entries_.size());
-    if(dir>0&&focus_<p&&e>0)focus_=p+std::min(e-1,first_emby_+focus_-first_plex_);
-    else if(dir<0&&focus_>=p&&focus_<p+e&&p>0)focus_=std::min(p-1,first_plex_+focus_-p-first_emby_);
+    const int p=int(users_.size()),e=int(entries_.size());
+    if(focus_>=p+e)return;
+    if(dir>0&&column_<max_column()){++column_;return;}
+    if(dir<0&&column_>0){--column_;return;}
+    if(dir>0&&focus_<p&&e>0){focus_=p+std::clamp(first_emby_+focus_-first_plex_,0,e-1);column_=0;}
+    else if(dir<0&&focus_>=p&&p>0){focus_=std::clamp(first_plex_+focus_-p-first_emby_,0,p-1);column_=max_column();}
 }
 void ProfileMatchScreen::on_key(Key k){
     if(ctx_.emby_busy)return;
     if(account_choices_.is_open()){
         int col=0,value=0;
-        if(account_choices_.on_key(k,&col,&value)&&focus_>=0&&focus_<static_cast<int>(users_.size())&&value>=0&&value<static_cast<int>(choice_keys_.size())){
+        if(account_choices_.on_key(k,&col,&value)&&focus_>=0&&focus_<int(users_.size())&&value>=0&&value<int(choice_keys_.size())){
             auto key=emby::plex_profile_key(ctx_.auth,users_[focus_].uuid);
-            const auto& choice=choice_keys_[value];if(!key.empty()&&(choice.empty()||ctx_.emby_profiles.find(choice))){links_[key]=choice;suggest_matches();}
+            const auto& choice=choice_keys_[value];if(!key.empty()&&(choice.empty()||ctx_.emby_profiles.find(choice))){links_[key]=choice;suggest_matches();ensure_admin();}
         }
         return;
     }
     if(k==Key::Back){if(initial_)ctx_.quit=true;else ctx_.nav.pop();return;}
     if(!loaded_)return;
-    if(!allowed_){
-        if(error_=="Could not load Plex profiles."){
-            if(initial_&&(k==Key::Left||k==Key::Right))focus_=k==Key::Right?1:0;
-            if(k==Key::Ok){if(initial_&&focus_==1)ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));else{loaded_=false;on_enter();}}
-        }
-        return;
-    }
-    int p=static_cast<int>(users_.size()),e=static_cast<int>(entries_.size()),last=last_action();
-    if(k==Key::Up)focus_=std::max(0,focus_-1);
-    else if(k==Key::Down)focus_=std::min(last,focus_+1);
-    else if(k==Key::Left||k==Key::Right){if(focus_>=p+e)focus_=std::clamp(focus_+(k==Key::Right?1:-1),p+e,last);else change(k==Key::Left?-1:1);}
-    // The account action is only available for the currently authorized session.
-    if(!ctx_.emby_auth.valid()&&focus_==p+e+1){
-        if(k==Key::Up||k==Key::Left)focus_=p+e;
-        else if(k==Key::Down||k==Key::Right)focus_=p+e+2;
-    }
-    else if(k==Key::Green)finish();
+    if(!allowed_){if(k==Key::Ok&&error_=="Could not load Plex profiles."){loaded_=false;on_enter();}return;}
+    int p=int(users_.size()),e=int(entries_.size()),n=p+e,last=last_action();
+    const int unavailable=n+1;
+    if(k==Key::Up||k==Key::Down){
+        int dir=k==Key::Up?-1:1;focus_=std::clamp(focus_+dir,0,last);
+        if(show_emby_&&!ctx_.emby_auth.valid()&&focus_==unavailable)focus_=std::clamp(focus_+dir,0,last);
+        column_=std::min(column_,max_column());
+    }else if(k==Key::Left||k==Key::Right){
+        int dir=k==Key::Left?-1:1;
+        if(focus_>=n){focus_=std::clamp(focus_+dir,n,last);if(show_emby_&&!ctx_.emby_auth.valid()&&focus_==unavailable)focus_=std::clamp(focus_+dir,n,last);}
+        else change(dir);
+    }else if(k==Key::Green)finish();
     else if(k==Key::Ok){
-        if(focus_<p){
+        if(focus_<p&&mixed()&&column_==0){
             ui::OptionsMenu::Columns cols;auto key=emby::plex_profile_key(ctx_.auth,users_[focus_].uuid);std::string current;
             if(auto it=links_.find(key);it!=links_.end())current=it->second;
             else if(auto it=suggestions_.find(key);it!=suggestions_.end())current=it->second;
             choice_keys_={""};cols[0].push_back({"Plex only",0,current.empty()});
             for(const auto& key:entries_)if(auto entry=ctx_.emby_profiles.find(key)){
-                cols[0].push_back({entry->session.user_name+" · "+entry->session.server_name,static_cast<int>(choice_keys_.size()),key==current});choice_keys_.push_back(key);
+                cols[0].push_back({entry->session.user_name+" · "+entry->session.server_name,int(choice_keys_.size()),key==current});choice_keys_.push_back(key);
             }
             account_choices_.set_titles({"Emby user for "+users_[focus_].name,"",""});account_choices_.open(cols,0);
-        }else if(focus_<p+e){auto key=entries_[focus_-p];standalone_[key]=!standalone_[key];}
-        else if(focus_==p+e)ctx_.nav.push(std::make_unique<EmbyAccountScreen>(ctx_,false,false,true,initial_));
-        else if(focus_==p+e+1){if(ctx_.emby_auth.valid())ctx_.nav.push(std::make_unique<EmbyAccountScreen>(ctx_));}
-        else if(mixed()&&focus_==p+e+2)suggest_matches(true);
-        else finish();
+        }else if(focus_<n){if(column_==max_column())choose_admin();else toggle_visibility();}
+        else if(focus_==last)finish();
+        else if(show_emby_&&focus_==n)ctx_.nav.push(std::make_unique<EmbyAccountScreen>(ctx_,false,false,true,initial_));
+        else if(show_emby_&&focus_==n+1&&ctx_.emby_auth.valid())ctx_.nav.push(std::make_unique<EmbyAccountScreen>(ctx_));
+        else if(mixed()&&focus_==n+2){suggest_matches(true);ensure_admin();}
     }
     reveal_focus();
 }
 void ProfileMatchScreen::focus_hit(int id){
     if(account_choices_.is_open()){account_choices_.hover(id);return;}
-    if(!allowed_&&loaded_&&error_=="Could not load Plex profiles."&&id>=0&&id<=(initial_?1:0)){focus_=id;return;}
-    if(allowed_&&id>=0&&id<=last_action()&&
-       (id!=static_cast<int>(users_.size()+entries_.size()+1)||ctx_.emby_auth.valid()))focus_=id;
+    if(!allowed_&&loaded_&&error_=="Could not load Plex profiles."&&id==0){focus_=0;return;}
+    if(!allowed_)return;
+    const int n=int(users_.size()+entries_.size());
+    if(id>=10000){const int row=(id-10000)/3,col=(id-10000)%3;if(row>=0&&row<n){focus_=row;column_=std::min(col,max_column());}return;}
+    if(id>=0&&id<=last_action()&&(!show_emby_||id!=n+1||ctx_.emby_auth.valid())){focus_=id;column_=0;}
 }
 void ProfileMatchScreen::draw(IRenderer& r){
     draw_background(r);draw_header(r,"Webzy");
-    r.draw_text(ctx_.auth.token.empty()?"Emby profiles":"Match profiles",960,130,48,theme::kText,Align::Center);
+    r.draw_text("Profile management",960,130,48,theme::kText,Align::Center);
     if(!loaded_){r.draw_text("Loading Plex profiles...",960,480,34,theme::kTextDim,Align::Center);return;}
     if(!allowed_){
         r.draw_text(error_,960,440,30,theme::kTextDim,Align::Center,1600);
-        if(error_=="Could not load Plex profiles."){
-            Rect retry{initial_?440:730,540,initial_?500:460,72};draw_button(r,retry,"Retry",focus_==0);add_hit(retry,0);
-            if(initial_){Rect skip{980,540,500,72};draw_button(r,skip,"Continue with Plex only",focus_==1);add_hit(skip,1);}
-        }
-        return;
+        if(error_=="Could not load Plex profiles."){Rect retry{730,540,460,72};draw_button(r,retry,"Retry",true);add_hit(retry,0);}return;
     }
-    const bool mixed=this->mixed();
-    r.draw_text(mixed?"Connect profiles or keep them separate.":"Choose the users shown in your profile picker.",960,196,29,theme::kTextDim,Align::Center,1650);
-    const int p=static_cast<int>(users_.size()),e=static_cast<int>(entries_.size()),last=last_action();
-    const Rect left{80,258,1090,630},right{mixed?1190:440,258,mixed?650:1040,630};
-    auto surface=[&](Rect rc,int id){
-        const bool f=focus_==id;
-        r.fill_round_rect(rc,14,f?theme::kPanelLight:theme::kBgTop);
-        if(f)r.fill_round_rect({rc.x+3,rc.y+14,5,rc.h-28},2,theme::kAccent);
-        add_hit(rc,id);
+    const bool dual=mixed();
+    r.draw_text(dual?"Link accounts, choose visible profiles and set an administrator.":"Choose visible profiles and the administrator for this device.",960,196,29,theme::kTextDim,Align::Center,1650);
+    const int p=int(users_.size()),e=int(entries_.size()),last=last_action();
+    const Rect left{dual?80:350,258,dual?1090:1220,630},right{dual?1190:350,258,dual?650:1220,630};
+    constexpr Color muted{106,112,122,255};
+    auto surface=[&](Rect rc){r.fill_round_rect(rc,14,theme::kBgTop);};
+    auto control=[&](Rect rc,int row,int col,bool checked,bool enabled=true){
+        const bool f=enabled&&focus_==row&&column_==col;
+        // Focus is a bright outline around just one cell; a tick is state, not focus.
+        r.fill_round_rect(rc,10,f?theme::kAccent:theme::kPanel);
+        if(f)r.fill_round_rect({rc.x+4,rc.y+4,rc.w-8,rc.h-8},7,theme::kPanelLight);
+        Rect cb{rc.x+(rc.w-34)/2,rc.y+(rc.h-34)/2,34,34};
+        r.fill_round_rect(cb,6,!enabled?theme::kPanelLight:checked?theme::kTextDim:theme::kBar);
+        if(checked&&enabled){for(int j=0;j<7;++j)r.fill_rect({cb.x+8+j,cb.y+16+j,4,4},theme::kAccentText);for(int j=0;j<12;++j)r.fill_rect({cb.x+14+j,cb.y+22-j,4,4},theme::kAccentText);}
+        if(enabled)add_hit(rc,10000+row*3+col);
+        else r.draw_text("—",rc.x+rc.w/2,rc.y+20,26,muted,Align::Center);
     };
-    if(mixed){
+    if(!ctx_.auth.token.empty()){
         r.fill_round_rect(left,20,theme::kPanel);
-        r.draw_text("Plex profile",left.x+30,left.y+24,29,theme::kText);
-        r.draw_text("Linked Emby user",left.x+585,left.y+24,29,theme::kText);
+        r.draw_text("Plex profiles",left.x+30,left.y+24,29,theme::kText);
+        if(dual)r.draw_text("Linked Emby user",left.x+400,left.y+24,25,theme::kTextDim);
+        r.draw_text("Visible",left.x+left.w-210,left.y+26,25,theme::kTextDim,Align::Center);
+        r.draw_text("Admin",left.x+left.w-92,left.y+26,25,theme::kTextDim,Align::Center);
         for(int i=first_plex_;i<p&&i<first_plex_+kMatchVisible;++i){
-            const auto& u=users_[i];const auto key=emby::plex_profile_key(ctx_.auth,u.uuid);
-            std::string selected;bool automatic=false;
-            if(auto it=links_.find(key);it!=links_.end())selected=it->second;
-            else if(auto it=suggestions_.find(key);it!=suggestions_.end()){selected=it->second;automatic=true;}
-            const auto* linked=ctx_.emby_profiles.find(selected);const Rect rc{left.x+20,left.y+74+(i-first_plex_)*108,left.w-40,98};
-            surface(rc,i);
+            const auto& u=users_[i];const auto key=ctx_.plex_settings_profile(u.uuid);
+            const Rect rc{left.x+20,left.y+74+(i-first_plex_)*108,left.w-40,98};surface(rc);
             profile_avatar(r,{rc.x+18,rc.y+17,64,64},u.thumb.empty()?0:ctx_.images.get(u.thumb),u.name);
-            r.draw_text(u.name,rc.x+100,rc.y+23,31,theme::kText,Align::Left,385);
-            const std::string role=u.protected_?"PIN protected":u.admin?"Admin":u.restricted?"Kids":"";
-            if(!role.empty())r.draw_text(role,rc.x+100,rc.y+59,21,theme::kTextDim,Align::Left,385);
-            // A short connector and an inset selector keep the pair visually distinct.
-            r.fill_round_rect({rc.x+504,rc.y+47,30,4},2,linked?theme::kAccent:theme::kBar);
-            Rect selector{rc.x+550,rc.y+12,rc.w-566,74};
-            r.fill_round_rect(selector,12,theme::kPanel);
-            r.draw_text(linked?linked->session.user_name:"Plex only",selector.x+20,selector.y+(linked?8:20),29,linked?theme::kText:theme::kTextDim,Align::Left,selector.w-70);
-            if(linked)r.draw_text(automatic?"Suggested match":linked->session.server_name,selector.x+20,selector.y+43,21,automatic?theme::kAccent:theme::kTextDim,Align::Left,selector.w-70);
-            // Vector down-chevron, independent of font glyph availability.
-            const int cx=selector.x+selector.w-27,cy=selector.y+35;
-            for(int j=0;j<8;++j){r.fill_rect({cx-8+j,cy+j,3,3},theme::kTextDim);r.fill_rect({cx+8-j,cy+j,3,3},theme::kTextDim);}
+            r.draw_text(u.name,rc.x+100,rc.y+(u.protected_?18:32),31,theme::kText,Align::Left,dual?260:rc.w-360);
+            if(u.protected_)r.draw_text("PIN protected",rc.x+100,rc.y+58,21,theme::kTextDim,Align::Left,260);
+            add_hit({rc.x,rc.y,dual?360:rc.w-250,rc.h},10000+i*3);
+            if(dual){
+                auto link=emby::plex_profile_key(ctx_.auth,u.uuid);std::string selected;bool automatic=false;
+                if(auto it=links_.find(link);it!=links_.end())selected=it->second;
+                else if(auto it=suggestions_.find(link);it!=suggestions_.end()){selected=it->second;automatic=true;}
+                const auto* linked=ctx_.emby_profiles.find(selected);Rect sel{rc.x+375,rc.y+12,rc.w-375-246,74};
+                const bool f=focus_==i&&column_==0;
+                r.fill_round_rect(sel,12,f?theme::kAccent:theme::kPanel);
+                if(f)r.fill_round_rect({sel.x+4,sel.y+4,sel.w-8,sel.h-8},8,theme::kPanelLight);
+                r.draw_text(linked?linked->session.user_name:"Plex only",sel.x+17,sel.y+(linked?8:20),28,theme::kText,Align::Left,sel.w-52);
+                if(linked)r.draw_text(automatic?"Suggested match":linked->session.server_name,sel.x+17,sel.y+43,21,automatic?theme::kAccent:theme::kTextDim,Align::Left,sel.w-45);
+                const int cx=sel.x+sel.w-25,cy=sel.y+34;for(int j=0;j<8;++j){r.fill_rect({cx-8+j,cy+j,3,3},theme::kTextDim);r.fill_rect({cx+8-j,cy+j,3,3},theme::kTextDim);}
+                add_hit(sel,10000+i*3);
+            }
+            control({rc.x+rc.w-240,rc.y+12,100,74},i,dual?1:0,!hidden_.at(key));
+            control({rc.x+rc.w-122,rc.y+12,100,74},i,dual?2:1,administrator_==key);
         }
         scroll_indicator(r,{left.x+left.w-8,left.y+74,4,530},first_plex_,p);
     }
-    r.fill_round_rect(right,20,theme::kPanel);
-    r.draw_text(mixed?"Emby-only profiles":"Emby users",right.x+28,right.y+24,29,theme::kText);
-    for(int j=first_emby_;j<e&&j<first_emby_+kMatchVisible;++j){
-        const auto* entry=ctx_.emby_profiles.find(entries_[j]);if(!entry)continue;
-        const Rect rc{right.x+16,right.y+74+(j-first_emby_)*108,right.w-32,98};surface(rc,p+j);
-        profile_avatar(r,{rc.x+14,rc.y+19,60,60},0,entry->session.user_name);
-        const bool enabled=standalone_.contains(entry->key())&&standalone_.at(entry->key());
-        r.draw_text(entry->session.user_name,rc.x+90,rc.y+18,29,theme::kText,Align::Left,rc.w-205);
-        r.draw_text(entry->session.server_name,rc.x+90,rc.y+57,21,theme::kTextDim,Align::Left,rc.w-205);
-        const Rect sw{rc.x+rc.w-82,rc.y+22,62,32};r.fill_round_rect(sw,16,enabled?theme::kAccent:theme::kBar);
-        r.fill_round_rect({sw.x+(enabled?32:4),sw.y+4,24,24},12,enabled?theme::kAccentText:theme::kText);
-        r.draw_text(enabled?"On":"Off",sw.x+sw.w/2,rc.y+60,20,theme::kTextDim,Align::Center);
+    if(show_emby_){
+        r.fill_round_rect(right,20,theme::kPanel);
+        r.draw_text(dual?"Emby-only profiles":"Emby profiles",right.x+28,right.y+24,29,theme::kText);
+        r.draw_text(dual?"Standalone":"Visible",right.x+right.w-206,right.y+26,23,theme::kTextDim,Align::Center);
+        r.draw_text("Admin",right.x+right.w-88,right.y+26,25,theme::kTextDim,Align::Center);
+        for(int j=first_emby_;j<e&&j<first_emby_+kMatchVisible;++j){
+            const auto* entry=ctx_.emby_profiles.find(entries_[j]);if(!entry)continue;
+            const Rect rc{right.x+16,right.y+74+(j-first_emby_)*108,right.w-32,98};surface(rc);
+            const int linked=linked_plex_row(entry->key());const bool enabled=linked<0;
+            if(enabled)profile_avatar(r,{rc.x+14,rc.y+19,60,60},0,entry->session.user_name);
+            else {r.fill_round_rect({rc.x+14,rc.y+19,60,60},30,theme::kPanel);r.draw_text("—",rc.x+44,rc.y+30,30,muted,Align::Center);}
+            r.draw_text(entry->session.user_name,rc.x+90,rc.y+18,29,enabled?theme::kText:muted,Align::Left,rc.w-350);
+            r.draw_text(enabled?entry->session.server_name:"Linked to "+users_[linked].name,rc.x+90,rc.y+57,21,enabled?theme::kTextDim:muted,Align::Left,rc.w-350);
+            if(enabled)add_hit({rc.x,rc.y,rc.w-250,rc.h},10000+(p+j)*3);
+            else if(focus_==p+j)r.stroke_rect({rc.x+6,rc.y+6,rc.w-12,rc.h-12},muted,2);
+            control({rc.x+rc.w-240,rc.y+12,100,74},p+j,0,standalone_.at(entry->key()),enabled);
+            control({rc.x+rc.w-122,rc.y+12,100,74},p+j,1,administrator_==entry->key(),enabled);
+        }
+        if(e==0)r.draw_text("No Emby users yet",right.x+right.w/2,right.y+270,28,theme::kTextDim,Align::Center,right.w-48);
+        scroll_indicator(r,{right.x+right.w-8,right.y+74,4,530},first_emby_,e);
     }
-    if(e==0)r.draw_text("No Emby users yet",right.x+right.w/2,right.y+270,28,theme::kTextDim,Align::Center,right.w-48);
-    scroll_indicator(r,{right.x+right.w-8,right.y+74,4,530},first_emby_,e);
     auto action=[&](Rect rc,int id,const std::string& text){draw_button(r,rc,text,focus_==id);add_hit(rc,id);};
-    action({80,928,340,72},p+e,"Add Emby user");
-    if(ctx_.emby_auth.valid())action({440,928,390,72},p+e+1,"Current Emby account");
-    if(mixed)action({850,928,340,72},p+e+2,"Auto-match");
+    if(show_emby_){
+        action({80,928,340,72},p+e,"Add Emby user");
+        if(ctx_.emby_auth.valid())action({440,928,390,72},p+e+1,"Current Emby account");
+        if(dual)action({850,928,340,72},p+e+2,"Auto-match");
+    }
     const Rect primary{1440,928,400,72};
-    if(focus_==last)action(primary,last,initial_?"Continue":"Save matching");
-    else{r.fill_round_rect(primary,14,theme::kAccent);r.draw_text(initial_?"Continue":"Save matching",1640,947,32,theme::kAccentText,Align::Center);add_hit(primary,last);}
+    if(focus_==last)action(primary,last,initial_?"Continue":"Save");
+    else{r.fill_round_rect(primary,14,theme::kAccent);r.draw_text(initial_?"Continue":"Save",1640,947,32,theme::kAccentText,Align::Center);add_hit(primary,last);}
     if(!error_.empty())r.draw_text(error_,960,1010,24,theme::kAccent,Align::Center,1600);
     if(account_choices_.is_open()){hits_.clear();account_choices_.draw(r,[&](Rect rc,int id){add_hit(rc,id);});}
 }
 
-}  // namespace screens
+} // namespace screens

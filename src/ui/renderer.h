@@ -50,6 +50,7 @@ public:
     virtual void draw_video(const uint8_t* rgba, int w, int h, int stride, Rect dst) = 0;
     virtual void draw_bitmap_overlay(const uint8_t* rgba,int w,int h,Rect dst) { (void)rgba;(void)w;(void)h;(void)dst; }
     virtual void present() = 0;
+    virtual void clear_cached_rendering() {}
 };
 
 }  // namespace ui

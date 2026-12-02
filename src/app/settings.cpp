@@ -29,12 +29,14 @@ const std::vector<LanguageOption>& language_options() {
     return l;
 }
 
-PlaybackSettings load_settings(Storage& st) {
+static PlaybackSettings decode_settings(const util::Json* j) {
     PlaybackSettings s;
-    if (auto txt = st.read("settings.json"))
-        if (auto j = util::parse_json(*txt)) {
+    if (j) {
             const int q = static_cast<int>(j->get("quality").as_int(0));
             s.quality = (q >= 0 && q < static_cast<int>(quality_options().size())) ? q : 0;
+            const auto live = j->get("liveQuality").as_int(-1);
+            s.live_quality = live >= 0 && live < int(quality_options().size()) ? int(live) : -1;
+            s.ask_profile_at_launch = j->get("askProfileAtLaunch").as_bool(false);
             s.audio_lang = j->get("audioLang").as_string();
             s.subtitles_on = j->get("subtitlesOn").as_bool(false);
             if (!j->get("subtitleLang").as_string().empty()) s.subtitle_lang = j->get("subtitleLang").as_string();
@@ -46,6 +48,8 @@ PlaybackSettings load_settings(Storage& st) {
             for (const auto& v : j->get("hiddenHomeHubs").items()) s.hidden_home_hubs.push_back(v.as_string());
             s.home_rows = int(std::clamp<int64_t>(j->get("homeRows").as_int(1),1,3));
             for(const auto& v:j->get("hiddenProfiles").items()) s.hidden_profiles.push_back(v.as_string());
+            s.admin_profile=j->get("adminProfile").as_string();
+            s.profile_setup_mode=int(std::clamp<int64_t>(j->get("profileSetupMode").as_int(),0,4));
             s.show_home_server = j->get("showHomeServer").as_bool(false);
             s.show_collections = j->get("showCollections").as_bool(s.show_collections);
             s.show_playlists = j->get("showPlaylists").as_bool(s.show_playlists);
@@ -89,9 +93,11 @@ PlaybackSettings load_settings(Storage& st) {
     return s;
 }
 
-void save_settings(Storage& st, const PlaybackSettings& s) {
+static util::Json encode_settings(const PlaybackSettings& s) {
     util::Json j = util::Json::object();
     j.set("quality", util::Json::integer(s.quality));
+    j.set("liveQuality", util::Json::integer(s.live_quality));
+    j.set("askProfileAtLaunch", util::Json::boolean(s.ask_profile_at_launch));
     j.set("audioLang", util::Json::string(s.audio_lang));
     j.set("subtitlesOn", util::Json::boolean(s.subtitles_on));
     j.set("subtitleLang", util::Json::string(s.subtitle_lang));
@@ -106,6 +112,8 @@ void save_settings(Storage& st, const PlaybackSettings& s) {
     j.set("homeRows",util::Json::integer(s.home_rows));
     auto profiles=util::Json::array();for(const auto& v:s.hidden_profiles)profiles.push(util::Json::string(v));
     j.set("hiddenProfiles",std::move(profiles));
+    j.set("adminProfile",util::Json::string(s.admin_profile));
+    j.set("profileSetupMode",util::Json::integer(s.profile_setup_mode));
     j.set("showHomeServer", util::Json::boolean(s.show_home_server));
     j.set("showCollections", util::Json::boolean(s.show_collections));
     j.set("showPlaylists", util::Json::boolean(s.show_playlists));
@@ -142,7 +150,67 @@ void save_settings(Storage& st, const PlaybackSettings& s) {
     j.set("skipCommercials",util::Json::integer(s.skip_commercials));
     j.set("skipCredits", util::Json::integer(s.skip_credits));
     j.set("allowHevc", util::Json::boolean(s.allow_hevc));
-    st.write("settings.json", j.dump());
+    return j;
+}
+
+namespace {
+// This allowlist is also the boundary for profile overrides: technical and account
+// settings in a profile file cannot override device policy.
+constexpr const char* personal_keys[] = {
+    "audioLang", "subtitlesOn", "subtitleLang", "desktopOnscreenKeyboard",
+    "hiddenHomeHubs", "homeRows", "showHomeServer", "showCollections", "showPlaylists",
+    "subtitleSize", "subtitleStyleFont", "subtitleStyleColor", "subtitleStyleBackground",
+    "subtitleStyleOpacity", "subtitleStyleOutline", "subtitleStyleShadow", "subtitleStylePosition",
+    "subtitleStyleOffset", "subtitleStyleBold", "subtitleStyleRespectAss", "sharedContentPreference",
+    "cinemaMode", "cinemaTrailers", "cinemaTrailerCount", "cinemaPrerolls", "postPlayRecommendations",
+    "allowSleepTimer", "autoplayNext", "autoplayCountdown", "skipIntro", "skipCredits", "skipCommercials"
+};
+util::Json read_object(Storage& st, const char* name) {
+    auto raw=st.read(name);
+    if(raw && raw->size()<=2*1024*1024) if(auto j=util::parse_json(*raw);j&&j->is_object()) return *j;
+    return util::Json::object();
+}
+void copy_personal(util::Json& dst,const util::Json& src) {
+    for(auto key:personal_keys) if(auto value=src.find(key)) dst.set(key,*value);
+}
+}
+PlaybackSettings load_settings(Storage& st) {
+    auto j=read_object(st,"settings.json");return decode_settings(&j);
+}
+void save_settings(Storage& st,const PlaybackSettings& s) {
+    st.write("settings.json",encode_settings(s).dump());
+}
+bool begin_profile_setup(Storage& st,int mode) {
+    auto s=load_settings(st);s.profile_setup_mode=mode;
+    return st.write("settings.json",encode_settings(s).dump());
+}
+bool save_profile_policy(Storage& st,const std::string& administrator,const std::vector<std::string>& hidden,bool choose_profile) {
+    if(administrator.empty())return false;
+    auto s=load_settings(st);s.admin_profile=administrator;s.hidden_profiles=hidden;s.profile_setup_mode=choose_profile?4:0;
+    return st.write("settings.json",encode_settings(s).dump());
+}
+PlaybackSettings load_profile_settings(Storage& st,const std::string& profile) {
+    auto j=encode_settings(load_settings(st));
+    if(!profile.empty()){
+        auto profiles=read_object(st,"profile-settings.json");
+        const auto& personal=profiles.get(profile);
+        if(personal.is_object())copy_personal(j,personal);
+    }
+    return decode_settings(&j);
+}
+void save_profile_settings(Storage& st,const std::string& profile,const PlaybackSettings& s,bool administrator) {
+    if(profile.empty()){if(administrator)save_settings(st,s);return;}
+    auto encoded=encode_settings(s);
+    auto profiles=read_object(st,"profile-settings.json");
+    if(profile.size()<=2048&&(profiles.find(profile)||profiles.size()<256)){
+        auto personal=util::Json::object();copy_personal(personal,encoded);
+        profiles.set(profile,std::move(personal));st.write("profile-settings.json",profiles.dump());
+    }
+    if(administrator){
+        // Preserve the migration defaults for profiles that have not set preferences.
+        copy_personal(encoded,encode_settings(load_settings(st)));
+        st.write("settings.json",encoded.dump());
+    }
 }
 
 }  // namespace app

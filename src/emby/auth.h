@@ -7,6 +7,7 @@
 namespace emby {
 struct Session {
     std::string endpoint, server_id, server_name, user_id, user_name, token;
+    bool admin=false;
     provider::Scope scope() const { return {provider::Kind::Emby,server_id,user_id}; }
     bool valid() const;
     bool operator==(const Session&) const = default;
