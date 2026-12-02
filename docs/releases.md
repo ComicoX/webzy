@@ -12,6 +12,8 @@ Enable GitHub Actions and protect the main branch with CI. The release workflow 
 
 Before tagging, check the version with `python3 tools/check-version.py`, run `./scripts/dev-desktop.sh conformance`, complete hardware acceptance and review [dependency licensing](dependency-licensing.md). Commit and push the changes, then tag the accepted version and push the tag. Do not reuse a published tag.
 
+Keep a `## VERSION` section in `CHANGELOG.md`. The workflow uses that section as the GitHub release notes, including when publishing an existing draft. Missing, empty or duplicate sections block publication. The full section is published. The updater displays as many lines as fit and adds `...` if more text remains.
+
 The workflow builds Linux and webOS, verifies artifacts and publishes only when both builds succeed. The release must contain:
 
 - `webzy-VERSION-webos-arm.ipk`

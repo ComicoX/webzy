@@ -16,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check tag and package versions
-        run: python3 tools/check-version.py "$GITHUB_REF_NAME"
+        run: |
+          python3 tools/check-version.py "$GITHUB_REF_NAME"
+          python3 tools/release-notes.py "$GITHUB_REF_NAME" > /dev/null
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -144,6 +146,7 @@ jobs:
       - name: Verify complete release and create updater manifests
         run: |
           python3 tools/check-version.py "$GITHUB_REF_NAME"
+          python3 tools/release-notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
           test -s "dist/webzy-${GITHUB_REF_NAME#v}-source.tar.gz"
           test -s "dist/webzy-${GITHUB_REF_NAME#v}-webos-build-materials.tar.gz"
           python3 tools/make-release-assets.py dist "${GITHUB_REF_NAME#v}"
@@ -157,6 +160,6 @@ jobs:
             test "$(cat "$RUNNER_TEMP/draft-status")" = true || { echo 'Release already published; refusing to mutate it'; exit 1; }
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Webzy ${GITHUB_REF_NAME#v}" --draft
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --notes-file "$RUNNER_TEMP/release-notes.md" --title "Webzy ${GITHUB_REF_NAME#v}" --draft
           fi
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --latest

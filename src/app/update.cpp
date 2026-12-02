@@ -38,7 +38,7 @@ util::Result<UpdateRelease> check_update(net::IHttpClient& http,std::string_view
     auto j=util::parse_json(res.body);if(!j||!j->is_object()||j->get("draft").as_bool()||j->get("prerelease").as_bool())return R::fail("No stable release found");
     auto tag=j->get("tag_name").as_string();if(!tag.starts_with('v'))return R::fail("Release tag must be vMAJOR.MINOR.PATCH");
     auto v=tag.substr(1);auto parsed=version_parts(v);if(!parsed)return R::fail("Invalid release version");
-    auto notes=j->get("body").as_string();if(notes.size()>2000)notes.resize(2000);
+    auto notes=j->get("body").as_string();
     return R::ok({v,std::move(notes),*parsed>*base||(local&&*parsed==*base)});
 }
 util::Result<UpdatePackage> update_package(net::IHttpClient& http,std::string_view repo,std::string_view version,std::string_view platform){

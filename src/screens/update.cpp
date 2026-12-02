@@ -36,7 +36,14 @@ void UpdateScreen::draw(IRenderer& r){
     r.draw_text(status_,120,215,40,theme::kText,Align::Left,1680);
     if(ctx_.update_repository.empty()){r.draw_text("Updates are disabled until the GitHub repository is configured in the build.",120,300,30,theme::kTextDim,Align::Left,1680);return;}
     r.draw_text("Repository: "+ctx_.update_repository,120,285,27,theme::kTextDim,Align::Left,1680);
-    if(release_&&!release_->notes.empty()){int y=350;for(const auto& l:wrap_text(r,release_->notes,26,1650,9)){r.draw_text(l,120,y,26,theme::kTextDim);y+=34;}}
+    if(release_&&!release_->notes.empty()){
+        constexpr int top=350, bottom=688, font=26, step=34;
+        constexpr int max_lines=1+(bottom-top-font)/step;
+        int y=top;
+        for(const auto& l:wrap_server_notice(r,release_->notes,font,1650,max_lines)){
+            r.draw_text(l,120,y,font,theme::kTextDim);y+=step;
+        }
+    }
     if(busy_||submitted_)return;
     if(confirm_)r.draw_text("Install this release and relaunch Webzy?",120,700,32,theme::kText);
     Rect a{120,790,440,76};draw_button(r,a,confirm_?"No":"Check again",focus_==0);add_hit(a,0);

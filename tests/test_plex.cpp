@@ -147,6 +147,11 @@ void run_plex_tests() {
         auto newer_local=app::check_update(http,"owner/webzy","0.0.41-g123456789abc-dirty");
         CHECK(newer_local&&!newer_local->available,"newer local base never downgraded");
         CHECK(!app::check_update(http,"owner/webzy","0.0.40-unknown"),"invalid local suffix rejected");
+        const std::string full_notes=std::string(2500,'a')+"\n- Last change";
+        auto release=util::Json::object();release.set("tag_name",util::Json::string("v0.0.40"));release.set("body",util::Json::string(full_notes));
+        http.on("GET","/releases/latest",200,release.dump());
+        auto full=app::check_update(http,"owner/webzy","0.0.36");
+        CHECK(full&&full->notes==full_notes,"release body retained in full within bounded HTTPS response");
         http.on("GET","/releases/latest",200,R"({"tag_name":"v0.0.42-beta","prerelease":true})");
         CHECK(!app::check_update(http,"owner/webzy","0.0.36"),"prerelease rejected");
         http.on("GET","/releases/latest",200,R"({"tag_name":"v0.0.42/path"})");

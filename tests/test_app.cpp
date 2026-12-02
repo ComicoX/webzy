@@ -194,11 +194,22 @@ void test_update_screen(){
     t.app->on_pointer_click(700,t.r.text_y("Software update")+8);t.tick();t.tick();CHECK(t.shows("No update repository configured"),"disabled update screen is explicit");
     CHECK(t.http.count("api.github.com")==0&&installs==0,"disabled update screen does not request or install");t.key(Key::Back);
     c.update_repository="owner/webzy";
-    t.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"Test release"})");
+    t.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"- Test release\n- Second change"})");
     t.http.on("GET",".manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.1\",\"ipkUrl\":\"webzy.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
     t.frame();t.app->on_pointer_click(700,t.r.text_y("Software update")+8);t.tick();t.tick();
-    CHECK(t.shows("Webzy 1.0.1 is available")&&t.shows("Test release"),"update screen checks release and displays notes");
+    CHECK(t.shows("Webzy 1.0.1 is available")&&t.shows("- Test release")&&t.shows("- Second change"),"update screen checks release and displays separate changelog lines");
     CHECK(t.shows("Yes")&&installs==0,"update install needs a separate confirmation");
+    {
+        const std::string ten="One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine\nTen";
+        c.update_release->notes=ten;
+        c.nav.push(std::make_unique<screens::UpdateScreen>(c,true));t.tick();
+        CHECK(t.shows("Ten")&&!t.shows_part("...")&&t.shows("Yes"),"fitting release notes are not truncated");
+        t.key(Key::Back);
+        c.update_release->notes=ten+"\nEleven";
+        c.nav.push(std::make_unique<screens::UpdateScreen>(c,true));t.tick();
+        CHECK(t.shows("Ten...")&&!t.shows("Eleven")&&t.shows("Yes"),"overflow release notes show ellipsis and retain confirmation");
+        t.key(Key::Back);
+    }
     t.key(Key::Back);CHECK(installs==0&&t.http.count(".manifest.json")==0,"Back cancels update confirmation");
     t.key(Key::Right);t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();
     CHECK(installs==1&&t.shows_part("Installer helper started"),"confirmed update performs one verified handoff, not fake installed status");
