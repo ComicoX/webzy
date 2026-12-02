@@ -37,7 +37,7 @@ double item_progress(const plex::MediaItem& it);  // 0..1, or -1 when not starte
 
 class EmbyAccountScreen : public ui::Screen {
 public:
-    EmbyAccountScreen(AppContext& c,bool root=false,bool setup=false,bool add=false,bool force_keyboard=false):Screen(c),root_(root),setup_(setup),add_(add),force_keyboard_(force_keyboard){}
+    EmbyAccountScreen(AppContext& c,bool root=false,bool setup=false,bool add=false,bool force_keyboard=false,bool return_to_library=false):Screen(c),root_(root),setup_(setup),add_(add),force_keyboard_(force_keyboard),return_to_library_(return_to_library){}
     void on_enter() override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
@@ -56,7 +56,7 @@ protected:
     std::vector<std::string> fields_{"","",""};std::string draft_,error_,discovered_id_;
     std::vector<emby::LanServer> servers_;
     int focus_=0,editing_=-1,key_=0,server_focus_=0;
-    bool root_,setup_,add_,force_keyboard_,added_during_setup_=false,replace_=false,shift_=false,symbols_=false,confirm_=false,scanning_=false,selecting_server_=false;
+    bool root_,setup_,add_,force_keyboard_,return_to_library_,added_during_setup_=false,replace_=false,shift_=false,symbols_=false,confirm_=false,scanning_=false,selecting_server_=false;
 };
 
 // One setup page: Plex pairing and Emby sign-in proceed independently.
@@ -147,6 +147,7 @@ public:
     std::optional<plex::MediaItem> glasshouse_item(const std::string& id) const;
     bool glasshouse_loaded() const {return glasshouse_cw_ready_&&glasshouse_recent_ready_;}
     void glasshouse_refresh(){load_continue();load_discovery();}
+    void update(int) override;
     void publish_glasshouse();
     using Screen::Screen;
     void on_enter() override;
@@ -172,6 +173,7 @@ private:
     std::vector<Tile> tiles() const;
     void handle_error(const std::string& err, bool unauthorized);
     std::vector<plex::Library> libs_;
+    std::shared_ptr<provider::Catalog> emby_home_catalog_;
     std::vector<plex::MediaItem> cw_;
     bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false;
     unsigned dvr_generation_ = 0, cw_generation_ = 0;
@@ -230,10 +232,11 @@ private:
 class LibraryScreen final : public ui::Screen {
 public:
     LibraryScreen(AppContext& c, plex::Library lib) : Screen(c), lib_(std::move(lib)), grid_(kCols, 0) {}
+    LibraryScreen(AppContext& c,plex::Library lib,bool merged):Screen(c),lib_(std::move(lib)),grid_(kCols,0),merged_(merged),merged_plex_(c.catalog()),merged_emby_(c.catalog(provider::Kind::Emby)){}
     LibraryScreen(AppContext& c,plex::Library lib,plex::PlexServer::Group group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(group){}
     ~LibraryScreen() override { *group_cancel_=true; }
     void on_enter() override;
-    void on_resume() override { refresh(); }  // watched state may have changed
+    void on_resume() override { if(merged_||lib_.source.kind==provider::Kind::Plex)refresh(); }  // watched state may have changed
     void on_key(Key k) override;
     void update(int dt_ms) override;
     void draw(ui::IRenderer& r) override;
@@ -277,12 +280,18 @@ private:
     bool group_play_pending_=false;
     std::shared_ptr<std::atomic_bool> group_cancel_=std::make_shared<std::atomic_bool>(false);
     void activate_item();
+    bool merged_=false;
+    std::shared_ptr<provider::Catalog> merged_plex_,merged_emby_;
+    std::map<std::string,provider::Ref> alternatives_;
+    void load_merged();
+    bool collections_available() const {return !merged_&&ctx_.settings.show_collections&&ctx_.supports(provider::Capability::Collections,lib_.source.kind);}
+    bool accepts_library() const { if(merged_)return merged_emby_&&ctx_.catalog(provider::Kind::Emby)==merged_emby_&&ctx_.catalog()==merged_plex_;return lib_.source.kind==provider::Kind::Emby?bool(ctx_.providers.find(lib_.source)):ctx_.accepts_plex(lib_.source); }
 };
 
 class DetailScreen final : public ui::Screen {
 public:
-    DetailScreen(AppContext& c, plex::MediaItem preview,std::optional<plex::MediaItem> cloud={},std::string preferred_episode={},bool from_continue=false) : Screen(c), item_(std::move(preview)), kids_(1000, 0),preferred_episode_(std::move(preferred_episode)) {
-        from_continue_=from_continue;if(from_continue_){continue_key_=item_.rating_key;continue_series_key_=item_.grandparent_rating_key;}
+    DetailScreen(AppContext& c, plex::MediaItem preview,std::optional<plex::MediaItem> cloud={},std::string preferred_episode={},bool from_continue=false,std::optional<provider::Ref> alternate={}) : Screen(c), item_(std::move(preview)), kids_(1000, 0),preferred_episode_(std::move(preferred_episode)) {
+        alternate_=std::move(alternate);from_continue_=from_continue;if(from_continue_){continue_key_=item_.rating_key;continue_series_key_=item_.grandparent_rating_key;}
         if(cloud){cloud_key_=cloud->rating_key;watchlist_known_=cloud->watchlist_known;watchlisted_=cloud->watchlisted;}
     }
     DetailScreen(AppContext& c, plex::Person person):Screen(c),kids_(1000,0),person_(std::move(person)){}
@@ -298,7 +307,7 @@ private:
     struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool season_watched=false; bool version=false; bool more=false; };
     std::vector<Button> buttons() const;
     ui::OptionsMenu version_menu_; // also hosts pre-play track selection and search
-    enum class DetailOption { Version, Audio, Subtitles, SubtitleLanguage, SubtitleResults };
+    enum class DetailOption { Version, Audio, Subtitles, SubtitleLanguage, SubtitleResults, Provider };
     DetailOption detail_option_=DetailOption::Version;
     bool track_busy_=false,track_cancelable_=false;
     unsigned track_generation_=0;
@@ -329,9 +338,24 @@ private:
     void choose_version(int index);
     const plex::MediaItem* selected_overview_season() const;
     void load();
+    bool emby_detail() const {return !person_&&item_.source.kind==provider::Kind::Emby;}
+    bool accepts_detail() const {return emby_detail()?bool(ctx_.providers.find(item_.source))&&(!emby_detail_catalog_||ctx_.providers.current(emby_detail_catalog_)):ctx_.accepts_plex(person_?person_->source:item_.source);}
+    void load_emby();
+    void load_emby_season(int,const std::string&);
+    void load_emby_episode();
+    std::shared_ptr<provider::Catalog> emby_detail_catalog_;
+    bool emby_loading_=false;
     void toggle_watched(bool season=false);
     void apply_watched(plex::MediaItem target);
     void play_selected(int64_t start,bool primary=false);
+    void play_plex(int64_t start);
+    void offer_sources(int64_t start,const provider::Ref& alternate);
+    void choose_source(int value);
+    std::optional<provider::Ref> alternate_,play_alternate_;
+    std::shared_ptr<provider::Catalog> play_catalog_;
+    int64_t source_start_=0;
+    bool source_checking_=false;
+    unsigned source_generation_=0;
     void refresh_seasons();
     std::optional<plex::MediaItem> confirm_watched_;
     bool confirm_yes_=false, watched_busy_=false;

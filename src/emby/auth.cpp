@@ -28,24 +28,7 @@ util::Result<Session> identify(net::IHttpClient& http,const plex::ClientIdentity
     if(!safe_id(s.server_id)||!j||(!product.empty()&&product.find("Emby")==std::string::npos))return util::Result<Session>::fail("Invalid Emby server identity.");
     return util::Result<Session>::ok(std::move(s));
 }
-class AuthCatalog final:public provider::Catalog{
-    provider::Scope scope_;std::string name_;
-    template<class T> static util::Result<T> pending(){return util::Result<T>::fail("Emby browsing is not available yet.");}
-public:
-    explicit AuthCatalog(const Session& s):scope_(s.scope()),name_(s.server_name){}
-    const provider::Scope& scope()const override{return scope_;}
-    provider::Capabilities capabilities()const override{return 0;}
-    const std::string& name()const override{return name_;}
-    util::Result<std::vector<provider::Library>> libraries()override{return pending<std::vector<provider::Library>>();}
-    util::Result<provider::Page> library_page(const provider::Ref&,int,int,const util::Params&)override{return pending<provider::Page>();}
-    std::optional<provider::Page> cached_page(const provider::Ref&,int,const util::Params&)const override{return {};}
-    util::Result<provider::MediaItem> item(const provider::Ref&,net::Cancelled)override{return pending<provider::MediaItem>();}
-    util::Result<std::vector<provider::MediaItem>> child_items(const provider::Ref&,net::Cancelled)override{return pending<std::vector<provider::MediaItem>>();}
-    util::Result<std::vector<provider::Hub>> home_hubs(int)override{return pending<std::vector<provider::Hub>>();}
-    util::Result<std::vector<provider::MediaItem>> continue_watching(int)override{return pending<std::vector<provider::MediaItem>>();}
-    util::Result<std::vector<provider::Hub>> search(const std::string&,int,net::Cancelled)override{return pending<std::vector<provider::Hub>>();}
-    std::string artwork_url(const provider::Ref&,const std::string&,int,int)const override{return {};}
-};
+
 }
 std::optional<std::string> normalize_address(std::string s){
     if(s.size()>512||s.empty()||std::any_of(s.begin(),s.end(),[](unsigned char c){return c<=32||c>=127;}))return {};
@@ -131,5 +114,5 @@ util::Result<Session> restore(net::IHttpClient& http,const plex::ClientIdentity&
     return util::Result<Session>::ok(std::move(s));
 }
 util::Result<bool> logout(net::IHttpClient& http,const plex::ClientIdentity& id,const Session& s,bool allow_insecure){if(!s.valid()||!address_allowed(s.endpoint,allow_insecure))return util::Result<bool>::fail("Emby connection is not allowed.");auto v=identify(http,id,s.endpoint);if(!v||v->server_id!=s.server_id)return util::Result<bool>::fail("Could not verify Emby server for logout.");auto r=request(s.endpoint,"/Sessions/Logout",id,s.token);r.method="POST";auto reply=http.send(r);return reply.ok()||reply.status==401?util::Result<bool>::ok(true):failure<bool>(reply);}
-std::shared_ptr<provider::Catalog> connection(const Session& s){return s.valid()?std::make_shared<AuthCatalog>(s):nullptr;}
+
 }

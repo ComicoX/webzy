@@ -27,11 +27,20 @@ bool recent(const plex::Hub& h){return !is_cloud(h)&&(lower(h.identifier).find("
 HomeScreen::~HomeScreen(){if(drawer_logo_)ctx_.renderer.destroy_texture(drawer_logo_);}
 
 void HomeScreen::on_enter() {
+    if(!ctx_.server){update(0);return;}
     load_libraries();
     load_continue();
     load_discovery();
     load_cloud_shelves();
     load_dvr_availability();
+}
+void HomeScreen::update(int){
+    if(ctx_.server)return;
+    auto emby=ctx_.catalog(provider::Kind::Emby);
+    if(emby==emby_home_catalog_)return;
+    emby_home_catalog_=emby;discovery_.clear();discovery_cols_.clear();cw_.clear();cw_loaded_=true;
+    row_=1;drawer_return_row_=1;error_.clear();
+    if(emby)load_discovery();
 }
 void HomeScreen::on_resume() {
     if(returning_from_settings_){
@@ -40,6 +49,7 @@ void HomeScreen::on_resume() {
         auto selected=std::find_if(entries.begin(),entries.end(),[](const Tile& t){return t.kind==5;});
         if(selected!=entries.end())tile_col_=int(selected-entries.begin());
     }
+    if(!ctx_.server){update(0);return;}
     load_continue(); load_discovery(); load_cloud_shelves(); load_dvr_availability();
 }
 
@@ -157,7 +167,7 @@ void HomeScreen::replace_shelf_group(std::vector<plex::Hub> hubs,int group){
     if(row_>=2){row_=1;for(size_t i=0;i<discovery_.size();++i)if(discovery_[i].identifier==selected){row_=2+int(i);discovery_cols_[i]=std::clamp(old_col,0,int(discovery_[i].items.size())-1);break;}}
 }
 void HomeScreen::load_discovery() {
-    auto srv=ctx_.catalog();if(!srv)return;
+    auto srv=ctx_.catalog();if(!srv)srv=ctx_.catalog(provider::Kind::Emby);if(!srv)return;
     ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([srv]{
         auto result=srv->home_hubs();
         auto libs=srv->libraries();
@@ -204,14 +214,19 @@ void HomeScreen::load_cloud_shelves(){
 }
 std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     std::vector<Tile> t;
-    t.push_back({"Search", 0, {}});
+    if(ctx_.catalog())t.push_back({"Search", 0, {}});
     if(ctx_.supports(provider::Capability::Discover))t.push_back({"Discover", 7, {}});
     if(ctx_.supports(provider::Capability::Watchlist))t.push_back({"Watchlist", 8, {}});
-    for (const auto& l : libs_) t.push_back({l.title, 1, l});
+    if(auto emby=ctx_.catalog(provider::Kind::Emby)){
+        auto primary=ctx_.catalog();const auto scope=primary?primary->scope():emby->scope();
+        t.push_back({"Movies",10,{"@merged-movies","Movies","movie",scope}});
+        t.push_back({"TV Shows",10,{"@merged-shows","TV Shows","show",scope}});
+        for(const auto& l:libs_)if(l.type!="movie"&&l.type!="show")t.push_back({l.title,1,l});
+    }else if(ctx_.catalog())for(const auto& l:libs_)t.push_back({l.title,1,l});
     if (has_dvr_) t.push_back({"Live TV", 4, {}});
     if(ctx_.settings.show_playlists&&ctx_.supports(provider::Capability::Playlists))t.push_back({"Playlists", 9, {}});
     if (ctx_.supports(provider::Capability::WatchTogether)&&ctx_.party_transport && !ctx_.party_relay.empty()) t.push_back({"Watch Together", 6, {}});
-    if (ctx_.supports(provider::Capability::Profiles)&&!ctx_.auth.account_token.empty()) t.push_back({"Switch profile", 3, {}});
+    if ((ctx_.supports(provider::Capability::Profiles)&&!ctx_.auth.account_token.empty())||!ctx_.server) t.push_back({"Switch profile", 3, {}});
     t.push_back({"Settings", 5, {}});
 
     return t;
@@ -244,17 +259,19 @@ void HomeScreen::on_key(Key k) {
                 ctx_.nav.push(std::make_unique<DetailScreen>(ctx_, cw_[cw_col_],std::nullopt,std::string{},true));
             } else if(row_>=2 && col<count) {
                 if(is_cloud(discovery_[row_-2]))ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,discovery_[row_-2].items[col]));
+                else if(discovery_[row_-2].items[col].source.kind==provider::Kind::Emby){if(ctx_.providers.find(discovery_[row_-2].items[col].source))ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,discovery_[row_-2].items[col]));}
                 else ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,discovery_[row_-2].items[col]));
             } else if (row_ == 1 && tile_col_ < static_cast<int>(tl.size())) {
                 const Tile& t = tl[tile_col_];
                 if (t.kind == 0) ctx_.nav.push(std::make_unique<SearchScreen>(ctx_));
+                else if (t.kind == 10) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,t.lib,true));
                 else if (t.kind == 4) { if(ctx_.watch)ctx_.watch->leave(); ctx_.nav.push(std::make_unique<LiveTvScreen>(ctx_)); }
                 else if (t.kind == 6) ctx_.nav.push(std::make_unique<PartyRoomScreen>(ctx_));
                 else if (t.kind == 7 || t.kind == 8) ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,t.kind==8));
                 else if (t.kind == 9) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Playlists","playlist"},plex::PlexServer::Group::Playlists));
                 else if (t.kind == 5) {returning_from_settings_=true;ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_));}
                 else if (t.kind == 1) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_, t.lib));
-                else if (t.kind == 3) { ctx_.watch.reset(); ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_, false)); }
+                else if (t.kind == 3) { ctx_.watch.reset(); ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_,false,!ctx_.server&&ctx_.auth.token.empty())); }
                 else {
                     ctx_.sign_out_plex();
                     ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));
@@ -281,6 +298,7 @@ void HomeScreen::focus_hit(int id) {
 }
 
 void HomeScreen::draw(IRenderer& r) {
+    if(!ctx_.server&&ctx_.catalog(provider::Kind::Emby)!=emby_home_catalog_)update(0);
     draw_background(r);
     const plex::MediaItem* featured=nullptr;
     if(row_>=2)featured=&discovery_[row_-2].items[discovery_cols_[row_-2]];
@@ -302,8 +320,9 @@ void HomeScreen::draw(IRenderer& r) {
     for(int j=0;j<3;++j)r.fill_round_rect({menu.x+18,menu.y+17+j*12,32,4},2,row_==1?theme::kAccentText:theme::kText);
     add_hit(menu,9500);r.draw_text("webzy",kMargin+92,37,42,theme::kText);
     std::string right=ctx_.settings.show_home_server&&ctx_.server?ctx_.server->name():std::string();
-    if(!ctx_.auth.profile_name.empty())right+=(right.empty()?"":"  /  ")+ctx_.auth.profile_name;
-    if(ctx_.cloud_status==AppContext::CloudStatus::Unavailable)right+=(right.empty()?"":"  /  ")+std::string("Plex cloud unavailable");
+    if(!ctx_.server){if(ctx_.settings.show_home_server&&ctx_.catalog(provider::Kind::Emby))right=ctx_.catalog(provider::Kind::Emby)->name();if(!ctx_.emby_auth.user_name.empty())right+=(right.empty()?"":"  /  ")+ctx_.emby_auth.user_name;}
+    else if(!ctx_.auth.profile_name.empty())right+=(right.empty()?"":"  /  ")+ctx_.auth.profile_name;
+    if(ctx_.server&&ctx_.cloud_status==AppContext::CloudStatus::Unavailable)right+=(right.empty()?"":"  /  ")+std::string("Plex cloud unavailable");
     r.draw_text(right,kScreenW-kMargin,48,25,theme::kTextDim,Align::Right,1100);
     if(ctx_.update_release&&ctx_.update_release->available)r.draw_text("Update available · Settings",kScreenW-kMargin,82,22,theme::kAccent,Align::Right,600);
     if(featured&&visible_rows<3){
@@ -316,7 +335,7 @@ void HomeScreen::draw(IRenderer& r) {
         r.draw_text(meta,kMargin,334+preview_shift,28,theme::kTextDim,Align::Left,1000);
         int y=385+preview_shift;for(const auto& line:wrap_text(r,featured->summary,27,870,3)){r.draw_text(line,kMargin,y,27,theme::kText);y+=35;}
 
-    }else if(!featured&&visible_rows<3)r.draw_text(cw_loaded_?"Browse your libraries":"Loading your library...",kMargin,280,46,theme::kText);
+    }else if(!featured&&visible_rows<3)r.draw_text(!ctx_.server&&!ctx_.catalog(provider::Kind::Emby)?(ctx_.emby_busy?"Connecting to Emby...":"Emby disconnected · Settings"):cw_loaded_?"Browse your libraries":"Loading your library...",kMargin,280,46,theme::kText);
     auto draw_row=[&](const std::string& title,const std::vector<plex::MediaItem>& items,int selected,int base,bool focused,int y,bool cloud=false){
         if(items.empty())return;
         r.draw_text(title,kMargin,y,32,theme::kText);
@@ -348,7 +367,7 @@ void HomeScreen::draw(IRenderer& r) {
         if(!drawer_logo_)drawer_logo_=r.create_texture(brand_icon,sizeof(brand_icon));
         if(drawer_logo_)r.draw_texture(drawer_logo_,{32,32,64,64});
         r.draw_text("webzy",112,42,46,theme::kText);
-        const auto tl=tiles();const int first=std::max(0,tile_col_-10);
+        const auto tl=tiles();tile_col_=std::clamp(tile_col_,0,int(tl.size())-1);const int first=std::max(0,tile_col_-10);
         for(int i=first;i<std::min(int(tl.size()),first+11);++i){
             Rect rc{28,125+(i-first)*74,kDrawerW-56,66};bool focus=i==tile_col_;if(focus)r.fill_round_rect(rc,12,theme::kText);
             r.draw_text(tl[i].label,rc.x+28,rc.y+17,30,focus?theme::kAccentText:theme::kText,Align::Left,rc.w-56);add_hit(rc,1000+i);

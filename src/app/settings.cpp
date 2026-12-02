@@ -66,6 +66,7 @@ PlaybackSettings load_settings(Storage& st) {
             s.allow_server_transcoding = j->get("allowServerTranscoding").as_bool(true);
             s.plex_local_only=j->get("plexLocalOnly").as_bool(false);
             s.emby_allow_insecure=j->get("embyAllowInsecure").as_bool(false);
+            const auto prefer=j->get("sharedContentPreference").as_int();s.shared_content_preference=prefer>=0&&prefer<=2?int(prefer):0;
             s.auto_check_updates = j->get("autoCheckUpdates").as_bool(true);
             s.allow_audio_downmix = j->get("allowAudioDownmix").as_bool(true);
             s.audio_boost = static_cast<int>(std::clamp<int64_t>(j->get("audioBoost").as_int(100),100,400));
@@ -125,6 +126,7 @@ void save_settings(Storage& st, const PlaybackSettings& s) {
     j.set("allowServerTranscoding", util::Json::boolean(s.allow_server_transcoding));
     j.set("plexLocalOnly",util::Json::boolean(s.plex_local_only));
     j.set("embyAllowInsecure",util::Json::boolean(s.emby_allow_insecure));
+    j.set("sharedContentPreference",util::Json::integer(s.shared_content_preference));
     j.set("autoCheckUpdates", util::Json::boolean(s.auto_check_updates));
     j.set("allowAudioDownmix", util::Json::boolean(s.allow_audio_downmix));
     j.set("audioBoost", util::Json::integer(s.audio_boost));

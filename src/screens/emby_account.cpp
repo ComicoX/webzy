@@ -25,7 +25,7 @@ void EmbyAccountScreen::discover(bool select){
         if(select&&!modal()&&focus_==4){if(servers_.empty())error_="No local servers found. Enter an address.";else{selecting_server_=true;server_focus_=0;}}
     },life_);
 }
-void EmbyAccountScreen::leave(){if(!root_){ctx_.nav.pop();return;}if(!ctx_.auth.token.empty()&&!ctx_.standalone_emby()){ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));return;}ctx_.quit=true;}
+void EmbyAccountScreen::leave(){if(!root_||return_to_library_){ctx_.nav.pop();return;}if(!ctx_.auth.token.empty()&&!ctx_.standalone_emby()){ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));return;}ctx_.quit=true;}
 void EmbyAccountScreen::open_edit(int index){editing_=index;draft_=fields_[index];replace_=!draft_.empty();key_=keyboard()?0:done_key;shift_=false;symbols_=false;error_.clear();}
 void EmbyAccountScreen::on_text(const std::string& text){
     if(!wants_text_input())return;
@@ -101,7 +101,7 @@ void EmbyAccountScreen::on_key(Key k){
     if(k==Key::Down)focus_=std::min(last,focus_+1);
     if(k!=Key::Ok)return;
     auto toggle=[&]{ctx_.toggle_emby_insecure();error_.clear();};
-    auto done=[&]{if(root_&&ctx_.auth.token.empty())ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_));else if(root_)ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_,false));else leave();};
+    auto done=[&]{if(root_&&ctx_.auth.token.empty())ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));else if(root_)ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_,false));else leave();};
     if(saved){if(focus_==0)retry();else if(focus_==1){confirm_=true;focus_=0;}else if(focus_==2)toggle();else if(focus_==3&&!setup_)done();else if(focus_==4&&root_){if(ctx_.auth.token.empty())ctx_.nav.push(std::make_unique<ProfileMatchScreen>(ctx_,false));else ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_,false));}}
     else{if(focus_<3)open_edit(focus_);else if(focus_==3)toggle();else if(focus_==4)discover(true);else if(focus_==5)submit();else if(focus_==6&&!setup_)done();}
 }
@@ -130,7 +130,7 @@ void EmbyAccountScreen::draw_account(IRenderer& r,Rect pane){
         button(0,y+314,"Reconnect");button(1,y+382,"Sign out of Emby");toggle(2,y+450);
         if(!setup_)button(3,y+529,root_?(ctx_.auth.token.empty()?"Add Plex":"Switch profile"):"Done");
         if(root_&&!setup_&&ctx_.auth.token.empty())button(4,y+597,"Emby profiles");
-        r.draw_text("Emby library browsing is not available yet.",cx,y+(root_&&!setup_?665:605),25,theme::kTextDim,Align::Center,w);
+
     }else{
         const char* labels[]={"Server address","Username","Password"};
         for(int i=0;i<3;++i){int yy=y+124+i*88;r.draw_text(labels[i],x,yy,25,theme::kTextDim);

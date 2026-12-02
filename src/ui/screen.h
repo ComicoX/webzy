@@ -101,7 +101,7 @@ struct AppContext {
     }
     bool bind_emby(const emby::Session& session) {
         auto selected=emby_profiles.selected(auth);
-        if(!selected||selected->session.scope()!=session.scope()||selected->session.endpoint!=session.endpoint||selected->session.token!=session.token||!session.valid()||!emby::address_allowed(session.endpoint,settings.emby_allow_insecure)||!providers.connect(emby::connection(session)))return false;
+        if(!selected||selected->session.scope()!=session.scope()||selected->session.endpoint!=session.endpoint||selected->session.token!=session.token||!session.valid()||!emby::address_allowed(session.endpoint,settings.emby_allow_insecure)||!providers.connect(emby::connection(http,identity,session)))return false;
         emby_auth=session;return true;
     }
     void forget_emby() {
@@ -139,7 +139,7 @@ struct AppContext {
     int artwork(const provider::MediaItem& item,const std::string& path,int width,int height,int max_side=1600) {
         auto c=providers.find(item.source);
         if(!c)return item.source.legacy_plex()?plex_artwork(path,width,height,max_side):0;
-        return images.get_scoped(c->scope(),c->artwork_url(item.ref(),path,width,height),max_side);
+        return images.get_scoped(c->scope(),c->artwork_url(item.ref(),path,width,height),max_side,c->artwork_headers());
     }
     int plex_artwork(const std::string& path,int width,int height,int max_side=1600,std::shared_ptr<plex::PlexServer> selected={}) {
         auto srv=selected?std::move(selected):server;

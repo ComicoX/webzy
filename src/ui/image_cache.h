@@ -23,7 +23,7 @@ public:
     ~ImageCache();
     // Texture id if ready, else 0 (and a fetch is started the first time).
     int get(const std::string& url,int max_side=1600);
-    int get_scoped(const provider::Scope& scope,const std::string& url,int max_side=1600);
+    int get_scoped(const provider::Scope& scope,const std::string& url,int max_side=1600,net::Headers headers={});
     // Decode an already retrieved frame, using the same bounded texture cache.
     int get_encoded(const std::string& key,std::string_view bytes,int max_side);
     bool failed(const std::string& url,int max_side) const;
@@ -46,7 +46,7 @@ public:
     void configure_disk(std::string directory, size_t parallel=4) { disk_=std::move(directory); parallel_=parallel; }
 private:
     struct Entry { int tex = 0; bool loading = false, failed = false; uint64_t used = 0; size_t bytes = 0; unsigned attempts=0; std::optional<int> status; std::chrono::steady_clock::time_point retry{}; };
-    int get_impl(const std::string& url,int max_side,std::string_view encoded,const std::string& cache_id,bool redirects=true);
+    int get_impl(const std::string& url,int max_side,std::string_view encoded,const std::string& cache_id,bool redirects=true,net::Headers headers={});
     void queue_prefetch(std::vector<std::string> urls,const std::string& scope_key,bool redirects);
     void evict(const std::string& keep);
     void trim_records();

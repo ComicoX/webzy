@@ -19,7 +19,6 @@ bool address_allowed(const std::string& canonical,bool allow_insecure);
 util::Result<Session> authenticate(net::IHttpClient&,const plex::ClientIdentity&,const std::string& address,const std::string& username,const std::string& password,bool allow_insecure=false,const std::string& expected_server={});
 util::Result<Session> restore(net::IHttpClient&,const plex::ClientIdentity&,Session session,bool allow_insecure=false);
 util::Result<bool> logout(net::IHttpClient&,const plex::ClientIdentity&,const Session&,bool allow_insecure=false);
-// Authentication-only registry entry. All browsing operations remain unavailable
-// until the library checkpoint; never fall back to Plex for an Emby reference.
-std::shared_ptr<provider::Catalog> connection(const Session&);
+// Catalog bound to the verified session and application-owned transport.
+std::shared_ptr<provider::Catalog> connection(net::IHttpClient&, const plex::ClientIdentity&, const Session&);
 }

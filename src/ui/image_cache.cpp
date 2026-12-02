@@ -163,9 +163,9 @@ void ImageCache::pump_disk_prefetch(){
     },[this](bool){disk_prefetch_busy_=false;},life_);
 }
 int ImageCache::get(const std::string& url,int max_side) {return get_impl(url,max_side,{},url);}
-int ImageCache::get_scoped(const provider::Scope& scope,const std::string& url,int max_side){
+int ImageCache::get_scoped(const provider::Scope& scope,const std::string& url,int max_side,net::Headers headers){
     if(!scope.valid())return 0;
-    return get_impl(url,max_side,{},scoped_cache_id(scope.key(),url),scope.kind==provider::Kind::Plex);
+    return get_impl(url,max_side,{},scoped_cache_id(scope.key(),url),scope.kind==provider::Kind::Plex&&headers.empty(),std::move(headers));
 }
 int ImageCache::get_encoded(const std::string& key,std::string_view bytes,int max_side){
     return bytes.empty()?0:get_impl(key,max_side,bytes,key);
@@ -191,7 +191,7 @@ void ImageCache::forget_missing(const std::string& url,int max_side){
     auto it=map_.find(std::to_string(max_side)+":"+url);
     if(it!=map_.end()&&!it->second.loading&&it->second.failed&&it->second.status==404)map_.erase(it);
 }
-int ImageCache::get_impl(const std::string& url,int max_side,std::string_view encoded,const std::string& cache_id,bool redirects) {
+int ImageCache::get_impl(const std::string& url,int max_side,std::string_view encoded,const std::string& cache_id,bool redirects,net::Headers headers) {
     if (url.empty() || !max_) return 0;
     const std::string key=std::to_string(max_side)+":"+cache_id;
     auto found=map_.find(key);
@@ -212,10 +212,10 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
     struct Loaded {net::HttpResponse response;IRenderer::PreparedImage image;bool prepared=false,preview=false;size_t bytes=0;};
     const auto decoder=r_.image_decoder();
     exec_.async<Loaded>(
-        [http,url,cache_id,redirects,max_side,decoder,disk=disk_,encoded=std::string(encoded)]() mutable {
-            net::HttpRequest rq;rq.url=url;rq.timeout_ms=12000;rq.follow_redirects=redirects&&!url.starts_with("https://discover.provider.plex.tv/");rq.max_body_bytes=12*1024*1024;
+        [http,url,cache_id,redirects,max_side,decoder,disk=disk_,encoded=std::string(encoded),headers=std::move(headers)]() mutable {
+            net::HttpRequest rq;rq.url=url;rq.timeout_ms=12000;rq.follow_redirects=redirects&&!url.starts_with("https://discover.provider.plex.tv/");rq.max_body_bytes=12*1024*1024;rq.headers=headers;rq.https_only=!headers.empty()&&url.starts_with("https://");
             const bool preview=url.find("/indexes/sd/")!=std::string::npos||url.find("/indexes/sd?")!=std::string::npos||url.find("/indexes/hd/")!=std::string::npos||url.find("/indexes/hd?")!=std::string::npos||url.find("/chapterImages/")!=std::string::npos||url.find("/chapter/")!=std::string::npos;
-            if(preview){rq.follow_redirects=false;rq.headers={{"Accept","image/jpeg,image/png,*/*"}};rq.timeout_ms=5000;}
+            if(preview){rq.follow_redirects=false;rq.headers.emplace_back("Accept","image/jpeg,image/png,*/*");rq.timeout_ms=5000;}
             Loaded out;out.preview=preview;
             if(!encoded.empty())out.response={200,std::move(encoded),{}};
             else {auto cached=read_disk(disk,cache_id);if(!cached.empty())out.response={200,std::move(cached),{}};else {out.response=http->send(rq);if(out.response.ok())write_disk(disk,cache_id,out.response.body);}}

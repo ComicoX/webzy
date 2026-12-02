@@ -9,6 +9,7 @@
 #include "app/app.h"
 #include "app/preferred_versions.h"
 #include "plex/parse.h"
+#include "provider/merged.h"
 #include "plex/media_versions.h"
 #include "plex/preplay_tracks.h"
 #include "platform/desktop_instance.h"
@@ -1368,6 +1369,76 @@ void emby_fixture(Rig& t){
     t.http.on("GET","/emby/Users/emby-user",200,R"({"Id":"emby-user","Name":"Viewer"})");
     t.http.on("POST","/emby/Sessions/Logout",204,"");
 }
+void emby_library_fixture(Rig& t){
+    // Later rules override the broad user-identity fixture. Item IDs deliberately collide with Plex.
+    t.http.on("GET","/emby/Users/emby-user/Views",200,R"({"Items":[{"Id":"1","Name":"Emby Movies","CollectionType":"movies"},{"Id":"2","Name":"Emby Series","CollectionType":"tvshows"},{"Id":"3","Name":"Music","CollectionType":"music"}]})");
+    t.http.on("GET","/emby/Users/guest/Views",200,R"({"Items":[]})");
+    t.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","Name":"Emby Alpha","ProductionYear":2025,"RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":1200000000},"ImageTags":{"Primary":"abc"}}],"TotalRecordCount":1})");
+    t.http.on("GET","ParentId=2&",200,R"({"Items":[{"Id":"200","Type":"Series","Name":"Emby Show","ImageTags":{"Primary":"s"}}],"TotalRecordCount":1})");
+    t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","Overview":"Movie synopsis","ImageTags":{"Primary":"abc"},"BackdropImageTags":["b"],"Genres":["Drama"],"People":[{"Name":"Actor A","Type":"Actor","Id":"actor1"}],"RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":1200000000}})");
+    t.http.on("GET","/emby/Users/emby-user/Items/200",200,R"({"Id":"200","Type":"Series","Name":"Emby Show","Overview":"Series synopsis"})");
+    t.http.on("GET","ParentId=200&",200,R"({"Items":[{"Id":"201","Type":"Season","Name":"Season 1","IndexNumber":1,"SeriesId":"200","SeriesName":"Emby Show"}],"TotalRecordCount":1})");
+    t.http.on("GET","/emby/Users/emby-user/Items/201",200,R"({"Id":"201","Type":"Season","Name":"Season 1","IndexNumber":1,"SeriesId":"200","SeriesName":"Emby Show"})");
+    t.http.on("GET","ParentId=201&",200,R"({"Items":[{"Id":"202","Type":"Episode","Name":"Pilot","IndexNumber":1,"ParentIndexNumber":1,"SeriesId":"200","SeriesName":"Emby Show","SeasonId":"201","UserData":{"Played":true}}],"TotalRecordCount":1})");
+    t.http.on("GET","/emby/Users/emby-user/Items/202",200,R"({"Id":"202","Type":"Episode","Name":"Pilot","Overview":"Episode synopsis","IndexNumber":1,"ParentIndexNumber":1,"SeriesId":"200","SeriesName":"Emby Show","SeasonId":"201","UserData":{"Played":true}})");
+    t.http.on("GET","/emby/Items/101/Images/",200,"IMG");
+}
+void open_home_destination(Rig& t,const std::string& title){
+    t.frame();t.app->on_pointer_click(100,65);t.tick();t.frame();
+    const int y=t.r.text_y(title);CHECK(y>=0,"home destination exists: "+title);
+    if(y>=0)t.app->on_pointer_click(120,y+8);t.tick();t.tick();
+}
+void open_emby_account(Rig& t){
+    open_home_destination(t,"Settings");t.frame();t.app->on_pointer_click(200,710);t.tick();t.frame();
+    const int y=t.r.text_y("Emby account");CHECK(y>=0,"Emby account settings visible");if(y>=0)t.app->on_pointer_click(700,y+8);t.tick();t.tick();
+}
+void test_emby_library(){
+    Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
+    auto s=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    c.emby_profiles.put(s,true);c.emby_profiles.standalone_selected=s.scope().key();c.emby_profiles.save(t.storage);
+    t.app->start();for(int i=0;i<5;++i)t.tick();CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"Emby-only uses shared home");
+    auto cat=c.catalog(provider::Kind::Emby);CHECK(cat&&cat->scope()==s.scope(),"Emby catalog bound to selected user");if(!cat)return;
+    auto libs=cat->libraries();CHECK(libs&&libs->size()==2&&(*libs)[0].source==s.scope(),"library references scoped");if(!libs||libs->empty())return;
+    auto ref=(*libs)[0].ref();auto page=cat->library_page(ref,0,60);CHECK(page&&page->items.size()==1&&page->items[0].duration_ms==7200000&&page->items[0].view_offset_ms==120000,"Emby metadata converts ticks to milliseconds");
+    provider::MediaItem ep;ep.source={provider::Kind::Plex,"pms","viewer"};ep.rating_key="202";ep.type="episode";ep.index=1;ep.parent_index=1;ep.episode_numbers_known=true;
+    auto match=provider::matching_episode(*cat,{s.scope(),provider::Resource::Item,"200"},ep);
+    CHECK(match&&*match&&(**match).id=="202"&&(**match).scope==s.scope(),"episode matching uses the verified series and known numbers");
+    ep.index=99;match=provider::matching_episode(*cat,{s.scope(),provider::Resource::Item,"200"},ep);CHECK(match&&!*match,"missing episode has no alternative");
+    provider::MediaItem pa;pa.source=ep.source;pa.rating_key="101";pa.type="movie";pa.title="Alpha";pa.guids={"imdb://tt123","tmdb://1"};
+    auto ea=pa;ea.source=s.scope();ea.guids={"imdb://tt123","tmdb://2"};
+    CHECK(provider::merge_libraries({pa},{ea}).items.size()==2,"conflicting external IDs remain separate");
+    ea.guids=pa.guids;auto edition=pa;edition.rating_key="other-edition";edition.edition_title="Extended";
+    CHECK(provider::merge_libraries({pa,edition},{ea}).items.size()==3,"ambiguous editions do not collapse into one entry");
+    ea.guids.clear();CHECK(provider::merge_libraries({pa},{ea}).items.size()==2,"same title and local ID alone do not merge");
+    const auto requests=t.http.log.size();auto other=ref;other.scope.user="guest";CHECK(!cat->library_page(other,0,60)&&!cat->item({s.scope(),provider::Resource::Item,"../101"})&&t.http.log.size()==requests,"foreign and malformed refs rejected before network");
+    if(page&&!page->items.empty()) {auto item=page->items[0];CHECK(cat->artwork_url(item.ref(),"https://evil.example/x",10,10).empty()&&cat->artwork_url(item.ref(),"/Items/101/Images/Primary?api_key=evil",10,10).empty(),"artwork rejects arbitrary destinations and query strings");}
+    open_home_destination(t,"Movies");CHECK(t.shows("Emby Alpha"),"shared library grid renders Emby title");t.tick();t.frame();t.tick();t.frame();
+    bool art=false;for(const auto& req:t.http.log)if(req.url.find("/emby/Items/101/Images/")!=std::string::npos)art=FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects&&req.https_only&&req.url.find("emby-token")==std::string::npos;CHECK(art,"Emby artwork uses scoped token header without redirect or URL token");
+    t.key(Key::Ok);t.tick();CHECK(t.shows("Movie synopsis")&&t.shows_part("Actor A")&&t.shows("Emby playback is not available yet."),"movie details hydrated with cast and no playback");
+    t.key(Key::Ok);CHECK(t.player.loads==0&&t.http.count("/library/metadata/101")==0,"Emby title never enters Plex playback or metadata");
+    t.key(Key::Back);t.key(Key::Back);t.tick();open_home_destination(t,"TV Shows");CHECK(t.shows("Emby Show"),"series library browse");t.key(Key::Ok);t.tick();CHECK(t.shows("Season 1"),"series seasons visible");t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();CHECK(t.shows("Pilot")&&t.shows("Episode synopsis"),"shared episode browser hydrates selected episode");t.frame();CHECK(t.r.green_badges>0,"episode watched indicator displayed");t.key(Key::Ok);CHECK(t.player.loads==0,"Emby episode playback remains disabled");
+    c.providers.disconnect(provider::Kind::Emby);t.frame();CHECK(t.shows("Item connection unavailable")&&!t.shows("Episode synopsis"),"revoked connection hides old detail immediately");
+    // A paged library advances by actual returned item count and never conflates
+    // two providers with identical IDs. Server-side filters are explicitly mapped.
+    t.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","Name":"First"}],"TotalRecordCount":2})");
+    t.http.on("GET","StartIndex=1&",200,R"({"Items":[{"Id":"102","Type":"Movie","Name":"Second","GenreItems":[{"Name":"Comedy","Id":2}]}],"TotalRecordCount":2})");
+    auto second=cat->library_page(ref,1,1,{{"sort","titleSort:desc"},{"unwatched","1"}});CHECK(second&&second->total==2&&second->items.size()==1&&second->items[0].rating_key=="102"&&second->items[0].genres==std::vector<std::string>{"Comedy"},"paged library maps second-page metadata");
+    CHECK(t.http.log.back().url.find("SortOrder=Descending")!=std::string::npos&&t.http.log.back().url.find("IsPlayed=false")!=std::string::npos,"Emby filters translated to server query");
+    t.http.on("GET","ParentId=200&",200,R"({"Items":[{"Id":"210","Type":"Season","Name":"Season 10","IndexNumber":10},{"Id":"201","Type":"Season","Name":"Season 1","IndexNumber":1},{"Id":"220","Type":"Season","Name":"Specials","IndexNumber":0}],"TotalRecordCount":3})");
+    auto seasons=cat->child_items({s.scope(),provider::Resource::Item,"200"});CHECK(seasons&&seasons->size()==3&&(*seasons)[0].index==0&&(*seasons)[1].index==1&&(*seasons)[2].index==10,"season ordering uses numeric indexes and preserves specials");
+    // API failures must not look like a successful empty library or leak Plex access.
+    t.http.on("GET","ParentId=1&",200,R"({"Items":[],"TotalRecordCount":3})");CHECK(!cat->library_page(ref,0,60),"incomplete page fails explicitly");
+    t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"999","Type":"Movie"})");CHECK(!cat->item({s.scope(),provider::Resource::Item,"101"}),"metadata ID mismatch rejected");
+    Rig mixed;emby_fixture(mixed);emby_library_fixture(mixed);mixed.sign_in();auto& mc=mixed.app->context();mc.emby_profiles.put(s);mc.emby_profiles.links[emby::plex_profile_key(mc.auth,mc.auth.profile_uuid)]=s.scope().key();CHECK(mc.bind_emby(s),"matched profile binds catalog");mixed.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"size":2,"totalSize":2,"Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha","Guid":[{"id":"imdb://tt123"}]},{"ratingKey":"102","type":"movie","title":"Beta"}]}})");
+    mixed.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","Name":"Emby Alpha","ProviderIds":{"Imdb":"tt123"}},{"Id":"102","Type":"Movie","Name":"Only Emby","ProviderIds":{"Tmdb":"995"}}],"TotalRecordCount":2})");
+    open_home_destination(mixed,"Movies");CHECK(mixed.shows("Alpha")&&mixed.shows("Beta")&&mixed.shows("Only Emby")&&!mixed.shows("Emby Alpha"),"merged grid keeps Plex metadata and distinct scoped local IDs");
+    mixed.key(Key::Ok);mixed.tick();mixed.key(Key::Ok);mixed.tick();CHECK(mixed.shows("Play from")&&mixed.shows_part("Plex")&&mixed.shows_part("Emby"),"Ask offers both playback sources");
+    mixed.key(Key::Down);mixed.key(Key::Ok);CHECK(mixed.shows("Emby playback is not available yet.")&&mixed.player.loads==0,"choosing Emby never silently plays Plex");
+    mc.settings.shared_content_preference=2;mc.save_settings();CHECK(app::load_settings(mixed.storage).shared_content_preference==2,"source preference persists");mixed.key(Key::Ok);CHECK(mixed.shows("Emby playback is not available yet.")&&mixed.player.loads==0,"Emby preference selects Emby");
+    mc.settings.shared_content_preference=1;mixed.key(Key::Ok);mixed.tick();CHECK(dynamic_cast<screens::PlayerScreen*>(mixed.app->top()),"Plex preference starts regular Plex player");
+    mc.providers.disconnect(provider::Kind::Emby);
+    CHECK(!mc.catalog(provider::Kind::Emby),"unmatched profile has no Emby connection");
+}
 void test_emby_authentication(){
     CHECK(emby::normalize_address("http://192.168.1.10:8096/")==std::optional<std::string>("http://192.168.1.10:8096/emby"),"Emby LAN URL normalized");
     CHECK(emby::normalize_address("https://example.com/media/emby/")==std::optional<std::string>("https://example.com/media/emby"),"Emby reverse proxy URL normalized");
@@ -1382,10 +1453,11 @@ void test_emby_authentication(){
     CHECK(t.storage.read("emby-auth.json")&&t.storage.read("emby-auth.json")->find("private-test-password")==std::string::npos&&!app::load_auth(t.storage).token.size(),"Emby password never persisted or mixed with Plex");
     bool auth_request=false;for(const auto& req:t.http.log)if(req.url.find("AuthenticateByName")!=std::string::npos){auto j=util::parse_json(req.body);auth_request=req.method=="POST"&&req.https_only&&!req.follow_redirects&&req.max_body_bytes>0&&j&&j->get("Pw").as_string()=="private-test-password"&&FakeHttp::header(req,"X-Emby-Authorization").find("DeviceId=")!=std::string::npos&&FakeHttp::header(req,"X-Emby-Token").empty();}
     CHECK(auth_request,"Emby login uses bounded redirect-free authenticated API request");
-    CHECK(!c.catalog(provider::Kind::Emby)->libraries(),"Emby library checkpoint not advertised as available");
-    t.key(Key::Ok);CHECK(t.shows("Emby account")&&t.shows("Connected")&&!t.shows("Match profiles")&&!t.app->context().server,"Emby-only Continue skips Plex and matching");
+    CHECK(c.catalog(provider::Kind::Emby)!=nullptr,"Emby catalog is available after authentication");
+    t.key(Key::Ok);t.tick();CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&!t.shows("Match profiles")&&!t.app->context().server,"Emby-only Continue skips Plex and matching");
     int pins=t.http.count("/pins"),logins=t.http.count("AuthenticateByName");t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();t.tick();
-    CHECK(t.shows("Connected")&&t.http.count("/pins")==pins&&t.http.count("AuthenticateByName")==logins,"Emby-only restart restores token without PIN or password");
+    CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&t.http.count("/pins")==pins&&t.http.count("AuthenticateByName")==logins,"Emby-only restart restores token without PIN or password");
+    open_emby_account(t);CHECK(t.shows("Emby account")&&t.shows("Connected"),"Emby account management remains accessible");
     t.http.on("GET","/emby/System/Info/Public",200,R"({"Id":"different","ServerName":"Wrong"})");auto before=t.http.count("/emby/Users/emby-user");t.key(Key::Ok);t.tick();CHECK(t.shows("Saved Emby server identity does not match.")&&t.http.count("/emby/Users/emby-user")==before&&!t.app->context().catalog(provider::Kind::Emby),"Emby token never sent to mismatched server");
     emby_fixture(t);t.key(Key::Ok);t.tick();CHECK(t.shows("Connected"),"Emby reconnect restores correct server");
     t.key(Key::Down);t.key(Key::Ok);t.key(Key::Ok);CHECK(t.app->context().emby_auth.valid(),"Emby signout cancellation");t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();CHECK(!t.storage.read("emby-auth.json")&&t.http.count("/Sessions/Logout")==1,"Emby signout revokes token and clears local session");
@@ -1502,7 +1574,7 @@ void test_emby_only_profiles_and_migration(){
     t.http.on("GET","/emby/Users/guest",200,R"({"Id":"guest","Name":"Guest"})");
     emby::Profiles profiles;profiles.put(a,true);profiles.put(b,true);profiles.standalone_selected=a.scope().key();profiles.save(t.storage);
     t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();for(int i=0;i<3;++i)t.tick();
-    auto& c=t.app->context();CHECK(c.catalog(provider::Kind::Emby)&&c.auth.token.empty()&&t.shows("Emby profiles"),"Emby-only setup has its own profile management");
+    auto& c=t.app->context();CHECK(c.catalog(provider::Kind::Emby)&&c.auth.token.empty()&&dynamic_cast<screens::HomeScreen*>(t.app->top()),"Emby-only setup opens shared home");open_emby_account(t);CHECK(t.shows("Emby profiles"),"Emby-only setup has its own profile management");
     for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.shows("Emby profiles")&&t.shows("Guest")&&t.shows("Emby test"),"Emby-only users can be managed without Plex");
     t.key(Key::Green);t.tick();CHECK(t.shows("Who's watching?")&&t.shows("Guest"),"Emby-only picker lists multiple users");t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<3;++i)t.tick();
     CHECK(c.catalog(provider::Kind::Emby)&&c.catalog(provider::Kind::Emby)->scope()==b.scope()&&c.auth.token.empty()&&!c.server&&t.http.count("/api/v2/pins")==0,"switching standalone Emby users never authenticates Plex");
@@ -2975,6 +3047,7 @@ void test_threaded_home() {
 
 void run_app_tests() {
     test_emby_authentication();
+    test_emby_library();
     test_emby_setup_and_connection_policy();
     test_emby_profile_matching();
     test_emby_name_matching();

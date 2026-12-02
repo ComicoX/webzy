@@ -11,7 +11,7 @@ using namespace ui;
 // ---------------------------------------------------------------- Boot
 void BootScreen::on_enter() {
     ctx_.refresh_emby_selection();
-    if(ctx_.standalone_emby()){ctx_.disconnect_plex();if(ctx_.emby_auth.valid())ctx_.nav.replace(std::make_unique<EmbyAccountScreen>(ctx_,true));else ctx_.nav.replace(std::make_unique<ProfileScreen>(ctx_,true,true));return;}
+    if(ctx_.standalone_emby()){ctx_.disconnect_plex();if(ctx_.emby_auth.valid())ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));else ctx_.nav.replace(std::make_unique<ProfileScreen>(ctx_,true,true));return;}
     if (ctx_.auth.token.empty()) { if(!ctx_.emby_profiles.entries.empty())ctx_.nav.replace(std::make_unique<ProfileScreen>(ctx_,true,true));else ctx_.nav.replace(std::make_unique<LoginScreen>(ctx_)); return; }
     connect();
 }
@@ -49,7 +49,7 @@ void BootScreen::on_key(Key k){
     if(k==Key::Left||k==Key::Right){if(!ctx_.emby_auth.valid())focus_=1-std::min(focus_,1);else focus_=std::clamp(focus_+(k==Key::Right?1:-1),0,2);}
     if(k==Key::Down&&ctx_.emby_auth.valid())focus_=2;
     if(k==Key::Up&&focus_==2)focus_=1;
-    if(k==Key::Ok&&focus_==2&&ctx_.emby_auth.valid()){ctx_.nav.replace(std::make_unique<EmbyAccountScreen>(ctx_,true));return;}
+    if(k==Key::Ok&&focus_==2&&ctx_.emby_auth.valid()){ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));return;}
     if(k==Key::Green||(k==Key::Ok&&focus_==1)){ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_,true));return;}
     if(k==Key::Ok)connect();
     if(k==Key::Back)ctx_.quit=true;
@@ -131,7 +131,7 @@ void LoginScreen::proceed(){
         ctx_.refresh_emby_selection();
         if(both)ctx_.nav.replace(std::make_unique<ProfileMatchScreen>(ctx_,true));
         else ctx_.nav.replace(std::make_unique<ProfileScreen>(ctx_,true));
-    }else if(ctx_.emby_auth.valid())ctx_.nav.replace(std::make_unique<EmbyAccountScreen>(ctx_,true));
+    }else if(ctx_.emby_auth.valid())ctx_.nav.replace(std::make_unique<HomeScreen>(ctx_));
 }
 void LoginScreen::focus_hit(int id){
     if(modal()||ctx_.emby_busy){EmbyAccountScreen::focus_hit(id);return;}

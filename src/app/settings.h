@@ -41,6 +41,7 @@ struct PlaybackSettings {
     bool auto_check_updates = true;
     bool plex_local_only = false;
     bool emby_allow_insecure = false;
+    int shared_content_preference = 0; // 0 Ask, 1 Plex, 2 Emby
     bool allow_audio_downmix = true;
     // 0 = Off, 1 = Manual, 2 = Automatic, 3= Automatic execpt first episode in season
     bool cinema_trailers = false;
