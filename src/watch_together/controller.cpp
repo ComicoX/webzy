@@ -1,4 +1,5 @@
 #include "watch_together/controller.h"
+#include "watch_together/emby_resolver.h"
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
@@ -50,8 +51,8 @@ struct Controller::Connection {
     }
 };
 Controller::Controller(util::Executor& e, net::IHttpClient& h, net::WebSocketClient::TransportFactory f,
-                       std::vector<Server> servers, std::string name, std::optional<Discovery> discovery)
-    : exec_(e),http_(h),factory_(std::move(f)),servers_(std::move(servers)),discovery_(std::move(discovery)),resolver_(std::make_shared<PlexResolver>(servers_)),
+                       std::vector<Server> servers, std::string name, std::optional<Discovery> discovery, std::shared_ptr<provider::Catalog> emby)
+    : exec_(e),http_(h),factory_(std::move(f)),servers_(std::move(servers)),discovery_(std::move(discovery)),emby_(std::move(emby)),resolver_(std::make_shared<PlexResolver>(servers_)),
       party_(*this,{owp::valid_name(name)?std::move(name):"Webzy","Webzy/0.1"},this) {
     party_.on_attempt_result=[this](const std::string& e){error=e;};
     party_.on_event=[this](const owp::PartyEvent& e){
@@ -98,9 +99,9 @@ void Controller::get_relay_list(int id){
 }
 void Controller::resolve(int id,const owp::Media& m){
     if(cache_epoch_!=party_.epoch()){copies_.clear();cache_epoch_=party_.epoch();}
-    auto f=new_flag(searches_,id);auto servers=servers_;auto discovery=discovery_;auto* h=&http_;
+    auto f=new_flag(searches_,id);auto servers=servers_;auto discovery=discovery_;auto emby=emby_;auto* h=&http_;
     struct Resolution { std::vector<Server> servers; util::Result<std::vector<Copy>> copies; };
-    exec_.async<Resolution>([f,m,servers=std::move(servers),discovery,h]() mutable -> Resolution {
+    exec_.async<Resolution>([f,m,servers=std::move(servers),discovery,emby,h]() mutable -> Resolution {
         auto cancelled=[f]{return f->load();};
         bool discovery_failed=false;
         if(discovery && !discovery->profile_token.empty()) {
@@ -120,8 +121,17 @@ void Controller::resolve(int id,const owp::Media& m){
                 servers=std::move(current);
             }else discovery_failed=true;
         }
+        using R=util::Result<std::vector<Copy>>;
         auto copies=PlexResolver(servers).resolve(m,cancelled);
-        if(discovery_failed&&copies&&copies->empty())copies=util::Result<std::vector<Copy>>::fail("Plex server discovery failed");
+        if(discovery_failed&&copies&&copies->empty())copies=R::fail("Plex server discovery failed");
+        if(emby&&!cancelled()){
+            auto other=resolve_emby(*emby,m,cancelled);
+            if(other){
+                if(copies)for(auto& copy:*other)copies->push_back(std::move(copy));
+                else if(!other->empty())copies=std::move(other);
+            }else if(copies&&copies->empty())copies=R::fail(other.error);
+        }
+        if(cancelled())copies=R::fail("cancelled");
         return {std::move(servers),std::move(copies)};
     },[this,id,f](Resolution result){
         if(!consume(searches_,id,f))return;
@@ -139,6 +149,6 @@ void Controller::resolve(int id,const owp::Media& m){
 }
 void Controller::probe(int id,const owp::Candidate& c){
     auto f=new_flag(searches_,id);auto r=resolver_;auto p=copy(c.ref);std::optional<Copy> value;if(p)value=*p;
-    exec_.async<std::optional<int64_t>>([r,f,value]{return value?r->probe(*value,[f]{return f->load();}):std::optional<int64_t>{};},[this,id,f](auto d){if(consume(searches_,id,f))party_.on_probed(id,d);},life_);
+    exec_.async<std::optional<int64_t>>([r,f,value]{return value?(value->is_emby()?value->duration():r->probe(*value,[f]{return f->load();})):std::optional<int64_t>{};},[this,id,f](auto d){if(consume(searches_,id,f))party_.on_probed(id,d);},life_);
 }
 }

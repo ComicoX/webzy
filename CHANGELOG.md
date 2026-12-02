@@ -2,6 +2,7 @@
 
 ## 1.0.6
 
+- Added Watch Together for Emby and mixed Plex/Emby rooms.
 - Unified profile management with hidden profiles and a selectable local administrator.
 - Improved profile focus and source selection with resolution and audio details.
 - Added app information and factory reset for administrators.

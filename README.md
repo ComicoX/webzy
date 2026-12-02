@@ -29,7 +29,7 @@ Webzy targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64
 
 Common text subtitles render locally; desktop libmpv also renders embedded bitmap subtitles such as PGS. On webOS, bitmap subtitles use Plex server rendering, subject to the server transcoding setting. Advanced audio output and hardware stability still need validation. Firmware support and playback capabilities vary. See [supported features and limitations](docs/features.md).
 
-The 1.0.6 development build supports signing in to Plex, Emby or both, with unified profile management, optional profile matching, Emby-only profiles and Emby LAN discovery. Home, search, Movies and TV Shows combine connected libraries, using Plex metadata for matching titles. Emby-only profiles use the same browsing UI. Emby supports movie and episode Direct Play, HLS transcoding, track selection, progress reporting, episode queues, autoplay, chapters and seek previews.
+The 1.0.6 development build supports signing in to Plex, Emby or both, with unified profile management, optional profile matching, Emby-only profiles and Emby LAN discovery. Home, search, Movies and TV Shows combine connected libraries, using Plex metadata for matching titles. Emby-only profiles use the same browsing UI. Emby supports movie and episode Direct Play, HLS transcoding, track selection, progress reporting, episode queues, autoplay, chapters and seek previews. Watch Together supports Emby-only and mixed Plex/Emby rooms using the existing Open Watch Party relay.
 
 ## Getting started
 

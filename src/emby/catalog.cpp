@@ -88,6 +88,24 @@ std::vector<Chapter> chapters(const util::Json& arr,int64_t duration,const std::
     std::stable_sort(out.begin(),out.end(),[](auto& a,auto& b){return a.start_ms<b.start_ms;});
     out.erase(std::unique(out.begin(),out.end(),[](auto& a,auto& b){return a.start_ms==b.start_ms;}),out.end());return out;
 }
+// Shared source admission for playback and room matching. Relay data never becomes
+// a stream URL, path, header or server address.
+bool local_source(const util::Json& media,const Ref& ref){
+    const auto id=text(media,"Id"),protocol=text(media,"Protocol");
+    const auto source_item=text(media,"ItemId"),source_server=text(media,"ServerId");
+    return safe_id(id)&&(protocol.empty()||protocol=="File")&&!media.get("IsRemote").as_bool()
+        &&!media.get("RequiresOpening").as_bool()&&!media.get("RequiresClosing").as_bool()
+        &&!media.get("IsInfiniteStream").as_bool()&&!media.get("RequiredHttpHeaders").size()
+        &&(source_item.empty()||source_item==ref.id)&&(source_server.empty()||source_server==ref.scope.server);
+}
+bool original_source(const util::Json& media){
+    const auto c=util::lowercase_trimmed(text(media,"Container"));
+    const bool container=c=="mkv"||c=="mp4"||c=="mov"||c=="m4v"||c=="webm"||c=="ts"||c=="mpegts"||c=="m2ts"||c=="avi"||c=="asf"||c=="wmv"||c=="mpeg"||c=="mpg";
+    return container&&media.get("SupportsDirectPlay").as_bool(media.get("SupportsDirectStream").as_bool());
+}
+std::optional<int64_t> file_size(const util::Json& media){
+    const auto& size=media.get("Size");if(size.is_integer()&&size.as_int()>0&&size.as_int()<=9007199254740991LL)return size.as_int();return {};
+}
 class EmbyCatalog final: public Catalog {
     net::IHttpClient& http_; plex::ClientIdentity identity_;Session session_;Scope scope_;
     struct Job {CheckIn kind;PlaybackReport report;bool retire;std::function<void()> done;};
@@ -129,7 +147,7 @@ class EmbyCatalog final: public Catalog {
 
 public:
     EmbyCatalog(net::IHttpClient& http,const plex::ClientIdentity& id,const Session& s):http_(http),identity_(id),session_(s),scope_(s.scope()){}
-    const Scope& scope()const override{return scope_;} Capabilities capabilities()const override{return 0;} const std::string& name()const override{return session_.server_name;}
+    const Scope& scope()const override{return scope_;} Capabilities capabilities()const override{return flag(Capability::WatchTogether);} const std::string& name()const override{return session_.server_name;}
     net::Headers artwork_headers()const override{return {{"X-Emby-Token",session_.token},{"X-Emby-Authorization","Emby Client=\"Webzy\", Device=\""+util::url_encode(identity_.device_name)+"\", DeviceId=\""+util::url_encode(identity_.client_id)+"\", Version=\""+util::url_encode(identity_.version)+"\""}};}
     util::Result<std::vector<Library>> libraries()override{
         auto j=get(user_path()+"/Views",{{"IncludeExternalContent","false"}});if(!j)return util::Result<std::vector<Library>>::fail(j.error,j.http_status);
@@ -140,7 +158,31 @@ public:
     util::Result<Page> library_page(const Ref& ref,int start,int size,const util::Params& filters)override{return page(ref,start,size,false,filters);}
     std::optional<Page> cached_page(const Ref&,int,const util::Params&)const override{return {};}
     util::Result<MediaItem> item(const Ref& ref,net::Cancelled cancel)override{
-        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters,MediaSources,MediaStreams"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);if(m->playable())describe_source(*m,*j);return util::Result<MediaItem>::ok(std::move(*m));
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters,MediaSources,MediaStreams,ProviderIds"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);if(m->playable())describe_source(*m,*j);return util::Result<MediaItem>::ok(std::move(*m));
+    }
+    util::Result<RoomFiles> room_files(const Ref& ref,net::Cancelled cancel){
+        using R=util::Result<RoomFiles>;
+        auto metadata=item(ref,cancel);
+        if(!metadata)return R::fail(metadata.error,metadata.http_status);
+        if(metadata->type!="movie"&&metadata->type!="episode")return R::fail("Not an Emby movie or episode.");
+        if(cancel&&cancel())return R::fail("Cancelled.");
+        auto info=get("/Items/"+ref.id+"/PlaybackInfo",{{"UserId",session_.user_id}},cancel);
+        if(!info)return R::fail(info.error,info.http_status);
+        if(!info->get("ErrorCode").is_null())return R::fail("Emby denied playback.");
+        const auto& sources=info->get("MediaSources");
+        if(!sources.is_array()||sources.size()>128)return R::fail("Invalid Emby playback information.");
+        RoomFiles result{std::move(*metadata),{}};
+        std::unordered_set<std::string> seen;
+        for(const auto& media:sources.items()){
+            if(cancel&&cancel())return R::fail("Cancelled.");
+            if(!local_source(media,ref)||!original_source(media))continue;
+            const auto id=text(media,"Id");if(!seen.insert(id).second)return R::fail("Ambiguous Emby source identity.");
+            auto duration=ticks(media,"RunTimeTicks");
+            if(!duration&&sources.size()==1)duration=result.item.duration_ms;
+            if(duration<=0||duration>604800000)continue;
+            result.files.push_back({id,duration,file_size(media)});
+        }
+        return R::ok(std::move(result));
     }
     util::Result<DirectPlayback> prepare_playback(const Ref& ref,bool resume,const PlaybackOptions& opt,net::Cancelled cancel){
         using R=util::Result<DirectPlayback>;
@@ -157,13 +199,13 @@ public:
         if(!sid.empty()&&!safe_id(sid))return R::fail("Invalid Emby playback session.");
         if(sid.empty()||sid==opt.previous_session){sid.clear();std::random_device random;for(int i=0;i<32;++i)sid+="0123456789abcdef"[random()&15];}
         std::optional<DirectPlayback> fallback;
+        if(opt.room){std::unordered_set<std::string> ids;for(const auto& media:sources.items())if(local_source(media,ref)&&!ids.insert(text(media,"Id")).second)return R::fail("Ambiguous Emby source identity.");}
         for(const auto& media:sources.items()){
-            auto id=text(media,"Id");auto protocol=text(media,"Protocol");auto container=util::lowercase_trimmed(text(media,"Container"));
-            if(!safe_id(id)||(!opt.media_source_id.empty()&&id!=opt.media_source_id)||(!protocol.empty()&&protocol!="File")||media.get("IsRemote").as_bool()||media.get("RequiresOpening").as_bool()||media.get("RequiresClosing").as_bool()||media.get("IsInfiniteStream").as_bool()||media.get("RequiredHttpHeaders").size())continue;
-            const auto source_item=text(media,"ItemId"),source_server=text(media,"ServerId");
-            if((!source_item.empty()&&source_item!=ref.id)||(!source_server.empty()&&source_server!=scope_.server))continue;
-            DirectPlayback out;out.item=*metadata;out.media_source_id=id;out.play_session_id=sid;
-            auto duration=ticks(media,"RunTimeTicks");if(!duration)duration=out.item.duration_ms;
+            auto id=text(media,"Id");
+            if(!local_source(media,ref)||(!opt.media_source_id.empty()&&id!=opt.media_source_id))continue;
+            DirectPlayback out;out.item=*metadata;out.media_source_id=id;out.play_session_id=sid;out.size_bytes=file_size(media);
+            auto duration=ticks(media,"RunTimeTicks");if(!duration&&(!opt.room||sources.size()==1))duration=out.item.duration_ms;
+            if(opt.room&&(duration<=0||duration>604800000))continue;
             auto start=opt.position_ms>=0?opt.position_ms:resume?out.item.view_offset_ms:0;
             if(duration>0&&start>=duration)start=opt.position_ms>=0?std::max<int64_t>(0,duration-1):0;
             if(start>604800000)continue;
@@ -191,17 +233,17 @@ public:
             };
             out.audio_index=opt.audio_index>=0?opt.audio_index:automatic("audio",opt.audio_lang,"DefaultAudioStreamIndex");
             out.subtitle_index=opt.subtitle_index>=0?opt.subtitle_index:(opt.subtitle_index==-2||!opt.subtitles_on)?-2:automatic("sub",opt.subtitle_lang,"DefaultSubtitleStreamIndex");
+            // A room cannot use server-rendered subtitles. Ignore an incompatible
+            // automatic preference, but reject an explicit unsupported selection.
+            if(opt.room&&opt.subtitle_index<0){const auto* selected=find_track(out.subtitle_index,"sub");if(selected&&(selected->external||(opt.native&&!webzy::native_text_codec(selected->codec))))out.subtitle_index=-2;}
+            if(opt.room&&opt.audio_index<0){const auto* selected=find_track(out.audio_index,"audio");if(selected&&selected->external){out.audio_index=-1;for(const auto& track:out.tracks)if(track.type=="audio"&&!track.external){out.audio_index=track.index;break;}}}
             const auto* audio=find_track(out.audio_index,"audio");const auto* sub=find_track(out.subtitle_index,"sub");
             if((opt.audio_index>=0&&!audio)||(opt.subtitle_index>=0&&!sub))continue;
             if(out.subtitle_index<0)out.subtitle_index=-2;
             const bool burn=sub&&(sub->external||(opt.native&&!webzy::native_text_codec(sub->codec)));
-            const bool file_container=container=="mkv"||container=="mp4"||container=="mov"||container=="m4v"||container=="webm"||container=="ts"||container=="mpegts"||container=="m2ts"||container=="avi"||container=="asf"||container=="wmv"||container=="mpeg"||container=="mpg";
             util::Params q{{"MediaSourceId",id},{"PlaySessionId",sid},{"DeviceId",identity_.client_id},{"api_key",session_.token}};
             const bool copy_allowed=media.get("SupportsDirectStream").as_bool();
-            // Legacy servers may omit DirectPlay but advertise a file stream.
-            // An explicit false, however, requires a different delivery route.
-            const bool original_allowed=media.get("SupportsDirectPlay").as_bool(copy_allowed);
-            const bool direct=opt.direct_play&&!opt.force_hls&&!opt.force_encode&&!opt.quality_kbps&&!burn&&(!audio||!audio->external)&&file_container&&original_allowed;
+            const bool direct=opt.direct_play&&!opt.force_hls&&!opt.force_encode&&!opt.quality_kbps&&!burn&&(!audio||!audio->external)&&original_source(media);
             if(direct){
                 q.emplace_back("Static","true");out.source={util::with_query(session_.endpoint+"/Videos/"+ref.id+"/stream",q),start,duration};
                 out.source.preferred_audio_index=out.audio_index;out.source.preferred_subtitle_index=out.subtitle_index;
@@ -209,7 +251,7 @@ public:
             }
             const bool encode_allowed=media.get("SupportsTranscoding").as_bool();
             const bool can_copy=opt.direct_stream&&copy_allowed&&!opt.quality_kbps&&!sub&&!opt.force_encode;
-            if(!opt.transcode||!opt.hls||(!encode_allowed&&!can_copy))continue;
+            if(opt.room||!opt.transcode||!opt.hls||(!encode_allowed&&!can_copy))continue;
             // HLS uses a conservative MPEG-TS H.264/AAC target. At Original allow
             // compatible stream copy if Direct Stream is permitted; a bitrate cap
             // or explicit burn-in requires encoding. The server decides actual copy.
@@ -355,6 +397,11 @@ util::Result<DirectPlayback> prepare_direct(provider::Catalog& catalog,const pro
     auto* emby=dynamic_cast<EmbyCatalog*>(&catalog);
     if(!emby||!catalog.owns(ref,provider::Resource::Item))return util::Result<DirectPlayback>::fail("Invalid Emby playback connection.");
     PlaybackOptions opt;opt.transcode=false;return emby->prepare_playback(ref,resume,opt,std::move(cancelled));
+}
+util::Result<RoomFiles> room_files(provider::Catalog& catalog,const provider::Ref& ref,net::Cancelled cancelled){
+    auto* emby=dynamic_cast<EmbyCatalog*>(&catalog);
+    if(!emby||!catalog.owns(ref,provider::Resource::Item))return util::Result<RoomFiles>::fail("Invalid Emby room item.");
+    return emby->room_files(ref,std::move(cancelled));
 }
 util::Result<DirectPlayback> prepare_playback(provider::Catalog& catalog,const provider::Ref& ref,bool resume,const PlaybackOptions& opt,net::Cancelled cancelled){
     auto* emby=dynamic_cast<EmbyCatalog*>(&catalog);

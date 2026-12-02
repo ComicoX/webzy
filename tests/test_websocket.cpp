@@ -277,7 +277,7 @@ struct PartyAppRig {
     PartyTestEngine engine;
     util::Executor exec{0};
     app::App app{exec,http,renderer,storage,engine,plex::ClientIdentity{}};
-    explicit PartyAppRig(bool multi=false){
+    explicit PartyAppRig(bool multi=false,bool emby_only=false){
         http.on("GET","/hubs/search",200,kSearch);
         http.on("GET","/library/sections",200,kSections);
         http.on("GET","/library/sections/1/all",200,kMovies);
@@ -293,6 +293,16 @@ struct PartyAppRig {
             http.on("GET","pms2.test/identity",200,"{}");
             http.on("GET","pms2.test/library/metadata/101",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha","year":1999,"duration":6000000,"Media":[{"id":"exact","duration":6000000,"Part":[{"key":"/library/parts/2/file.mkv"}]}]}]}})");
             http.on("GET","pms.test/library/metadata/101",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha","year":1999,"duration":6005000,"Media":[{"id":"longer","duration":6005000,"Part":[{"key":"/library/parts/1/file.mkv"}]}]}]}})");
+        }
+        if(emby_only){
+            c.disconnect_plex();c.auth={};
+            c.emby_auth={"https://emby.test/emby","emby-srv","Emby server","emby-user","Viewer","emby-token"};
+            c.providers.connect(emby::connection(http,c.identity,c.emby_auth));
+            const std::string item=R"({"Id":"101","Type":"Movie","Name":"Alpha","ProviderIds":{"Imdb":"tt123"},"RunTimeTicks":60000000000})";
+            http.on("GET","SearchTerm=Alpha",200,"{\"Items\":["+item+"],\"TotalRecordCount\":1}");
+            http.on("GET","/emby/Users/emby-user/Items/101",200,item);
+            http.on("GET","/emby/Items/101/PlaybackInfo",200,R"({"PlaySessionId":"emby-room-session","MediaSources":[{"Id":"long","Container":"mkv","Protocol":"File","SupportsDirectPlay":true,"RunTimeTicks":60050000000,"Size":100},{"Id":"exact","Container":"mkv","Protocol":"File","SupportsDirectPlay":true,"RunTimeTicks":60000000000,"Size":200}]})");
+            http.on("POST","/emby/Sessions/Playing",204,"");
         }
         c.party_transport=[this]{return relay.client_transport();};
         c.party_relay="wss://relay.test/v1/ws";
@@ -431,6 +441,52 @@ void test_party_app(){
         t.app.tick(0);CHECK(!t.app.wants_quit()&&dynamic_cast<screens::PartyRoomScreen*>(t.app.top())!=nullptr,"M4 guest leaves without closing application");
     }
 }
+void test_emby_party_app(){
+    const std::string media=R"({"kind":"movie","title":"Alpha","year":1999,"durationMs":6000000,"ids":{"imdb":"tt123"},"ext":{"app.plezy":{"server":"other-plex","item":"101"}}})";
+    {
+        PartyAppRig t(false,true);auto& c=t.app.context();
+        CHECK(c.watch&&!c.server&&c.catalog(provider::Kind::Emby),"Emby-only profile can open Watch Together");
+        if(!c.watch)return;
+        CHECK(c.watch->party().join("wss://relay.test/v1/ws","K7MQ2X").empty(),"Emby-only guest can join");
+        CHECK(t.open_wire()&&t.receive("join").has_value(),"Emby guest uses the same relay protocol");
+        t.joined(false,media,1,"waiting");
+        const bool bound=t.pump([&]{return c.watch->party().bound();});
+        CHECK(bound,"Plex host media matches exact Emby original file");
+        if(bound){
+            CHECK(t.engine.loaded_url.find("MediaSourceId=exact")!=std::string::npos&&t.engine.loaded_url.find("/Videos/101/stream")!=std::string::npos&&t.engine.loaded_url.find("master.m3u8")==std::string::npos,"Emby guest selects exact version without transcoding");
+            CHECK(t.engine.state()==webzy::PlaybackState::Paused,"Emby guest starts paused");
+            t.room(2,1,false,"playing",0);CHECK(t.pump([&]{return t.engine.state()==webzy::PlaybackState::Playing;}),"Emby guest follows remote play");
+            t.app.on_key(ui::Key::PlayPause);CHECK(t.engine.state()==webzy::PlaybackState::Playing,"Guest cannot pause in host-only room");
+            t.engine.hold_seek=true;t.room(3,1,false,"paused",20000,"","seek");
+            CHECK(t.pump([&]{return t.engine.seek_pending()&&t.engine.state()==webzy::PlaybackState::Paused;}),"Emby guest follows pause and seek");
+            t.engine.finish_seek();t.app.tick(1);
+            CHECK(t.engine.position_ms()==20000&&c.watch->party().player_state()==owp::PlayerState::Ready,"Emby seek uses confirmed engine position");
+            t.app.tick(2100); // existing OWP seek cooldown
+            t.room(4,1,false,"paused",45000,"","seek");CHECK(t.pump([&]{return t.engine.seek_pending();}),"Emby pending seek before room closes");
+            t.wire(R"({"type":"closed","reason":"ended"})");
+            CHECK(t.pump([&]{return dynamic_cast<screens::PartyRoomScreen*>(t.app.top())!=nullptr;}),"Emby guest exits when room ends during seek");
+            CHECK(t.engine.state()==webzy::PlaybackState::Idle&&t.http.count("/Sessions/Playing/Stopped")>0,"Emby room exit retires playback session");
+        }
+        CHECK(t.http.count("pms.test")==0&&t.http.count("/Videos/ActiveEncodings")==0,"Emby room does not require Plex or a transcoder");
+    }
+    {
+        PartyAppRig t(false,true);auto& c=t.app.context();
+        t.app.on_key(ui::Key::Ok);CHECK(t.open_wire()&&t.receive("create").has_value(),"Emby-only host creates room");
+        t.joined(true);CHECK(t.pump([&]{return c.watch->party().is_host();}),"Emby host receives room snapshot");
+        c.nav.push(screens::emby_player(c,{c.emby_auth.scope(),provider::Resource::Item,"101"},false));t.app.tick(0);t.app.tick(0);
+        auto set=t.receive("setMedia");
+        CHECK(set&&set->get("media").get("ids").get("imdb").as_string()=="tt123"&&set->get("media").get("durationMs").as_int()==6005000&&set->dump().find("emby-token")==std::string::npos&&set->dump().find("emby-user")==std::string::npos,"Emby host publishes shared media identity and exact file duration without credentials");
+        if(set){
+            t.room(2,1,true,"waiting",0,set->get("media").dump(),"media");CHECK(t.pump([&]{return c.watch->party().bound();}),"Emby host binds acknowledged file");
+            t.room(3,1,true,"playing",0);CHECK(t.pump([&]{return t.engine.state()==webzy::PlaybackState::Playing;}),"Emby host follows room play");
+            t.app.on_key(ui::Key::Blue);t.app.draw();CHECK(t.renderer.has("Shared controls"),"Emby uses shared room overlay");t.app.on_key(ui::Key::Back);
+            t.app.on_key(ui::Key::PlayPause);CHECK(t.receive("pause").has_value(),"Emby host sends relay pause");
+            t.app.on_key(ui::Key::Blue);t.app.on_key(ui::Key::Down);t.app.on_key(ui::Key::Ok);
+            CHECK(t.receive("leave").has_value(),"Emby host leaves using shared room controls");
+            CHECK(t.pump([&]{return dynamic_cast<screens::PartyRoomScreen*>(t.app.top())!=nullptr;}),"Emby host returns to room screen");
+        }
+    }
+}
 void test_directory_driver(){
     FakeHttp http;util::Executor exec(0);
     http.on("GET","/relays.json",200,R"({"relays":[{"id":"x","name":"Test","url":"wss://relay.test/v1/ws","prefixes":"K"}]})");
@@ -447,6 +503,7 @@ void run_websocket_tests() {
     test_pure();
     test_client();
     test_party_app();
+    test_emby_party_app();
     test_directory_driver();
     std::printf("websocket tests done\n");
 }

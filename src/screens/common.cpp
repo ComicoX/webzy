@@ -39,4 +39,34 @@ double item_progress(const plex::MediaItem& it) {
     return -1.0;
 }
 
+// The room controls look and behave the same for both playback providers.
+std::vector<RoomAction> room_actions(AppContext& ctx,std::function<void()> close,std::function<void()> leave){
+    std::vector<RoomAction> a{{"Close panel",std::move(close)}};
+    if(!ctx.watch)return a;
+    auto* w=ctx.watch.get();auto* p=&w->party();
+    a.push_back({"Leave room",[w,leave=std::move(leave)]{w->leave();leave();}});
+    if(!p->room()||!p->is_host()||p->connection()!=owp::ConnState::Connected)return a;
+    auto cmd=[w](std::string e){w->error=std::move(e);};
+    a.push_back({p->room()->locked?"Unlock room":"Lock room",[p,cmd]{cmd(p->lock(!p->room()->locked));}});
+    a.push_back({p->room()->everyone_controls?"Host controls":"Shared controls",[p,cmd]{cmd(p->set_control(!p->room()->everyone_controls));}});
+    for(const auto& peer:p->room()->participants)if(peer.peer_id!=p->peer_id()){
+        a.push_back({"Transfer host: "+peer.name,[p,cmd,id=peer.peer_id]{cmd(p->transfer_host(id));}});
+        a.push_back({"Remove: "+peer.name,[p,cmd,id=peer.peer_id]{cmd(p->kick(id));}});
+    }
+    a.push_back({"End room",[p,cmd]{cmd(p->end());}});return a;
+}
+void draw_room_panel(AppContext& ctx,ui::IRenderer& r,int& focus,const std::vector<RoomAction>& a,const std::function<void(ui::Rect,int)>& hit){
+    using namespace ui;
+    if(!ctx.watch||a.empty())return;
+    r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,165});r.fill_round_rect({160,100,1600,880},24,theme::kPanel);
+    auto& p=ctx.watch->party();r.draw_text("Watch Together - "+p.code(),200,145,42,theme::kAccent);
+    if(p.room()){int y=240;for(auto& peer:p.room()->participants){
+        if(y>870)break;std::string state=peer.player==owp::PlayerState::Ready?"Ready":peer.player==owp::PlayerState::Loading?"Loading":peer.player==owp::PlayerState::Buffering?"Buffering":"Idle";
+        r.draw_text(peer.name+(peer.host?" [Host]":"")+" - "+(peer.connected?state:"Disconnected"),200,y,30,theme::kText,Align::Left,710);y+=55;
+    }}
+    focus=std::clamp(focus,0,static_cast<int>(a.size())-1);int first=std::max(0,focus-7);
+    for(int i=first;i<static_cast<int>(a.size())&&i<first+8;++i){Rect rc{945,220+(i-first)*84,760,74};draw_button(r,rc,a[i].label,focus==i);hit(rc,room_action_hit+i);}
+    r.draw_text("Blue / Back: close panel",200,920,26,theme::kTextDim);
+}
+
 }  // namespace screens

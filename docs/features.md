@@ -57,7 +57,7 @@ Discover filters browse available catalog pages. If Plex does not expose a brows
 | Sleep timer | Timed stop or end of current title. Optional TV standby on webOS; firmware support varies. |
 | Remote stop | Plex administrators can stop playback; the supplied reason is displayed until dismissed. |
 
-Most standalone playback features, including autoplay, marker skipping, cinema, sleep timer, chapter navigation and multipart playback, are unavailable in Watch Together. See [controls](controls.md) and [Watch Together](watch-together.md).
+Watch Together supports Plex, Emby and mixed-provider rooms using the same relay. Compatible original files are required. Most standalone playback features, including autoplay, marker skipping, cinema, sleep timer, chapter navigation and multipart playback, are unavailable in Watch Together. See [controls](controls.md) and [Watch Together](watch-together.md).
 
 ## Video and audio
 

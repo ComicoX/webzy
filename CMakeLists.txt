@@ -30,7 +30,7 @@ find_package(Threads REQUIRED)
 
 # Platform-independent core: protocol logic, Plex client, UI screens, app. No SDL, no libcurl.
 add_library(webzy_core STATIC
-  src/net/websocket.cpp src/owp/room_code.cpp src/owp/clock.cpp src/owp/reconcile.cpp src/owp/protocol.cpp src/owp/party.cpp src/owp/matching.cpp src/owp/relay_list.cpp src/watch_together/plex_resolver.cpp src/watch_together/controller.cpp src/screens/party_room.cpp
+  src/net/websocket.cpp src/owp/room_code.cpp src/owp/clock.cpp src/owp/reconcile.cpp src/owp/protocol.cpp src/owp/party.cpp src/owp/matching.cpp src/owp/relay_list.cpp src/watch_together/plex_resolver.cpp src/watch_together/emby_resolver.cpp src/watch_together/controller.cpp src/screens/party_room.cpp
   src/util/json.cpp src/util/log.cpp src/platform/webos_input.cpp src/media/ass_overlay.cpp
   src/plex/parse.cpp src/plex/connectivity.cpp src/plex/plex_tv.cpp src/plex/plex_server.cpp src/plex/plex_server_livetv.cpp src/plex/plex_server_vod.cpp src/plex/livetv_parse.cpp
   src/emby/auth.cpp src/emby/catalog.cpp src/screens/emby_library.cpp src/screens/emby_player.cpp src/screens/emby_account.cpp src/app/app.cpp src/app/storage.cpp src/app/settings.cpp src/app/update.cpp

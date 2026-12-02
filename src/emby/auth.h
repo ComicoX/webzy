@@ -27,6 +27,7 @@ util::Result<bool> logout(net::IHttpClient&,const plex::ClientIdentity&,const Se
 struct PlaybackOptions {
     bool direct_play=true, direct_stream=true, transcode=true, hls=true, native=false, downmix=true;
     bool force_hls=false, force_encode=false, subtitles_on=false;
+    bool room=false; // original-file-only; never request a transcoder in a room
     int quality_kbps=0, max_width=0, max_height=0;
     int audio_index=-1, subtitle_index=-1; // -1 automatic, -2 subtitles off
     int64_t position_ms=-1; // -1 uses saved position or zero
@@ -46,7 +47,12 @@ struct DirectPlayback {
     int64_t offset_ms=0, duration_ms=0;
     bool remux_requested=false;
     bool preview_allowed=false;
+    std::optional<int64_t> size_bytes;
 };
+// Exact, authenticated original-file candidates; no playback URL or token.
+struct RoomFile { std::string source_id; int64_t duration_ms=0; std::optional<int64_t> size_bytes; };
+struct RoomFiles { provider::MediaItem item; std::vector<RoomFile> files; };
+util::Result<RoomFiles> room_files(provider::Catalog&,const provider::Ref&,net::Cancelled cancelled={});
 util::Result<DirectPlayback> prepare_direct(provider::Catalog&,const provider::Ref&,bool resume,net::Cancelled cancelled={});
 util::Result<DirectPlayback> prepare_playback(provider::Catalog&,const provider::Ref&,bool resume,const PlaybackOptions&,net::Cancelled cancelled={});
 void stop_encoding(provider::Catalog&,const std::string& play_session_id);

@@ -216,6 +216,7 @@ void App::publish_glasshouse_status(){
 void App::tick(int dt_ms) {
     ctx_.exec.drain_main();
     if(resetting_){finish_reset();return;}
+    if(ctx_.watch&&ctx_.watch->emby_catalog()&&!ctx_.providers.current(ctx_.watch->emby_catalog()))ctx_.watch.reset();
     if (ctx_.watch) ctx_.watch->tick(dt_ms);
     apply_nav();
     if(resetting_){finish_reset();return;}

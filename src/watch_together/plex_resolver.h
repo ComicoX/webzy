@@ -9,6 +9,10 @@ struct Copy {
     std::string server_id;
     plex::MediaItem item;
     std::optional<size_t> version;
+    // Emby file identity is separate from Plex's Media array index.
+    std::string emby_source_id;
+    std::optional<int64_t> emby_duration,emby_size;
+    bool is_emby() const { return item.source.kind==provider::Kind::Emby; }
     std::string ref() const;
     std::optional<int64_t> duration() const;
     owp::Candidate candidate() const;

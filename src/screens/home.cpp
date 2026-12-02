@@ -267,7 +267,7 @@ std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     }else if(ctx_.catalog())for(const auto& l:libs_)t.push_back({l.title,1,l});
     if (has_dvr_) t.push_back({"Live TV", 4, {}});
     if(ctx_.settings.show_playlists&&ctx_.supports(provider::Capability::Playlists))t.push_back({"Playlists", 9, {}});
-    if (ctx_.supports(provider::Capability::WatchTogether)&&ctx_.party_transport && !ctx_.party_relay.empty()) t.push_back({"Watch Together", 6, {}});
+    if ((ctx_.supports(provider::Capability::WatchTogether)||ctx_.supports(provider::Capability::WatchTogether,provider::Kind::Emby))&&ctx_.party_transport && !ctx_.party_relay.empty()) t.push_back({"Watch Together", 6, {}});
     if ((ctx_.supports(provider::Capability::Profiles)&&!ctx_.auth.account_token.empty())||!ctx_.server) t.push_back({"Switch profile", 3, {}});
     t.push_back({"Settings", 5, {}});
 

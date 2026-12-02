@@ -4,7 +4,7 @@
 #include <vector>
 
 namespace media {
-// TV-only reference gain: +12 dB, bounded by the PCM peak limiter.
+// TV reference gain: 100% in Settings means 200% PCM gain (+6 dB).
 inline constexpr int kMaxPcmGain=800;
 inline int native_audio_gain(int percent) { return 2*std::clamp(percent,100,400); }
 // S16LE stereo samples. Apply linear gain below a soft knee; compress louder peaks

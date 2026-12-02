@@ -125,10 +125,13 @@ owp::IdMap catalogue_ids(const plex::MediaItem& item) {
 std::string Copy::ref() const {
     // A tuple rather than delimiter concatenation, so local identities cannot collide.
     J a = J::array();
-    a.push(J::string(server_id)); a.push(J::string(item.rating_key)); a.push(J::string(version_id(*this)));
+    if(is_emby()){
+        a.push(J::string("emby"));a.push(J::string(item.source.key()));a.push(J::string(item.rating_key));a.push(J::string(emby_source_id));
+    }else{a.push(J::string(server_id)); a.push(J::string(item.rating_key)); a.push(J::string(version_id(*this)));}
     return a.dump();
 }
 std::optional<int64_t> Copy::duration() const {
+    if(is_emby())return owp::duration_counts(emby_duration)?emby_duration:std::nullopt;
     if (version && !version_of(*this)) return {};
     if (auto v = version_of(*this)) {
         int64_t sum = 0;
@@ -146,6 +149,7 @@ std::optional<int64_t> Copy::duration() const {
 owp::Candidate Copy::candidate() const {
     owp::Candidate c;
     c.id = c.ref = ref(); c.duration_ms = duration(); c.can_probe = !c.duration_ms;
+    if(is_emby()){c.size_bytes=emby_size;c.can_probe=false;return c;}
     auto v = version_of(*this);
     if (!v) return c;
     int64_t size = 0;
@@ -177,9 +181,14 @@ std::optional<plex::MediaItem> Copy::playback_item() const {
     return selected;
 }
 std::optional<owp::Media> describe(const Copy& c, const std::optional<plex::MediaItem>& show, std::optional<int64_t> player_duration) {
-    if(!c.item.source.legacy_plex()&&(c.item.source.kind!=provider::Kind::Plex||!c.item.source.valid()||c.item.source.server!=c.server_id))return {};
+    if(c.is_emby()){
+        auto safe=[](const std::string& id){return !id.empty()&&id.size()<=512&&id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==std::string::npos;};
+        if(!c.item.source.valid()||c.item.source.server!=c.server_id||!safe(c.item.rating_key)||!safe(c.emby_source_id)||c.version||!c.duration()||(c.item.type!="movie"&&c.item.type!="episode"))return {};
+    }else{
+        if(!c.item.source.legacy_plex()&&(c.item.source.kind!=provider::Kind::Plex||!c.item.source.valid()||c.item.source.server!=c.server_id))return {};
+        if(!c.item.playable()||c.server_id.empty()||!safe_key(c.item.rating_key)||(c.version&&!version_of(c))||(!c.version&&c.item.versions.size()>1))return {};
+    }
     if(show&&!show->source.legacy_plex()&&show->source!=c.item.source)return {};
-    if (!c.item.playable() || c.server_id.empty() || !safe_key(c.item.rating_key) || (c.version && !version_of(c)) || (!c.version && c.item.versions.size() > 1)) return {};
     owp::Media m;
     m.kind = c.item.type == "movie" ? "movie" : c.item.type == "episode" ? "episode" : "video";
     m.title = clean(c.item.title);
@@ -198,8 +207,14 @@ std::optional<owp::Media> describe(const Copy& c, const std::optional<plex::Medi
     }
     J ext = J::object(), member = J::object();
     member.set("server", J::string(c.server_id)); member.set("item", J::string(c.item.rating_key));
-    if (!version_id(c).empty()) member.set("version", J::string(version_id(c)));
-    ext.set("app.plezy", member); m.ext = ext;
+    if(c.is_emby()){
+        member.set("version",J::string(c.emby_source_id));
+        ext.set("app.webzy-emby",member);
+    }else{
+        if (!version_id(c).empty()) member.set("version", J::string(version_id(c)));
+        ext.set("app.plezy", member);
+    }
+    m.ext = ext;
     auto candidate = c.candidate();
     if (candidate.size_bytes || !candidate.name.empty()) m.file = owp::FileHints{candidate.size_bytes,"",candidate.name};
     if (!owp::check_media_for_send(owp::media_to_json(m)) && m.file) {
@@ -238,6 +253,7 @@ util::Result<std::vector<Copy>> PlexResolver::resolve(const owp::Media& m, Cance
     }
     if (m.kind == "video" || (m.kind == "episode" && (!m.series || !m.season || !m.episode)))
         return stop() ? R::fail("cancelled") : R::ok(std::move(result));
+    const bool emby_origin = m.ext && m.ext->get("app.webzy-emby").is_object();
     bool episode = m.kind == "episode";
     auto query = episode ? m.series->title : m.title;
     auto wanted = episode ? m.series->ids : m.ids;
@@ -268,8 +284,8 @@ util::Result<std::vector<Copy>> PlexResolver::resolve(const owp::Media& m, Cance
             if (!fresh) { failed = true; continue; }
             if (fresh->type != (episode ? "show" : "movie") || !safe_key(fresh->rating_key)) continue;
             auto local = catalogue_ids(*fresh);
-            bool byid = shares(wanted,local);
-            bool bytitle = !fold(query).empty() && fold(query) == fold(fresh->title) &&
+            bool byid = shares(wanted,local) && (!emby_origin || !conflicts(wanted,local));
+            bool bytitle = !emby_origin && !fold(query).empty() && fold(query) == fold(fresh->title) &&
                 (!year || fresh->year == 0 || (*year >= int64_t(fresh->year)-1 && *year <= int64_t(fresh->year)+1)) && !conflicts(wanted,local);
             if (byid) id_items.push_back(std::move(*fresh));
             else if (bytitle) title_items.push_back(std::move(*fresh));
@@ -304,7 +320,7 @@ util::Result<std::vector<Copy>> PlexResolver::resolve(const owp::Media& m, Cance
     return R::ok(std::move(result));
 }
 std::optional<int64_t> PlexResolver::probe(const Copy& copy, Cancelled cancelled) const {
-    if (!safe_key(copy.item.rating_key)) return {};
+    if (copy.is_emby() || !safe_key(copy.item.rating_key)) return {};
     for (auto& s : servers_) if (s.client && s.id == copy.server_id && s.client->accepts(copy.item.source)) {
         if (stopped(cancelled)) return {};
         auto fresh = s.client->metadata(copy.item.rating_key,cancelled);

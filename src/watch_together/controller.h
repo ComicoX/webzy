@@ -6,6 +6,7 @@
 #include "net/websocket.h"
 #include "util/executor.h"
 #include "watch_together/plex_resolver.h"
+#include "provider/catalog.h"
 
 namespace watch_together {
 // Owner-thread controller. Worker callbacks are delivered through Executor; request IDs
@@ -14,7 +15,8 @@ class Controller final : public owp::IPartyHost, public owp::IPartyResolver {
 public:
     struct Discovery { plex::ClientIdentity identity; std::string profile_token; std::string user_scope; };
     Controller(util::Executor&, net::IHttpClient&, net::WebSocketClient::TransportFactory,
-               std::vector<Server>, std::string name, std::optional<Discovery> discovery = {});
+               std::vector<Server>, std::string name, std::optional<Discovery> discovery = {},
+               std::shared_ptr<provider::Catalog> emby = {});
     ~Controller();
     owp::Party& party() { return party_; }
     const owp::Party& party() const { return party_; }
@@ -24,6 +26,7 @@ public:
     const Copy* copy(const std::string& ref) const;
     std::shared_ptr<plex::PlexServer> server(const std::string& id) const;
     std::shared_ptr<PlexResolver> resolver() const { return resolver_; }
+    std::shared_ptr<provider::Catalog> emby_catalog() const { return emby_; }
     bool active() const;
     void leave() { party_.leave(); }
     int open(const std::string&) override;
@@ -46,6 +49,7 @@ private:
     net::WebSocketClient::TransportFactory factory_;
     std::vector<Server> servers_;
     std::optional<Discovery> discovery_;
+    std::shared_ptr<provider::Catalog> emby_;
     std::shared_ptr<PlexResolver> resolver_;
     util::Lifetime life_;
     std::map<int,std::unique_ptr<Connection>> connections_;

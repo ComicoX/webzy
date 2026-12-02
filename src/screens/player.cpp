@@ -1041,39 +1041,10 @@ void PlayerScreen::menu_select(int col, int value) {
 
 // Room controls are an overlay, not a new screen: the player and Party keep ticking.
 std::vector<PlayerScreen::PartyAction> PlayerScreen::party_actions() {
-    std::vector<PartyAction> a;
-    a.push_back({"Close panel",[this]{party_panel_=false;}});
-    if(!ctx_.watch)return a;
-    auto* w=ctx_.watch.get();auto* p=&w->party();
-    a.push_back({"Leave room",[this,w]{w->leave();finish();}});
-    if(!p->room()||!p->is_host()||p->connection()!=owp::ConnState::Connected)return a;
-    auto cmd=[w](std::string e){w->error=std::move(e);};
-    a.push_back({p->room()->locked?"Unlock room":"Lock room",[p,cmd]{cmd(p->lock(!p->room()->locked));}});
-    a.push_back({p->room()->everyone_controls?"Host controls":"Shared controls",[p,cmd]{cmd(p->set_control(!p->room()->everyone_controls));}});
-    for(const auto& peer:p->room()->participants)if(peer.peer_id!=p->peer_id()){
-        a.push_back({"Transfer host: "+peer.name,[p,cmd,id=peer.peer_id]{cmd(p->transfer_host(id));}});
-        a.push_back({"Remove: "+peer.name,[p,cmd,id=peer.peer_id]{cmd(p->kick(id));}});
-    }
-    a.push_back({"End room",[p,cmd]{cmd(p->end());}});
-    return a;
+    return room_actions(ctx_,[this]{party_panel_=false;},[this]{finish();});
 }
 void PlayerScreen::draw_party_panel(IRenderer& r){
-    r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,165});
-    r.fill_round_rect({160,100,1600,880},24,theme::kPanel);
-    auto& p=ctx_.watch->party();
-    r.draw_text("Watch Together - "+p.code(),200,145,42,theme::kAccent);
-    if(p.room()){
-        int y=240;
-        for(auto& peer:p.room()->participants){
-            if(y>870)break;
-            std::string state=peer.player==owp::PlayerState::Ready?"Ready":peer.player==owp::PlayerState::Loading?"Loading":peer.player==owp::PlayerState::Buffering?"Buffering":"Idle";
-            r.draw_text(peer.name+(peer.host?" [Host]":"")+" - "+(peer.connected?state:"Disconnected"),200,y,30,theme::kText,Align::Left,710);y+=55;
-        }
-    }
-    auto a=party_actions();party_focus_=std::clamp(party_focus_,0,static_cast<int>(a.size())-1);
-    int first=std::max(0,party_focus_-7);
-    for(int i=first;i<static_cast<int>(a.size())&&i<first+8;++i){Rect rc{945,220+(i-first)*84,760,74};draw_button(r,rc,a[i].label,party_focus_==i);add_hit(rc,kPartyActionHit+i);}
-    r.draw_text("Blue / Back: close panel",200,920,26,theme::kTextDim);
+    draw_room_panel(ctx_,r,party_focus_,party_actions(),[this](Rect rc,int id){add_hit(rc,id);});
 }
 
 // ------------------------------------------------------------------ input

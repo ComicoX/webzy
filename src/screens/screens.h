@@ -30,7 +30,12 @@ using ui::AppContext;
 using ui::Key;
 
 // Emby original-file playback uses the same native/desktop engine and controls.
-std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume);
+std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume,std::string room_ref={},int64_t room_start_ms=0);
+struct RoomAction { std::string label; std::function<void()> run; };
+inline constexpr int room_action_hit=2000;
+std::vector<RoomAction> room_actions(AppContext&,std::function<void()> close,std::function<void()> leave);
+void draw_room_panel(AppContext&,ui::IRenderer&,int& focus,const std::vector<RoomAction>&,const std::function<void(ui::Rect,int)>& hit);
+
 
 // Shared text helpers for cards and lists.
 std::string item_title(const plex::MediaItem& it);
@@ -736,7 +741,7 @@ private:
     std::shared_ptr<std::atomic<bool>> publish_cancel_=std::make_shared<std::atomic<bool>>(false);
     void detach_party();
     void start_party();
-    struct PartyAction { std::string label; std::function<void()> run; };
+    using PartyAction=RoomAction;
     std::vector<PartyAction> party_actions();
     void draw_party_panel(ui::IRenderer&);
     bool party_panel_=false;

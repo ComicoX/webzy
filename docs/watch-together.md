@@ -1,6 +1,6 @@
 # Watch Together
 
-Webzy uses Open Watch Party. Everyone needs a compatible client, the same trusted relay and access to a matching movie or episode through their own Plex account.
+Webzy uses Open Watch Party. Everyone needs a compatible client, the same trusted relay and access to a matching movie or episode through their own Plex or Emby account. Plex and Emby users can share the same room and relay. Emby-only profiles are supported.
 
 ## Configure a relay
 
@@ -14,7 +14,7 @@ Only secure relay addresses are accepted; do not include credentials, query stri
 
 Open Watch Together from the drawer. Create a room and share its six-symbol code, or enter a friend's code to join. Choose a matching movie or episode through your own library. Blue/F4/W opens room controls during playback.
 
-Rooms use direct playback. Server burn-in, multipart playback, autoplay and other standalone-only features are not available. The relay receives shared media identifiers and room metadata, not Plex access tokens or authenticated playback URLs.
+Rooms use Direct Play. Cross-provider matches use shared catalog IDs (or series IDs and episode numbers) and the existing duration matching rules. Different cuts may require manual confirmation. Server burn-in, multipart playback, autoplay and other standalone-only features are not available. The relay receives shared media identifiers and room metadata, not access tokens or authenticated playback URLs.
 
 ## Source builds
 
