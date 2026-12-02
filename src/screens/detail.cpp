@@ -568,6 +568,7 @@ void DetailScreen::refresh_seasons(){
 void DetailScreen::play_selected(int64_t start,bool primary){
     if(emby_detail()){hint_="Emby playback is not available yet.";return;}
     if(!loaded_){if(tv_view_&&!error_.empty())return;if(tv_view_){pending_play_=start;pending_primary_=primary;hint_="Loading episode…";}else hint_="Still loading, try again in a moment";return;}
+    if(item_.type=="episode"&&item_.rating_key==episode_alternate_key_&&episode_alternate_&&ctx_.providers.find(episode_alternate_->scope)&&ctx_.settings.shared_content_preference!=1&&(!ctx_.watch||!ctx_.watch->active())){offer_sources(start,*episode_alternate_);return;}
     auto catalog=alternate_?ctx_.providers.find(alternate_->scope):nullptr;
     if(!catalog||catalog->scope().kind!=provider::Kind::Emby||ctx_.settings.shared_content_preference==1||(ctx_.watch&&ctx_.watch->active())){play_plex(start);return;}
     if(item_.type=="movie"){offer_sources(start,*alternate_);return;}

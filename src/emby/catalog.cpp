@@ -32,7 +32,7 @@ std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
     }
     m.added_at=created_at(text(j,"DateCreated"));m.title=text(j,"Name");m.summary=text(j,"Overview");m.content_rating=text(j,"OfficialRating");m.year=number(j,"ProductionYear");m.index=number(j,"IndexNumber");m.parent_index=number(j,"ParentIndexNumber");m.index_known=j.get("IndexNumber").is_integer();m.parent_index_known=j.get("ParentIndexNumber").is_integer();m.episode_numbers_known=m.index_known&&m.parent_index_known;
     m.parent_rating_key=text(j,"SeasonId");if(m.parent_rating_key.empty())m.parent_rating_key=text(j,"ParentId");m.parent_title=text(j,"SeasonName");m.grandparent_rating_key=text(j,"SeriesId");m.grandparent_title=text(j,"SeriesName");m.duration_ms=ticks(j,"RunTimeTicks");
-    const auto& u=j.get("UserData");m.view_offset_ms=ticks(u,"PlaybackPositionTicks");if(m.duration_ms)m.view_offset_ms=std::min(m.view_offset_ms,m.duration_ms);m.view_count=u.get("Played").as_bool()?std::max(1,number(u,"PlayCount")):0;
+    const auto& u=j.get("UserData");m.last_viewed_at=created_at(text(u,"LastPlayedDate"));m.view_offset_ms=ticks(u,"PlaybackPositionTicks");if(m.duration_ms)m.view_offset_ms=std::min(m.view_offset_ms,m.duration_ms);m.view_count=u.get("Played").as_bool()?std::max(1,number(u,"PlayCount")):0;
     m.leaf_count=number(j,"RecursiveItemCount");if(m.leaf_count&&u.get("UnplayedItemCount").is_integer())m.viewed_leaf_count=std::max(0,m.leaf_count-number(u,"UnplayedItemCount"));else if(u.get("Played").as_bool())m.viewed_leaf_count=m.leaf_count;
     if(j.get("CommunityRating").is_number())m.audience_rating=std::clamp(j.get("CommunityRating").as_double(),0.,10.);
     for(const auto& g:j.get("Genres").items())if(g.is_string()&&m.genres.size()<32)m.genres.push_back(g.as_string());
@@ -51,11 +51,10 @@ std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
 class EmbyCatalog final: public Catalog {
     net::IHttpClient& http_; plex::ClientIdentity identity_;Session session_;Scope scope_;
     std::string user_path() const{return "/Users/"+session_.user_id;}
-    template<class T> static util::Result<T> pending(){return util::Result<T>::fail("Emby feature is not available yet.");}
-    util::Result<util::Json> get(const std::string& path,const util::Params& q={},net::Cancelled cancelled={}){
+    util::Result<util::Json> get(const std::string& path,const util::Params& q={},net::Cancelled cancelled={},bool array=false){
         net::HttpRequest req;req.url=util::with_query(session_.endpoint+path,q);req.headers=artwork_headers();req.headers.emplace_back("Accept","application/json");req.follow_redirects=false;req.https_only=session_.endpoint.starts_with("https://");req.max_body_bytes=8*1024*1024;req.timeout_ms=10000;req.cancelled=std::move(cancelled);
         auto res=http_.send(req);if(!res.ok())return util::Result<util::Json>::fail(res.status==401||res.status==403?"Emby denied access. Reconnect in Settings.":res.status==0?"Cannot reach Emby.":"Emby request failed (HTTP "+std::to_string(res.status)+").",res.status);
-        auto j=util::parse_json(res.body);if(!j||!j->is_object())return util::Result<util::Json>::fail("Invalid Emby response.");return util::Result<util::Json>::ok(std::move(*j));
+        auto j=util::parse_json(res.body);if(!j||(array?!j->is_array():!j->is_object()))return util::Result<util::Json>::fail("Invalid Emby response.");return util::Result<util::Json>::ok(std::move(*j));
     }
     util::Result<Page> page(const Ref& ref,int start,int size,bool children,const util::Params& filters,net::Cancelled cancel={}){
         if(!owns(ref,children?Resource::Item:Resource::Library)||!safe_id(ref.id)||start<0||size<1||size>page_limit)return util::Result<Page>::fail("Invalid Emby library request.");
@@ -69,6 +68,23 @@ class EmbyCatalog final: public Catalog {
         for(const auto& entry:arr.items()){auto m=parse_item(entry,scope_);if(!m||!(children?(m->type=="season"||m->type=="episode"):(m->type=="movie"||m->type=="show"))||!seen.insert(m->rating_key).second)return util::Result<Page>::fail("Unexpected Emby library item.");out.items.push_back(std::move(*m));}
         if(int64_t(start)+int(out.items.size())>out.total||(out.items.empty()&&start<out.total))return util::Result<Page>::fail("Incomplete Emby page.");return util::Result<Page>::ok(std::move(out));
     }
+    util::Result<std::vector<MediaItem>> video_items(const std::string& types,int limit,util::Params extra,net::Cancelled cancel={}){
+        using R=util::Result<std::vector<MediaItem>>;
+        limit=std::clamp(limit,1,page_limit);
+        util::Params q{{"Recursive","true"},{"IncludeItemTypes",types},{"StartIndex","0"},{"Limit",std::to_string(limit)},{"Fields","Overview,Genres,ParentId,ProviderIds,DateCreated"},{"EnableUserData","true"},{"EnableImages","true"},{"ImageTypeLimit","1"}};
+        q.insert(q.end(),extra.begin(),extra.end());
+        auto j=get(user_path()+"/Items",q,cancel);if(!j)return R::fail(j.error,j.http_status);
+        const auto& arr=j->get("Items");if(!arr.is_array()||arr.size()>size_t(limit))return R::fail("Invalid Emby items response.");
+        std::vector<MediaItem> out;std::unordered_set<std::string> seen;
+        for(const auto& entry:arr.items()){
+            auto m=parse_item(entry,scope_);
+            if(!m||m->type=="season"||!seen.insert(m->rating_key).second)return R::fail("Unexpected Emby item.");
+            if((m->type=="movie"&&types.find("Movie")!=types.npos)||(m->type=="show"&&types.find("Series")!=types.npos)||(m->type=="episode"&&types.find("Episode")!=types.npos))out.push_back(std::move(*m));
+            else return R::fail("Unexpected Emby item type.");
+        }
+        return R::ok(std::move(out));
+    }
+
 public:
     EmbyCatalog(net::IHttpClient& http,const plex::ClientIdentity& id,const Session& s):http_(http),identity_(id),session_(s),scope_(s.scope()){}
     const Scope& scope()const override{return scope_;} Capabilities capabilities()const override{return 0;} const std::string& name()const override{return session_.server_name;}
@@ -97,9 +113,41 @@ public:
                 return a.index_known&&a.index<b.index;
             });return util::Result<std::vector<MediaItem>>::ok(std::move(out));}}return util::Result<std::vector<MediaItem>>::fail("Incomplete Emby children.");
     }
-    util::Result<std::vector<Hub>> home_hubs(int)override{return pending<std::vector<Hub>>();}
-    util::Result<std::vector<MediaItem>> continue_watching(int)override{return pending<std::vector<MediaItem>>();}
-    util::Result<std::vector<Hub>> search(const std::string&,int,net::Cancelled)override{return pending<std::vector<Hub>>();}
+    util::Result<std::vector<Hub>> home_hubs(int count)override{
+        using R=util::Result<std::vector<Hub>>;
+        std::vector<Hub> out;std::string error;
+        for(const auto& type:{std::string("Movie"),std::string("Series")}){
+            const bool movie=type=="Movie";
+            const int limit=std::clamp(count,1,page_limit);
+            auto latest=get(user_path()+"/Items/Latest",{{"IncludeItemTypes",movie?"Movie":"Episode"},{"Limit",std::to_string(limit)},{"GroupItems",movie?"false":"true"},{"Fields","Overview,Genres,ParentId,ProviderIds,DateCreated"},{"EnableUserData","true"},{"EnableImages","true"},{"ImageTypeLimit","1"}}, {},true);
+            util::Result<std::vector<MediaItem>> items=util::Result<std::vector<MediaItem>>::fail(latest.error,latest.http_status);
+            if(latest&&latest->size()<=size_t(limit)){
+                std::vector<MediaItem> list;std::unordered_set<std::string> seen;bool valid=true;
+                for(const auto& entry:latest->items()){
+                    auto i=parse_item(entry,scope_);
+                    if(!i||(movie?i->type!="movie":i->type=="movie")||!seen.insert(i->rating_key).second){valid=false;break;}
+                    list.push_back(std::move(*i));
+                }
+                if(valid)items=util::Result<std::vector<MediaItem>>::ok(std::move(list));
+                else items=util::Result<std::vector<MediaItem>>::fail("Invalid Emby latest items.");
+            }else if(!latest&&(latest.http_status==404||latest.http_status==400))items=video_items(type,count,{{"SortBy","DateCreated"},{"SortOrder","Descending"}});
+            if(!items){error=items.error.empty()?"Invalid Emby latest items.":items.error;continue;}
+            Hub h;h.source=scope_;h.identifier=type=="Movie"?"movie.recentlyadded":"tv.recentlyadded";h.title=type=="Movie"?"Recently Added Movies":"Recently Added TV Shows";h.items=std::move(*items);out.push_back(std::move(h));
+        }
+        return out.empty()&&!error.empty()?R::fail(error):R::ok(std::move(out));
+    }
+    util::Result<std::vector<MediaItem>> continue_watching(int count)override{
+        auto items=video_items("Movie,Episode",count,{{"Filters","IsResumable"},{"SortBy","DatePlayed"},{"SortOrder","Descending"}});
+        if(items){std::unordered_set<std::string> shows;std::erase_if(*items,[&](const auto& i){return i.view_offset_ms<=0||(i.type=="episode"&&!i.grandparent_rating_key.empty()&&!shows.insert(i.grandparent_rating_key).second);});}
+        return items;
+    }
+    util::Result<std::vector<Hub>> search(const std::string& query,int limit,net::Cancelled cancel)override{
+        using R=util::Result<std::vector<Hub>>;
+        if(query.empty())return R::ok({});
+        auto items=video_items("Movie,Series,Episode",limit,{{"SearchTerm",query}},cancel);
+        if(!items)return R::fail(items.error,items.http_status);
+        Hub h;h.title="Library";h.identifier="emby.search";h.source=scope_;h.items=std::move(*items);return R::ok({std::move(h)});
+    }
     std::string artwork_url(const Ref& ref,const std::string& path,int width,int height)const override{
         if(!owns(ref,Resource::Item)||!safe_id(ref.id)||!path.starts_with("/Items/"))return {};auto end=path.find('/',7);if(end==path.npos||!safe_id(path.substr(7,end-7)))return {};auto suffix=path.substr(end);if(suffix!="/Images/Primary"&&suffix!="/Images/Backdrop/0")return {};
         return util::with_query(session_.endpoint+path,{{"MaxWidth",std::to_string(std::clamp(width,1,1920))},{"MaxHeight",std::to_string(std::clamp(height,1,1080))}});

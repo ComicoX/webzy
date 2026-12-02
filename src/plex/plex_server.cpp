@@ -263,7 +263,7 @@ Result<std::vector<Hub>> PlexServer::home_hubs(int count) {
 }
 
 Result<std::vector<MediaItem>> PlexServer::continue_watching(int count) {
-    auto j = get_json("/hubs", {{"count", std::to_string(count)}, {"identifier", "home.continue,home.ondeck"}});
+    auto j = get_json("/hubs", {{"count", std::to_string(count)}, {"identifier", "home.continue,home.ondeck"},{"includeGuids","1"}});
     if (!j) return Result<std::vector<MediaItem>>::fail(j.error, j.http_status);
     // Like plex-web (and Plezy): one entry per show, preferring the in-progress episode.
     std::vector<MediaItem> out;

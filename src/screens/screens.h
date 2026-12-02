@@ -163,6 +163,9 @@ private:
     void load_continue();
     void load_discovery();
     void load_cloud_shelves();
+    void refresh_continue();
+    void refresh_local_shelves();
+    std::optional<provider::Ref> alternative(const plex::MediaItem& item,bool continuing) const;
     void replace_shelf_group(std::vector<plex::Hub> hubs, int group);
     bool drawer_open_=false;
     bool returning_from_settings_=false;
@@ -173,10 +176,12 @@ private:
     std::vector<Tile> tiles() const;
     void handle_error(const std::string& err, bool unauthorized);
     std::vector<plex::Library> libs_;
-    std::shared_ptr<provider::Catalog> emby_home_catalog_;
-    std::vector<plex::MediaItem> cw_;
+    std::shared_ptr<provider::Catalog> plex_home_catalog_,emby_home_catalog_;
+    std::vector<plex::MediaItem> cw_,plex_cw_,emby_cw_;
+    std::vector<plex::Hub> plex_home_,emby_home_;
+    std::map<std::string,provider::Ref> cw_alternatives_,home_alternatives_;
     bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false;
-    unsigned dvr_generation_ = 0, cw_generation_ = 0;
+    unsigned dvr_generation_ = 0, cw_generation_ = 0, home_generation_ = 0;
     void reconcile_continue_focus();
     bool glasshouse_cw_ready_=false,glasshouse_recent_ready_=false;
     std::vector<plex::MediaItem> glasshouse_recent_;
@@ -291,7 +296,7 @@ private:
 class DetailScreen final : public ui::Screen {
 public:
     DetailScreen(AppContext& c, plex::MediaItem preview,std::optional<plex::MediaItem> cloud={},std::string preferred_episode={},bool from_continue=false,std::optional<provider::Ref> alternate={}) : Screen(c), item_(std::move(preview)), kids_(1000, 0),preferred_episode_(std::move(preferred_episode)) {
-        alternate_=std::move(alternate);from_continue_=from_continue;if(from_continue_){continue_key_=item_.rating_key;continue_series_key_=item_.grandparent_rating_key;}
+        if(item_.type=="episode"&&alternate){episode_alternate_=std::move(alternate);episode_alternate_key_=item_.rating_key;}else alternate_=std::move(alternate);from_continue_=from_continue;if(from_continue_){continue_key_=item_.rating_key;continue_series_key_=item_.grandparent_rating_key;}
         if(cloud){cloud_key_=cloud->rating_key;watchlist_known_=cloud->watchlist_known;watchlisted_=cloud->watchlisted;}
     }
     DetailScreen(AppContext& c, plex::Person person):Screen(c),kids_(1000,0),person_(std::move(person)){}
@@ -351,7 +356,8 @@ private:
     void play_plex(int64_t start);
     void offer_sources(int64_t start,const provider::Ref& alternate);
     void choose_source(int value);
-    std::optional<provider::Ref> alternate_,play_alternate_;
+    std::optional<provider::Ref> alternate_,play_alternate_,episode_alternate_;
+    std::string episode_alternate_key_;
     std::shared_ptr<provider::Catalog> play_catalog_;
     int64_t source_start_=0;
     bool source_checking_=false;
@@ -848,9 +854,11 @@ private:
     void merge_results();
     bool keyboard_visible() const {return !ctx_.set_desktop_fullscreen || ctx_.settings.desktop_onscreen_keyboard;}
     std::shared_ptr<std::atomic_bool> search_cancel_;
-    std::vector<plex::MediaItem> local_,cloud_;
+    std::vector<plex::MediaItem> local_,emby_,cloud_;
+    std::map<std::string,provider::Ref> alternatives_;
+    std::shared_ptr<provider::Catalog> plex_search_,emby_search_;
     std::vector<bool> remote_;
-    bool local_pending_=false,cloud_pending_=false;
+    bool local_pending_=false,emby_pending_=false,cloud_pending_=false;
     std::string query_;
     std::vector<plex::MediaItem> results_;
     bool in_results_ = false, searching_ = false;

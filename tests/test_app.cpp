@@ -1439,6 +1439,40 @@ void test_emby_library(){
     mc.providers.disconnect(provider::Kind::Emby);
     CHECK(!mc.catalog(provider::Kind::Emby),"unmatched profile has no Emby connection");
 }
+void test_unified_provider_home_search(){
+    const auto s=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    auto fixture=[](Rig& t){
+        emby_fixture(t);emby_library_fixture(t);
+        t.http.on("GET","Items/Latest?IncludeItemTypes=Movie",200,R"([{"Id":"recent-e","Type":"Movie","Name":"Emby Recent","ProviderIds":{"Imdb":"tt222"}},{"Id":"recent-only","Type":"Movie","Name":"New Emby Movie"}])");
+        t.http.on("GET","Items/Latest?IncludeItemTypes=Episode",200,R"([{"Id":"200","Type":"Series","Name":"Emby Show"}])");
+        t.http.on("GET","Filters=IsResumable",200,R"({"Items":[{"Id":"shared-e","Type":"Movie","Name":"Emby Alpha","ProviderIds":{"Imdb":"tt123"},"RunTimeTicks":60000000000,"UserData":{"PlaybackPositionTicks":1200000000,"LastPlayedDate":"2025-01-02T00:00:00Z"}},{"Id":"101","Type":"Movie","Name":"Only Emby Resume","UserData":{"PlaybackPositionTicks":500000000}}],"TotalRecordCount":2})");
+        t.http.on("GET","SearchTerm=alp",200,R"({"Items":[{"Id":"shared-e","Type":"Movie","Name":"Emby Alpha","ProviderIds":{"Imdb":"tt123"}},{"Id":"101","Type":"Movie","Name":"Only Emby Result","ProviderIds":{"Tmdb":"555"}}],"TotalRecordCount":2})");
+        t.http.on("GET","/hubs?",200,R"({"MediaContainer":{"Hub":[{"title":"Continue Watching","hubIdentifier":"home.continue","Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha","viewOffset":120000,"duration":6000000,"lastViewedAt":1736000000,"Guid":[{"id":"imdb://tt123"}]}]}]}})");
+        t.http.on("GET","/hubs/promoted",200,R"({"MediaContainer":{"Hub":[{"title":"Recently Added Movies","hubIdentifier":"movie.recentlyadded","Metadata":[{"ratingKey":"103","type":"movie","title":"Plex Recent","Guid":[{"id":"imdb://tt222"}]}]}]}})");
+        t.http.on("GET","/hubs/search",200,R"({"MediaContainer":{"Hub":[{"title":"Movies","hubIdentifier":"movie","Metadata":[{"ratingKey":"101","type":"movie","title":"Alpha","Guid":[{"id":"imdb://tt123"}]}]}]}})");
+        t.http.on("GET","discover.provider.plex.tv/library/search",200,R"({"MediaContainer":{"SearchResults":[{"SearchResult":[{"Metadata":{"ratingKey":"cloud-alpha","type":"movie","title":"Cloud Alpha","Guid":[{"id":"imdb://tt123"}]}},{"Metadata":{"ratingKey":"cloud-emby","type":"movie","title":"Cloud Emby","Guid":[{"id":"tmdb://555"}]}},{"Metadata":{"ratingKey":"cloud-only","type":"movie","title":"Cloud Only"}}]}]}})");
+    };
+    Rig mixed;fixture(mixed);mixed.sign_in();auto& c=mixed.app->context();c.settings.home_rows=3;
+    c.emby_profiles.put(s);c.emby_profiles.links[emby::plex_profile_key(c.auth,c.auth.profile_uuid)]=s.scope().key();CHECK(c.bind_emby(s),"bind Emby for unified home");
+    for(int i=0;i<5;++i)mixed.tick();mixed.frame();
+    CHECK(mixed.shows("Continue Watching")&&mixed.shows("Alpha")&&mixed.shows("Only Emby Resume")&&!mixed.shows("Emby Alpha"),"unified continue watching uses Plex primary and retains scoped ID collision");
+    CHECK(mixed.shows("Recently Added Movies")&&mixed.shows("Plex Recent")&&mixed.shows("New Emby Movie")&&!mixed.shows("Emby Recent"),"unified recent movies merge shared external ID");
+    CHECK(mixed.shows("Recently Added TV Shows")&&mixed.shows("Emby Show"),"grouped latest TV shelf");
+    mixed.key(Key::Right);mixed.key(Key::Ok);mixed.tick();mixed.key(Key::Ok);mixed.tick();CHECK(mixed.shows("Play from"),"Home shared title offers source selection");
+    mixed.key(Key::Back);mixed.key(Key::Back);mixed.tick();
+    c.set_desktop_fullscreen=[](bool){return true;};c.settings.desktop_onscreen_keyboard=false;
+    c.nav.push(std::make_unique<screens::SearchScreen>(c));mixed.tick();mixed.app->top()->on_text("alp");mixed.tick(700);mixed.tick();
+    CHECK(mixed.shows("Alpha")&&mixed.shows("Only Emby Result")&&mixed.shows("Cloud Only")&&!mixed.shows("Emby Alpha")&&!mixed.shows("Cloud Alpha")&&!mixed.shows("Cloud Emby"),"search combines local providers and deduplicates Discover");
+    mixed.key(Key::Ok);mixed.tick();mixed.key(Key::Ok);mixed.tick();CHECK(mixed.shows("Play from"),"search shared title offers source selection");
+    mixed.key(Key::Back);mixed.key(Key::Back);mixed.tick();
+    c.providers.disconnect(provider::Kind::Emby);mixed.frame();mixed.tick(700);mixed.tick();CHECK(!mixed.shows("Only Emby Result")&&mixed.shows("Alpha"),"disconnect clears Emby search results");
+    mixed.key(Key::Back);mixed.tick();CHECK(!mixed.shows("Only Emby Resume")&&!mixed.shows("New Emby Movie"),"disconnect clears Emby home results");
+    Rig only;fixture(only);auto& ec=only.app->context();ec.settings.home_rows=3;ec.emby_profiles.put(s,true);ec.emby_profiles.standalone_selected=s.scope().key();ec.emby_profiles.save(only.storage);only.app->start();for(int i=0;i<8;++i)only.tick();
+    CHECK(only.shows("Continue Watching")&&only.shows("Emby Alpha")&&only.shows("New Emby Movie")&&only.shows("Emby Show"),"Emby-only Home has real resume and latest shelves");
+    open_home_destination(only,"Search");only.app->top()->on_text("alp");only.tick(700);only.tick();CHECK(only.shows("Emby Alpha")&&only.shows("Only Emby Result")&&!only.shows("Cloud Only")&&only.http.count("/hubs/search")==0,"Emby-only search without Plex");
+    for(const auto& req:only.http.log)if(req.url.find("SearchTerm=alp")!=std::string::npos)CHECK(FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects&&req.https_only&&req.url.find("emby-token")==std::string::npos,"Emby search authenticated only in headers");
+    mixed.http.fail("SearchTerm=alp");CHECK(c.bind_emby(s),"rebind Emby");c.nav.push(std::make_unique<screens::SearchScreen>(c));mixed.tick();mixed.app->top()->on_text("alp");mixed.tick(700);mixed.tick();CHECK(mixed.shows("Alpha")&&mixed.shows_part("Some sources unavailable"),"failed Emby search preserves Plex results");
+}
 void test_emby_authentication(){
     CHECK(emby::normalize_address("http://192.168.1.10:8096/")==std::optional<std::string>("http://192.168.1.10:8096/emby"),"Emby LAN URL normalized");
     CHECK(emby::normalize_address("https://example.com/media/emby/")==std::optional<std::string>("https://example.com/media/emby"),"Emby reverse proxy URL normalized");
@@ -3048,6 +3082,7 @@ void test_threaded_home() {
 void run_app_tests() {
     test_emby_authentication();
     test_emby_library();
+    test_unified_provider_home_search();
     test_emby_setup_and_connection_policy();
     test_emby_profile_matching();
     test_emby_name_matching();
