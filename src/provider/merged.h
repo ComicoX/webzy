@@ -88,7 +88,8 @@ inline MergedLibrary load_merged_library(const std::shared_ptr<Catalog>& plex,co
                 offset+=int(page->items.size());if(offset>=page->total)break;
             }
         }
-        if(failed)incomplete();return items;
+        if(failed)incomplete();
+        return items;
     };
     auto p=collect(plex),e=collect(emby);
     auto result=merge_libraries(std::move(p),std::move(e));result.warning=std::move(warning);return result;
@@ -115,7 +116,8 @@ inline util::Result<std::optional<Ref>> matching_episode(Catalog& catalog,const 
         if(e.type!="episode"||!e.episode_numbers_known||e.index!=episode.index||e.parent_index!=episode.parent_index||!catalog.owns(e.ref(),Resource::Item)||e.grandparent_rating_key!=show.id)return true;
         auto a=external_ids(episode),b=external_ids(e);
         for(const auto& x:a)for(const auto& y:b)if(x.substr(0,x.find("://"))==y.substr(0,y.find("://"))&&x!=y)return true;
-        if(match)return false;match=e.ref();return true;
+        if(match)return false;
+        match=e.ref();return true;
     };
     std::optional<Ref> season;
     for(const auto& s:*seasons){

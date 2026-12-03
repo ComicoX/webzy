@@ -1,5 +1,6 @@
 #include "preview_fixture.h"
 // End-to-end flows: the real App, real screens, real Plex client; fake network and renderer.
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -13,6 +14,7 @@
 #include "plex/media_versions.h"
 #include "plex/preplay_tracks.h"
 #include "platform/desktop_instance.h"
+#include "platform/internal_containers.h"
 #include "screens/screens.h"
 #include "check.h"
 #include "fake_http.h"
@@ -118,6 +120,20 @@ struct OtherCatalog : provider::Catalog {
     util::Result<std::vector<provider::Hub>> search(const std::string&,int,net::Cancelled)override{return util::Result<std::vector<provider::Hub>>::ok({});}
     std::string artwork_url(const provider::Ref&,const std::string&,int,int)const override{return {};}
 };
+void test_episode_subtitle_format() {
+    plex::MediaItem episode;
+    episode.type = "episode";
+    episode.parent_index = 2;
+    episode.index = 5;
+    episode.title = "Episode Title";
+    CHECK(screens::item_subtitle(episode) == "S2E5  Episode Title", "episode subtitle preserves season, episode and title");
+    episode.parent_index = 0;
+    episode.index = 12;
+    episode.title.clear();
+    episode.index_known = true;
+    CHECK(screens::item_subtitle(episode) == "S0E12  Episode 12", "special episode subtitle preserves fallback title");
+}
+
 void test_provider_isolation(){
     Rig t;t.sign_in();auto& c=t.app->context();auto plex=c.catalog();
     CHECK(plex&&plex->scope().valid()&&plex->scope()==c.auth.scope(),"Plex catalog bound to saved account/server");if(!plex)return;
@@ -370,10 +386,12 @@ void test_show_resume_selection(){
     CHECK(t.http.count("/:/scrobble")==before+1&&t.http.count("key=820")>=1,"confirming season marks season by its own rating key");
     t.http.on("PUT","/:/rate",200,"");
     t.key(Key::Right);t.key(Key::Ok);t.key(Key::Ok);CHECK(t.shows("Your rating — show"),"overview offers series rating separately from season watched action");
-    for(int i=0;i<6;++i)t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    for(int i=0;i<6;++i)t.key(Key::Right);
+    t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.http.count("key=800&rating=7")==1,"series rating targets exact show key");
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Your rating — season"),"selected season has its own rating action");
-    for(int i=0;i<5;++i)t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    for(int i=0;i<5;++i)t.key(Key::Right);
+    t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.http.count("key=820&rating=6")==1,"season rating targets highlighted season key");
     t.key(Key::Down);t.key(Key::Ok);t.tick();t.tick();t.tick();
     CHECK(t.shows("Season 2")&&t.shows("E2  Started episode"),"entering preferred season opens top tabs and episode cards");
@@ -383,7 +401,8 @@ void test_show_resume_selection(){
     t.key(Key::Back);t.key(Key::Right);
     CHECK(t.shows("More")&&!t.shows("Mark season watched"),"episode browser adds rating without adding a season watched action");
     t.key(Key::Ok);t.key(Key::Ok);CHECK(t.shows("Your rating — episode"),"episode rating picker is available");
-    for(int i=0;i<8;++i)t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    for(int i=0;i<8;++i)t.key(Key::Right);
+    t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.http.count("key=822&rating=9")==1,"episode rating targets selected episode key");
     t.key(Key::Left);CHECK(t.shows("Mark episode watched")&&!t.shows("Mark season watched"),"watched action remains episode-only");
     t.key(Key::Ok);CHECK(t.shows("Are you sure you want to mark this episode as watched?"),"watched action still confirms episode type");t.key(Key::Back);
@@ -593,7 +612,8 @@ void test_cinema_experience(){
         Rig t;setup(t);auto& c=t.app->context();auto with_extra=movie;with_extra.pop_back();with_extra+=",\"Extras\":{\"Metadata\":["+trailer+"]}}";
         t.http.on("GET","/library/metadata/8800?",200,page(with_extra));
         c.nav.push(std::make_unique<screens::DetailScreen>(c,item));settle(t);
-        for(int i=0;i<3;++i)t.key(Key::Right);t.key(Key::Ok);
+        for(int i=0;i<3;++i)t.key(Key::Right);
+        t.key(Key::Ok);
         CHECK(t.shows("More actions")&&t.shows("Watch Trailer"),"manual Watch Trailer is in More for movie with advertised trailer");
         t.key(Key::Down);t.key(Key::Ok);settle(t);
         CHECK(t.player.last_url.find("/services/iva/assets/8810/")!=std::string::npos&&t.http.count("/playQueues")==0&&!t.shows("Skip to movie"),"manual trailer plays alone with cinema disabled");
@@ -662,7 +682,8 @@ void test_episode_queue_and_autoplay(){
     }
     {
         Rig t;t.sign_in();auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
-        for(int i=0;i<8;++i)t.key(Key::Down);CHECK(t.shows("Autoplay next episode"),"autoplay toggle in Playback settings");t.key(Key::Ok);
+        for(int i=0;i<8;++i)t.key(Key::Down);
+        CHECK(t.shows("Autoplay next episode"),"autoplay toggle in Playback settings");t.key(Key::Ok);
         CHECK(!t.app->context().stored_settings().autoplay_next,"autoplay toggle persists");t.key(Key::Down);t.key(Key::Ok);
         CHECK(t.shows("Instant")&&t.shows("5 seconds")&&t.shows("10 seconds")&&t.shows("15 seconds")&&t.shows("30 seconds"),"all countdown options exposed");
         t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(t.app->context().stored_settings().autoplay_countdown==30,"countdown persists selection");
@@ -679,7 +700,8 @@ void test_collection_playlist_visibility(){
     for(int i=0;i<20;++i)t.key(Key::Down);
     t.key(Key::Ok);CHECK(t.shows("Settings"),"settings accessible with both navigation entries hidden");
     t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
-    for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);
+    for(int i=0;i<3;++i)t.key(Key::Down);
+    t.key(Key::Ok);
     CHECK(c.settings.show_collections&&!c.settings.show_playlists,"remote enables collections independently");
     t.frame();const int enable_y=t.r.text_y("Show Playlists");
     if(enable_y>=0)t.app->on_pointer_click(700,enable_y+10);
@@ -701,7 +723,8 @@ void test_collection_playlist_visibility(){
     CHECK(t.shows("Settings")&&!t.shows("Playlists"),"hidden playlist absent from drawer");
     t.key(Key::Ok);CHECK(t.shows("Video quality"),"drawer keeps Settings focused after visibility changes");
     t.key(Key::Back);t.key(Key::Ok);for(int i=0;i<20;++i)t.key(Key::Up);
-    for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+    for(int i=0;i<3;++i)t.key(Key::Down);
+    t.key(Key::Ok);t.tick();
     CHECK(t.shows("Filters / sort")&&!t.shows("Collections"),"hidden collections leaves normal library filters");
     t.frame();t.app->on_pointer_click(1100,125);t.tick();
     CHECK(t.shows("Filters / sort")&&!t.shows("Collections"),"hidden collection control has no pointer hit");
@@ -709,13 +732,16 @@ void test_collection_playlist_visibility(){
     CHECK(t.shows("Sort")&&t.http.count("/library/sections/1/collections")==0,"remote cannot focus hidden collections; filters still open");
     t.key(Key::Back);t.key(Key::Back);t.key(Key::Ok);for(int i=0;i<20;++i)t.key(Key::Down);t.key(Key::Ok);
     t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
-    for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);
+    for(int i=0;i<4;++i)t.key(Key::Down);
+    t.key(Key::Ok);
     CHECK(!c.settings.show_collections&&c.settings.show_playlists,"restore playlists independently");
     t.key(Key::Up);t.key(Key::Ok);
     saved=t.app->context().stored_settings();
     CHECK(saved.show_collections&&saved.show_playlists,"restore both visibility settings");
     t.key(Key::Back);t.key(Key::Ok);CHECK(t.shows("Playlists"),"playlist entry returns without restart");
-    for(int i=0;i<20;++i)t.key(Key::Up);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();
+    for(int i=0;i<20;++i)t.key(Key::Up);
+    for(int i=0;i<3;++i)t.key(Key::Down);
+    t.key(Key::Ok);t.tick();
     CHECK(t.shows("Collections"),"collection button returns without restart");
 }
 
@@ -1301,7 +1327,8 @@ void test_advanced_library_filters() {
     t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows("2 active filters")&&t.http.count("unwatched=1")==0&&t.http.count("genre=57")==0,"draft combines categories without changing library requests");
     t.frame();const int year_y=t.r.text_y("Release year");CHECK(year_y>=0,"release year category visible");
-    if(year_y>=0)t.app->on_pointer_click(350,year_y+8);t.tick();
+    if(year_y>=0)t.app->on_pointer_click(350,year_y+8);
+    t.tick();
     CHECK(t.shows("2024"),"server year choice loaded");
     t.frame();const int value_y=t.r.text_y("2024");if(value_y>=0)t.app->on_pointer_click(1100,value_y+8);t.tick();
     CHECK(t.shows("3 active filters"),"pointer adds third filter");
@@ -1405,7 +1432,8 @@ void emby_library_fixture(Rig& t){
 void open_home_destination(Rig& t,const std::string& title){
     t.frame();t.app->on_pointer_click(100,65);t.tick();t.frame();
     const int y=t.r.text_y(title);CHECK(y>=0,"home destination exists: "+title);
-    if(y>=0)t.app->on_pointer_click(120,y+8);t.tick();t.tick();
+    if(y>=0)t.app->on_pointer_click(120,y+8);
+    t.tick();t.tick();
 }
 void open_emby_account(Rig& t){
     open_home_destination(t,"Settings");t.frame();t.app->on_pointer_click(200,710);t.tick();t.frame();
@@ -1624,7 +1652,8 @@ void test_unified_provider_home_search(){
     };
     Rig mixed;fixture(mixed);mixed.sign_in();auto& c=mixed.app->context();c.settings.home_rows=3;
     c.emby_profiles.put(s);c.emby_profiles.links[emby::plex_profile_key(c.auth,c.auth.profile_uuid)]=s.scope().key();CHECK(c.bind_emby(s),"bind Emby for unified home");
-    for(int i=0;i<5;++i)mixed.tick();mixed.frame();
+    for(int i=0;i<5;++i)mixed.tick();
+    mixed.frame();
     CHECK(mixed.shows("Continue Watching")&&mixed.shows("Alpha")&&mixed.shows("Only Emby Resume")&&!mixed.shows("Emby Alpha"),"unified continue watching uses Plex primary and retains scoped ID collision");
     CHECK(mixed.shows("Recently Added Movies")&&mixed.shows("Plex Recent")&&mixed.shows("New Emby Movie")&&!mixed.shows("Emby Recent"),"unified recent movies merge shared external ID");
     CHECK(mixed.shows("Recently Added TV Shows")&&mixed.shows("Emby Show"),"grouped latest TV shelf");
@@ -1672,7 +1701,8 @@ void test_emby_authentication(){
     CHECK(login,"Emby authentication independent of Plex");
     if(login){ctx.emby_profiles.put(*login);ctx.emby_profiles.links[emby::plex_profile_key(ctx.auth,ctx.auth.profile_uuid)]=login->scope().key();ctx.emby_profiles.save(both.storage);CHECK(ctx.bind_emby(*login),"matched providers independently connected");}
     auto saved_profiles=ctx.emby_profiles;ctx.sign_out_plex();CHECK(!ctx.server&&!ctx.catalog(provider::Kind::Emby)&&!emby::Profiles::load(both.storage,ctx.auth).entries.empty(),"Plex signout preserves stored Emby credentials but ends matched access");
-    if(plex_auth)both.storage.write("auth.json",*plex_auth);saved_profiles.save(both.storage);both.app.reset();both.app=std::make_unique<app::App>(both.exec,both.http,both.r,both.storage,both.player,plex::ClientIdentity{});both.app->start();for(int i=0;i<5;++i)both.tick();auto& restored=both.app->context();CHECK(restored.server&&restored.catalog(provider::Kind::Emby),"both matched providers restored simultaneously");
+    if(plex_auth)both.storage.write("auth.json",*plex_auth);
+    saved_profiles.save(both.storage);both.app.reset();both.app=std::make_unique<app::App>(both.exec,both.http,both.r,both.storage,both.player,plex::ClientIdentity{});both.app->start();for(int i=0;i<5;++i)both.tick();auto& restored=both.app->context();CHECK(restored.server&&restored.catalog(provider::Kind::Emby),"both matched providers restored simultaneously");
     both.http.on("GET","/home/users",200,R"({"users":[]})");restored.nav.push(std::make_unique<screens::SettingsScreen>(restored));both.tick();both.key(Key::Left);for(int i=0;i<5;++i)both.key(Key::Down);both.key(Key::Right);for(int i=0;i<6;++i)both.key(Key::Down);CHECK(both.shows("Emby account"),"Emby account available in Settings");both.key(Key::Ok);both.tick();CHECK(both.shows("Profile management"),"settings opens profile matching");for(int i=0;i<3;++i)both.key(Key::Down);both.key(Key::Ok);CHECK(both.shows("Emby test"),"saved Emby account accessible");both.key(Key::Down);both.key(Key::Ok);both.key(Key::Right);both.key(Key::Ok);both.tick();CHECK(restored.server&&restored.auth.token==app::load_auth(both.storage).token&&!restored.catalog(provider::Kind::Emby),"Emby signout preserves Plex session");
     // Failed login, redirects and expired saved credentials.
     both.http.on("POST","AuthenticateByName",401,"");CHECK(!emby::authenticate(both.http,restored.identity,"https://emby.example.com","Viewer","bad"),"invalid credentials rejected");
@@ -1750,11 +1780,13 @@ void test_emby_name_matching(){
     t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);t.key(Key::Green);t.tick();saved=emby::Profiles::load(t.storage,c.auth);
     CHECK(saved.links.contains(admin)&&saved.links.at(admin).empty()&&!c.catalog(provider::Kind::Emby),"explicit Plex-only choice persists");
     c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();CHECK(!t.shows("Suggested match"),"saved Plex-only choice never silently rematched");
-    for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Ok);
+    for(int i=0;i<6;++i)t.key(Key::Down);
+    t.key(Key::Ok);
     CHECK(t.shows("Suggested match")&&!c.catalog(provider::Kind::Emby),"explicit Auto-match reconsiders Plex-only choice without granting access");
     t.key(Key::Back);CHECK(c.emby_profiles.links.at(admin).empty(),"cancel Auto-match preserves saved choice");
     c.nav.push(std::make_unique<screens::ProfileMatchScreen>(c,false));t.tick();t.tick();
-    for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);t.tick();
+    for(int i=0;i<6;++i)t.key(Key::Down);
+    t.key(Key::Ok);t.key(Key::Green);t.tick();
     CHECK(c.emby_profiles.linked(admin)==a.scope().key()&&c.emby_profiles.linked(kid).empty(),"confirmed Auto-match restores unique link only");
     // A real initial dual-provider login with differently cased server names,
     // including the stale mapping left by a previous Plex login.
@@ -1767,7 +1799,8 @@ void test_emby_name_matching(){
     auto edit=[&](const std::string& value){dual.key(Key::Ok);dual.app->top()->on_text(value);dual.key(Key::Green);};
     edit("https://emby.example.com");dual.key(Key::Down);edit("COSMIN");dual.key(Key::Down);edit("pw");
     dual.http.on("GET","/pins/777",200,R"({"id":777,"authToken":"tok-xyz"})");dual.tick(2000);dual.tick();
-    for(int i=0;i<3;++i)dual.key(Key::Down);dual.key(Key::Ok);dual.tick();dual.key(Key::Ok);dual.tick();dual.tick();
+    for(int i=0;i<3;++i)dual.key(Key::Down);
+    dual.key(Key::Ok);dual.tick();dual.key(Key::Ok);dual.tick();dual.tick();
     CHECK(dual.shows("Profile management")&&dual.shows("Suggested match")&&!dc.catalog(provider::Kind::Emby),"fresh dual login suggests same profile name in different case despite old mapping");
     dual.key(Key::Green);dual.tick();
     CHECK(dc.emby_profiles.linked(emby::plex_profile_key(dc.auth,"u-admin"))==initial_user.scope().key(),"initial matching saves exact case-insensitive suggestion");
@@ -1786,7 +1819,8 @@ void test_emby_only_profiles_and_migration(){
     emby::Profiles profiles;profiles.put(a,true);profiles.put(b,true);profiles.standalone_selected=a.scope().key();profiles.save(t.storage);
     t.app.reset();t.app=std::make_unique<app::App>(t.exec,t.http,t.r,t.storage,t.player,plex::ClientIdentity{});t.app->start();for(int i=0;i<3;++i)t.tick();
     auto& c=t.app->context();CHECK(c.catalog(provider::Kind::Emby)&&c.auth.token.empty()&&dynamic_cast<screens::HomeScreen*>(t.app->top()),"Emby-only setup opens shared home");open_emby_account(t);CHECK(t.shows("Emby profiles"),"Emby-only setup has its own profile management");
-    for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);t.tick();CHECK(t.shows("Emby profiles")&&t.shows("Guest")&&t.shows("Emby test"),"Emby-only users can be managed without Plex");
+    for(int i=0;i<4;++i)t.key(Key::Down);
+    t.key(Key::Ok);t.tick();CHECK(t.shows("Emby profiles")&&t.shows("Guest")&&t.shows("Emby test"),"Emby-only users can be managed without Plex");
     t.key(Key::Green);t.tick();CHECK(t.shows("Who's watching?")&&t.shows("Guest"),"Emby-only picker lists multiple users");t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<3;++i)t.tick();
     CHECK(c.catalog(provider::Kind::Emby)&&c.catalog(provider::Kind::Emby)->scope()==b.scope()&&c.auth.token.empty()&&!c.server&&t.http.count("/api/v2/pins")==0,"switching standalone Emby users never authenticates Plex");
     app::MemoryStorage legacy;legacy.write("emby-auth.json",R"({"endpoint":"https://emby.example.com/emby","serverId":"emby-srv","serverName":"Emby test","userId":"emby-user","userName":"Viewer","token":"emby-token"})");
@@ -1822,7 +1856,8 @@ void test_emby_setup_and_connection_policy(){
     auto saved=emby::Profiles::load(t.storage,c.auth);CHECK(saved.selected(c.auth)&&saved.selected(c.auth)->session.endpoint=="https://192.168.1.10:8096/emby","scheme-free address saves verified HTTPS endpoint");
     Rig multi;emby_fixture(multi);multi.app->context().emby_discovery=[] {return std::vector<emby::LanServer>{{"192.168.1.10:8096/emby","first","First"},{"192.168.1.11:8096/emby","second","Second"}};};
     multi.app->start();multi.tick();CHECK(multi.shows("Address or hostname")&&multi.shows("Local servers (2)"),"multiple LAN servers require selection");
-    for(int i=0;i<4;++i)multi.key(Key::Down);multi.key(Key::Ok);CHECK(multi.shows("Local Emby servers"),"LAN chooser opens");multi.key(Key::Down);multi.key(Key::Ok);CHECK(multi.shows("192.168.1.11:8096/emby"),"remote selects exact local server");
+    for(int i=0;i<4;++i)multi.key(Key::Down);
+    multi.key(Key::Ok);CHECK(multi.shows("Local Emby servers"),"LAN chooser opens");multi.key(Key::Down);multi.key(Key::Ok);CHECK(multi.shows("192.168.1.11:8096/emby"),"remote selects exact local server");
     // The setup checkbox is reachable by remote and writes the same setting as Account.
     multi.key(Key::Down);multi.key(Key::Down);multi.key(Key::Down);multi.key(Key::Ok);
     CHECK(multi.app->context().settings.emby_allow_insecure&&app::load_settings(multi.storage).emby_allow_insecure,"setup checkbox enables and persists HTTP permission");
@@ -1845,7 +1880,8 @@ void test_emby_setup_and_connection_policy(){
     Rig settings;emby_fixture(settings);settings.sign_in();auto& sc=settings.app->context();
     sc.set_desktop_fullscreen=[](bool){return true;};sc.settings.desktop_onscreen_keyboard=false;
     sc.nav.push(std::make_unique<screens::SettingsScreen>(sc));settings.tick();settings.key(Key::Left);for(int i=0;i<5;++i)settings.key(Key::Down);settings.key(Key::Right);
-    for(int i=0;i<7;++i)settings.key(Key::Down);CHECK(settings.shows("Allow insecure connections"),"HTTP permission accessible in Settings Account");settings.key(Key::Ok);CHECK(sc.settings.emby_allow_insecure&&app::load_settings(settings.storage).emby_allow_insecure,"Settings toggles same Emby HTTP permission");
+    for(int i=0;i<7;++i)settings.key(Key::Down);
+    CHECK(settings.shows("Allow insecure connections"),"HTTP permission accessible in Settings Account");settings.key(Key::Ok);CHECK(sc.settings.emby_allow_insecure&&app::load_settings(settings.storage).emby_allow_insecure,"Settings toggles same Emby HTTP permission");
     settings.http.on("GET","/home/users",200,R"({"users":[]})");settings.key(Key::Up);settings.key(Key::Ok);settings.tick();CHECK(settings.shows("Emby account"),"Settings Emby login remains available");settings.key(Key::Ok);CHECK(settings.app->top()->wants_text_input()&&settings.shows("Done")&&!settings.shows("Symbols"),"Settings login respects desktop virtual keyboard preference");
     Rig wrong;emby_fixture(wrong);auto& wc=wrong.app->context();
     CHECK(!emby::authenticate(wrong.http,wc.identity,"192.168.1.10:8096","Viewer","pw",true,"wrong-id")&&wrong.http.count("AuthenticateByName")==0,"discovered identity checked before password transmission");
@@ -2230,7 +2266,8 @@ void test_preplay_tracks(){
     t.player.track_list={{7,"audio","English","eng","aac",2,true,false,false,"",1},{8,"audio","Romanian","rum","ac3",6,false,false,false,"",2},{9,"sub","English","eng","srt",0,true,false,false,"",3}};
     plex::MediaItem preview;preview.type="movie";preview.rating_key="993";
     c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));for(int i=0;i<5;++i)t.tick();
-    for(int i=0;i<4;++i)t.key(Key::Right);t.key(Key::Ok);
+    for(int i=0;i<4;++i)t.key(Key::Right);
+    t.key(Key::Ok);
     CHECK(t.shows("More actions")&&t.shows("Audio")&&t.shows("Subtitles"),"preplay track choices in More for default version of multi-version movie");
     t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows_part("Romanian")&&!t.shows_part("German"),"track menu lists only the selected version");
     t.key(Key::Down);t.key(Key::Back);CHECK(t.http.count("audioStreamID=42")==0,"preplay Back cancels without writing");
@@ -2272,11 +2309,13 @@ void test_movie_versions(){
     plex::MediaItem preview;preview.type="movie";preview.rating_key="901";preview.title="Versioned movie";
     auto& c=t.app->context();c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));t.tick();t.tick();
     CHECK(t.shows_part("Extended Edition")&&t.shows("Version"),"movie details shows edition and version selector");
-    for(int i=0;i<3;++i)t.key(Key::Right);t.key(Key::Ok);
+    for(int i=0;i<3;++i)t.key(Key::Right);
+    t.key(Key::Ok);
     CHECK(t.shows("Movie version"),"remote opens version selector");t.key(Key::Down);t.key(Key::Back);
     CHECK(t.shows_part("Version 1"),"Back cancels version choice");t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"remote selects second movie version");
-    for(int i=0;i<3;++i)t.key(Key::Left);t.key(Key::Ok);t.tick();t.tick();t.tick();
+    for(int i=0;i<3;++i)t.key(Key::Left);
+    t.key(Key::Ok);t.tick();t.tick();t.tick();
     CHECK(t.player.last_url.find("/library/parts/22/file")!=std::string::npos&&t.player.position_ms()==12000,"chosen movie version starts exact file at resume offset");
     t.key(Key::Back);t.tick();t.tick();CHECK(t.shows_part("Version 2"),"selected version retained after returning to details");
     CHECK(!app::PreferredVersions::choice(t.storage,c.auth,preview).empty(),"explicit version persisted");
@@ -2331,7 +2370,8 @@ void test_episode_versions(){
     plex::MediaItem preview;preview.type="episode";preview.rating_key="901";preview.grandparent_rating_key="900";
     c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));for(int i=0;i<5;++i)t.tick();
     CHECK(t.shows("Episodes")&&t.shows("Version")&&t.shows_part("Version 1"),"episode browser exposes versions for the selected episode");
-    for(int i=0;i<3;++i)t.key(Key::Right);t.key(Key::Ok);
+    for(int i=0;i<3;++i)t.key(Key::Right);
+    t.key(Key::Ok);
     CHECK(t.shows("Episode version"),"remote opens episode version list");
     t.key(Key::Down);t.key(Key::Back);CHECK(t.shows_part("Version 1"),"cancel leaves episode version unchanged");
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);
@@ -2479,7 +2519,8 @@ void test_live_tv_flow() {
     CHECK(t.r.last_video.x==1392&&t.r.last_video.y==24&&t.r.last_video.w==448&&t.r.last_video.h==252,"actual desktop frame draws into top-right preview");
     CHECK(t.http.count("/tune")==guide_tunes&&t.http.count("state=stopped")==guide_stopped,"guide preview reuses the existing tuner");
     t.key(Key::Green);CHECK(t.shows("Guide filters"),"filters are accessible in the in-player guide");
-    for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);
+    for(int i=0;i<3;++i)t.key(Key::Down);
+    t.key(Key::Ok);
     CHECK(t.shows("Filters: Movies")&&t.shows("Late Film")&&!t.shows("Show X"),"in-player guide filters the airings without retuning");
     CHECK(t.http.count("/tune")==guide_tunes&&t.http.count("state=stopped")==guide_stopped,"changing filter leaves live tuner alone");
     t.key(Key::Back);CHECK(t.player.state()==webzy::PlaybackState::Playing&&!t.shows("Now playing")&&t.r.last_video.w==1920,"Back closes guide and restores fullscreen without stopping");
@@ -2595,7 +2636,8 @@ void test_guide_filters_and_favorite_order(){
     choose(2,9);CHECK(t.shows("Filters: Scheduled recordings")&&t.shows("Show X")&&!t.shows("Late Film"),"recording filter uses actual subscription ID");
     choose(9,0);CHECK(t.shows("Late Film")&&t.shows("Show X"),"all channels restores full guide");
     t.frame();t.app->on_pointer_click(1200,150);CHECK(t.shows("Guide filters"),"pointer opens guide filters");
-    for(int i=0;i<10;++i)t.key(Key::Down);t.key(Key::Ok);
+    for(int i=0;i<10;++i)t.key(Key::Down);
+    t.key(Key::Ok);
     CHECK(t.shows("Reorder favorites")&&t.shows("2.1  TWO")&&t.shows("10  Ten"),"reorder list shows saved channels");
     t.key(Key::Ok);CHECK(t.shows("Move down"),"first favorite can move down");t.key(Key::Ok);
     t.key(Key::Back);t.key(Key::Back);t.key(Key::Back);t.key(Key::Down);
@@ -2774,7 +2816,8 @@ void test_settings_and_quality() {
     CHECK(t.shows("Settings") && t.shows("Video quality") && t.shows_part("Original (Direct Play)"), "settings screen");
     t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok); // quality dropdown -> 20 Mbps
     CHECK(t.shows_part("20 Mbps (1080p)"), "quality changes");
-    for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Ok); // HEVC off
+    for(int i=0;i<6;++i)t.key(Key::Down);
+    t.key(Key::Ok); // HEVC off
     CHECK(t.shows_part("Not allowed"),"HEVC changes within Playback group");
     t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok); // Audio language opens menu
     CHECK(t.shows("English")&&t.shows("Romanian"),"language opens a selection list");
@@ -2946,7 +2989,8 @@ void test_subtitle_appearance(){
     CHECK(c.settings.subtitle_style.font==1&&c.settings.subtitle_style.bold&&c.settings.subtitle_style.color==1,"remote changes family weight and color");
     t.frame();t.app->on_pointer_click(865,205+5*65+29);t.tick();
     CHECK(c.settings.subtitle_style.opacity==50,"pointer appearance adjustment");
-    for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Right);
+    for(int i=0;i<3;++i)t.key(Key::Down);
+    t.key(Key::Right);t.key(Key::Right);
     t.frame();CHECK(c.settings.subtitle_style.position==2&&t.r.text_y("This is a subtitle preview.")<bottom,"top setting moves preview upward");
     t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
     CHECK(!c.settings.subtitle_style.respect_ass&&c.settings.subtitle_style.offset==5,"custom text and vertical inset persist");
@@ -3277,7 +3321,8 @@ void test_profile_settings_and_launch(){
     CHECK(c.settings_admin()&&c.auth.profile_uuid=="admin","Plex Home administrator gets device settings");
     c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows("Live TV quality")&&t.shows("Use default"),"Live TV preference offers default and quality choices");
-    for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok);CHECK(c.settings.live_quality==4&&c.settings.quality==0,"Live TV setting does not change movie quality");
+    for(int i=0;i<5;++i)t.key(Key::Down);
+    t.key(Key::Ok);CHECK(c.settings.live_quality==4&&c.settings.quality==0,"Live TV setting does not change movie quality");
     t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<20;++i)t.key(Key::Down);
     CHECK(t.shows("Ask profile at launch"),"administrator can find launch preference");t.key(Key::Ok);CHECK(c.settings.ask_profile_at_launch&&c.stored_settings().ask_profile_at_launch,"launch preference toggles and persists from settings");
     t.key(Key::Back);c.settings.home_rows=3;c.settings.subtitle_lang="rum";c.save_settings();
@@ -3438,9 +3483,39 @@ void test_file_storage_reset(){
     std::filesystem::remove_all(root);
 }
 
+void test_internal_containers() {
+    using namespace platform::internal;
+    std::vector<FixturePacket> packets{{{1}, 20, 1}, {{2}, 10, 2}, {{3}, 20, 2}, {{4}, 0, 1}};
+    sort_fixture_packets(packets);
+    CHECK(packets[0].bytes == std::vector<unsigned char>{4} &&
+          packets[1].bytes == std::vector<unsigned char>{2} &&
+          packets[2].bytes == std::vector<unsigned char>{1} &&
+          packets[3].bytes == std::vector<unsigned char>{3} &&
+          packets[2].es == 1 && packets[3].es == 2,
+          "fixture presentation sort preserves equal timestamp order and stream identity");
+    packets.clear();
+    sort_fixture_packets(packets);
+    CHECK(packets.empty(), "empty fixture sort is safe");
+    TextCache cache;
+    CHECK(evict_text_cache(cache).empty(), "empty text cache eviction is safe");
+    // Opaque stand-in handles are compared but never dereferenced or sent to SDL.
+    int handles[5]{};
+    for (int i = 0; i < 5; ++i)
+        cache.emplace(std::to_string(i), TextTex{reinterpret_cast<SDL_Texture*>(&handles[i]), 10, 20,
+                                                static_cast<std::uint64_t>(i == 3 ? 2 : i)});
+    const auto retired = evict_text_cache(cache);
+    CHECK(retired.size() == 4 && cache.size() == 1 && cache.contains("4") &&
+          cache.at("4").w == 10 && cache.at("4").h == 20,
+          "text cache retains newest entries and evicts median ties");
+    for (int i = 0; i < 4; ++i)
+        CHECK(std::count(retired.begin(), retired.end(), reinterpret_cast<SDL_Texture*>(&handles[i])) == 1,
+              "each evicted texture handle is returned exactly once");
+}
+
 }  // namespace
 
 void run_app_tests() {
+    test_internal_containers();
     test_app_information_and_reset();
     test_reset_waits_for_artwork();
     test_file_storage_reset();
@@ -3458,6 +3533,7 @@ void run_app_tests() {
     test_emby_profile_matching();
     test_emby_name_matching();
     test_emby_only_profiles_and_migration();
+    test_episode_subtitle_format();
     test_provider_isolation();
     test_threaded_home();
     test_sign_in_and_home();

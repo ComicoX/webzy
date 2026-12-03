@@ -31,6 +31,7 @@ webos_toolchain_key() {
     sha256sum "$cc" "$sysroot/lib/libc.so.6"
     if [[ -f "$cc.br_real" ]]; then sha256sum "$cc.br_real"; fi
     local cxx="$WEBOS_SDK/bin/arm-webos-linux-gnueabi-g++"
+    sha256sum "$cxx"
     if [[ -f "$cxx.br_real" ]]; then sha256sum "$cxx.br_real"; fi
   } | sha256sum | cut -d' ' -f1
 }

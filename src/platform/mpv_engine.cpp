@@ -70,7 +70,7 @@ void MpvPlaybackEngine::set_subtitle_style(const webzy::SubtitleStyle& style,int
         const std::string name=std::string("options/")+key;
         return mpv_set_property_string(h_,name.c_str(),value.c_str())>=0;
     };
-    auto color=[](uint32_t rgb,int alpha){char b[10];std::snprintf(b,sizeof(b),"#%02X%06X",unsigned(alpha),unsigned(rgb));return std::string(b);};
+    auto color=[](uint32_t rgb,int alpha){char b[10];std::snprintf(b,sizeof(b),"#%02X%06X",static_cast<unsigned>(alpha)&0xffu,static_cast<unsigned>(rgb)&0xffffffu);return std::string(b);};
     const char* fonts[]={"sans-serif","serif","monospace"};
     const char* align[]={"bottom","center","top"};
     option("sub-scale",std::to_string(std::clamp(size,50,200)/100.0));

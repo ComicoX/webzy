@@ -13,10 +13,14 @@ jobs="$(build_jobs)"
 export WEBZY_JOBS="$jobs"
 printf 'Building webOS on %s using %s parallel jobs\n' "$(uname -m)" "$jobs"
 configure_ccache
+sysroot="$("$WEBOS_SDK/bin/arm-webos-linux-gnueabi-gcc" -print-sysroot)"
+sdk_key="$(webos_toolchain_key "$sysroot")"
 if [[ -n "${CMAKE_CACHE_ARGS[0]#*=}" ]]; then
-  sysroot="$("$WEBOS_SDK/bin/arm-webos-linux-gnueabi-gcc" -print-sysroot)"
-  sdk_key="$(webos_toolchain_key "$sysroot")"
   export CCACHE_NAMESPACE="${CCACHE_NAMESPACE:-webzy}-webos-$sdk_key"
+fi
+# Do not reuse application objects or CMake compiler detection across SDK changes.
+if [[ -d "$B" && ( ! -f "$B/.webzy-sdk-key" || "$(cat "$B/.webzy-sdk-key")" != "$sdk_key" ) ]]; then
+  rm -rf -- "$B"
 fi
 build_stage 'Private OpenSSL and curl' "$ROOT/scripts/build-tls-webos.sh"
 tls_prefix="$ROOT/build/tls-webos/install"
@@ -28,7 +32,7 @@ if [ "${WEBZY_ASS:-1}" = 1 ]; then
   ass_library="$ROOT/build/ass-webos/staged/libass-plx.so.0"
 fi
 cmake -S "$ROOT" -B "$B" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/toolchain-webos.cmake" \
-      "${CMAKE_CACHE_ARGS[@]}" -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE="${WEBZY_OFFICIAL_RELEASE:-OFF}" -DWEBZY_BUILD_TESTS=OFF -DWEBZY_DEMUX_PREFIX="$demux_prefix" -DWEBZY_TLS_PREFIX="$tls_prefix"
+      "${CMAKE_CACHE_ARGS[@]}" -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE="${WEBZY_OFFICIAL_RELEASE:-OFF}" -DWEBZY_BUILD_TESTS=OFF -DWEBZY_ARM_ABI_AUDIT="${WEBZY_ARM_ABI_AUDIT:-OFF}" -DWEBZY_DEMUX_PREFIX="$demux_prefix" -DWEBZY_TLS_PREFIX="$tls_prefix"
 # A source archive can preserve older file mtimes than an existing object file.
 # Force a clean application rebuild on release changes, without rebuilding SDK dependencies.
 version="$(cat "$B/webzy-version.txt")"
@@ -45,6 +49,7 @@ if [[ "${WEBZY_OFFICIAL_RELEASE:-OFF}" = ON ]]; then
   LC_ALL=C grep -aqF "WEBZY_BUILD_ID=$version;" "$B/$target" || die "official release build ID missing"
 fi
 printf '%s\n' "$version" > "$B/.webzy-built-version"
+printf '%s\n' "$sdk_key" > "$B/.webzy-sdk-key"
 file "$B/$target" | tee "$B/$target.file.txt"
 readelf -h "$B/$target" | tee "$B/$target.elf.txt"
 grep -Eq 'Class:.*ELF32' "$B/$target.elf.txt" && grep -Eq 'Machine:.*ARM' "$B/$target.elf.txt" || die "output is not a 32-bit ARM ELF"

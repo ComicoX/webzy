@@ -76,7 +76,7 @@ double Channel::number_value() const {
 std::string Program::display_subtitle() const {
     if (type == "episode" || !grandparent_title.empty()) {
         std::string s;
-        if (parent_index > 0 || index > 0) s = "S" + std::to_string(parent_index) + "E" + std::to_string(index) + "  ";
+        if (parent_index > 0 || index > 0) s = std::string("S") + std::to_string(parent_index) + std::string("E") + std::to_string(index) + "  ";
         return s + title;
     }
     return {};
@@ -335,7 +335,7 @@ Grab parse_grab(const Json& g) {
         x.title = m->get("grandparentTitle").as_string().empty() ? m->get("title").as_string() : m->get("grandparentTitle").as_string();
         if (!m->get("grandparentTitle").as_string().empty()) {
             const int s = static_cast<int>(flex_int(m->get("parentIndex"))), e = static_cast<int>(flex_int(m->get("index")));
-            x.subtitle = (s > 0 || e > 0 ? "S" + std::to_string(s) + "E" + std::to_string(e) + "  " : std::string()) + m->get("title").as_string();
+            x.subtitle = (s > 0 || e > 0 ? std::string("S") + std::to_string(s) + std::string("E") + std::to_string(e) + "  " : std::string()) + m->get("title").as_string();
         }
         x.rating_key = str_any(m->get("ratingKey"));
         if (const Json* md = first_of(m->get("Media"))) {

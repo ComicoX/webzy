@@ -257,7 +257,8 @@ void DetailScreen::choose_track(bool audio,int id){
     auto srv=ctx_.server;auto generation=++track_generation_;
     track_busy_=true;track_cancelable_=false;hint_="Saving track selection…";error_.clear();
     ctx_.exec.async<util::Result<bool>>([srv,target,audio,id]{srv->flush_stream_selections();return srv->select_stream(target.parts.front().id,audio,id,{},false);},[this,srv,target,audio,id,generation](auto result){
-        if(generation!=track_generation_)return;track_busy_=false;
+        if(generation!=track_generation_)return;
+        track_busy_=false;
         auto current=plex::preplay_target(item_);if(ctx_.server!=srv||!current||!plex::same_preplay_part(*current,target))return;
         if(!result){hint_="Could not save track: "+result.error;return;}
         if(!plex::record_preplay_track(*current,audio,id)){hint_="Selected track is no longer available";return;}
@@ -282,7 +283,8 @@ void DetailScreen::search_preplay_subtitles(int language){
     auto srv=ctx_.server;auto target=std::move(*choice);auto generation=++track_generation_;std::string lang=track_codes[language];
     track_busy_=track_cancelable_=true;hint_="Searching Plex for subtitles…";
     ctx_.exec.async<util::Result<std::vector<plex::PlexServer::SubtitleResult>>>([srv,target,lang]{return srv->search_subtitles(target.rating_key,lang);},[this,srv,target,generation](auto result){
-        if(generation!=track_generation_)return;track_busy_=track_cancelable_=false;
+        if(generation!=track_generation_)return;
+        track_busy_=track_cancelable_=false;
         auto current=plex::preplay_target(item_);if(ctx_.server!=srv||!current||!plex::same_preplay_part(*current,target))return;
         if(!result||result->empty()){hint_=result?"No subtitles found":"Subtitle search failed: "+result.error;return;}
         preplay_subtitle_results_=std::move(*result);detail_option_=DetailOption::SubtitleResults;OptionsMenu::Columns cols;
@@ -306,7 +308,8 @@ void DetailScreen::download_preplay_subtitle(int index){
         }
         return Download::fail("Downloaded; reopen the title to identify the new subtitle");
     },[this,srv,target,generation](Download result){
-        if(generation!=track_generation_)return;track_busy_=false;
+        if(generation!=track_generation_)return;
+        track_busy_=false;
         auto current=plex::preplay_target(item_);if(ctx_.server!=srv||!current||!plex::same_preplay_part(*current,target))return;
         if(!result){hint_=result.error;return;}
         current->parts.front().streams=result->first.parts.front().streams;
@@ -627,7 +630,8 @@ void DetailScreen::play_selected(int64_t start,bool primary){
     auto show=*alternate_;auto episode=item_;auto srv=ctx_.server;auto generation=++source_generation_;
     source_checking_=true;hint_="Checking playback sources…";error_.clear();
     ctx_.exec.async<util::Result<std::optional<provider::Ref>>>([catalog,show,episode]{return provider::matching_episode(*catalog,show,episode);},[this,catalog,srv,generation,episode,start](auto result){
-        if(generation!=source_generation_)return;source_checking_=false;hint_.clear();
+        if(generation!=source_generation_)return;
+        source_checking_=false;hint_.clear();
         if(ctx_.server!=srv||!ctx_.providers.current(catalog)||item_.ref()!=episode.ref())return;
         if(!result){hint_="Could not check Emby. Choose Plex to play now.";source_start_=start;play_catalog_=nullptr;play_alternate_.reset();detail_option_=DetailOption::Provider;OptionsMenu::Columns cols;cols[0].push_back({source_label("Plex",item_),1,true});version_menu_.set_titles({"Play from", "", ""});version_menu_.open(cols,0);return;}
         if(*result)offer_sources(start,**result);else play_plex(start);
@@ -792,9 +796,9 @@ void DetailScreen::draw_shelf(IRenderer& r,int section,int y){
         Rect rc{kMargin+(i-first)*(cardW+gap),y,cardW,cardH};
         const bool focused=in_children_&&section==shelf_&&i==selected;
         if(section==1){const auto& p=shelf_people()[i];int tex=0;if(emby_detail()){provider::MediaItem person;person.source=p.source;person.rating_key=p.id;tex=ctx_.artwork(person,p.thumb,kKidW*2,kKidH*2);}else tex=ctx_.plex_artwork(p.thumb,kKidW*2,kKidH*2);draw_card(r,rc,tex,p.name,p.role,focused,0,{},20);}
-        else if(episode_cards){const auto& c=children_[i];draw_wide_card(r,rc,ctx_.artwork(c,c.thumb,660,372),"E"+std::to_string(c.index)+"  "+c.pretty_title(),{},focused,item_progress(c),{c.watched(),0});}
+        else if(episode_cards){const auto& c=children_[i];draw_wide_card(r,rc,ctx_.artwork(c,c.thumb,660,372),std::string("E") + std::to_string(c.index)+"  "+c.pretty_title(),{},focused,item_progress(c),{c.watched(),0});}
         else if(section==2){const auto& c=shelf_extras()[i];draw_wide_card(r,rc,ctx_.artwork(c,c.landscape_image(),660,372),c.pretty_title(),{},focused,item_progress(c));}
-        else{const auto& c=(section==0?children_:related_)[i];draw_card(r,rc,ctx_.artwork(c,c.thumb,kKidW*2,kKidH*2),c.type=="episode"?"E"+std::to_string(c.index)+"  "+c.pretty_title():c.pretty_title(),{},focused,item_progress(c),{c.watched(),c.unwatched_count()});}
+        else{const auto& c=(section==0?children_:related_)[i];draw_card(r,rc,ctx_.artwork(c,c.thumb,kKidW*2,kKidH*2),c.type=="episode"?std::string("E") + std::to_string(c.index)+"  "+c.pretty_title():c.pretty_title(),{},focused,item_progress(c),{c.watched(),c.unwatched_count()});}
         add_hit({rc.x,rc.y,rc.w,rc.h+(wide?0:80)},1000+section*1000+i);
     }
 }
@@ -844,7 +848,7 @@ void DetailScreen::draw(IRenderer& r) {
     if(item_.watched()){r.fill_round_rect({kMargin+kPosterW-64,posterY+14,50,50},25,theme::kGreen);check_icon(r,kMargin+kPosterW-39,posterY+39,theme::kText);}
     const int x = kMargin + kPosterW + 60, w = kScreenW - x - kMargin;
     r.draw_text(episode_layout?item_.pretty_title():item_title(item_), x, posterY, 60, theme::kText, Align::Left, w);
-    std::string meta = item_.type == "episode" ? (episode_layout?"S"+std::to_string(item_.parent_index)+"E"+std::to_string(item_.index):item_subtitle(item_)) : std::string();
+    std::string meta = item_.type == "episode" ? (episode_layout?std::string("S") + std::to_string(item_.parent_index)+"E"+std::to_string(item_.index):item_subtitle(item_)) : std::string();
     auto add = [&](const std::string& s) { if (!s.empty()) meta += (meta.empty() ? "" : "   |   ") + s; };
     if (item_.type != "episode" && item_.year > 0) add(std::to_string(item_.year));
     add(item_.content_rating);

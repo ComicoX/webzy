@@ -86,7 +86,6 @@ void PlayerScreen::apply_initial_choices() {
 
 void PlayerScreen::apply_server_track_preferences(){
     if(item_.parts.empty()||item_.parts.front().id<=0)return;
-    const auto& st=ctx_.settings;
     // A selected Plex audio stream signals server track preferences are available.
     bool selected_audio=false;
     for(const auto* a:item_.audio_streams())if(a->selected){audio_id_=a->id;preferred_audio_index_=a->index;selected_audio=true;break;}
@@ -1558,7 +1557,7 @@ void PlayerScreen::draw_episode_queue(IRenderer& r){
         if(i==queue_index_)r.fill_round_rect({row.x,row.y+10,5,88},2,theme::kAccent);
         if(auto tex=ctx_.plex_artwork(e.landscape_image(),320,180,320,server_))r.draw_texture_cover(tex,{row.x+12,row.y+9,160,90});
         r.draw_text(e.pretty_title(),row.x+190,row.y+12,30,theme::kText,Align::Left,710);
-        r.draw_text((e.type=="episode"?"S"+std::to_string(e.parent_index)+" E"+std::to_string(e.index):item_subtitle(e))+((playlist_position_>=0?i==playlist_position_:e.rating_key==item_.rating_key)?" · Now playing":""),row.x+190,row.y+56,25,theme::kTextDim);
+        r.draw_text((e.type=="episode"?std::string("S") + std::to_string(e.parent_index)+" E"+std::to_string(e.index):item_subtitle(e))+((playlist_position_>=0?i==playlist_position_:e.rating_key==item_.rating_key)?" · Now playing":""),row.x+190,row.y+56,25,theme::kTextDim);
         add_hit(row,4200+i);
     }
     r.draw_text("Back: close",900,955,25,theme::kTextDim);

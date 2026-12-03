@@ -9,7 +9,15 @@ std::string item_title(const plex::MediaItem& it) {
 }
 
 std::string item_subtitle(const plex::MediaItem& it) {
-    if (it.type == "episode") return "S" + std::to_string(it.parent_index) + "E" + std::to_string(it.index) + "  " + it.pretty_title();
+    if (it.type == "episode") {
+        std::string subtitle = "S";
+        subtitle += std::to_string(it.parent_index);
+        subtitle += "E";
+        subtitle += std::to_string(it.index);
+        subtitle += "  ";
+        subtitle += it.pretty_title();
+        return subtitle;
+    }
     if (it.type == "playlist" || it.type == "collection") return it.leaf_count>0?std::to_string(it.leaf_count)+" items":std::string();
     if (it.type == "movie") {auto year=it.year>0?std::to_string(it.year):std::string{};return it.edition_title.empty()?year:it.edition_title+(year.empty()?"":" · "+year);}
     if (it.type == "season" && it.leaf_count > 0) return std::to_string(it.leaf_count) + " episodes";
@@ -61,7 +69,8 @@ void draw_room_panel(AppContext& ctx,ui::IRenderer& r,int& focus,const std::vect
     r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,165});r.fill_round_rect({160,100,1600,880},24,theme::kPanel);
     auto& p=ctx.watch->party();r.draw_text("Watch Together - "+p.code(),200,145,42,theme::kAccent);
     if(p.room()){int y=240;for(auto& peer:p.room()->participants){
-        if(y>870)break;std::string state=peer.player==owp::PlayerState::Ready?"Ready":peer.player==owp::PlayerState::Loading?"Loading":peer.player==owp::PlayerState::Buffering?"Buffering":"Idle";
+        if(y>870)break;
+        std::string state=peer.player==owp::PlayerState::Ready?"Ready":peer.player==owp::PlayerState::Loading?"Loading":peer.player==owp::PlayerState::Buffering?"Buffering":"Idle";
         r.draw_text(peer.name+(peer.host?" [Host]":"")+" - "+(peer.connected?state:"Disconnected"),200,y,30,theme::kText,Align::Left,710);y+=55;
     }}
     focus=std::clamp(focus,0,static_cast<int>(a.size())-1);int first=std::max(0,focus-7);

@@ -473,14 +473,17 @@ PlexServer::TimelineReply PlexServer::parse_timeline_reply(const std::string& bo
     auto space=[&]{while(!xml.empty()&&std::isspace(static_cast<unsigned char>(xml.front())))xml.remove_prefix(1);};space();
     if(xml.starts_with("<?xml")){auto end=xml.find("?>");if(end==xml.npos)return {};xml.remove_prefix(end+2);space();}
     constexpr std::string_view root="<MediaContainer";
-    if(!xml.starts_with(root))return {};xml.remove_prefix(root.size());
+    if(!xml.starts_with(root))return {};
+    xml.remove_prefix(root.size());
     if(xml.empty()||(!std::isspace(static_cast<unsigned char>(xml.front()))&&xml.front()!='/'&&xml.front()!='>'))return {};
     std::string code,reason;bool seen_code=false,seen_reason=false;
     for(;;){
         space();if(xml.starts_with("/>")||xml.starts_with(">"))break;
         auto n=xml.find_first_of("= \t\r\n");if(n==xml.npos||n==0)return {};auto name=xml.substr(0,n);xml.remove_prefix(n);space();
-        if(xml.empty()||xml.front()!='=')return {};xml.remove_prefix(1);space();
-        if(xml.empty()||(xml.front()!='"'&&xml.front()!='\''))return {};auto quote=xml.front();xml.remove_prefix(1);
+        if(xml.empty()||xml.front()!='=')return {};
+        xml.remove_prefix(1);space();
+        if(xml.empty()||(xml.front()!='"'&&xml.front()!='\''))return {};
+        auto quote=xml.front();xml.remove_prefix(1);
         auto end=xml.find(quote);if(end==xml.npos)return {};auto value=xml.substr(0,end);xml.remove_prefix(end+1);
         if(name=="terminationCode"){if(seen_code)return {};seen_code=true;code=xml_reason(value);}
         if(name=="terminationText"){if(seen_reason)return {};seen_reason=true;reason=xml_reason(value);}
@@ -594,7 +597,8 @@ int preview_part_id(const MediaItem& item){
     const auto& part=item.parts.front();if(part.id>0)return part.id;
     // A sparse response can omit id while still carrying the canonical file key.
     std::string_view path=part.key;constexpr std::string_view prefix="/library/parts/";
-    if(!path.starts_with(prefix))return 0;path.remove_prefix(prefix.size());
+    if(!path.starts_with(prefix))return 0;
+    path.remove_prefix(prefix.size());
     const auto slash=path.find('/');if(slash==std::string_view::npos)return 0;
     const auto digits=path.substr(0,slash);int id=0;auto result=std::from_chars(digits.data(),digits.data()+digits.size(),id);
     return result.ec==std::errc{}&&result.ptr==digits.data()+digits.size()&&id>0?id:0;

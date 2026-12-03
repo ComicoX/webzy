@@ -216,7 +216,8 @@ void LibraryScreen::load_merged(){
         loading_=false;std::string selected;if(grid_.index()>=0&&grid_.index()<int(items_.size()))selected=items_[grid_.index()].ref().key();
         items_=std::move(result.items);alternatives_=std::move(result.alternatives);total_=int(items_.size());error_=std::move(result.warning);
         grid_.set_count(total_);if(!selected.empty()){auto it=std::find_if(items_.begin(),items_.end(),[&](const auto& m){return m.ref().key()==selected;});if(it!=items_.end())grid_.set_index(int(it-items_.begin()));}
-        if(items_.empty())filter_focus_=true;ensure_visible();
+        if(items_.empty())filter_focus_=true;
+        ensure_visible();
     },life_);
 }
 void LibraryScreen::load_more() {

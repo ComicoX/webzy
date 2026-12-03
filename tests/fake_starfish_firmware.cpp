@@ -29,7 +29,7 @@ int seek(void* self,const char*){return static_cast<Object*>(self)->presented?1:
 int unload(void* self) asm("_ZN17StarfishMediaAPIs6UnloadEv");
 int unload(void* self){auto& o=*static_cast<Object*>(self);o.loaded=false;hook(self,23,0,nullptr);return 1;}
 int eos(void* self) asm("_ZN17StarfishMediaAPIs7pushEOSEv");
-int eos(void* self){auto& o=*static_cast<Object*>(self);hook(self,28,1,"true");return 1;}
+int eos(void* self){hook(self,28,1,"true");return 1;}
 int volume(void*,const char*) asm("_ZN17StarfishMediaAPIs9setVolumeEPKc");
 int volume(void*,const char*){return 1;}
 void feed(void* result,void* self,const char* json) asm("_ZN17StarfishMediaAPIs4FeedB5cxx11EPKc");

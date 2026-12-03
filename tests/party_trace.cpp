@@ -272,7 +272,6 @@ public:
     void call(const J& s) {
         const auto c = s.get("call").as_string(), id = s.get("id").as_string();
         auto str = [&](auto k) { return s.get(k).as_string(); };
-        auto num = [&](auto k) { return s.get(k).as_int(); };
         std::string e;
         if (c == "create" || c == "join") {
             if (s.find("create") && !s.get("create").is_bool()) throw Blocked("non-boolean join option");

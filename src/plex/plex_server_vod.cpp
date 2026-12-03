@@ -25,7 +25,8 @@ static std::string rnd_hex(int n) {
 static const util::Json* decision_part(const util::Json& media,int part_id){
     const auto& parts=media.get("Part");if(!parts.size())return nullptr;
     if(part_id>0){for(const auto& part:parts.items())if(flex_int(part.get("id"))==part_id)return &part;
-        if(parts.size()==1&&flex_int(parts[0].get("id"))<=0)return &parts[0];return nullptr;}
+        if(parts.size()==1&&flex_int(parts[0].get("id"))<=0)return &parts[0];
+        return nullptr;}
     for(const auto& part:parts.items())if(part.get("selected").as_bool()||flex_int(part.get("selected"))==1)return &part;
     return &parts[0];
 }

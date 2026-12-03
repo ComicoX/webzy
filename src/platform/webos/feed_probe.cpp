@@ -3,6 +3,7 @@
 // (Copyright 2026 Gleb Linnik, GPL-3.0-or-later), src/starfish.c and play-feed/src/lib.rs.
 // No private object offsets, no destructor or object reuse without a callback retirement fence.
 #include "platform/webos/native_diagnostics.h"
+#include "platform/internal_containers.h"
 #include "util/json.h"
 #include "util/log.h"
 #include <SDL.h>
@@ -25,8 +26,7 @@ using Clock=std::chrono::steady_clock;
 struct Rect { int x,y,w,h; };
 struct Probe {
     alignas(16) unsigned char object[65536]{};
-    struct Packet { std::vector<unsigned char> bytes; long long pts; unsigned es; };
-    std::vector<Packet> packets;
+    std::vector<internal::FixturePacket> packets;
     bool audio=false;
     std::string video_codec="H264",audio_codec="AC3";
     bool matrix=false;
@@ -94,7 +94,7 @@ bool read_fixture(const std::string& path,Probe& p){
         }
         // Diagnostic source is deliberately encoded without B frames. Preserve the real
         // container's timestamps; order streams by presentation time for the sink test.
-        std::stable_sort(p.packets.begin(),p.packets.end(),[](const auto& a,const auto& b){return a.pts<b.pts;});
+        internal::sort_fixture_packets(p.packets);
         WLOG_I("Demux diagnostic packet counts video=%u audio=%u",p.video_count,p.audio_count);
         if(fallback){WLOG_I("PCM diagnostic samples=%u expected approximately 480000",static_cast<unsigned>(pcm_bytes/4));return p.video_count==240&&pcm_bytes/4>=465000&&pcm_bytes/4<=495000;}
         return p.video_count==240&&p.audio_count==313;

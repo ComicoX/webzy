@@ -226,6 +226,7 @@ def build_locked(host, darwin, target, prefix, work, sources):
         if not Path(cxx).is_file():
             raise ValueError('webOS NDK missing; run make setup-env')
         identity = subprocess.check_output([str(cross) + 'gcc', '--version'])
+        identity += os.environ.get('WEBZY_SDK_KEY', '').encode()
         for path in [Path(str(cross) + 'gcc.br_real'), Path(str(cross) + 'ld'), sysroot / 'lib/libc.so.6']:
             identity += digest(path.resolve()).encode()
         cmake_flags += ['-DCMAKE_SYSTEM_NAME=Linux', '-DCMAKE_SYSTEM_PROCESSOR=arm',

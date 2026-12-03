@@ -6,7 +6,7 @@
 ./scripts/dev-desktop.sh conformance
 ```
 
-Runs core/app-flow tests, Open Watch Party protocol vectors and fake Starfish tests. No graphical dependencies or TV are required.
+Runs core/app-flow tests, Open Watch Party protocol vectors and fake Starfish tests. The internal container cases check stable fixture ordering, empty inputs, median cache eviction with ties, and exact transfer of retired opaque texture handles. No graphical dependencies or TV are required.
 
 For sanitizer builds, set `WEBZY_SANITIZER=address` (ASan/UBSan) or `WEBZY_SANITIZER=thread` (TSan).
 

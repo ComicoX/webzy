@@ -31,7 +31,8 @@ std::string machine_id(const std::string& body){
     // PMS versions also return a root MediaContainer XML identity response.
     std::string_view s(body);auto trim=[&]{while(!s.empty()&&std::isspace(static_cast<unsigned char>(s.front())))s.remove_prefix(1);};trim();
     if(s.starts_with("<?xml")){auto n=s.find("?>");if(n==s.npos)return {};s.remove_prefix(n+2);trim();}
-    if(!s.starts_with("<MediaContainer "))return {};s.remove_prefix(15);
+    if(!s.starts_with("<MediaContainer "))return {};
+    s.remove_prefix(15);
     std::string id;
     while(!s.empty()) {trim();if(s.starts_with("/>")||s.starts_with(">"))return id;auto n=s.find_first_of("= \t\r\n");if(n==s.npos||n==0)return {};auto key=s.substr(0,n);s.remove_prefix(n);trim();if(!s.starts_with("="))return {};s.remove_prefix(1);trim();if(s.empty()||(s.front()!='\''&&s.front()!='\"'))return {};char quote=s.front();s.remove_prefix(1);n=s.find(quote);if(n==s.npos)return {};if(key=="machineIdentifier"){if(!id.empty())return {};id=std::string(s.substr(0,n));}s.remove_prefix(n+1);}
     return {};
@@ -78,7 +79,8 @@ std::optional<LanHint> parse_lan_reply(const std::string& reply,const std::strin
     if(reply.size()>8192||!reply.starts_with("HTTP/1.0 200 OK")||!private_ip(address))return {};
     LanHint h;h.address=address;bool media=false;
     size_t i=reply.find('\n');if(i==reply.npos)return {};for(++i;i<reply.size();){auto e=reply.find('\n',i);if(e==reply.npos)e=reply.size();auto line=reply.substr(i,e-i);if(line.ends_with('\r'))line.pop_back();auto n=line.find(':');if(n!=line.npos){auto key=lower(line.substr(0,n)),v=line.substr(n+1);while(!v.empty()&&v.front()==' ')v.erase(0,1);if(key=="resource-identifier")h.id=v;else if(key=="port")h.port=port_value(v);else if(key=="content-type")media=v=="plex/media-server";}i=e+1;}
-    if(!media||!id_valid(h.id)||!h.port)return {};return h;
+    if(!media||!id_valid(h.id)||!h.port)return {};
+    return h;
 }
 std::vector<LanHint> discover_lan(){
     std::vector<LanHint> hints;int fd=socket(AF_INET,SOCK_DGRAM,0);if(fd<0)return hints;int yes=1;setsockopt(fd,SOL_SOCKET,SO_BROADCAST,&yes,sizeof(yes));

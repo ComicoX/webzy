@@ -36,7 +36,9 @@ inline SystemFont system_font(uint32_t cp) {
             void* coverage=nullptr;
             if(a.getset(m,"charset",0,&coverage)==0&&coverage&&a.haschar(coverage,cp)&&a.string(m,"file",0,&file)==0&&file){a.integer(m,"index",0,&index);out={reinterpret_cast<char*>(file),index};}a.destroy(m);}
     }
-    if(p)a.destroy(p);if(cs)a.destroyset(cs);return out;
+    if(p)a.destroy(p);
+    if(cs)a.destroyset(cs);
+    return out;
 }
 #else
 inline SystemFont system_font(uint32_t){return {};}

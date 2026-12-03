@@ -7,10 +7,12 @@ namespace {
 bool stopped(const Cancelled& c){return c&&c();}
 bool safe_id(const std::string& id){return !id.empty()&&id.size()<=512&&id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==std::string::npos;}
 bool conflict(const owp::IdMap& a,const owp::IdMap& b){
-    for(const auto& [key,value]:a)for(const auto& [k,v]:b)if(key==k&&key!="plex"&&value!=v)return true;return false;
+    for(const auto& [key,value]:a)for(const auto& [k,v]:b)if(key==k&&key!="plex"&&value!=v)return true;
+    return false;
 }
 bool shares(const owp::IdMap& a,const owp::IdMap& b){
-    for(const auto& id:a)if(std::find(b.begin(),b.end(),id)!=b.end())return true;return false;
+    for(const auto& id:a)if(std::find(b.begin(),b.end(),id)!=b.end())return true;
+    return false;
 }
 bool identity(const owp::IdMap& wanted,const provider::MediaItem& local){
     const auto ids=catalogue_ids(local);return shares(wanted,ids)&&!conflict(wanted,ids);

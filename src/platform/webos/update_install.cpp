@@ -40,7 +40,8 @@ R stage_package(const app::UpdatePackage& package,Stage& stage){
     char tmpl[]="/media/developer/temp/webzy-update-XXXXXX";
     if(!mkdtemp(tmpl))return R::fail("Cannot create private update staging directory");
     stage.dir=tmpl;stage.file=stage.dir+"/webzy.ipk";
-    std::unique_ptr<FILE,decltype(&fclose)> file(fopen(stage.file.c_str(),"wb"),fclose);
+    const auto close_file = [](FILE* f) { fclose(f); };
+    std::unique_ptr<FILE,decltype(close_file)> file(fopen(stage.file.c_str(),"wb"),close_file);
     if(!file||fchmod(fileno(file.get()),0600)!=0)return R::fail("Cannot create update package file");
     std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> hash(EVP_MD_CTX_new(),EVP_MD_CTX_free);
     if(!hash||EVP_DigestInit_ex(hash.get(),EVP_sha256(),nullptr)!=1)return R::fail("Cannot initialize SHA-256");

@@ -9,6 +9,11 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/webzy-version.txt" "${PROJECT_VERSION}\n
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic -Werror)
+else()
+  message(FATAL_ERROR "Unsupported C++ compiler for Webzy strict warning policy")
+endif()
 
 option(WEBZY_OFFICIAL_RELEASE "Build an official stable release without local Git suffix" OFF)
 option(WEBZY_BUILD_TESTS "Build unit tests" ON)
@@ -31,15 +36,21 @@ find_package(Threads REQUIRED)
 # Platform-independent core: protocol logic, Plex client, UI screens, app. No SDL, no libcurl.
 add_library(webzy_core STATIC
   src/net/websocket.cpp src/owp/room_code.cpp src/owp/clock.cpp src/owp/reconcile.cpp src/owp/protocol.cpp src/owp/party.cpp src/owp/matching.cpp src/owp/relay_list.cpp src/watch_together/plex_resolver.cpp src/watch_together/emby_resolver.cpp src/watch_together/controller.cpp src/screens/party_room.cpp
-  src/util/json.cpp src/util/log.cpp src/platform/webos_input.cpp src/media/ass_overlay.cpp
+  src/util/json.cpp src/util/log.cpp src/platform/webos_input.cpp src/platform/internal_containers.cpp src/media/ass_overlay.cpp
   src/plex/parse.cpp src/plex/connectivity.cpp src/plex/plex_tv.cpp src/plex/plex_server.cpp src/plex/plex_server_livetv.cpp src/plex/plex_server_vod.cpp src/plex/livetv_parse.cpp
   src/emby/auth.cpp src/emby/catalog.cpp src/screens/emby_library.cpp src/screens/emby_player.cpp src/screens/emby_account.cpp src/app/app.cpp src/app/storage.cpp src/app/settings.cpp src/app/update.cpp
   src/ui/image_cache.cpp src/ui/widgets.cpp src/ui/options_menu.cpp
   src/screens/common.cpp src/screens/boot_login.cpp src/screens/profile.cpp src/screens/home.cpp src/screens/library.cpp
   src/screens/detail.cpp src/screens/player.cpp src/screens/search.cpp src/screens/live_tv.cpp src/screens/live_player.cpp src/screens/settings.cpp src/screens/update.cpp)
+option(WEBZY_ARM_ABI_AUDIT "Retain processor ABI diagnostics throughout first-party webOS code" OFF)
+if(WEBZY_TARGET_WEBOS AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+   AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm" AND NOT WEBZY_ARM_ABI_AUDIT
+   AND CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL "12.2.0")
+  target_compile_options(webzy_core PRIVATE -Wno-psabi)
+  set_property(SOURCE src/media/ass_overlay.cpp APPEND PROPERTY COMPILE_OPTIONS -Wpsabi)
+endif()
 target_include_directories(webzy_core PUBLIC src)
 target_compile_definitions(webzy_core PUBLIC WEBZY_BUILD_VERSION="${PROJECT_VERSION}")
-target_compile_options(webzy_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(webzy_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
 if(WEBZY_BUILD_TESTS)
@@ -187,7 +198,7 @@ if(WEBZY_TARGET_WEBOS)
 endif()
   if(SDL2_OK AND SDL2_TTF_OK AND SDL2_IMAGE_OK AND LIBCURL_OK AND (WEBZY_TARGET_WEBOS OR MPV_OK))
     if(WEBZY_BUILD_TESTS AND NOT WEBZY_TARGET_WEBOS)
-      add_executable(webzy_unicode_rendercheck EXCLUDE_FROM_ALL tests/test_sdl_unicode.cpp src/platform/sdl_renderer.cpp)
+      add_executable(webzy_unicode_rendercheck EXCLUDE_FROM_ALL tests/test_sdl_unicode.cpp src/platform/sdl_renderer.cpp src/platform/internal_containers.cpp)
       target_include_directories(webzy_unicode_rendercheck PRIVATE src)
       target_link_libraries(webzy_unicode_rendercheck PRIVATE PkgConfig::SDL2 PkgConfig::SDL2_TTF PkgConfig::SDL2_IMAGE ${CMAKE_DL_LIBS})
     endif()
@@ -224,7 +235,7 @@ endif()
         target_link_libraries(webzy PRIVATE "${WEBZY_DEMUX_PREFIX}/lib/lib${lib}.a")
       endforeach()
       target_sources(webzy PRIVATE src/media/packet_demux.cpp src/media/http_range.cpp src/media/hls_stream.cpp src/platform/webos/starfish_engine.cpp)
-      target_include_directories(webzy PRIVATE "${WEBZY_DEMUX_PREFIX}/include")
+      target_include_directories(webzy SYSTEM PRIVATE "${WEBZY_DEMUX_PREFIX}/include")
       target_compile_definitions(webzy PRIVATE WEBZY_HAVE_DEMUX)
       target_link_options(webzy PRIVATE -Wl,--export-dynamic)
       target_link_libraries(webzy PRIVATE m atomic)

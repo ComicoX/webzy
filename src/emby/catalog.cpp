@@ -47,7 +47,8 @@ std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
     if(!text(j,"SeriesPrimaryImageTag").empty())m.grandparent_thumb=image(m.grandparent_rating_key,"Primary");
     if(m.thumb.empty()&&m.type=="season")m.thumb=m.grandparent_thumb;
     for(const auto& p:j.get("People").items()){
-        if(m.people.size()>=64)break;auto id=text(p,"Id"),name=text(p,"Name");if(name.empty())continue;
+        if(m.people.size()>=64)break;
+        auto id=text(p,"Id"),name=text(p,"Name");if(name.empty())continue;
         auto role=text(p,"Role");if(role.empty())role=text(p,"Type");m.people.push_back({id,name,role,text(p,"PrimaryImageTag").empty()?std::string{}:image(id,"Primary"),{},scope});
     }
     return m;
@@ -126,7 +127,8 @@ class EmbyCatalog final: public Catalog {
         const auto& arr=j->get("Items");if(!arr.is_array()||arr.size()>size_t(size)||!j->get("TotalRecordCount").is_integer())return util::Result<Page>::fail("Invalid Emby page.");
         Page out;out.total=number(*j,"TotalRecordCount");std::unordered_set<std::string> seen;
         for(const auto& entry:arr.items()){auto m=parse_item(entry,scope_);if(!m||!(children?(m->type=="season"||m->type=="episode"):(m->type=="movie"||m->type=="show"))||!seen.insert(m->rating_key).second)return util::Result<Page>::fail("Unexpected Emby library item.");out.items.push_back(std::move(*m));}
-        if(int64_t(start)+int(out.items.size())>out.total||(out.items.empty()&&start<out.total))return util::Result<Page>::fail("Incomplete Emby page.");return util::Result<Page>::ok(std::move(out));
+        if(int64_t(start)+int(out.items.size())>out.total||(out.items.empty()&&start<out.total))return util::Result<Page>::fail("Incomplete Emby page.");
+        return util::Result<Page>::ok(std::move(out));
     }
     util::Result<std::vector<MediaItem>> video_items(const std::string& types,int limit,util::Params extra,net::Cancelled cancel={}){
         using R=util::Result<std::vector<MediaItem>>;
@@ -158,7 +160,8 @@ public:
     util::Result<Page> library_page(const Ref& ref,int start,int size,const util::Params& filters)override{return page(ref,start,size,false,filters);}
     std::optional<Page> cached_page(const Ref&,int,const util::Params&)const override{return {};}
     util::Result<MediaItem> item(const Ref& ref,net::Cancelled cancel)override{
-        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters,MediaSources,MediaStreams,ProviderIds"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);if(m->playable())describe_source(*m,*j);return util::Result<MediaItem>::ok(std::move(*m));
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");
+        auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters,MediaSources,MediaStreams,ProviderIds"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);if(m->playable())describe_source(*m,*j);return util::Result<MediaItem>::ok(std::move(*m));
     }
     util::Result<RoomFiles> room_files(const Ref& ref,net::Cancelled cancel){
         using R=util::Result<RoomFiles>;
@@ -302,7 +305,8 @@ public:
         for(int page_no=0;page_no<101;++page_no){
             if(cancel&&cancel())return R::fail("Cancelled.");
             auto j=get(user_path()+"/Items",{{"ParentId",series.id},{"Recursive","true"},{"IncludeItemTypes","Episode"},{"StartIndex",std::to_string(out.size())},{"Limit",std::to_string(page_limit)},{"Fields","Overview,ParentId,ProviderIds"},{"EnableUserData","true"}},cancel);
-            if(!j)return R::fail(j.error,j.http_status);const auto& arr=j->get("Items");int total=number(*j,"TotalRecordCount");
+            if(!j)return R::fail(j.error,j.http_status);
+            const auto& arr=j->get("Items");int total=number(*j,"TotalRecordCount");
             if(!arr.is_array()||arr.size()>page_limit||!j->get("TotalRecordCount").is_integer()||total>child_limit||out.size()+arr.size()>size_t(total)||(arr.size()==0&&out.size()<size_t(total)))return R::fail("Incomplete Emby episode queue.");
             for(const auto& row:arr.items()){auto m=parse_item(row,scope_);if(!m||m->type!="episode"||m->grandparent_rating_key!=series.id||!seen.insert(m->rating_key).second)return R::fail("Unexpected Emby episode.");out.push_back(std::move(*m));}
             if(out.size()==size_t(total)){
@@ -319,7 +323,8 @@ public:
             std::lock_guard lock(report_mutex_);
             if(kind==CheckIn::Progress&&!reports_.empty()&&reports_.back().kind==CheckIn::Progress&&reports_.back().report.play_session_id==r.play_session_id){reports_.back().report=std::move(r);return;}
             reports_.push_back({kind,std::move(r),retire,std::move(done)});
-            if(report_running_)return;report_running_=true;
+            if(report_running_)return;
+            report_running_=true;
         }
         exec.submit([this,self=std::move(self)]{
             for(;;){Job job;{std::lock_guard lock(report_mutex_);if(reports_.empty()){report_running_=false;return;}job=std::move(reports_.front());reports_.pop_front();}
@@ -385,7 +390,8 @@ public:
         Hub h;h.title="Library";h.identifier="emby.search";h.source=scope_;h.items=std::move(*items);return R::ok({std::move(h)});
     }
     std::string artwork_url(const Ref& ref,const std::string& path,int width,int height)const override{
-        if(!owns(ref,Resource::Item)||!safe_id(ref.id)||!path.starts_with("/Items/"))return {};auto end=path.find('/',7);if(end==path.npos||!safe_id(path.substr(7,end-7)))return {};auto suffix=path.substr(end);if(suffix!="/Images/Primary"&&suffix!="/Images/Backdrop/0"){
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id)||!path.starts_with("/Items/"))return {};
+        auto end=path.find('/',7);if(end==path.npos||!safe_id(path.substr(7,end-7)))return {};auto suffix=path.substr(end);if(suffix!="/Images/Primary"&&suffix!="/Images/Backdrop/0"){
             constexpr std::string_view prefix="/Images/Chapter/";
             if(!suffix.starts_with(prefix)||path.substr(7,end-7)!=ref.id||!plex::numeric_path_component(std::string_view(suffix).substr(prefix.size())))return {};
         }

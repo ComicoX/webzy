@@ -25,5 +25,7 @@ int main(){
         }
         std::cout<<"SDL Unicode rendering passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';status=1;}
-    if(renderer)SDL_DestroyRenderer(renderer);if(surface)SDL_FreeSurface(surface);TTF_Quit();SDL_Quit();return status;
+    if(renderer)SDL_DestroyRenderer(renderer);
+    if(surface)SDL_FreeSurface(surface);
+    TTF_Quit();SDL_Quit();return status;
 }

@@ -33,7 +33,7 @@ struct Track {
     std::string title, lang, codec;
     int channels = 0;
     bool selected = false, forced = false, is_default = false;
-    std::string subtitle_header; // Matroska ASS/SSA codec private data (bounded)
+    std::string subtitle_header{}; // Matroska ASS/SSA codec private data (bounded)
     int stream_index=-1;
 };
 

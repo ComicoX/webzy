@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
@@ -117,7 +116,9 @@ std::vector<SdlRenderer::FontRun> SdlRenderer::font_runs(std::string_view text,i
     for(size_t i=0;i<font_paths_.size();++i){auto* f=font(px,i);if(f&&std::all_of(units.begin(),units.end(),[&](const Unit& u){return supports(f,u.cp);}))return {{f,std::string(text)}};}
     std::vector<FontRun> out;auto* primary=font(px,preferred_face_);if(!primary)primary=font(px);
     for(auto u:units){auto* f=primary;if(!supports(f,u.cp)){for(size_t i=0;i<font_paths_.size();++i){auto* candidate=font(px,i);if(supports(candidate,u.cp)){f=candidate;break;}}}
-        if(!f)continue;if(out.empty()||out.back().face!=f)out.push_back({f,{}});out.back().text.append(text.substr(u.begin,u.end-u.begin));}
+        if(!f)continue;
+        if(out.empty()||out.back().face!=f)out.push_back({f,{}});
+        out.back().text.append(text.substr(u.begin,u.end-u.begin));}
     return out;
 }
 
@@ -211,12 +212,8 @@ void SdlRenderer::draw_text(std::string_view text, int x, int y, int px, ui::Col
     auto it = text_cache_.find(key);
     if (it == text_cache_.end()) {
         if (text_cache_.size() >= kTextCacheMax) {  // drop the least recently used half
-            std::vector<uint64_t> used;
-            for (auto& kv : text_cache_) used.push_back(kv.second.used);
-            std::nth_element(used.begin(), used.begin() + used.size() / 2, used.end());
-            const uint64_t cut = used[used.size() / 2];
-            for (auto e = text_cache_.begin(); e != text_cache_.end();)
-                if (e->second.used <= cut) { SDL_DestroyTexture(e->second.tex); e = text_cache_.erase(e); } else ++e;
+            for (auto* tex : internal::evict_text_cache(text_cache_))
+                SDL_DestroyTexture(tex);
         }
         auto runs=font_runs(shown,px);SDL_Surface* surf=nullptr;
         if(runs.size()==1)surf=TTF_RenderUTF8_Blended(runs[0].face,runs[0].text.c_str(),to_sdl(c));

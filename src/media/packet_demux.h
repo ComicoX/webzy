@@ -22,7 +22,7 @@ struct StreamInfo {
     std::string video_codec, audio_codec;
     int width=0,height=0;
     int64_t duration_ms=0;
-    std::string source_audio_codec;
+    std::string source_audio_codec{};
     int source_audio_channels=0;
 };
 enum class ReadResult { Packet, End, Error, Cancelled };

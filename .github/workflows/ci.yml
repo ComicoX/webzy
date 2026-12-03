@@ -19,6 +19,8 @@ jobs:
         run: ./scripts/ci-linux-deps.sh ci
       - name: Build and test
         run: ./scripts/dev-desktop.sh test
+      - name: Compile relay and media matching diagnostics
+        run: cmake --build build/desktop --parallel "$(nproc)" --target webzy_wscheck webzy_resolvecheck
       - name: Unicode font coverage
         run: |
           cmake --build build/desktop --parallel "$(nproc)" --target webzy_fontcheck webzy_unicode_rendercheck

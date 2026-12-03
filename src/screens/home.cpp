@@ -121,7 +121,8 @@ void HomeScreen::load_continue() {
             },life_);
     }else{plex_cw_.clear();cw_loaded_=!emby;}
     if(emby)ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([emby]{return emby->continue_watching();},[this,emby,generation](auto r){
-        if(generation!=cw_generation_||!ctx_.providers.current(emby))return;cw_loaded_=true;
+        if(generation!=cw_generation_||!ctx_.providers.current(emby))return;
+        cw_loaded_=true;
         if(r){emby_cw_=std::move(*r);refresh_continue();}else error_=r.error;
     },life_);
 }

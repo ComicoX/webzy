@@ -9,6 +9,7 @@
 #include <unordered_set>
 
 #include "ui/renderer.h"
+#include "platform/internal_containers.h"
 
 struct SDL_Renderer;
 struct SDL_Texture;
@@ -49,7 +50,7 @@ public:
     static std::string find_font();  // $WEBZY_FONT, else a common system font; empty if none
 
 private:
-    struct TextTex { SDL_Texture* tex = nullptr; int w = 0, h = 0; uint64_t used = 0; };
+    using TextTex = internal::TextTex;
     TTF_Font* font(int px, size_t face=0);
     struct FontRun { TTF_Font* face; std::string text; };
     std::vector<FontRun> font_runs(std::string_view text,int px);
@@ -65,7 +66,7 @@ private:
     bool text_bold_=false;
     std::map<size_t,long> font_indices_;
     std::unordered_set<uint32_t> queried_glyphs_;
-    std::unordered_map<std::string, TextTex> text_cache_;
+    internal::TextCache text_cache_;
     std::unordered_map<std::string,int> width_cache_;
     std::unordered_map<std::string,std::string> fit_cache_;
     std::unordered_map<int, SDL_Texture*> textures_;

@@ -22,7 +22,8 @@ inline void draw_styled_subtitle(IRenderer& r, std::string_view text, const webz
     size_t a=0;
     while(a<text.size()&&int(lines.size())<maxlines){auto b=text.find('\n',a);auto line=text.substr(a,b==text.npos?text.size()-a:b-a);
         if(!line.empty())for(auto& part:wrap_text(r,std::string(line),px,maxw,maxlines-int(lines.size())))lines.push_back(std::move(part));
-        if(b==text.npos)break;a=b+1;
+        if(b==text.npos)break;
+        a=b+1;
     }
     const int height=int(lines.size())*step, offset=region.h*s.offset/100;
     const int center=region.x+region.w/2;

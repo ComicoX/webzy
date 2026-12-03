@@ -4,6 +4,8 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 setup_qemu_env
 export WEBOS_SDK
+sysroot="$("$WEBOS_SDK/bin/arm-webos-linux-gnueabi-gcc" -print-sysroot)"
+export WEBZY_SDK_KEY="$(webos_toolchain_key "$sysroot")"
 need python3; need cmake; need make; need git; need pkg-config; need readelf; need curl
 out="$ROOT/build/ass-webos"
 mkdir -p "$out/downloads" "$out/staged"

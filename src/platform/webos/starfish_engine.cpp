@@ -434,7 +434,8 @@ std::string StarfishEngine::subtitle_text(){
     return out;
 }
 std::string StarfishEngine::subtitle_rendering_method(){
-    if(!p_->s)return {};auto& s=*p_->s;std::lock_guard<std::mutex> lock(s.control);
+    if(!p_->s)return {};
+    auto& s=*p_->s;std::lock_guard<std::mutex> lock(s.control);
     for(const auto& t:s.tracks)if(t.type=="sub"&&t.selected){
         if(webzy::native_ass_codec(t.codec))return p_->respect_ass&&p_->ass_overlay.loaded()&&p_->ass_track==t.id&&p_->ass_generation==s.seek_generation?"local styled libass":"local plain-text fallback";
         if(webzy::native_text_codec(t.codec))return "local text";

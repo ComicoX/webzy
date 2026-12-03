@@ -47,6 +47,7 @@
 
 namespace {
 
+#ifndef WEBZY_WEBOS
 ui::Key map_key(SDL_Keycode k) {
     switch (k) {
         case SDLK_LEFT: return ui::Key::Left;
@@ -67,6 +68,7 @@ ui::Key map_key(SDL_Keycode k) {
     }
 }
 
+#endif
 }  // namespace
 
 int main(int argc,char** argv) {
@@ -95,8 +97,9 @@ int main(int argc,char** argv) {
     if(instance_result!=platform::DesktopInstance::Result::Owner){std::fprintf(stderr,"Webzy: could not establish single-instance ownership\n");return 2;}
 #endif
     std::string log_path = config_dir + "/webzy.log";
-    std::string assets;
+
 #ifdef WEBZY_WEBOS
+    std::string assets;
     // SAM can launch with an arbitrary working directory. Resolve installed assets from the ELF.
     std::error_code ec;
     auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
@@ -160,7 +163,7 @@ int main(int argc,char** argv) {
     const bool fullscreen = fullscreen_env ? std::string(fullscreen_env) == "1"
                                           : app::load_settings(initial_settings).desktop_fullscreen;
     SDL_Window* win = SDL_CreateWindow("Webzy", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1600, 900,
-                                       SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+                                       SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? static_cast<Uint32>(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u));
 #endif
     if (!win) { WLOG_E("SDL_CreateWindow: %s", SDL_GetError()); return 4; }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
@@ -274,7 +277,7 @@ int main(int argc,char** argv) {
 #endif
             application.context().desktop_fullscreen_active = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
             application.context().set_desktop_fullscreen = [win](bool enabled) {
-                if (SDL_SetWindowFullscreen(win, enabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
+                if (SDL_SetWindowFullscreen(win, enabled ? static_cast<Uint32>(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u) != 0) {
                     WLOG_W("Cannot change fullscreen: %s", SDL_GetError());
                     return false;
                 }

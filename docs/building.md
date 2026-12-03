@@ -13,6 +13,12 @@ grep -F "  webzy-${VERSION}-linux-x86_64" "webzy-${VERSION}-SHA256SUMS.txt" | sh
 
 Release binaries use Ubuntu 24.04 system libraries. See the release's `webzy-VERSION-linux-runtime-dependencies.txt` for dependencies. Do not run Webzy as root. The executable can [update itself](releases.md#linux) if its location and permissions allow it.
 
+## Compiler warning policy
+
+All first-party C++ targets use `-Wall -Wextra -Wpedantic -Werror` with GCC or Clang, in Debug and Release, for local builds and CI (including the webOS cross-build). Fix the underlying diagnostic rather than disabling warnings. Separately built third-party dependencies retain their upstream compiler settings. Missing optional graphical dependencies may still produce a CMake configuration message during headless conformance; this is not a compiler warning.
+
+The ARM GCC toolchain may emit informational GCC 7.1 parameter-passing ABI notes from standard library templates. On the pinned GCC 12.2.0 ARM webOS target only, internal webzy_core compilation uses `-Wno-psabi`; native platform targets and the dynamic libass bridge retain ABI diagnostics. The internal fixture packet sort and text-cache eviction are compiled in `src/platform/internal_containers.cpp` as part of that core. SDL texture destruction and Starfish calls remain in their original audited platform files; no new warning suppression is applied. This suppresses the entire psABI category in that core, not just GCC 7.1 notes. Run `WEBZY_ARM_ABI_AUDIT=ON ./scripts/build-webos.sh` to restore it throughout first-party code. Other targets and compiler versions retain the full diagnostics. SDK identity changes invalidate application objects and private dependency caches. Firmware ABI compatibility still requires device acceptance; the Starfish string-return boundary is not proved by matching compiler versions. Do not suppress `-Wrestrict` or other compiler warnings to work around optimized string-concatenation diagnostics.
+
 ## Linux source build
 
 Install CMake 3.20+, a C++20 compiler and the dependencies in the [README](../README.md). SDL2, SDL2_ttf, SDL2_image, libcurl, OpenSSL and libmpv are required for the graphical app.
@@ -81,3 +87,7 @@ For SDK problems, run `./scripts/diag-ndk.sh`. A custom SDK may also require `pe
 ## Faster webOS builds
 
 Keep the SDK, downloaded sources and `build/` directory. CI uses ARM64 runners; local x86-64 builds use QEMU. Use `WEBZY_JOBS` to reduce memory use on smaller machines.
+
+## Linux CI dependency downloads
+
+CI and release Linux jobs use `scripts/ci-linux-deps.sh` on Ubuntu 24.04 runners. All explicit build and diagnostic dependencies are retained, but APT recommendations are omitted. Downloads have bounded retries, network and wall-clock timeouts; a failed fetch switches the Ubuntu Azure mirror to the standard Ubuntu archive and retries once before failing the step. Installation uses the downloaded packages and retains normal APT signature verification. The dependency step has a 12-minute limit. Local builds and webOS packaging are unchanged.

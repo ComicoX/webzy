@@ -24,6 +24,7 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 - Keep credentials and authenticated URLs out of logs. Verify TLS and restrict redirects. Bound response sizes, caches, request queues and pagination.
 - Share remote, pointer and keyboard navigation. Restore focus when returning to a screen; avoid moving visible cards on hover.
 - Keep the platform playback interface separate from Plex and room logic. Playback test doubles belong in tests only.
+- Keep fixture packet ordering and text-cache eviction in the dependency-free internal container helper. It uses the original stable timestamp sort and median last-use cutoff; SDL texture destruction and Starfish firmware calls remain in the platform boundary code.
 
 ## Providers
 
