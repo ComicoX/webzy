@@ -26,7 +26,7 @@ Connection settings, playback quality defaults, transcoding permissions, device 
 
 Enable **Settings → Account → Ask profile at launch** to choose a profile on every startup (off by default). Plex profile selection needs internet to check the current profile list and PINs. Leave this option off for offline startup with the last authorized Plex profile.
 
-**Settings → App information** (administrators only) shows the version, playback engine, connected providers and artwork cache usage. **Reset app** clears local accounts, profile links, settings, favorites, cached artwork and application logs, then returns to sign-in. It does not delete media or change server-side watch history.
+**Settings → App information** (administrators only) shows the version, playback engine, connected providers and artwork cache usage, alongside manual and startup update controls when supported. **Reset app** clears local accounts, profile links, settings, favorites, cached artwork and application logs, then returns to sign-in. It does not delete media or change server-side watch history.
 
 ## Browsing
 

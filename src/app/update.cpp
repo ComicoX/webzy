@@ -26,7 +26,7 @@ net::HttpRequest request(std::string url,bool redirect){net::HttpRequest q;q.url
 std::string download_base(std::string_view repo,std::string_view v){return "https://github.com/"+std::string(repo)+"/releases/download/v"+std::string(v)+"/";}
 }
 bool valid_update_repository(std::string_view repo){auto pos=repo.find('/');return pos!=repo.npos&&safe_component(repo.substr(0,pos))&&safe_component(repo.substr(pos+1));}
-util::Result<UpdateRelease> check_update(net::IHttpClient& http,std::string_view repo,std::string_view installed){
+util::Result<UpdateRelease> check_update(net::IHttpClient& http,std::string_view repo,std::string_view installed,std::string_view platform){
     using R=util::Result<UpdateRelease>;
     if(repo.empty())return R::fail("Update repository not configured");
     const auto dash=installed.find('-');
@@ -38,23 +38,35 @@ util::Result<UpdateRelease> check_update(net::IHttpClient& http,std::string_view
     auto j=util::parse_json(res.body);if(!j||!j->is_object()||j->get("draft").as_bool()||j->get("prerelease").as_bool())return R::fail("No stable release found");
     auto tag=j->get("tag_name").as_string();if(!tag.starts_with('v'))return R::fail("Release tag must be vMAJOR.MINOR.PATCH");
     auto v=tag.substr(1);auto parsed=version_parts(v);if(!parsed)return R::fail("Invalid release version");
+    if(platform=="windows-x86_64"&&(*parsed>*base||(local&&*parsed==*base))){
+        const auto asset="webzy-"+v+"-windows-x86_64.zip";
+        const auto manifest=std::string(kUpdateAppId)+"-"+v+".windows-x86_64.manifest.json";
+        bool have_asset=false,have_manifest=false;
+        for(const auto& item:j->get("assets").items()){
+            have_asset|=item.get("name").as_string()==asset;
+            have_manifest|=item.get("name").as_string()==manifest;
+        }
+        if(!have_asset||!have_manifest)return R::fail("No Windows package is published for the latest stable release");
+    }
     auto notes=j->get("body").as_string();
     return R::ok({v,std::move(notes),*parsed>*base||(local&&*parsed==*base)});
 }
 util::Result<UpdatePackage> update_package(net::IHttpClient& http,std::string_view repo,std::string_view version,std::string_view platform){
     using R=util::Result<UpdatePackage>;
     if(!valid_update_repository(repo)||!version_parts(version))return R::fail("Invalid package release");
-    if(platform!="webos"&&platform!="linux-x86_64")return R::fail("Unsupported update platform");
+    if(platform!="webos"&&platform!="linux-x86_64"&&platform!="windows-x86_64")return R::fail("Unsupported update platform");
     const bool tv=platform=="webos";
     auto base=download_base(repo,version);
-    auto suffix=tv?".manifest.json":".linux-x86_64.manifest.json";
+    std::string suffix=".";if(!tv){suffix+=platform;suffix+='.';}suffix+="manifest.json";
     auto res=http.send(request(base+std::string(kUpdateAppId)+"-"+std::string(version)+suffix,true));
-    if(res.status==404)res=http.send(request(base+std::string(kUpdateAppId)+suffix,true));
+    if(res.status==404&&platform!="windows-x86_64")res=http.send(request(base+std::string(kUpdateAppId)+suffix,true));
     if(!res.ok())return R::fail("Release package manifest unavailable",res.status);
     auto j=util::parse_json(res.body);if(!j||j->get("id").as_string()!=kUpdateAppId||j->get("version").as_string()!=version)return R::fail("Package manifest identity/version mismatch");
     if(!tv&&j->get("platform").as_string()!=platform)return R::fail("Package platform mismatch");
     auto file=j->get(tv?"ipkUrl":"file").as_string(),sha=tv?j->get("ipkHash").get("sha256").as_string():j->get("sha256").as_string();
-    if(!safe_component(file)||!(tv?file.ends_with(".ipk"):(file=="webzy-linux-x86_64"||file=="webzy-"+std::string(version)+"-linux-x86_64"))||sha.size()!=64||!std::all_of(sha.begin(),sha.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F');}))return R::fail("Invalid package filename or SHA-256");
+    std::string versioned="webzy-";versioned+=version;versioned+='-';versioned+=platform;if(platform=="windows-x86_64")versioned+=".zip";
+    const bool valid_file=tv?file.ends_with(".ipk"):platform=="windows-x86_64"?file==versioned:(file=="webzy-linux-x86_64"||file==versioned);
+    if(!safe_component(file)||!valid_file||sha.size()!=64||!std::all_of(sha.begin(),sha.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F');}))return R::fail("Invalid package filename or SHA-256");
     for(auto& c:sha)c=char(std::tolower(static_cast<unsigned char>(c)));
     return R::ok({std::string(version),base+file,sha});
 }

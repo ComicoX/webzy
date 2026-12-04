@@ -84,7 +84,7 @@ std::vector<PartyRoomScreen::Action> PartyRoomScreen::actions(){
         a.push_back({"Accept different duration",[this,p]{p->accept_mismatch();open_requested_=true;}});
         a.push_back({"Decline different duration",[p]{p->decline_mismatch();}});
     }
-    if(p->media()&&!p->is_host())a.push_back({"Retry media matching",[this,p]{p->resolve_again();}});
+    if(p->media()&&!p->is_host())a.push_back({"Retry media matching",[p]{p->resolve_again();}});
     if(p->media())for(const auto& ranked:p->candidates()){
         auto c=w->copy(ranked.candidate.ref);if(!c)continue;
         auto label=std::string("Choose: ")+(c->is_emby()?"Emby · ":"Plex · ")+c->item.title+" / "+(c->version?"version "+std::to_string(*c->version+1):"original")+" ("+(ranked.delta_ms?std::to_string(*ranked.delta_ms)+" ms difference":"duration unknown")+")";

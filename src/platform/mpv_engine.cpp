@@ -30,7 +30,8 @@ MpvPlaybackEngine::MpvPlaybackEngine() : buf_(static_cast<size_t>(kW) * kH * 4, 
     mpv_set_option_string(h_, "keep-open", "no");
     mpv_set_option_string(h_, "user-agent", "Webzy/0.1");
     mpv_set_option_string(h_, "tls-verify", "yes");
-    if (std::filesystem::exists("/etc/ssl/certs/ca-certificates.crt")) mpv_set_option_string(h_, "tls-ca-file", "/etc/ssl/certs/ca-certificates.crt");
+    if(const char* ca=std::getenv("SSL_CERT_FILE");ca&&*ca) mpv_set_option_string(h_,"tls-ca-file",ca);
+    else if (std::filesystem::exists("/etc/ssl/certs/ca-certificates.crt")) mpv_set_option_string(h_, "tls-ca-file", "/etc/ssl/certs/ca-certificates.crt");
     if (mpv_initialize(h_) < 0) { WLOG_E("mpv: mpv_initialize failed"); mpv_terminate_destroy(h_); h_ = nullptr; return; }
     mpv_request_log_messages(h_, "warn");
     mpv_observe_property(h_, 0, "time-pos", MPV_FORMAT_DOUBLE);

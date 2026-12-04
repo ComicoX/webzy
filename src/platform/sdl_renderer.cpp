@@ -13,7 +13,9 @@
 #include <vector>
 #include <mutex>
 #include <limits>
+#ifndef _WIN32
 #include <dlfcn.h>
+#endif
 
 namespace platform {
 
@@ -24,6 +26,16 @@ constexpr size_t kTextCacheMax = 512;
 
 std::string SdlRenderer::find_font() {
     if (const char* e = std::getenv("WEBZY_FONT"); e && *e) return e;
+#ifdef _WIN32
+    if(const char* root=std::getenv("WINDIR")){
+        for(const auto* name:{"segoeui.ttf","arial.ttf","tahoma.ttf"}){
+            auto path=std::filesystem::path(root)/"Fonts"/name;if(std::filesystem::is_regular_file(path))return path.string();
+        }
+    }
+    if(char* base=SDL_GetBasePath()){
+        auto path=std::filesystem::path(base)/"appfont.ttf";SDL_free(base);if(std::filesystem::is_regular_file(path))return path.string();
+    }
+#endif
     static const char* candidates[] = {
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
@@ -39,6 +51,12 @@ std::string SdlRenderer::find_font() {
 
 SdlRenderer::SdlRenderer(SDL_Renderer* r, const std::string& font_path) : r_(r), font_path_(font_path) {
     font_paths_.push_back(font_path_);
+#ifdef _WIN32
+    if(const char* root=std::getenv("WINDIR"))for(const auto* name:{"arial.ttf","tahoma.ttf","seguisym.ttf","msyh.ttc","msgothic.ttc","malgun.ttf","simsun.ttc","mingliu.ttc","nirmala.ttf","leelawui.ttf","times.ttf","consola.ttf"}){
+        auto path=(std::filesystem::path(root)/"Fonts"/name).string();
+        if(std::filesystem::is_regular_file(path)&&path!=font_path_){if(std::string_view(name)=="times.ttf")subtitle_faces_[1]=font_paths_.size();if(std::string_view(name)=="consola.ttf")subtitle_faces_[2]=font_paths_.size();font_paths_.push_back(path);}
+    }
+#endif
     const auto parent=std::filesystem::path(font_path_).parent_path();
     const char* names[]={"NotoSansCJK-Regular.ttc","NotoSansArabic-Regular.ttf","NotoSansHebrew-Regular.ttf","NotoSansDevanagari-Regular.ttf","NotoSansThai-Regular.ttf","NotoSansBengali-Regular.ttf","NotoSansTamil-Regular.ttf","NotoSansGeorgian-Regular.ttf","NotoSansArmenian-Regular.ttf","NotoSans-Regular.ttf","NotoSansTelugu-Regular.ttf","NotoSansKannada-Regular.ttf","NotoSansMalayalam-Regular.ttf","NotoSansGujarati-Regular.ttf","NotoSansGurmukhi-Regular.ttf","NotoSansSinhala-Regular.ttf","NotoSansMyanmar-Regular.ttf","NotoSansKhmer-Regular.ttf","NotoSansLao-Regular.ttf","NotoSansEthiopic-Regular.ttf"};
     for(const auto* name:names)for(const auto& root:{parent,std::filesystem::path("/usr/share/fonts/truetype/noto"),std::filesystem::path("/usr/share/fonts/opentype/noto")}){
@@ -101,8 +119,12 @@ std::vector<SdlRenderer::FontRun> SdlRenderer::font_runs(std::string_view text,i
     for(size_t i=0;i<text.size();){size_t begin=i;unsigned c=static_cast<unsigned char>(text[i++]);uint32_t cp=c;int n=0;
         if(c>=0xc2&&c<=0xdf){cp=c&31;n=1;}else if(c>=0xe0&&c<=0xef){cp=c&15;n=2;}else if(c>=0xf0&&c<=0xf4){cp=c&7;n=3;}
         for(int j=0;j<n&&i<text.size();++j){unsigned next=static_cast<unsigned char>(text[i]);if((next&0xc0)!=0x80)break;cp=(cp<<6)|(next&63);++i;}units.push_back({begin,i,cp});}
+#ifdef _WIN32
+    auto supports=[](TTF_Font* f,uint32_t cp){return f&&TTF_GlyphIsProvided32(f,cp)!=0;};
+#else
     using Glyph32=int(*)(TTF_Font*,uint32_t);static auto glyph32=reinterpret_cast<Glyph32>(dlsym(RTLD_DEFAULT,"TTF_GlyphIsProvided32"));
     auto supports=[&](TTF_Font* f,uint32_t cp){return f&&(glyph32?glyph32(f,cp)!=0:cp<=0xffff&&TTF_GlyphIsProvided(f,static_cast<Uint16>(cp))!=0);};
+ #endif
     // Resolve missing glyphs once, then include the discovered faces in normal run shaping.
     for(const auto& u:units){
         bool found=false;for(size_t i=0;i<font_paths_.size();++i)if(supports(font(px,i),u.cp)){found=true;break;}

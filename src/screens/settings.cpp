@@ -1,3 +1,4 @@
+#include "platform/portable.h"
 #include <algorithm>
 #include <ctime>
 #include <cctype>
@@ -105,7 +106,7 @@ void SettingsScreen::change(int dir) {
     if(row_==relay_row()+11+bool(ctx_.set_desktop_fullscreen)){ctx_.nav.push(std::make_unique<ProfileMatchScreen>(ctx_,false));return;}
     if(row_==relay_row()+9+bool(ctx_.set_desktop_fullscreen)){st.show_home_server=!st.show_home_server;ctx_.save_settings();return;}
     if(row_==0){language_choice_=st.quality;return;}
-    if(group_==5){signout_choice_=0;return;}
+    if(row_==relay_row()+6+bool(ctx_.set_desktop_fullscreen)){signout_choice_=0;return;}
     if(row_==1||row_==3){language_choice_=int(lang_index(row_==1?st.audio_lang:st.subtitle_lang));return;}
     const int extra=row_-relay_row()-1;
     if(extra>=0){
@@ -181,13 +182,13 @@ std::vector<int> SettingsScreen::group_rows(int group) const {
     const int rr=relay_row();
     if(connection_only_)return {marker_row()+14,marker_row()+15,marker_row()+16,rr+6+bool(ctx_.set_desktop_fullscreen),marker_row()+17,marker_row()+18};
     switch(group){
-        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+12);rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);if(ctx_.catalog()&&ctx_.catalog(provider::Kind::Emby))rows.insert(rows.begin()+1,marker_row()+19);if(!ctx_.auth.token.empty()&&!ctx_.standalone_emby())rows.insert(rows.begin()+1,live_quality_row());return rows;}
+        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+12);rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);if(ctx_.catalog()&&ctx_.catalog(provider::Kind::Emby))rows.insert(rows.begin()+1,marker_row()+19);if(!ctx_.auth.token.empty()&&!ctx_.standalone_emby())rows.insert(rows.begin()+1,live_quality_row());return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,marker_row()+13};
-        case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
+        case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
         case 4:return {rr};
-        case 5:{if(!ctx_.server&&(ctx_.standalone_emby()||ctx_.auth.token.empty())){std::vector<int> rows={marker_row()+17,marker_row()+18,rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(ask_profile_row());return rows;}std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(marker_row()+7);rows.push_back(marker_row()+14);rows.push_back(marker_row()+15);rows.push_back(marker_row()+16);rows.push_back(marker_row()+17);rows.push_back(marker_row()+18);rows.push_back(ask_profile_row());return rows;}
-        case 6:return ctx_.settings_admin()?std::vector<int>{reset_row()}:std::vector<int>{};
+        case 5:{if(!ctx_.server&&(ctx_.standalone_emby()||ctx_.auth.token.empty())){std::vector<int> rows={marker_row()+17,marker_row()+18,rr+11+bool(ctx_.set_desktop_fullscreen)};rows.push_back(ask_profile_row());return rows;}std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};rows.push_back(marker_row()+7);rows.push_back(marker_row()+14);rows.push_back(marker_row()+15);rows.push_back(marker_row()+16);rows.push_back(marker_row()+17);rows.push_back(marker_row()+18);rows.push_back(ask_profile_row());return rows;}
+        case 6:{std::vector<int> rows;if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(reset_row());return rows;}
         default:return {};
     }
     };
@@ -386,7 +387,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Show server name on Home",st.show_home_server?"On":"Off","Show the active server beside your profile on Home."});
     rows.push_back({"Home rows",std::to_string(st.home_rows),"One or two shelves with a preview; three shelves without preview."});
     rows.push_back({"Profile management","Manage","Choose visible profiles, the administrator and linked accounts."});
-    if(ctx_.has_updater())rows.push_back({"Software update",ctx_.update_repository.empty()?"Not configured":ctx_.update_release&&ctx_.update_release->available?"Available":"Check","Check for updates, install and relaunch Webzy."});
+    if(ctx_.has_updater())rows.push_back({"Check for updates",ctx_.update_repository.empty()?"Not configured":ctx_.update_release&&ctx_.update_release->available?"Available":"Check","Check for updates, install and relaunch Webzy."});
     rows.push_back({"Allow app audio downmix",st.allow_audio_downmix?"On":"Off",ctx_.identity.platform=="webOS"?"On uses stereo PCM with audio boost. Off prefers native audio and disables boost.":"On uses mpv safe channel layouts. Off prefers the original layout; your audio device may still downmix."});
     rows.push_back({"Allow server side transcoding",st.allow_server_transcoding?"On":"Off","Permit server conversion and server-rendered subtitles. Off uses direct playback only (Live TV requires server streaming)."});
     if(ctx_.has_updater())rows.push_back({"Check for updates at startup",st.auto_check_updates?"On":"Off","Check GitHub when Webzy starts. Installation always requires your approval."});
@@ -414,7 +415,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Live TV quality",st.live_quality<0?"Use default":app::quality_options()[st.live_quality].label,"Preferred quality for Live TV only. Use default follows Video quality."});
     rows.push_back({"Ask profile at launch",st.ask_profile_at_launch?"On":"Off","Show the profile picker whenever Webzy starts."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account","App information"};
-    const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profile, connection, history and software","Version, storage and reset"};
+    const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profiles, connections and watch history","Version, updates, storage and reset"};
     const auto visible_groups=available_groups();
     r.fill_round_rect({kMargin-12,150,398,20+100*int(visible_groups.size())},22,theme::kPanel);
     int group_pos=0;
@@ -431,17 +432,44 @@ void SettingsScreen::draw(IRenderer& r) {
         const auto disk=ctx_.images.disk_usage();
         const auto mib=[](uintmax_t n){return std::to_string((n+524288)/1048576)+" MiB";};
         r.draw_text("App information",510,152,42,theme::kText);
-        r.fill_round_rect({500,240,1310,480},20,theme::kPanel);
+        r.draw_text(descriptions[group_],510,205,25,theme::kTextDim);
+        r.fill_round_rect({500,240,1310,300},20,theme::kPanel);
         const std::pair<std::string,std::string> info[]={
             {"Version",ctx_.installed_version()}, {"Platform",ctx_.identity.platform},
             {"Playback engine",ctx_.player.backend_name()},
             {"Artwork cache",mib(disk.bytes)+" · "+std::to_string(disk.files)+" files"},
             {"Artwork in memory",mib(ctx_.images.resident_bytes())+" · "+std::to_string(ctx_.images.texture_count())+" textures"},
             {"Connected providers",ctx_.catalog()?(ctx_.catalog(provider::Kind::Emby)?"Plex + Emby":"Plex"):(ctx_.catalog(provider::Kind::Emby)?"Emby":"None")}};
-        for(int i=0;i<6;++i){const int y=256+i*76;r.draw_text(info[i].first,538,y+15,29,theme::kTextDim);r.draw_text(info[i].second,1770,y+15,29,theme::kText,Align::Right,730);if(i!=5)r.fill_rect({530,y+70,1240,1},theme::kPanelLight);}
-        Rect reset{510,766,1290,84};draw_button(r,reset,"Reset app",!group_focus_);add_hit(reset,reset_row());
-        r.draw_text("Removes local accounts, preferences and cached data.",535,882,27,theme::kTextDim);
-        r.draw_text("Media and watch history on your servers are not affected.",535,922,27,theme::kTextDim);
+        for(int i=0;i<6;++i){const int y=247+i*48;r.draw_text(info[i].first,538,y+8,27,theme::kTextDim);r.draw_text(info[i].second,1770,y+8,27,theme::kText,Align::Right,730);if(i!=5)r.fill_rect({530,y+47,1240,1},theme::kPanelLight);}
+        const auto ids=group_rows();
+        r.fill_round_rect({500,560,1310,90*int(ids.size())},20,theme::kPanel);
+        for(int n=0;n<int(ids.size());++n){
+            const int id=ids[n];const bool focus=!group_focus_&&row_==id;
+            const Rect rc{510,565+n*90,1290,80};
+            if(focus){r.fill_round_rect(rc,12,theme::kPanelLight);r.fill_round_rect({rc.x+5,rc.y+15,4,rc.h-30},2,theme::kAccent);}
+            if(id==reset_row()){
+                r.draw_text("Reset app",rc.x+28,rc.y+24,30,theme::kText);
+                r.draw_text("›",rc.x+rc.w-24,rc.y+20,36,focus?theme::kAccent:theme::kTextDim,Align::Right);
+            }else{
+                r.draw_text(rows[id].label,rc.x+28,rc.y+24,30,theme::kText,Align::Left,800);
+                if(id==relay_row()+15+bool(ctx_.set_desktop_fullscreen)){
+                    const bool enabled=st.auto_check_updates;const int tx=rc.x+rc.w-92,ty=rc.y+23;
+                    r.fill_round_rect({tx,ty,64,34},17,enabled?theme::kAccent:theme::kBar);
+                    r.fill_round_rect({tx+(enabled?33:5),ty+5,24,24},12,enabled?theme::kAccentText:theme::kTextDim);
+                    r.draw_text(rows[id].value,tx-18,rc.y+26,26,enabled?theme::kAccent:theme::kTextDim,Align::Right);
+                }else{
+                    r.draw_text(rows[id].value,rc.x+rc.w-58,rc.y+25,28,focus?theme::kAccent:theme::kTextDim,Align::Right,465);
+                    r.draw_text("›",rc.x+rc.w-24,rc.y+20,36,focus?theme::kAccent:theme::kTextDim,Align::Right);
+                }
+            }
+            add_hit(rc,id);
+        }
+        if(!group_focus_&&row_==reset_row()){
+            r.draw_text("Removes local accounts, preferences and cached data.",535,882,27,theme::kTextDim);
+            r.draw_text("Media and watch history on your servers are not affected.",535,922,27,theme::kTextDim);
+        }else if(!group_focus_&&std::find(ids.begin(),ids.end(),row_)!=ids.end()){
+            int y=882;for(const auto& line:wrap_text(r,rows[row_].hint,26,1280,2)){r.draw_text(line,535,y,26,theme::kTextDim);y+=32;}
+        }
         if(reset_choice_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({460,300,1000,430},24,theme::kPanel);
             r.draw_text("Reset Webzy?",960,345,44,theme::kText,Align::Center);
             r.draw_text("All local settings, accounts and caches will be removed.",960,429,29,theme::kTextDim,Align::Center);
@@ -550,7 +578,7 @@ constexpr int history_height=history_bottom-history_top;
 std::pair<std::string,std::string> history_date(int64_t viewed_at){
     std::time_t time=static_cast<std::time_t>(viewed_at);std::tm local{};
     std::string date="Unknown date",clock;
-    if(static_cast<int64_t>(time)==viewed_at&&localtime_r(&time,&local)){
+    if(static_cast<int64_t>(time)==viewed_at&&platform::local_time(&time,&local)){
         char buf[64];if(std::strftime(buf,sizeof(buf),"%d %b %Y",&local))date=buf;
         if(std::strftime(buf,sizeof(buf),"%H:%M",&local))clock=buf;
     }

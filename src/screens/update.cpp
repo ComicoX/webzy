@@ -12,14 +12,14 @@ void UpdateScreen::check(){
     release_.reset();confirm_=false;focus_=0;
     if(ctx_.update_repository.empty()){status_="No update repository configured";return;}
     busy_=true;status_="Checking for updates…";
-    auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version();
-    ctx_.exec.async<util::Result<app::UpdateRelease>>([http,repo,version]{return app::check_update(*http,repo,version);},[this](auto r){busy_=false;if(!r){status_=r.error;return;}release_=std::move(*r);ctx_.update_release=release_;status_=release_->available?"Webzy "+release_->version+" is available":"You're up to date";confirm_=release_->available&&bool(ctx_.install_update);focus_=0;},life_);
+    auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version(),platform=ctx_.update_platform;
+    ctx_.exec.async<util::Result<app::UpdateRelease>>([http,repo,version,platform]{return app::check_update(*http,repo,version,platform);},[this](auto r){busy_=false;if(!r){status_=r.error;return;}release_=std::move(*r);ctx_.update_release=release_;status_=release_->available?"Webzy "+release_->version+" is available":"You're up to date";confirm_=release_->available&&bool(ctx_.install_update);focus_=0;},life_);
 }
 void UpdateScreen::install(){
     if(busy_||submitted_||!release_||!release_->available||!ctx_.install_update)return;
     busy_=true;confirm_=false;status_="Downloading, verifying and requesting installation…";
     auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=release_->version;auto installer=ctx_.install_update;auto platform=ctx_.update_platform;
-    ctx_.exec.async<util::Result<bool>>([http,repo,version,installer,platform]{auto p=app::update_package(*http,repo,version,platform);if(!p)return util::Result<bool>::fail(p.error);return installer(*p);},[this](auto r){busy_=false;submitted_=bool(r);if(submitted_)ctx_.update_install_submitted=true;if(r&&*r&&ctx_.update_platform=="linux-x86_64"){ctx_.restart_after_update=true;ctx_.quit=true;}status_=r?(*r?(ctx_.update_platform=="linux-x86_64"?"Update installed. Restarting Webzy…":"Installer helper started. Waiting for verified installation and relaunch."):"Installer status unknown. Check the installed version before retrying."):r.error;},life_);
+    ctx_.exec.async<util::Result<bool>>([http,repo,version,installer,platform]{auto p=app::update_package(*http,repo,version,platform);if(!p)return util::Result<bool>::fail(p.error);return installer(*p);},[this](auto r){busy_=false;submitted_=bool(r);if(submitted_)ctx_.update_install_submitted=true;if(r&&*r&&(ctx_.update_platform=="linux-x86_64"||ctx_.update_platform=="windows-x86_64")){ctx_.restart_after_update=true;ctx_.quit=true;}status_=r?(*r?(ctx_.update_platform=="linux-x86_64"?"Update installed. Restarting Webzy…":"Installer helper started. Waiting for verified installation and relaunch."):"Installer status unknown. Check the installed version before retrying."):r.error;},life_);
 }
 void UpdateScreen::on_key(Key k){
     if(k==Key::Back){if(confirm_){if(startup_){ctx_.nav.pop();return;}confirm_=false;focus_=0;return;}if(!busy_)ctx_.nav.pop();return;}
@@ -47,7 +47,7 @@ void UpdateScreen::draw(IRenderer& r){
     if(busy_||submitted_)return;
     if(confirm_)r.draw_text("Install this release and relaunch Webzy?",120,700,32,theme::kText);
     Rect a{120,790,440,76};draw_button(r,a,confirm_?"No":"Check again",focus_==0);add_hit(a,0);
-    if(release_&&release_->available&&!ctx_.install_update)r.draw_text("This build does not include an update installer.",120,700,28,theme::kTextDim,Align::Left,1680);
+    if(release_&&release_->available&&!ctx_.install_update)r.draw_text(ctx_.update_platform=="windows-x86_64"?"Install Webzy in a dedicated writable portable folder to enable updates.":"This build does not include an update installer.",120,700,28,theme::kTextDim,Align::Left,1680);
     if(release_&&release_->available&&ctx_.install_update){Rect b{580,790,500,76};draw_button(r,b,confirm_?"Yes":"Install update",focus_==1);add_hit(b,1);}
 }
 }

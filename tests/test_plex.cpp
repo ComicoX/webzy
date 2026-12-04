@@ -176,6 +176,14 @@ void run_plex_tests() {
         dm("linux-x86_64","webzy-1.0.0-linux-x86_64");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"wrong versioned desktop asset rejected");
         dm("webos","webzy-linux-x86_64");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"wrong desktop platform rejected");
         dm("linux-x86_64","../webzy-linux-x86_64");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.1","linux-x86_64"),"desktop traversal rejected");
+        http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","assets":[]})");
+        CHECK(!app::check_update(http,"ComicoX/webzy","1.0.1","windows-x86_64"),"Windows does not offer a release without a Windows package");
+        http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","assets":[{"name":"webzy-1.0.2-windows-x86_64.zip"},{"name":"dev.webzy.app-1.0.2.windows-x86_64.manifest.json"}]})");
+        auto win=app::check_update(http,"ComicoX/webzy","1.0.1","windows-x86_64");CHECK(win&&win->available,"Windows release with matching assets offered");
+        auto wm=[&](std::string platform,std::string file){auto j=util::Json::object();j.set("id",util::Json::string("dev.webzy.app"));j.set("version",util::Json::string("1.0.2"));j.set("platform",util::Json::string(platform));j.set("file",util::Json::string(file));j.set("sha256",util::Json::string(sha));http.on("GET",".windows-x86_64.manifest.json",200,j.dump());};
+        wm("windows-x86_64","webzy-1.0.2-windows-x86_64.zip");auto wp=app::update_package(http,"ComicoX/webzy","1.0.2","windows-x86_64");CHECK(wp&&wp->url.ends_with("/webzy-1.0.2-windows-x86_64.zip"),"Windows versioned manifest accepted");
+        wm("linux-x86_64","webzy-1.0.2-windows-x86_64.zip");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.2","windows-x86_64"),"Windows wrong platform rejected");
+        wm("windows-x86_64","webzy-1.0.1-windows-x86_64.zip");CHECK(!app::update_package(http,"ComicoX/webzy","1.0.2","windows-x86_64"),"Windows wrong versioned ZIP rejected");
 
     }
     {

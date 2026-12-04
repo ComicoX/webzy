@@ -4,7 +4,7 @@
 #include "../../third_party/plx-ass/include/ass.h"
 #include <algorithm>
 #include <cstdlib>
-#include <dlfcn.h>
+#include "platform/dynamic_library.h"
 #include <cstring>
 #include <limits>
 namespace media {
@@ -13,7 +13,7 @@ constexpr size_t max_pixels=1920u*1080u, max_script=4u*1024u*1024u, max_chunk=25
 // The stable public libass.so.9 ASS_Image prefix. No private upstream fields are read.
 // On ARM the versioned PlxAss facade instead compiles against its exact pinned headers.
 struct HostImage { int w,h,stride; unsigned char* bitmap;uint32_t color;int dst_x,dst_y;HostImage* next; };
-template<class T> bool sym(void* lib,T& f,const char* name){f=reinterpret_cast<T>(dlsym(lib,name));return f!=nullptr;}
+template<class T> bool sym(void* lib,T& f,const char* name){f=platform::library_symbol<T>(lib,name);return f!=nullptr;}
 std::string font_path(){if(auto* p=std::getenv("WEBZY_SUBTITLE_FONT");p&&*p)return p;return "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";}
 void unpremultiply(std::vector<uint8_t>& v){for(size_t i=0;i+3<v.size();i+=4){unsigned a=v[i+3];if(!a){v[i]=v[i+1]=v[i+2]=0;continue;}for(int c=0;c<3;++c)v[i+c]=static_cast<uint8_t>(std::min(255u,(unsigned(v[i+c])*255+a/2)/a));}}
 }
@@ -41,7 +41,7 @@ struct AssOverlay::Impl {
     int last_w=0,last_h=0,last_sw=0,last_sh=0;
     int64_t last_ms=-1;size_t chunks=0;
     std::shared_ptr<const webzy::SubtitleBitmap> cached;
-    ~Impl(){clear();if(lib)dlclose(lib);}
+    ~Impl(){clear();if(lib)platform::unload_library(lib);}
     void clear(){
         if(plx){destroy(plx);plx=nullptr;}
         if(track){h_free_track(track);track=nullptr;}if(renderer){h_renderer_done(renderer);renderer=nullptr;}if(library){h_library_done(library);library=nullptr;}
@@ -52,13 +52,18 @@ struct AssOverlay::Impl {
         attempted=true;
         const char* path=std::getenv("WEBZY_ASS_LIBRARY");
         if(path&&*path){
-            lib=dlopen(path,RTLD_NOW|RTLD_LOCAL);
+            lib=platform::load_library(path);
             if(lib&&sym(lib,version,"plx_ass_abi_version")&&version()==PLX_ASS_ABI_VERSION&&sym(lib,create,"plx_ass_create")&&sym(lib,destroy,"plx_ass_destroy")&&sym(lib,load,"plx_ass_load")&&sym(lib,add_font,"plx_ass_add_font")&&sym(lib,chunk,"plx_ass_chunk")&&sym(lib,render,"plx_ass_render")&&sym(lib,prune,"plx_ass_prune_before")){private_abi=true;WLOG_I("Styled subtitles: private libass ABI %u",version());return true;}
-            if(lib){dlclose(lib);lib=nullptr;}WLOG_W("Styled subtitle library unavailable or incompatible");return false; // do not mix firmware font-stack libraries on TV
+            if(lib){platform::unload_library(lib);lib=nullptr;}WLOG_W("Styled subtitle library unavailable or incompatible");return false; // do not mix firmware font-stack libraries on TV
         }
-        lib=dlopen("libass.so.9",RTLD_NOW|RTLD_LOCAL);if(!lib)return false;
+        #ifdef _WIN32
+        lib=platform::load_library("libass-9.dll");
+#else
+        lib=platform::load_library("libass.so.9");
+#endif
+        if(!lib)return false;
         bool ok=sym(lib,h_library_init,"ass_library_init")&&sym(lib,h_library_done,"ass_library_done")&&sym(lib,h_renderer_init,"ass_renderer_init")&&sym(lib,h_renderer_done,"ass_renderer_done")&&sym(lib,h_new_track,"ass_new_track")&&sym(lib,h_free_track,"ass_free_track")&&sym(lib,h_read_memory,"ass_read_memory")&&sym(lib,h_process_private,"ass_process_codec_private")&&sym(lib,h_process_chunk,"ass_process_chunk")&&sym(lib,h_set_fonts,"ass_set_fonts")&&sym(lib,h_frame_size,"ass_set_frame_size")&&sym(lib,h_storage_size,"ass_set_storage_size")&&sym(lib,h_cache_limits,"ass_set_cache_limits")&&sym(lib,h_extract_fonts,"ass_set_extract_fonts")&&sym(lib,h_add_font,"ass_add_font")&&sym(lib,h_render,"ass_render_frame");
-        if(!ok){dlclose(lib);lib=nullptr;}return ok;
+        if(!ok){platform::unload_library(lib);lib=nullptr;}return ok;
     }
 };
 AssOverlay::AssOverlay():p_(std::make_unique<Impl>()){}

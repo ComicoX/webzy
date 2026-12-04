@@ -1,6 +1,9 @@
 #pragma once
 // OpenSSL's socket BIO may write without MSG_NOSIGNAL, even during SSL_read.
 // Block SIGPIPE on this thread only and restore the caller's signal mask.
+#ifdef _WIN32
+namespace net { struct SigpipeGuard { SigpipeGuard() noexcept {} ~SigpipeGuard() noexcept {} }; }
+#else
 #include <cerrno>
 #include <pthread.h>
 #include <signal.h>
@@ -30,3 +33,5 @@ private:
     bool active_ = false, pending_ = false;
 };
 }
+
+#endif

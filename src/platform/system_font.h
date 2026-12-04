@@ -1,13 +1,15 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#ifndef _WIN32
 #include <dlfcn.h>
+#endif
 namespace platform {
 // Fontconfig is optional at runtime and never loaded on webOS. Ask for a face
 // covering the actual missing codepoint, not a distribution-specific filename.
 struct SystemFont { std::string path; long index=0; };
 
-#ifndef WEBZY_WEBOS
+#if !defined(WEBZY_WEBOS) && !defined(_WIN32)
     struct FontconfigApi {
         void* lib=dlopen("libfontconfig.so.1",RTLD_LAZY|RTLD_LOCAL);
         void* (*pattern)()=sym<decltype(pattern)>("FcPatternCreate");

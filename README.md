@@ -1,12 +1,12 @@
 <p align="center"><img src="pkg/webzy.png" width="96" alt="Webzy icon"></p>
 <h1 align="center">Webzy</h1>
-<p align="center">A native Plex client for LG webOS and Linux, with Open Watch Party.</p>
+<p align="center">A native Plex and Emby client for LG webOS and desktop, with Open Watch Party.</p>
 
-Webzy brings a remote-friendly Plex experience to LG televisions without a browser-based player. The Linux desktop build uses libmpv and shares the browsing, playback and room interface.
+Webzy brings a remote-friendly Plex experience to LG televisions without a browser-based player. The Linux desktop build and experimental Windows desktop target use libmpv and share the browsing, playback and room interface.
 
-**Official updates:** Both platforms can check [GitHub Releases](https://github.com/ComicoX/webzy/releases) at startup (enabled by default) or manually. Confirm an update to download, verify, install and relaunch on supported installations.
+**Official updates:** All three platforms can check [GitHub Releases](https://github.com/ComicoX/webzy/releases) at startup (enabled by default) or manually. Confirm an update to download, verify, install and relaunch on supported installations.
 
-Webzy targets compatible rooted LG webOS 25 televisions (ARMv7) and Linux x86-64. Webzy is an independent project and is not endorsed by Plex or LG. Binary publication is conditional on the [release gates](docs/releases.md); the presence of a version number does not guarantee a published binary or compatibility with every device.
+Webzy targets compatible rooted LG webOS 25 televisions (ARMv7), Linux x86-64 and Windows 10/11.  Webzy is an independent project and is not endorsed by Plex or LG or MS. Binary publication is conditional on the [release gates](docs/releases.md); the presence of a version number does not guarantee a published binary or compatibility with every device.
 
 ## Features
 
@@ -38,11 +38,23 @@ The 1.0.6 development build supports signing in to Plex, Emby or both, with unif
 Open [GitHub Releases](https://github.com/ComicoX/webzy/releases) and select a stable release with the assets for your platform. A source ZIP alone is not installable by the updater.
 
 - **Linux x86-64:** download `webzy-VERSION-linux-x86_64` and `webzy-VERSION-SHA256SUMS.txt`, verify the checksum, and follow the [binary installation instructions](docs/building.md#installing-a-published-linux-binary). The release build uses Ubuntu 24.04 system libraries; it is not a standalone AppImage.
+- **Windows x86-64:** download `webzy-VERSION-windows-x86_64.zip`, verify its SHA-256 using the release checksum list, and extract every file into a dedicated writable folder. Run `webzy.exe` from that folder; keep the adjacent DLLs, updater and certificate bundle.
 - **LG webOS:** download `webzy-VERSION-webos-arm.ipk`, verify the checksum and install it using your compatible TV’s trusted IPK installer. Installation and self-update require appropriate developer installer permissions. See [building and deployment](docs/building.md#lg-webos-25-armv7).
 
 The current build version is shown at the bottom of Settings. Local builds include a Git commit and dirty-state suffix (or `-local` for a source archive); the matching official release can replace them.
 
-In Settings → Account, **Check for updates at startup** defaults to On. Software update can check manually even when it is Off. Installation always requires confirmation. Confirmed updates automatically install and attempt to relaunch; failures are reported in the update screen. See [release and update behavior](docs/releases.md#update-behavior).
+In Settings → App information, **Check for updates at startup** defaults to On. Check for updates can check manually even when it is Off. Installation always requires confirmation. Confirmed updates automatically install and attempt to relaunch; failures are reported in the update screen. See [release and update behavior](docs/releases.md#update-behavior).
+
+### Build from source — Windows (experimental)
+
+Install MSYS2, open its UCRT64 shell, fully update it with `pacman -Syu`, then run:
+
+```sh
+./scripts/dev-windows.sh deps
+./scripts/dev-windows.sh
+```
+
+A PowerShell wrapper (`scripts/dev-windows.ps1`) is also provided. On Linux, use the separate `scripts/build-windows-cross.sh` with an installed UCRT64 cross SDK. See [Windows builds and Wine](docs/building.md#windows-source-build-experimental) for setup and local executable paths. Windows portable builds now include the native update helper and shared in-app update checks. The tagged release workflow now builds Windows alongside Linux and webOS, including the portable ZIP and updater manifest. Complete native update acceptance and dependency redistribution review before tagging.
 
 ### Build from source — Linux (Ubuntu / Pop!_OS)
 
@@ -82,7 +94,7 @@ Replace the example address with your TV's LAN address. This builds and installs
 
 ### Desktop playback
 
-Hardware decoding is enabled by default through libmpv's `auto-copy` mode, which falls back to software decoding when unavailable. Change it in Settings → Interface → Hardware decoding. The playback information panel reports the decoder actually in use. This is not a zero-copy GPU renderer.
+Hardware decoding is enabled by default through libmpv's `auto-copy` mode, which falls back to software decoding when unavailable. Change it in Settings → Playback → Hardware decoding. The playback information panel reports the decoder actually in use. This is not a zero-copy GPU renderer.
 
 ### Local Plex connectivity
 

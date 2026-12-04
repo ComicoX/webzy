@@ -6,6 +6,7 @@
 #include <string>
 
 #include "net/websocket.h"
+#include "net/native_socket.h"
 
 typedef struct ssl_ctx_st SSL_CTX;
 typedef struct ssl_st SSL;
@@ -21,7 +22,7 @@ public:
     bool write_all(const uint8_t* data, size_t n) override;
     void shutdown() override;
 private:
-    std::atomic<int> fd_{-1};
+    std::atomic<native::Socket> fd_{native::invalid};
     SSL_CTX* ctx_ = nullptr;
     SSL* ssl_ = nullptr;
     std::mutex ssl_mu_;  // OpenSSL objects are not safe for a concurrent read and write

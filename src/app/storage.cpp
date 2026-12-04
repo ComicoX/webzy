@@ -4,9 +4,13 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 #include <cerrno>
 
 namespace fs = std::filesystem;
@@ -14,6 +18,10 @@ namespace fs = std::filesystem;
 namespace app {
 
 std::string FileStorage::default_dir() {
+#ifdef _WIN32
+    if (const char* x=std::getenv("LOCALAPPDATA");x&&*x)return std::string(x)+"/Webzy";
+    if (const char* x=std::getenv("APPDATA");x&&*x)return std::string(x)+"/Webzy";
+#endif
     if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x) return std::string(x) + "/webzy";
     if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.config/webzy";
     return "./webzy-config";
@@ -38,14 +46,29 @@ bool FileStorage::write(const std::string& name, const std::string& data) {
         if (!f) return false;
     }
     fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+#ifdef _WIN32
+    return MoveFileExW(tmp.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+#else
     fs::rename(tmp, target, ec);  // atomic replace
     return !ec;
+#endif
 }
 
 std::optional<std::string> FileStorage::take(const std::string& name,size_t limit) {
     std::error_code ec;const auto path=fs::path(dir_)/name, claimed=fs::path(dir_)/(name+".reading");
     fs::rename(path,claimed,ec);if(ec)return std::nullopt;
-    std::string data;const int fd=::open(claimed.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    std::string data;
+#ifdef _WIN32
+    HANDLE fd=CreateFileW(claimed.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(fd!=INVALID_HANDLE_VALUE){
+        BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
+        if(GetFileType(fd)==FILE_TYPE_DISK&&GetFileInformationByHandle(fd,&info)&&!(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))&&GetFileSizeEx(fd,&size)&&size.QuadPart>=0&&static_cast<uint64_t>(size.QuadPart)<=limit){
+            char b[1024];DWORD n=0;while(data.size()<=limit){if(!ReadFile(fd,b,sizeof b,&n,nullptr)){data.clear();break;}if(!n)break;data.append(b,n);}if(data.size()>limit)data.clear();
+        }
+        CloseHandle(fd);
+    }
+#else
+    const int fd=::open(claimed.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd>=0){
         struct stat st{};
         if(::fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_size>=0&&static_cast<uintmax_t>(st.st_size)<=limit){
@@ -54,6 +77,7 @@ std::optional<std::string> FileStorage::take(const std::string& name,size_t limi
         }
         ::close(fd);
     }
+#endif
     fs::remove(claimed,ec);return data;
 }
 bool FileStorage::reset_app_data() {

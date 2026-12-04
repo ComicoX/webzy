@@ -1,6 +1,6 @@
 # Architecture
 
-Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and the native Starfish player with FFmpeg for demuxing and audio conversion.
+Webzy is a C++20 media client. Linux and Windows use SDL2 and libmpv; webOS uses SDL2 and the native Starfish player with FFmpeg for demuxing and audio conversion.
 
 ## Source layout
 
@@ -25,6 +25,10 @@ Webzy is a C++20 media client. Linux uses SDL2 and libmpv; webOS uses SDL2 and t
 - Share remote, pointer and keyboard navigation. Restore focus when returning to a screen; avoid moving visible cards on hover.
 - Keep the platform playback interface separate from Plex and room logic. Playback test doubles belong in tests only.
 - Keep fixture packet ordering and text-cache eviction in the dependency-free internal container helper. It uses the original stable timestamp sort and median last-use cutoff; SDL texture destruction and Starfish firmware calls remain in the platform boundary code.
+
+## Desktop platform boundary
+
+The shared SDL application and libmpv engine compile on Linux and Windows. `net/native_socket.h` abstracts native socket types, startup, polling, error handling and closure (Winsock vs POSIX), preserving Plex and Emby LAN discovery and TLS WebSocket transport. `platform/portable.h` wraps time conversion, environment changes, process IDs and log truncation. Windows uses an exclusive per-user lock file and named activation event instead of Unix domain sockets, atomic replacement of preference files through Win32, and Windows-specific font and dynamic library loading. TLS verification remains mandatory; the local Windows bundle supplies the CA file used by curl, OpenSSL and mpv. Windows uses inherited per-user filesystem ACLs rather than POSIX mode bits. Firmware APIs and Linux installation/rename code do not compile into the Windows application. Linux and Windows share the bounded HTTPS/SHA-256 downloader and release/UI contracts. Windows ZIP extraction uses libarchive and a flat-file allowlist; a standalone native helper waits for the application process, swaps same-volume directories, checks first-frame readiness and attempts rollback.
 
 ## Providers
 

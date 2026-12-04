@@ -205,14 +205,20 @@ void test_update_screen(){
     c.install_update=[&](const app::UpdatePackage& p){++installs;CHECK(p.version=="1.0.1"&&p.sha256==std::string(64,'a'),"installer receives validated release");return util::Result<bool>::ok(true);};
     t.sign_in();CHECK(t.http.count("api.github.com")==0,"empty TV update repository avoids startup network");
     c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,710);t.frame();
+    CHECK(!t.shows("Check for updates")&&!t.shows("Check for updates at startup"),"Account excludes application updates");
+    t.app->on_pointer_click(200,810);t.frame();
     CHECK(t.shows("Webzy 1.0.1-g123456789abc-dirty"),"settings shows full installed build ID");
-    CHECK(t.shows("Software update")&&t.shows("Not configured"),"TV settings exposes unconfigured updater");
-    t.app->on_pointer_click(700,t.r.text_y("Software update")+8);t.tick();t.tick();CHECK(t.shows("No update repository configured"),"disabled update screen is explicit");
+    CHECK(t.shows("Check for updates")&&t.shows("Not configured"),"App information exposes unconfigured updater");
+    t.key(Key::Down);t.key(Key::Ok);
+    CHECK(!c.settings.auto_check_updates&&!app::load_settings(t.storage).auto_check_updates,"App information startup switch saves immediately");
+    t.key(Key::Ok);CHECK(c.settings.auto_check_updates,"startup switch can be restored");
+    t.key(Key::Up);
+    t.app->on_pointer_click(700,t.r.text_y("Check for updates")+8);t.tick();t.tick();CHECK(t.shows("No update repository configured"),"disabled update screen is explicit");
     CHECK(t.http.count("api.github.com")==0&&installs==0,"disabled update screen does not request or install");t.key(Key::Back);
     c.update_repository="owner/webzy";
     t.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"- Test release\n- Second change"})");
     t.http.on("GET",".manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.1\",\"ipkUrl\":\"webzy.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
-    t.frame();t.app->on_pointer_click(700,t.r.text_y("Software update")+8);t.tick();t.tick();
+    t.frame();t.app->on_pointer_click(700,t.r.text_y("Check for updates")+8);t.tick();t.tick();
     CHECK(t.shows("Webzy 1.0.1 is available")&&t.shows("- Test release")&&t.shows("- Second change"),"update screen checks release and displays separate changelog lines");
     CHECK(t.shows("Yes")&&installs==0,"update install needs a separate confirmation");
     {
@@ -229,7 +235,7 @@ void test_update_screen(){
     t.key(Key::Back);CHECK(installs==0&&t.http.count(".manifest.json")==0,"Back cancels update confirmation");
     t.key(Key::Right);t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();
     CHECK(installs==1&&t.shows_part("Installer helper started"),"confirmed update performs one verified handoff, not fake installed status");
-    t.key(Key::Back);t.frame();t.app->on_pointer_click(700,t.r.text_y("Software update")+8);t.tick();t.tick();
+    t.key(Key::Back);t.frame();t.app->on_pointer_click(700,t.r.text_y("Check for updates")+8);t.tick();t.tick();
     CHECK(t.shows_part("Update request already submitted")&&installs==1,"same process cannot submit another install");
     Rig disabled;auto& off=disabled.app->context();off.identity.version="1.0.1";off.update_repository="ComicoX/webzy";off.settings.auto_check_updates=false;off.save_settings();
     disabled.sign_in();CHECK(!app::load_settings(disabled.storage).auto_check_updates&&disabled.http.count("api.github.com")==0,"startup update opt-out persists and skips network");
@@ -250,6 +256,11 @@ void test_update_screen(){
     yes.http.on("GET",".linux-x86_64.manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"platform\":\"linux-x86_64\",\"file\":\"webzy-linux-x86_64\",\"sha256\":\""+std::string(64,'a')+"\"}");
     yes.sign_in();CHECK(yes.shows("Yes")&&desktop_installs==0,"startup confirmation requires explicit Yes");
     yes.key(Key::Right);yes.key(Key::Ok);CHECK(desktop_installs==1&&yc.restart_after_update&&yes.app->wants_quit(),"successful desktop installation requests normal shutdown and relaunch");
+    Rig windows;auto& wc=windows.app->context();int windows_installs=0;wc.identity.version="1.0.1";wc.update_repository="ComicoX/webzy";wc.update_platform="windows-x86_64";
+    wc.install_update=[&](const app::UpdatePackage& p){++windows_installs;CHECK(p.url.ends_with("/webzy-1.0.2-windows-x86_64.zip"),"Windows selects full bundle");return util::Result<bool>::ok(true);};
+    windows.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","assets":[{"name":"webzy-1.0.2-windows-x86_64.zip"},{"name":"dev.webzy.app-1.0.2.windows-x86_64.manifest.json"}]})");
+    windows.http.on("GET",".windows-x86_64.manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"platform\":\"windows-x86_64\",\"file\":\"webzy-1.0.2-windows-x86_64.zip\",\"sha256\":\""+std::string(64,'a')+"\"}");
+    windows.sign_in();CHECK(windows.shows("Yes")&&windows_installs==0,"Windows asks before installing");windows.key(Key::Right);windows.key(Key::Ok);CHECK(windows_installs==1&&wc.restart_after_update&&windows.app->wants_quit(),"Windows helper handoff requests normal shutdown");
     // A failed update must not restart, and a manual check must work with auto-check off.
     disabled.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");
     off.update_platform="linux-x86_64";off.install_update=[](const app::UpdatePackage&){return util::Result<bool>::fail("Synthetic install failure");};
@@ -1030,7 +1041,7 @@ void test_home_layout_and_profiles(){
 }
 void test_desktop_instance(){
 #ifndef WEBZY_WEBOS
-    auto dir=std::filesystem::temp_directory_path()/ ("webzy-instance-test-"+std::to_string(getpid()));
+    auto dir=std::filesystem::temp_directory_path()/ ("webzy-instance-test-"+std::to_string(platform::process_id()));
     std::filesystem::remove_all(dir);
     {platform::DesktopInstance first, second;CHECK(first.start(dir.string())==platform::DesktopInstance::Result::Owner,"first desktop instance owns lock");CHECK(second.start(dir.string())==platform::DesktopInstance::Result::Activated,"second launch notifies owner");CHECK(first.activation_requested()&&!first.activation_requested(),"activation delivered once");}
     {platform::DesktopInstance third;CHECK(third.start(dir.string())==platform::DesktopInstance::Result::Owner,"desktop lock released on exit");}
@@ -1488,6 +1499,8 @@ void test_emby_library(){
     CHECK(t.http.log.back().url.find("SortOrder=Descending")!=std::string::npos&&t.http.log.back().url.find("IsPlayed=false")!=std::string::npos,"Emby filters translated to server query");
     t.http.on("GET","ParentId=200&",200,R"({"Items":[{"Id":"210","Type":"Season","Name":"Season 10","IndexNumber":10},{"Id":"201","Type":"Season","Name":"Season 1","IndexNumber":1},{"Id":"220","Type":"Season","Name":"Specials","IndexNumber":0}],"TotalRecordCount":3})");
     auto seasons=cat->child_items({s.scope(),provider::Resource::Item,"200"});CHECK(seasons&&seasons->size()==3&&(*seasons)[0].index==0&&(*seasons)[1].index==1&&(*seasons)[2].index==10,"season ordering uses numeric indexes and preserves specials");
+    t.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","DateCreated":"2025-01-02T00:00:00.1234567Z","UserData":{"LastPlayedDate":"2025-01-02T00:00:01Z"}},{"Id":"102","Type":"Movie","DateCreated":"2025-02-29T00:00:00Z"},{"Id":"103","Type":"Movie","DateCreated":"2025-01-02T00:00:00.Z"}],"TotalRecordCount":3})");
+    auto dates=cat->library_page(ref,0,60);CHECK(dates&&dates->items.size()==3&&dates->items[0].added_at==1735776000&&dates->items[0].last_viewed_at==1735776001&&dates->items[1].added_at==0&&dates->items[2].added_at==0,"portable Emby UTC timestamps and invalid dates");
     // API failures must not look like a successful empty library or leak Plex access.
     t.http.on("GET","ParentId=1&",200,R"({"Items":[],"TotalRecordCount":3})");CHECK(!cat->library_page(ref,0,60),"incomplete page fails explicitly");
     t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"999","Type":"Movie"})");CHECK(!cat->item({s.scope(),provider::Resource::Item,"101"}),"metadata ID mismatch rejected");
@@ -2435,8 +2448,12 @@ void test_live_tv_visibility() {
 }
 
 void test_live_tv_flow() {
-    setenv("TZ", "UTC", 1);
+    platform::env_set("TZ", "UTC", true);
+#ifdef _WIN32
+    _tzset();
+#else
     tzset();
+#endif
     Rig t;
     t.http.on("GET", "/livetv/dvrs", 200, kDvrs);
     t.http.on("GET", "/media/providers", 200, kProviders);
@@ -2798,6 +2815,9 @@ void test_software_transcode(){
     CHECK(!t.shows("Experimental")&&t.shows("Transcode when software decoding"),"desktop hides experimental PGS and offers conversion policy");
     t.key(Key::Ok);
     CHECK(ctx.settings.transcode_software&&t.app->context().stored_settings().transcode_software,"software conversion setting saved");
+    t.key(Key::Down);t.key(Key::Down);CHECK(t.shows("Hardware decoding"),"hardware decoding belongs in Playback");
+    t.key(Key::Ok);CHECK(!ctx.settings.desktop_hwdec&&!ctx.stored_settings().desktop_hwdec,"hardware decoding toggle persists from Playback");
+    t.key(Key::Ok);CHECK(ctx.settings.desktop_hwdec,"hardware decoding can be restored");
     t.key(Key::Back);
     open_alpha_player(t);t.tick();
     t.tick(2000);CHECK(t.player.last_url.find("file.mkv")!=std::string::npos,"hardware decoding preserves direct play");
@@ -3478,7 +3498,8 @@ void test_file_storage_reset(){
     auto root=std::filesystem::temp_directory_path()/("webzy-reset-files-"+app::random_client_id());
     app::FileStorage storage(root.string());
     for(auto name:{"auth.json","emby-auth.json","settings.json","profile-settings.json","library-preferences.json","preferred-versions.json","channel-favorites.json","last-live-channel.json","glasshouse-home.json","glasshouse-status.json","glasshouse-command.json","party-relay","auth.json.tmp","glasshouse-command.json.reading"})storage.write(name,"test");
-    storage.write("unrelated.txt","keep");
+    storage.write("unrelated.txt","old");
+    CHECK(storage.write("unrelated.txt","keep")&&storage.read("unrelated.txt")=="keep","file storage atomically replaces an existing preference");
     CHECK(storage.reset_app_data()&&!storage.read("auth.json")&&!storage.read("emby-auth.json")&&!storage.read("profile-settings.json")&&!storage.read("auth.json.tmp")&&!storage.read("glasshouse-command.json.reading")&&storage.read("unrelated.txt")=="keep","file reset removes known app files and temporary credentials without touching unrelated files");
     std::filesystem::remove_all(root);
 }

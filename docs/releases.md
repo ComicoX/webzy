@@ -14,10 +14,16 @@ Before tagging, check the version with `python3 tools/check-version.py`, run `./
 
 Keep a `## VERSION` section in `CHANGELOG.md`. The workflow uses that section as the GitHub release notes, including when publishing an existing draft. Missing, empty or duplicate sections block publication. The full section is published. The updater displays as many lines as fit and adds `...` if more text remains.
 
-The workflow builds Linux and webOS, verifies artifacts and publishes only when both builds succeed. The release must contain:
+The workflow builds Linux, webOS and native Windows UCRT64 in parallel, verifies artifacts and publishes only when all three builds and their release gates succeed. The release must contain:
 
 - `webzy-VERSION-webos-arm.ipk`
 - `webzy-VERSION-linux-x86_64`
+- `webzy-VERSION-windows-x86_64.zip`
+- `dev.webzy.app-VERSION.windows-x86_64.manifest.json`
+- `webzy-VERSION-windows-runtime-dependencies.tsv`
+- `webzy-VERSION-windows-source-inventory.tsv`
+- `webzy-VERSION-windows-build-materials.tar`
+- `webzy-VERSION-windows-notices.tar.gz`
 - `dev.webzy.app-VERSION.manifest.json`
 - `dev.webzy.app-VERSION.linux-x86_64.manifest.json`
 - `webzy-VERSION-SHA256SUMS.txt`
@@ -31,9 +37,9 @@ The workflow builds Linux and webOS, verifies artifacts and publishes only when 
 
 ## Update behavior
 
-Administrators manage software updates. Settings → Account → Check for updates at startup is on by default. Software update checks manually regardless of that preference. Installation requires Yes on the confirmation prompt.
+Administrators manage software updates. Settings → App information → Check for updates at startup is on by default. Check for updates checks manually regardless of that preference. Installation requires Yes on the confirmation prompt.
 
-Webzy downloads the matching platform asset over HTTPS, verifies its version, identity and SHA-256, then installs and requests relaunch. The official repository is the trust source; checksums are not separate signatures. Source-only releases cannot be installed. No automatic rollback or privilege escalation is provided.
+Webzy downloads the matching platform asset over HTTPS, verifies its version, identity and SHA-256, then installs and requests relaunch. The official repository is the trust source; checksums are not separate signatures. Source-only releases cannot be installed. No privilege escalation is provided. Linux and webOS do not provide automatic rollback; the Windows helper attempts rollback if the new application fails to start.
 
 ### Linux
 
@@ -45,4 +51,20 @@ Updates use the TV's normal developer installer. Webzy checks the installed vers
 
 ### Manifest format
 
-Generate with `python3 tools/make-release-assets.py dist VERSION`; do not edit hashes manually. TV fields: `id`, `version`, `ipkUrl`, `ipkHash.sha256`. Linux fields: `id`, `version`, `platform`, `file`, `sha256`. Both use `dev.webzy.app` and the exact stable tag version.
+Generate with `python3 tools/make-release-assets.py dist VERSION --require-windows` for official three-platform publication; the flag also requires the Windows build manifest to match the actual ZIP. The older two-argument form supports local Linux/webOS-only candidates. Do not edit hashes manually. TV fields: `id`, `version`, `ipkUrl`, `ipkHash.sha256`. Linux fields: `id`, `version`, `platform`, `file`, `sha256`. Both use `dev.webzy.app` and the exact stable tag version.
+
+
+## Windows release target
+
+The Windows x86-64 updater uses the same GitHub stable-release check and App information confirmation. Windows assets are `webzy-VERSION-windows-x86_64.zip` and `dev.webzy.app-VERSION.windows-x86_64.manifest.json` (id, version, platform, filename, SHA-256). A release without both assets is not offered for Windows. The native Windows job now participates in tagged release publication. The existing mandatory Linux/webOS gates and compatibility aliases remain unchanged. The ZIP is a portable bundle, not an installer; extract it fully to a dedicated writable folder before launch.
+
+For an audited release candidate (replace the example CA path with the maintained public trust bundle reviewed for redistribution):
+
+```sh
+WEBZY_WINDOWS_RELEASE=1 WEBZY_WINDOWS_CA_BUNDLE=/path/to/audited-public-ca.pem ./scripts/build-windows-cross.sh
+python3 tools/package-windows.py --build build/windows-cross --output dist --version 1.0.7
+```
+
+On native UCRT64 use the same release variables with `scripts/dev-windows.sh build`, and `python tools/package-windows.py --build build/windows-native --output dist --version 1.0.7`. The release scripts use a stable build identity and optimized build by default. `package-windows.py` requires the stable build ID, rejects local-development bundles, validates the flat ZIP member contract and x86-64 PE application/helper headers, and emits the ZIP and its manifest. The official workflow uses `windows-latest` and a fully updated UCRT64 SDK, explicitly extracts server-auth public trust from the fresh runner's MSYS2 CA package with `p11-kit`, builds with `WEBZY_WINDOWS_RELEASE=1` and `WEBZY_BUILD_TYPE=Release`, runs the shared tests and native PE resource checks, and verifies the stable build ID, standalone helper and a timed UI startup with only Windows system paths on PATH. It stages no local font and does not use a developer's trust store. The existing publish job downloads all three artifacts, independently validates the Windows ZIP/manifest pair and hashes every release asset. There is no separate Windows tag or manual upload. The build-material collector requires exact versioned source archives and signatures from the MSYS2 source repository for every staged DLL owner and compiler/CRT/CA inputs, retains installed license notices, package inventory, checksums and first-party relinking inputs; missing sources or verification failures block publication. Review these materials and any embedded dependencies before tagging. Do not mutate a published release; if the tag is already public, use a new accepted version. The updater helper startup smoke is not end-to-end update/rollback acceptance.
+
+Windows downloads are HTTPS-only with certificate and host verification, a 512 MiB compressed limit and checked SHA-256. Extraction is bounded to 1 GiB and 512 flat regular members, rejects traversal, Windows device names, duplicates (case-insensitive), links and encryption, and requires the complete bundle marker and core files. A checked stable-version application and standalone helper must run before handing off. `webzy-updater.exe` is copied into a uniquely named sibling `.webzy-update-{GUID}` transaction, waits on the original process handle, renames the old dedicated installation to `old/`, and activates the extracted bundle by same-volume directory rename. It starts the new app and waits for first-frame acknowledgement; on startup failure it attempts to restore and relaunch the old bundle. No elevation, shell or Python runtime is required. Settings/accounts/cache stay outside the application bundle. Do not place unrelated files or user data in the bundle. This is not a crash-proof atomic two-directory swap: if power loss, access restrictions or external locks prevent rollback, use the transaction's `update.log` and `old/` to recover manually. Retained backups consume disk space; remove old transaction folders manually only after the new version is confirmed working. The trust model is HTTPS + GitHub manifest SHA-256, not independent code signing. Native Windows and Wine transaction acceptance are still required.

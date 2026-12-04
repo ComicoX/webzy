@@ -16,9 +16,13 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
-#include <unistd.h>
+#include "platform/portable.h"
 #include "platform/webos_input.h"
 #include "platform/desktop_instance.h"
+#ifdef WEBZY_WINDOWS_UPDATER
+#include "platform/windows_update.h"
+#include "platform/windows_update_process.h"
+#endif
 #ifdef WEBZY_DESKTOP_UPDATER
 #include "platform/desktop_update.h"
 #endif
@@ -72,6 +76,9 @@ ui::Key map_key(SDL_Keycode k) {
 }  // namespace
 
 int main(int argc,char** argv) {
+#ifdef _WIN32
+    SDL_SetMainReady();
+#endif
     if(argc==2&&std::string_view(argv[1])=="--version"){std::puts("WEBZY_BUILD_VERSION=" WEBZY_BUILD_VERSION);std::puts("WEBZY_BUILD_ID=" WEBZY_BUILD_ID ";");return 0;}
     if(argc==3&&std::string_view(argv[1])=="--verify-update-version")return std::string_view(argv[2])==WEBZY_BUILD_ID&&plex::ClientIdentity{}.version==WEBZY_BUILD_VERSION?0:1;
 #ifdef WEBZY_WEBOS
@@ -87,6 +94,13 @@ int main(int argc,char** argv) {
         return platform::webos::install_check(fixture);
     }
 #endif
+#ifdef WEBZY_WINDOWS_UPDATER
+    platform::windows_update::Handle update_ready;
+    if(argc==3&&std::string_view(argv[1])=="--windows-update-started"){
+        update_ready.value=platform::windows_update::parse_handle(argv[2]);
+        if(!update_ready.value)return 1;
+    }
+#endif
     std::string restart_path;
     std::string update_target;
     std::string config_dir = app::FileStorage::default_dir();
@@ -97,6 +111,13 @@ int main(int argc,char** argv) {
     if(instance_result!=platform::DesktopInstance::Result::Owner){std::fprintf(stderr,"Webzy: could not establish single-instance ownership\n");return 2;}
 #endif
     std::string log_path = config_dir + "/webzy.log";
+#ifdef _WIN32
+    // Only the staged public CA bundle is trusted by default; no TLS bypass.
+    if(!std::getenv("SSL_CERT_FILE")){
+        char* base=SDL_GetBasePath();auto ca=std::filesystem::path(base?base:".")/"ca-bundle.crt";SDL_free(base);
+        if(!std::filesystem::is_regular_file(ca)||platform::env_set("SSL_CERT_FILE",ca.string().c_str(),true)!=0){std::fprintf(stderr,"Webzy: missing CA bundle\n");return 2;}
+    }
+#endif
 
 #ifdef WEBZY_WEBOS
     std::string assets;
@@ -109,11 +130,11 @@ int main(int argc,char** argv) {
     else config_dir = "/media/developer/temp/dev.webzy.app-config";
     log_path = "/tmp/dev.webzy.app/webzy.log";
     if (const char* path = std::getenv("WEBZY_LOG"); path && *path) log_path = path;
-    setenv("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true", 1);
+    platform::env_set("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true", 1);
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
     // Both HTTPS and WSS use this packaged public CA bundle; never disable verification.
     const auto ca = assets + "/ca-bundle.crt";
-    if (std::filesystem::exists(ca)) setenv("SSL_CERT_FILE", ca.c_str(), 1);
+    if (std::filesystem::exists(ca)) platform::env_set("SSL_CERT_FILE", ca.c_str(), 1);
     std::filesystem::create_directories(config_dir, ec);
     if(ec || access(config_dir.c_str(), W_OK | X_OK) != 0) {
         util::log_init(log_path);
@@ -134,12 +155,12 @@ int main(int argc,char** argv) {
     if (std::filesystem::exists(assets + "/appfont.ttf")) font = assets + "/appfont.ttf";
 #endif
     if (font.empty()) {
-        WLOG_E("No font found. Install fonts-dejavu-core or set WEBZY_FONT=/path/to/font.ttf");
+        WLOG_E("No font found. Install a supported font or set WEBZY_FONT to a local font file");
         return 2;
     }
-    setenv("WEBZY_SUBTITLE_FONT", font.c_str(), 0);
+    platform::env_set("WEBZY_SUBTITLE_FONT", font.c_str(), 0);
 #ifdef WEBZY_WEBOS
-    setenv("WEBZY_ASS_LIBRARY", (assets + "/lib/libass-plx.so.0").c_str(), 1);
+    platform::env_set("WEBZY_ASS_LIBRARY", (assets + "/lib/libass-plx.so.0").c_str(), 1);
 #endif
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { WLOG_E("SDL_Init: %s", SDL_GetError()); return 3; }
     if (TTF_Init() != 0) { WLOG_E("TTF_Init: %s", TTF_GetError()); return 3; }
@@ -230,6 +251,8 @@ int main(int argc,char** argv) {
         plex::ClientIdentity id;
 #ifdef WEBZY_WEBOS
         id.platform = "webOS"; id.device_name = "Webzy (LG TV)";
+#elif defined(_WIN32)
+        id.platform = "Windows"; id.device_name = "Webzy (Windows)";
 #else
         id.platform = "Linux"; id.device_name = "Webzy (desktop)";
 #endif
@@ -242,11 +265,18 @@ int main(int argc,char** argv) {
             application.context().update_repository=std::string(app::kUpdateRepository);
 #ifdef WEBZY_WEBOS
             application.context().glasshouse_bridge=true;
-            application.context().glasshouse_pid=static_cast<int>(getpid());
+            application.context().glasshouse_pid=static_cast<int>(platform::process_id());
             application.context().install_update=platform::webos::install_update;
             application.context().request_tv_power_off=platform::webos::request_power_off;
 #else
+#ifdef _WIN32
+            application.context().update_platform="windows-x86_64";
+#ifdef WEBZY_WINDOWS_UPDATER
+            if(platform::windows_update::managed_install())application.context().install_update=platform::windows_update::install_update;
+#endif
+#else
             application.context().update_platform="linux-x86_64";
+#endif
 #ifdef WEBZY_DESKTOP_UPDATER
             update_target=platform::desktop::update_target();
             application.context().install_update=platform::desktop::install_update;
@@ -346,6 +376,12 @@ int main(int argc,char** argv) {
                 application.tick(static_cast<int>(now - last));
                 last = now;
                 application.draw();
+#ifdef WEBZY_WINDOWS_UPDATER
+                if(update_ready.value){
+                    if(!SetEvent(update_ready.value))return 8;
+                    CloseHandle(update_ready.value);update_ready.value=nullptr;
+                }
+#endif
                 if(run_limit>0 && (now-started)/1000.0>=run_limit) running=false;
             }
             WLOG_I("normal shutdown (app requested quit: %s)",application.wants_quit()?"yes":"no");
@@ -364,7 +400,9 @@ int main(int argc,char** argv) {
     TTF_Quit();
     SDL_Quit();
     if(!restart_path.empty()&&rc==0){
+#ifndef _WIN32
         execl(restart_path.c_str(),restart_path.c_str(),static_cast<char*>(nullptr));
+#endif
         WLOG_E("Update installed but relaunch failed; reopen Webzy manually");return 7;
     }
     return rc;

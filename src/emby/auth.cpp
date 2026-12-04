@@ -1,12 +1,9 @@
+#include "net/native_socket.h"
 #include "emby/auth.h"
 #include "plex/connectivity.h"
 #include "util/strutil.h"
 #include <algorithm>
-#include <arpa/inet.h>
 #include <chrono>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 namespace emby {
 namespace {
 bool safe_id(const std::string& s){return !s.empty()&&s.size()<=512&&std::all_of(s.begin(),s.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_';});}
@@ -59,23 +56,23 @@ std::optional<LanServer> parse_lan_reply(const std::string& reply,const std::str
     return LanServer{address->starts_with("http://")?address->substr(7):*address,id,name};
 }
 std::vector<LanServer> discover_lan(){
-    std::vector<LanServer> found;int fd=socket(AF_INET,SOCK_DGRAM,0);if(fd<0)return found;
-    int yes=1;setsockopt(fd,SOL_SOCKET,SO_BROADCAST,&yes,sizeof(yes));
+    std::vector<LanServer> found;if(!net::native::ready())return found;auto fd=socket(AF_INET,SOCK_DGRAM,0);if(fd==net::native::invalid)return found;if(!net::native::nonblocking(fd)){net::native::close(fd);return found;}
+    int yes=1;net::native::option(fd,SOL_SOCKET,SO_BROADCAST,yes);
     sockaddr_in dest{};dest.sin_family=AF_INET;dest.sin_port=htons(7359);dest.sin_addr.s_addr=INADDR_BROADCAST;
     constexpr char msg[]="who is EmbyServer?";
     if(sendto(fd,msg,sizeof(msg)-1,0,reinterpret_cast<sockaddr*>(&dest),sizeof(dest))>=0){
         auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(900);
         while(found.size()<8){
             int left=int(std::chrono::duration_cast<std::chrono::milliseconds>(until-std::chrono::steady_clock::now()).count());if(left<=0)break;
-            pollfd p{fd,POLLIN,0};if(poll(&p,1,left)<=0||!(p.revents&POLLIN))break;
-            char buf[4097],sender[INET_ADDRSTRLEN];sockaddr_in from{};socklen_t n=sizeof(from);
-            auto len=recvfrom(fd,buf,sizeof(buf),MSG_DONTWAIT,reinterpret_cast<sockaddr*>(&from),&n);
+            net::native::Poll p{fd,POLLIN,0};if(net::native::poll(&p,left)<=0||!(p.revents&POLLIN))break;
+            char buf[4097],sender[INET_ADDRSTRLEN];sockaddr_in from{};net::native::Length n=sizeof(from);
+            auto len=net::native::receive_from(fd,buf,sizeof(buf),reinterpret_cast<sockaddr*>(&from),&n);
             if(len<=0||!inet_ntop(AF_INET,&from.sin_addr,sender,sizeof(sender)))continue;
             auto h=parse_lan_reply(std::string(buf,size_t(len)),sender);
             if(h&&std::none_of(found.begin(),found.end(),[&](const auto& old){return old.address==h->address&&old.id==h->id;}))found.push_back(*h);
         }
     }
-    close(fd);return found;
+    net::native::close(fd);return found;
 }
 util::Result<Session> authenticate(net::IHttpClient& http,const plex::ClientIdentity& id,const std::string& address,const std::string& username,const std::string& password,bool allow_insecure,const std::string& expected_server){
     const bool bare=address.find("://")==std::string::npos;

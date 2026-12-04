@@ -1,4 +1,5 @@
 #pragma once
+#include "platform/portable.h"
 #include <cstdint>
 #include <algorithm>
 #include <cctype>
@@ -67,7 +68,7 @@ inline std::string format_clock(int64_t ms) {
 inline std::string format_hhmm(int64_t epoch) {
     const std::time_t t = static_cast<std::time_t>(epoch);
     std::tm tm{};
-    localtime_r(&t, &tm);
+    platform::local_time(&t, &tm);
     char b[16];
     std::strftime(b, sizeof b, "%H:%M", &tm);
     return b;
@@ -86,7 +87,7 @@ inline std::string format_bytes(int64_t b) {
 inline std::string format_day(int64_t epoch) {
     const std::time_t t = static_cast<std::time_t>(epoch);
     std::tm tm{};
-    localtime_r(&t, &tm);
+    platform::local_time(&t, &tm);
     char b[32];
     std::strftime(b, sizeof b, "%a %d %b", &tm);
     return b;
@@ -94,7 +95,7 @@ inline std::string format_day(int64_t epoch) {
 
 // "Today" / "Tomorrow" / "Mon 17 Nov", relative to `now`.
 inline std::string day_label(int64_t epoch, int64_t now) {
-    auto day = [](int64_t e) { std::time_t t = static_cast<std::time_t>(e); std::tm tm{}; localtime_r(&t, &tm); return tm.tm_year * 400 + tm.tm_yday; };
+    auto day = [](int64_t e) { std::time_t t = static_cast<std::time_t>(e); std::tm tm{}; platform::local_time(&t, &tm); return tm.tm_year * 400 + tm.tm_yday; };
     const int d = day(epoch) - day(now);
     if (d == 0) return "Today";
     if (d == 1) return "Tomorrow";

@@ -127,8 +127,92 @@ jobs:
           name: release-webos
           path: dist/*
           if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        timeout-minutes: 25
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            zstd
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL2_ttf
+            mingw-w64-ucrt-x86_64-SDL2_image
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-mpv
+            mingw-w64-ucrt-x86_64-libarchive
+            mingw-w64-ucrt-x86_64-libass
+            mingw-w64-ucrt-x86_64-ca-certificates
+      - name: Check tag and package versions
+        run: |
+          python tools/check-version.py "$GITHUB_REF_NAME"
+          python tools/release-notes.py "$GITHUB_REF_NAME" > /dev/null
+      - name: Build and test official Windows release
+        timeout-minutes: 35
+        run: |
+          mkdir -p build/windows-release-trust
+          # Fresh UCRT64 runner, not the host Windows certificate store. Extract
+          # the packaged Mozilla server-auth trust; no local CA fallback.
+          /ucrt64/bin/p11-kit.exe extract --format=pem-bundle --filter=ca-anchors --overwrite --comment --purpose server-auth "$(cygpath -am build/windows-release-trust/ca-bundle.pem)"
+          export WEBZY_WINDOWS_CA_BUNDLE="$(cygpath -am build/windows-release-trust/ca-bundle.pem)"
+          unset WEBZY_WINDOWS_FONT
+          WEBZY_WINDOWS_RELEASE=1 WEBZY_BUILD_TYPE=Release ./scripts/dev-windows.sh test
+      - name: Check staged executable and startup without SDK DLLs on PATH
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\webzy-release-config"
+          $env:WEBZY_RUN_SECS = '3'
+          $env:WEBZY_FULLSCREEN = '0'
+          Remove-Item Env:SSL_CERT_FILE -ErrorAction SilentlyContinue
+          $bundle = (Resolve-Path .\build\windows-native\portable).Path
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          function Invoke-WebzyCheck($file, $arguments) {
+            $params = @{ FilePath = (Join-Path $bundle $file); WorkingDirectory = $bundle; PassThru = $true }
+            if ($arguments) { $params.ArgumentList = $arguments }
+            $process = Start-Process @params
+            if (-not $process.WaitForExit(60000)) {
+              $process.Kill()
+              throw "$file timed out"
+            }
+            if ($process.ExitCode -ne 0) { throw "$file exited with $($process.ExitCode)" }
+          }
+          Invoke-WebzyCheck 'webzy-updater.exe' '--self-test'
+          Invoke-WebzyCheck 'webzy.exe' "--verify-update-version $version"
+          Invoke-WebzyCheck 'webzy.exe' ''
+          $log = Get-Content "$env:LOCALAPPDATA\Webzy\webzy.log" -Raw
+          if ($log -notmatch 'normal shutdown') { throw 'Windows rendering-loop smoke check did not reach normal shutdown' }
+      - name: Assemble Windows ZIP and updater manifest
+        run: python tools/package-windows.py --build build/windows-native --output dist --version "${GITHUB_REF_NAME#v}"
+      - name: Collect exact Windows dependency sources and relinking materials
+        timeout-minutes: 50
+        run: ./scripts/collect-windows-release-materials.sh "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
   publish:
-    needs: [linux, webos]
+    needs: [linux, webos, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -142,13 +226,21 @@ jobs:
         with:
           name: release-webos
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: dist
       - name: Verify complete release and create updater manifests
         run: |
           python3 tools/check-version.py "$GITHUB_REF_NAME"
           python3 tools/release-notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
           test -s "dist/webzy-${GITHUB_REF_NAME#v}-source.tar.gz"
           test -s "dist/webzy-${GITHUB_REF_NAME#v}-webos-build-materials.tar.gz"
-          python3 tools/make-release-assets.py dist "${GITHUB_REF_NAME#v}"
+          test -s "dist/webzy-${GITHUB_REF_NAME#v}-windows-build-materials.tar"
+          test -s "dist/webzy-${GITHUB_REF_NAME#v}-windows-runtime-dependencies.tsv"
+          test -s "dist/webzy-${GITHUB_REF_NAME#v}-windows-source-inventory.tsv"
+          test -s "dist/webzy-${GITHUB_REF_NAME#v}-windows-notices.tar.gz"
+          python3 tools/make-release-assets.py dist "${GITHUB_REF_NAME#v}" --require-windows
           (cd dist && sha256sum -c "webzy-${GITHUB_REF_NAME#v}-SHA256SUMS.txt")
       - name: Publish complete release (never source-only)
         env:

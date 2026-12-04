@@ -92,7 +92,7 @@ Settings → Account → Reconnect to Plex retries the connection. Local connect
 
 ## Software updates
 
-Settings → Account → Software update checks manually. Check for updates at startup toggles automatic checks. Confirm Yes to install an available update; No or Back cancels. The installed version appears in Settings. See [updates](releases.md#update-behavior).
+Settings → App information → Check for updates checks manually. Check for updates at startup toggles automatic checks. Confirm Yes to install an available update; No or Back cancels. The installed version appears in Settings. See [updates](releases.md#update-behavior).
 
 If a Plex administrator stops playback, OK or Back dismisses the notice and returns to the previous screen.
 

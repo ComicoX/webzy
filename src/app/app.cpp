@@ -10,6 +10,9 @@
 namespace app {
 
 namespace {
+const char* screen_type_name(const ui::Screen* screen) {
+    return screen ? typeid(*screen).name() : "(none)";
+}
 plex::ClientIdentity with_client_id(plex::ClientIdentity id, const AuthState& a) { id.client_id = a.client_id; return id; }
 AuthState load_or_create_auth(Storage& st) {
     AuthState a = load_auth(st);
@@ -38,8 +41,8 @@ void App::start() {
     const bool choose=(setup==4||ctx_.settings.ask_profile_at_launch||(!ctx_.standalone_emby()&&!ctx_.auth.token.empty()&&ctx_.plex_profile_hidden(ctx_.auth.profile_uuid)))&&(!ctx_.auth.token.empty()||!ctx_.emby_profiles.entries.empty());
     if(!choose)ctx_.refresh_emby_selection();
     if(ctx_.settings.auto_check_updates&&!ctx_.update_repository.empty()&&!ctx_.update_check_started){
-        ctx_.update_check_started=true;auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version();
-        ctx_.exec.async<util::Result<UpdateRelease>>([http,repo,version]{return check_update(*http,repo,version);},[this](auto r){if(r){ctx_.update_release=std::move(*r);ctx_.startup_update_prompt=!ctx_.update_prompt_handled&&ctx_.update_release->available&&bool(ctx_.install_update);}},life_);
+        ctx_.update_check_started=true;auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version(),platform=ctx_.update_platform;
+        ctx_.exec.async<util::Result<UpdateRelease>>([http,repo,version,platform]{return check_update(*http,repo,version,platform);},[this](auto r){if(r){ctx_.update_release=std::move(*r);ctx_.startup_update_prompt=!ctx_.update_prompt_handled&&ctx_.update_release->available&&bool(ctx_.install_update);}},life_);
     }
     if(choose)ctx_.nav.reset(std::make_unique<screens::ProfileScreen>(ctx_,true,true));
     else ctx_.nav.reset(std::make_unique<screens::BootScreen>(ctx_));
@@ -100,22 +103,22 @@ void App::apply_nav() {
         // Every other navigation starts a different session or leaves playback.
         if(!(req.op==Op::Replace&&dynamic_cast<screens::PlayerScreen*>(top())&&dynamic_cast<screens::PlayerScreen*>(req.screen.get())))ctx_.sleep_timer.reset();
         switch (req.op) {
-            case Op::Push: if(auto* s=top()) s->cancel_input(); stack_.push_back(std::move(req.screen)); WLOG_I("screen push: %s", typeid(*stack_.back()).name()); stack_.back()->on_enter(); break;
+            case Op::Push: if(auto* s=top()) s->cancel_input(); stack_.push_back(std::move(req.screen)); WLOG_I("screen push: %s", screen_type_name(top())); stack_.back()->on_enter(); break;
             case Op::Pop:
                 if (!stack_.empty()) stack_.pop_back();
-                WLOG_I("screen pop -> %s", stack_.empty() ? "(none)" : typeid(*stack_.back()).name());
+                WLOG_I("screen pop -> %s", screen_type_name(top()));
                 if (!stack_.empty()) stack_.back()->on_resume();
                 break;
             case Op::Replace:
                 if (!stack_.empty()) stack_.pop_back();
                 stack_.push_back(std::move(req.screen));
-                WLOG_I("screen replace: %s", typeid(*stack_.back()).name());
+                WLOG_I("screen replace: %s", screen_type_name(top()));
                 stack_.back()->on_enter();
                 break;
             case Op::Reset:
                 stack_.clear();
                 stack_.push_back(std::move(req.screen));
-                WLOG_I("screen reset: %s", typeid(*stack_.back()).name());
+                WLOG_I("screen reset: %s", screen_type_name(top()));
                 stack_.back()->on_enter();
                 break;
         }

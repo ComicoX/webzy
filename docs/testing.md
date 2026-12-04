@@ -44,10 +44,26 @@ Before publishing, check actual video and audio on supported devices, remote and
 
 Check initial Profile management with Plex only, Emby only and both providers; hiding/restoring profiles, administrator transfer, restart during setup, separate Live TV and VOD quality defaults, regular profile restrictions, preference isolation, startup profile selection and offline startup with the picker disabled. For mixed and Emby-only profiles, verify playback, progress, track changes and session cleanup on the selected server.
 
-Check App information and reset on a disposable installation, including cancellation, administrator access, cache removal and a fresh sign-in after restart.
+Check App information on Linux and webOS, including manual update checks, startup update preference persistence, focus and pointer navigation, and reset confirmation on a disposable installation. Verify administrator access, cache removal and a fresh sign-in after reset; ensure desktop hardware decoding is in Playback and not Interface.
 
 Headless and fake-firmware tests do not verify on-screen rendering, audible output or physical-device compatibility.
 
 ## Update acceptance checklist
 
 Use disposable installations and controlled release assets. Check automatic and manual updates, cancellation, checksum rejection, permission failures, successful installation and relaunch, and preservation of settings. A failed installation must not be reported as a successful update.
+
+
+## Windows development target
+
+`./scripts/dev-windows.sh test` (MSYS2 UCRT64) builds the native application, runs the shared core and upstream room trace tests, and stages its local runtime. The Linux conformance suite also runs configure-only SDK selection regressions for both Windows build modes, including spaces, missing import libraries, conflicting prefixes and symlinks escaping the SDK. Windows CI uses the same script and checks the staged executable's version with the SDK removed from PATH. POSIX SIGPIPE tests and Linux fake Starfish / Fontconfig-specific diagnostics are Linux-only; shared loopback UDP and storage replacement checks run on Windows too. Linux cross compilation is performed by `./scripts/build-windows-cross.sh`; run the staged application through Wine for initial UI and playback acceptance. Wine and native Windows behavior, including authentication, LAN discovery, TLS, multimedia playback, font coverage, Unicode filesystem paths and activation, require real-platform acceptance. Headless host conformance is not evidence that these work on Windows.
+
+When the host OpenSSL development package is available, shared conformance also compiles the real relay transport and checks DNS/SNI and IPv4/IPv6 certificate identity configuration, including rejection of empty and embedded-NUL identities. These are local parameter checks, not a live TLS handshake or platform acceptance.
+
+
+### Windows update acceptance
+
+Host conformance covers release/manifest identity, Windows asset availability, explicit confirmation and normal quit, real libarchive ZIP extraction and rejection of unsafe members, and Python staging/release generation. Native Windows CI compiles the helper and invokes its self-test with SDK DLLs removed from PATH. These tests are not proof that directory moves and process-handle handoff work on the user's Windows or Wine installation. Test only with disposable copies of complete portable bundles, with per-user configuration outside them. Verify success (new stable build ID, first-frame acknowledgement and retained `old/`), corrupted/missing manifests and ZIPs (no install), a wrong-version executable (no replacement), locked directory/permission failures (old bundle preserved), and a valid new package that exits before rendering (rollback). Do not advertise production self-update until these real-platform tests pass.
+
+Shared core conformance checks actual logger output for a maximum `size_t` with `%zu`, mixed argument types, `%td`, `%lld`, and redaction after formatting. On UCRT64 the logger uses the same format-checking dialect as the MinGW standard I/O headers; native Windows GCC CI compiles these calls with warnings-as-errors.
+
+Windows resource regression coverage verifies the ICO directory, the original 256px artwork, metadata for the resolved current and future version, and rejection of version components outside the Windows 16-bit range. Native Windows `all`/`test` additionally inspect both staged executables using Windows resource/version APIs without running them: all icon sizes, file description, product name, both string and numeric versions, copyright and filenames. Explorer icon cache behavior still requires visual confirmation.

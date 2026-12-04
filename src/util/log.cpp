@@ -1,3 +1,4 @@
+#include "platform/portable.h"
 #include "util/log.h"
 
 #include <atomic>
@@ -7,7 +8,7 @@
 #include <ctime>
 #include <filesystem>
 #include <mutex>
-#include <unistd.h>
+
 
 namespace util {
 namespace {
@@ -58,7 +59,7 @@ bool log_clear() {
     if(g_path.empty())return true;
     bool ok=true;
     if(g_file){
-        if(std::fflush(g_file)!=0||::ftruncate(::fileno(g_file),0)!=0||std::fseek(g_file,0,SEEK_SET)!=0)ok=false;
+        if(std::fflush(g_file)!=0||!platform::truncate_file(g_file)||std::fseek(g_file,0,SEEK_SET)!=0)ok=false;
     }else{
         std::error_code ec;std::filesystem::remove(g_path,ec);if(ec)ok=false;
     }
@@ -79,7 +80,7 @@ void logf(LogLevel level, const char* fmt, ...) {
     const std::time_t t = system_clock::to_time_t(now);
     const int ms = static_cast<int>(duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000);
     std::tm tm{};
-    localtime_r(&t, &tm);
+    platform::local_time(&t, &tm);
     char ts[32];
     std::strftime(ts, sizeof ts, "%H:%M:%S", &tm);
     static const char* names[] = {"D", "I", "W", "E"};

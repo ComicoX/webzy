@@ -9,3 +9,5 @@
 The webOS SDK and television firmware are external dependencies, not part of this repository. Before redistributing an IPK, verify licensing and corresponding-source obligations for all staged libraries and toolchain components. See [release process](docs/releases.md).
 
 See [dependency licensing review](docs/dependency-licensing.md) for the expected licenses, exact-artifact verification requirements and release checklist.
+
+Windows tagged releases use the coherent MSYS2 UCRT64 shared-library closure, including SDL2-compat/SDL3 when applicable, libarchive and the MinGW compiler runtime. Each release includes a Windows DLL/package inventory and a separate build-materials archive with matching MSYS2 source archives, their signatures, installed notices and first-party relinking inputs. The CI CA bundle is extracted from the installed MSYS2 public CA package; no proprietary system font or Windows system DLL is bundled. Review the actual materials for any further corresponding-source and notice obligations before tagging.

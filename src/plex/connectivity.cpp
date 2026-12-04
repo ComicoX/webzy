@@ -1,16 +1,13 @@
+#include "net/native_socket.h"
 #include "plex/connectivity.h"
 #include "plex/plex_tv.h"
 #include "util/json.h"
 #include <algorithm>
-#include <arpa/inet.h>
 #include <charconv>
 #include <chrono>
 #include <cctype>
-#include <poll.h>
 #include <set>
 #include <tuple>
-#include <sys/socket.h>
-#include <unistd.h>
 
 namespace plex {
 namespace {
@@ -83,10 +80,10 @@ std::optional<LanHint> parse_lan_reply(const std::string& reply,const std::strin
     return h;
 }
 std::vector<LanHint> discover_lan(){
-    std::vector<LanHint> hints;int fd=socket(AF_INET,SOCK_DGRAM,0);if(fd<0)return hints;int yes=1;setsockopt(fd,SOL_SOCKET,SO_BROADCAST,&yes,sizeof(yes));
+    std::vector<LanHint> hints;if(!net::native::ready())return hints;auto fd=socket(AF_INET,SOCK_DGRAM,0);if(fd==net::native::invalid)return hints;if(!net::native::nonblocking(fd)){net::native::close(fd);return hints;}int yes=1;net::native::option(fd,SOL_SOCKET,SO_BROADCAST,yes);
     sockaddr_in dest{};dest.sin_family=AF_INET;dest.sin_port=htons(32414);dest.sin_addr.s_addr=INADDR_BROADCAST;const char msg[]="M-SEARCH * HTTP/1.0\r\n\r\n";
-    if(sendto(fd,msg,sizeof(msg)-1,0,reinterpret_cast<sockaddr*>(&dest),sizeof(dest))>=0){auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(750);while(hints.size()<32){int left=int(std::chrono::duration_cast<std::chrono::milliseconds>(until-std::chrono::steady_clock::now()).count());if(left<=0)break;pollfd p{fd,POLLIN,0};if(poll(&p,1,left)<=0||!(p.revents&POLLIN))break;char buf[8193],ip[INET_ADDRSTRLEN];sockaddr_in from{};socklen_t n=sizeof(from);auto len=recvfrom(fd,buf,sizeof(buf),MSG_DONTWAIT,reinterpret_cast<sockaddr*>(&from),&n);if(len<=0||!inet_ntop(AF_INET,&from.sin_addr,ip,sizeof(ip)))continue;if(auto hint=parse_lan_reply(std::string(buf,size_t(len)),ip))hints.push_back(*hint);}}
-    close(fd);return hints;
+    if(sendto(fd,msg,sizeof(msg)-1,0,reinterpret_cast<sockaddr*>(&dest),sizeof(dest))>=0){auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(750);while(hints.size()<32){int left=int(std::chrono::duration_cast<std::chrono::milliseconds>(until-std::chrono::steady_clock::now()).count());if(left<=0)break;net::native::Poll p{fd,POLLIN,0};if(net::native::poll(&p,left)<=0||!(p.revents&POLLIN))break;char buf[8193],ip[INET_ADDRSTRLEN];sockaddr_in from{};net::native::Length n=sizeof(from);auto len=net::native::receive_from(fd,buf,sizeof(buf),reinterpret_cast<sockaddr*>(&from),&n);if(len<=0||!inet_ntop(AF_INET,&from.sin_addr,ip,sizeof(ip)))continue;if(auto hint=parse_lan_reply(std::string(buf,size_t(len)),ip))hints.push_back(*hint);}}
+    net::native::close(fd);return hints;
 }
 R connect_pms(net::IHttpClient& http,const ClientIdentity& id,const std::string& token,const std::string& preferred,const std::optional<ServerInfo>& known,const std::string& manual,bool local_only,const LanDiscovery& discover,std::optional<ServerInfo>* learned){
     std::set<std::tuple<std::string,std::string,std::string>> tried;std::vector<LanHint> hints;bool scanned=false;

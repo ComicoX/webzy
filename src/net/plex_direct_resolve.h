@@ -1,6 +1,6 @@
 #pragma once
+#include "net/native_socket.h"
 #include <algorithm>
-#include <arpa/inet.h>
 #include <charconv>
 #include <cctype>
 #include <optional>

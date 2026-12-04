@@ -5,7 +5,7 @@ packages=(build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev
   libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev
   fonts-dejavu-core fonts-noto-core fonts-noto-cjk fontconfig xvfb xauth)
 case "${1:-}" in
-  ci) packages+=(libavformat-dev libavcodec-dev libswresample-dev libavutil-dev ffmpeg);;
+  ci) packages+=(libarchive-dev libavformat-dev libavcodec-dev libswresample-dev libavutil-dev ffmpeg);;
   release) ;;
   *) echo 'Usage: ci-linux-deps.sh ci|release' >&2; exit 2;;
 esac

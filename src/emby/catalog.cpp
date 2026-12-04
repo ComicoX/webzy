@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <unordered_set>
 #include <limits>
-#include <ctime>
+#include <chrono>
 #include <random>
 #include <tuple>
 #include <mutex>
@@ -19,12 +19,28 @@ std::string text(const util::Json& j,const char* key){return j.get(key).as_strin
 int number(const util::Json& j,const char* key){const auto& n=j.get(key);return n.is_integer()?int(std::clamp<int64_t>(n.as_int(),0,std::numeric_limits<int>::max())):0;}
 int64_t ticks(const util::Json& j,const char* key){const auto& n=j.get(key);return n.is_integer()?std::max<int64_t>(0,n.as_int())/10000:0;}
 int64_t created_at(const std::string& value){
-    if(value.size()<20||value.back()!='Z')return 0;
-    std::tm tm{};char* end=strptime(value.c_str(),"%Y-%m-%dT%H:%M:%S",&tm);
-    if(!end||(*end!='Z'&&*end!='.'))return 0;
-    if(*end=='.'){++end;while(*end>='0'&&*end<='9')++end;if(*end!='Z')return 0;}
-    if(end[1])return 0;
-    return std::max<int64_t>(0,timegm(&tm));
+    // Emby sends UTC ISO 8601 timestamps, optionally with fractional seconds.
+    if(value.size()<20||value.back()!='Z'||value[4]!='-'||value[7]!='-'||
+       value[10]!='T'||value[13]!=':'||value[16]!=':')return 0;
+    auto digits=[&](size_t pos,size_t count){
+        int result=0;
+        for(size_t i=pos;i<pos+count;++i){
+            if(value[i]<'0'||value[i]>'9')return -1;
+            result=result*10+(value[i]-'0');
+        }
+        return result;
+    };
+    const int y=digits(0,4),m=digits(5,2),d=digits(8,2),h=digits(11,2),
+              min=digits(14,2),sec=digits(17,2);
+    if(y<1970||m<1||d<1||h<0||h>23||min<0||min>59||sec<0||sec>60)return 0;
+    if(value.size()!=20){
+        if(value[19]!='.'||value.size()<22)return 0;
+        for(size_t i=20;i+1<value.size();++i)if(value[i]<'0'||value[i]>'9')return 0;
+    }
+    using namespace std::chrono;
+    const year_month_day date{year{y},month{static_cast<unsigned>(m)},day{static_cast<unsigned>(d)}};
+    if(!date.ok())return 0;
+    return duration_cast<seconds>(sys_days{date}.time_since_epoch()).count()+h*3600+min*60+sec;
 }
 std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
     MediaItem m;m.source=scope;m.rating_key=text(j,"Id");if(!safe_id(m.rating_key))return {};

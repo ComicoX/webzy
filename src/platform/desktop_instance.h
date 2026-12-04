@@ -1,5 +1,8 @@
 #pragma once
 #ifndef WEBZY_WEBOS
+#ifdef _WIN32
+#include "platform/windows_instance.h"
+#else
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -30,4 +33,6 @@ public:
     ~DesktopInstance(){if(owner_)unlink(path_.c_str());if(fd_>=0)close(fd_);if(lock_>=0)close(lock_);}
 };
 }
+#endif
+
 #endif

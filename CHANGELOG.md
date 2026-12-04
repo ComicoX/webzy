@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.7
+
+- Move updates to app info
+- Add Windows build and Windows cros compile build
+
 ## 1.0.6
 
 - Added Watch Together for Emby and mixed Plex/Emby rooms.

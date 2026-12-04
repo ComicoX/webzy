@@ -7,7 +7,10 @@
 #include "check.h"
 #include "net/websocket.h"
 #include "net/sigpipe_guard.h"
+#include "net/native_socket.h"
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 #include <cerrno>
 #include "app/app.h"
 #include "screens/party_room.h"
@@ -114,6 +117,7 @@ std::string hex(const std::string& s) {
     return o;
 }
 
+#ifndef _WIN32
 void test_sigpipe() {
     int fd[2];
     if (pipe(fd) != 0) { CHECK(false,"M4 create broken pipe fixture"); return; }
@@ -123,6 +127,24 @@ void test_sigpipe() {
     ::close(fd[1]);
     sigset_t pending; sigpending(&pending);
     CHECK(sigismember(&pending,SIGPIPE)==0,"M4 newly generated SIGPIPE consumed before mask restoration");
+}
+#endif
+void test_native_socket() {
+    CHECK(native::ready(), "native socket runtime initialization");
+    if(!native::ready())return;
+    struct Owner{native::Socket fd;~Owner(){if(fd!=native::invalid)native::close(fd);}};
+    Owner receiver{::socket(AF_INET,SOCK_DGRAM,0)},sender{::socket(AF_INET,SOCK_DGRAM,0)};
+    if(receiver.fd==native::invalid||sender.fd==native::invalid){CHECK(false,"loopback UDP sockets open");return;}
+    sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    if(::bind(receiver.fd,reinterpret_cast<sockaddr*>(&addr),sizeof addr)!=0){CHECK(false,"loopback UDP binds");return;}
+    native::Length size=sizeof addr;
+    if(::getsockname(receiver.fd,reinterpret_cast<sockaddr*>(&addr),&size)!=0){CHECK(false,"loopback UDP address discovered");return;}
+    CHECK(native::nonblocking(receiver.fd),"loopback receiver is nonblocking");
+    CHECK(::sendto(sender.fd,"w",1,0,reinterpret_cast<sockaddr*>(&addr),sizeof addr)==1,"loopback UDP sends");
+    native::Poll p{receiver.fd,POLLIN,0};
+    if(native::poll(&p,1000)<=0||!(p.revents&POLLIN)){CHECK(false,"loopback UDP readable before deadline");return;}
+    char byte{};sockaddr_in source{};size=sizeof source;
+    CHECK(native::receive_from(receiver.fd,&byte,1,reinterpret_cast<sockaddr*>(&source),&size)==1&&byte=='w',"native UDP wrapper preserves payload");
 }
 void test_pure() {
     CHECK(hex(sha1("abc")) == "a9993e364706816aba3e25717850c26c9cd0d89d", "SHA-1 of abc");
@@ -499,7 +521,10 @@ void test_directory_driver(){
 }  // namespace
 
 void run_websocket_tests() {
+#ifndef _WIN32
     test_sigpipe();
+#endif
+    test_native_socket();
     test_pure();
     test_client();
     test_party_app();

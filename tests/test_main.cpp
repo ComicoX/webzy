@@ -18,6 +18,7 @@
 #include "ui/focus.h"
 #include "util/json.h"
 
+void run_log_tests();
 void run_plex_tests();
 void run_plex_resolver_tests();
 void run_app_tests();
@@ -25,6 +26,12 @@ void run_webos_input_tests();
 void run_livetv_tests();
 void run_protocol_tests(const std::string& vectors_dir);
 void run_websocket_tests();
+#ifdef WEBZY_TEST_TLS_IDENTITY
+void run_tls_identity_tests();
+#endif
+#ifdef WEBZY_TEST_WINDOWS_BUNDLE
+void run_windows_bundle_tests();
+#endif
 void run_party_tests();
 void run_matching_tests(const std::string& vectors_dir);
 
@@ -266,12 +273,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     }else std::puts("Host libass not installed; styled pixel test skipped");
 }
 int main(int argc, char** argv) {
+    run_log_tests();
     test_json();
     test_misc();
     run_plex_tests();
     run_plex_resolver_tests();
     run_livetv_tests();
     run_websocket_tests();
+#ifdef WEBZY_TEST_TLS_IDENTITY
+    run_tls_identity_tests();
+#endif
+#ifdef WEBZY_TEST_WINDOWS_BUNDLE
+    run_windows_bundle_tests();
+#endif
     run_party_tests();
     run_matching_tests(argc > 1 ? argv[1] : "tests/vectors");
     run_protocol_tests(argc > 1 ? argv[1] : "tests/vectors");

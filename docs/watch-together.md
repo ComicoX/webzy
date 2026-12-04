@@ -19,3 +19,8 @@ Rooms use Direct Play. Cross-provider matches use shared catalog IDs (or series 
 ## Source builds
 
 The first interactive build asks for a full secure relay URL (`wss://relay.example.com/v1/ws`). Leave it empty to disable Watch Together by default. The answer is stored in `${XDG_CONFIG_HOME:-$HOME/.config}/webzy/party-relay`; `WEBZY_PARTY_RELAY` overrides it (empty disables). Published releases start without a relay. The application setting takes precedence over the build default.
+
+
+The experimental Windows build uses Winsock with the existing verified OpenSSL WebSocket transport and the same room protocol. Configure the relay through the existing Watch Together settings (or `WEBZY_PARTY_RELAY`). No relay protocol or matching changes are required; real Windows/Wine connectivity and cross-client playback still need acceptance.
+
+The TLS transport uses OpenSSL verification parameters supported by both 3.x and 4.x. Certificate chain verification remains mandatory; DNS names use hostname verification and SNI, while IP literals use IP subject alternative name verification without SNI. Identity or SNI setup failure aborts the connection.
