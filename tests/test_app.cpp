@@ -1685,6 +1685,45 @@ void test_unified_provider_home_search(){
     for(const auto& req:only.http.log)if(req.url.find("SearchTerm=alp")!=std::string::npos)CHECK(FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects&&req.https_only&&req.url.find("emby-token")==std::string::npos,"Emby search authenticated only in headers");
     mixed.http.fail("SearchTerm=alp");CHECK(c.bind_emby(s),"rebind Emby");c.nav.push(std::make_unique<screens::SearchScreen>(c));mixed.tick();mixed.app->top()->on_text("alp");mixed.tick(700);mixed.tick();CHECK(mixed.shows("Alpha")&&mixed.shows_part("Some sources unavailable"),"failed Emby search preserves Plex results");
 }
+void test_emby_keyboard_enter(){
+    Rig t;auto& c=t.app->context();c.set_desktop_fullscreen=[](bool){return true;};
+    c.settings.desktop_onscreen_keyboard=false; // initial setup still forces the virtual keyboard
+    t.app->start();t.tick();t.key(Key::Ok);
+    auto enter=[&](bool repeat=false){t.app->on_text_enter(repeat);t.tick();};
+    auto editing=[&]{return t.app->top()->wants_text_input()&&t.shows("Done");};
+    auto focus=[&](int x,int y){t.frame();t.app->on_pointer_move(x,y);};
+    auto control=[&](int index){focus(430+index*178+20,755);enter();};
+    CHECK(editing()&&t.shows("Shift"),"setup opens virtual keyboard even with desktop preference off");
+    enter();t.key(Key::Down);enter();CHECK(editing()&&t.shows("1q"),"desktop Enter appends focused keys without closing editor");
+    enter(true);CHECK(t.shows("1q"),"held Enter does not repeat virtual key activation");
+    control(0);focus(450,525);enter();CHECK(editing()&&t.shows("1qQ"),"Enter activates Shift and uppercase letters");
+    control(1);focus(450,455);enter();CHECK(editing()&&t.shows("1qQ!"),"Enter activates Symbols and symbol keys");
+    control(2);focus(556,455);enter();CHECK(editing()&&t.shows("1qQ! @"),"Enter activates Space");
+    control(3);CHECK(editing()&&t.shows("1qQ! "),"Enter activates Delete without submitting");
+    control(4);CHECK(editing()&&!t.shows_part("1qQ!"),"Enter activates Clear without submitting");
+    t.app->top()->on_text("https://emby.example.com");control(5);
+    CHECK(!t.app->top()->wants_text_input()&&t.shows("https://emby.example.com"),"Enter on Done commits the field");
+    enter(true);CHECK(!t.app->top()->wants_text_input(),"held Done does not reopen field");
+    t.key(Key::Down);t.key(Key::Ok);t.app->top()->on_text("Viewer");t.key(Key::Green);
+    CHECK(!t.app->top()->wants_text_input()&&t.shows("Viewer"),"Green still explicitly commits virtual editor");
+    t.key(Key::Ok);t.app->top()->on_text("Discard");t.key(Key::Back);
+    CHECK(t.shows("Viewer")&&!t.shows("Discard"),"Back discards virtual keyboard edits");
+    t.key(Key::Down);t.key(Key::Ok);enter();enter();
+    CHECK(editing()&&t.shows("**"),"Enter edits masked password instead of closing it");
+    t.key(Key::Back);CHECK(t.http.count("AuthenticateByName")==0,"field activation never signs in");
+
+    // Account editor follows the desktop preference and supports physical typing in either mode.
+    c.nav.push(std::make_unique<screens::EmbyAccountScreen>(c));t.tick();t.key(Key::Ok);
+    CHECK(editing()&&!t.shows("Shift"),"account editor respects hidden virtual keyboard preference");
+    t.app->top()->on_text("https://physical.example");enter();
+    CHECK(!t.app->top()->wants_text_input()&&t.shows("https://physical.example"),"physical-only Enter still commits text");
+    c.settings.desktop_onscreen_keyboard=true;t.key(Key::Down);t.key(Key::Ok);
+    CHECK(editing()&&t.shows("Shift"),"account editor shows enabled virtual keyboard");
+    enter();t.key(Key::Right);enter();CHECK(editing()&&t.shows("12"),"account virtual keyboard Enter activates focus");
+    focus(450,455);t.app->on_pointer_click(450,455);
+    CHECK(editing()&&t.shows("121"),"pointer still activates the virtual key");
+    control(5);CHECK(!t.app->top()->wants_text_input()&&t.shows("121"),"account Done commits input");
+}
 void test_emby_authentication(){
     CHECK(emby::normalize_address("http://192.168.1.10:8096/")==std::optional<std::string>("http://192.168.1.10:8096/emby"),"Emby LAN URL normalized");
     CHECK(emby::normalize_address("https://example.com/media/emby/")==std::optional<std::string>("https://example.com/media/emby"),"Emby reverse proxy URL normalized");
@@ -3544,6 +3583,7 @@ void run_app_tests() {
     test_emby_only_initial_profile_management();
     test_profile_settings_and_launch();
     test_emby_admin_preferences();
+    test_emby_keyboard_enter();
     test_emby_authentication();
     test_emby_library();
     test_emby_stream_controls();

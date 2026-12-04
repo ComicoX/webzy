@@ -18,6 +18,7 @@ public:
     void start();                 // shows the first screen (sign-in or reconnect)
     void on_key(ui::Key k, bool repeat = false);
     void on_key_down(ui::Key k, bool repeat);
+    void on_text_enter(bool repeat); // desktop Enter while editing text
     void on_key_up(ui::Key k);
     void cancel_input();
     void on_pointer_move(int x, int y);   // logical 1920x1080 coordinates

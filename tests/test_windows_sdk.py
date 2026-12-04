@@ -1,7 +1,9 @@
 """Configure-only coverage of the shared native/cross UCRT64 SDK selection."""
 import pathlib
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -49,9 +51,10 @@ file(WRITE "${CMAKE_BINARY_DIR}/resolved.txt" "${mpv}\\n${ssl}\\n${inc}\\n")
     def configure(self, native=True, **extra):
         args = {'SIM_CROSS': 'OFF' if native else 'ON',
                 'SIM_HOST': 'Windows' if native else 'Linux',
-                'WEBZY_WINDOWS_NATIVE_PREFIX' if native else 'WEBZY_WINDOWS_CROSS_PREFIX': str(self.sdk)}
+                'WEBZY_WINDOWS_NATIVE_PREFIX' if native else 'WEBZY_WINDOWS_CROSS_PREFIX': self.sdk.as_posix()}
         args.update(extra)
-        return subprocess.run(['cmake', '-S', str(self.source), '-B', str(self.root / 'build'),
+        generator = ['-G', 'Ninja'] if sys.platform == 'win32' else []
+        return subprocess.run(['cmake', *generator, '-S', str(self.source), '-B', str(self.root / 'build'),
                                *[f'-D{k}={v}' for k, v in args.items()]],
                               capture_output=True, text=True)
 
@@ -59,9 +62,10 @@ file(WRITE "${CMAKE_BINARY_DIR}/resolved.txt" "${mpv}\\n${ssl}\\n${inc}\\n")
         r = self.configure(native)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         expected = self.sdk.resolve().as_posix()
-        self.assertEqual((self.root / 'build/resolved.txt').read_text().splitlines(), [
-            expected + '/lib/libmpv.dll.a', expected + '/lib/libssl.dll.a;' + expected + '/lib/libcrypto.dll.a',
-            expected + '/include'])
+        actual = (self.root / 'build/resolved.txt').read_text().splitlines()
+        wanted = [expected + '/lib/libmpv.dll.a', expected + '/lib/libssl.dll.a;' + expected + '/lib/libcrypto.dll.a',
+                  expected + '/include']
+        self.assertEqual([os.path.normcase(line) for line in actual], [os.path.normcase(line) for line in wanted])
 
     def test_native_paths_with_spaces(self):
         self.check_success(True)
@@ -82,7 +86,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/resolved.txt" "${mpv}\\n${ssl}\\n${inc}\\n")
         self.assertIn('only for native Windows builds', r.stderr)
 
     def test_both_prefixes_rejected(self):
-        r = self.configure(WEBZY_WINDOWS_CROSS_PREFIX=str(self.sdk))
+        r = self.configure(WEBZY_WINDOWS_CROSS_PREFIX=self.sdk.as_posix())
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('Select exactly one Windows SDK prefix', r.stderr)
 

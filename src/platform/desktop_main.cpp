@@ -364,7 +364,7 @@ int main(int argc,char** argv) {
                             if(e.type==SDL_KEYDOWN&&sym==SDLK_v&&(e.key.keysym.mod&KMOD_CTRL)){
                                 if(char* clip=SDL_GetClipboardText()){application.top()->on_text(clip);SDL_free(clip);}continue;
                             }
-                            if(e.type==SDL_KEYDOWN&&(sym==SDLK_RETURN||sym==SDLK_KP_ENTER)){application.on_key(ui::Key::Green);continue;}
+                            if(e.type==SDL_KEYDOWN&&(sym==SDLK_RETURN||sym==SDLK_KP_ENTER)){application.on_text_enter(e.key.repeat != 0);continue;}
                             if(sym>=32&&sym<127)continue;
                         }
                         const ui::Key k = map_key(e.key.keysym.sym);

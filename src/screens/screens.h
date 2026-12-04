@@ -51,6 +51,7 @@ public:
     void draw(ui::IRenderer& r) override;
     void focus_hit(int id) override;
     bool wants_text_input() const override {return editing_>=0&&!ctx_.emby_busy;}
+    Key text_enter_key() const override {return keyboard()?Key::Ok:Key::Green;}
     void on_text(const std::string&) override;
 protected:
     void submit();void retry();void signout();void leave();void open_edit(int index);

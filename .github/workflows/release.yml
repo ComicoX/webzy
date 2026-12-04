@@ -24,7 +24,7 @@ jobs:
         run: ./scripts/ci-linux-deps.sh release
       - name: Build and test release configuration
         run: |
-          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE=ON -DWEBZY_BUILD_TESTS=ON -DWEBZY_STRICT_PARTY_TRACES=ON
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE=ON -DWEBZY_BUILD_TESTS=ON -DWEBZY_STRICT_PARTY_TRACES=ON -DWEBZY_TEST_WINDOWS_TOOLING=OFF
           cmake --build build/release --parallel "$(nproc)" --target webzy webzy_tests webzy_party_traces webzy_native_engine_tests
           ctest --test-dir build/release --output-on-failure
           build/release/webzy --verify-update-version "${GITHUB_REF_NAME#v}"
@@ -144,6 +144,7 @@ jobs:
           update: true
           install: >-
             git
+            python
             zstd
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
@@ -163,6 +164,8 @@ jobs:
         run: |
           python tools/check-version.py "$GITHUB_REF_NAME"
           python tools/release-notes.py "$GITHUB_REF_NAME" > /dev/null
+      - name: Windows staging, SDK, resources and release tooling
+        run: ./scripts/test-windows-tooling.sh
       - name: Build and test official Windows release
         timeout-minutes: 35
         run: |

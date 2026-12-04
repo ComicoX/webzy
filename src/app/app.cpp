@@ -140,6 +140,10 @@ void App::on_key(ui::Key k, bool repeat) {
 }
 
 void App::on_key_down(ui::Key k, bool repeat) { if(resetting_){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
+void App::on_text_enter(bool repeat) {
+    auto* s=top();
+    on_key_down(s&&s->wants_text_input()?s->text_enter_key():ui::Key::Ok,repeat);
+}
 void App::on_key_up(ui::Key k) { if(exit_confirm_)return;if(auto* s=top()) s->on_key_up(k); apply_nav(); }
 void App::cancel_input() { if(auto* s=top()) s->cancel_input(); }
 

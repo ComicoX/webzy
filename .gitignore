@@ -27,6 +27,7 @@ core
 *.so
 *.so.*
 *.pem
+!/tests/fixtures/windows-staging-test-ca.pem
 *.key
 *.p12
 .DS_Store

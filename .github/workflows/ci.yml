@@ -10,6 +10,8 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      WEBZY_TEST_WINDOWS_TOOLING: "OFF"
     steps:
       - uses: actions/checkout@v4
       - name: Validate private TLS dependency staging
@@ -49,6 +51,8 @@ jobs:
   sanitizer:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      WEBZY_TEST_WINDOWS_TOOLING: "OFF"
     steps:
       - uses: actions/checkout@v4
       - name: Headless address and undefined behavior sanitizers
@@ -68,6 +72,7 @@ jobs:
           update: true
           install: >-
             git
+            python
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -82,6 +87,8 @@ jobs:
             mingw-w64-ucrt-x86_64-libarchive
             mingw-w64-ucrt-x86_64-libass
             mingw-w64-ucrt-x86_64-ca-certificates
+      - name: Windows staging, SDK, resources and release tooling
+        run: ./scripts/test-windows-tooling.sh
       - name: Native Windows build and tests
         run: WEBZY_BUILD_TYPE=Release ./scripts/dev-windows.sh test
       - name: Check staged executable without SDK DLLs on PATH

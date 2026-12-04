@@ -4,6 +4,8 @@
 
 - Move updates to app info
 - Add Windows build and Windows cros compile build
+- Fixed Enter activation on the Emby sign-in virtual keyboard.
+- Isolated Windows packaging tests in Windows CI and fixed the missing test certificate on clean Git checkouts.
 
 ## 1.0.6
 

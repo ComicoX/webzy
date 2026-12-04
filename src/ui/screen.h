@@ -217,6 +217,8 @@ public:
     virtual void on_resume() {}  // became the top screen again after a pop
     virtual void on_key(Key k) = 0;
     virtual bool wants_text_input() const { return false; }
+    // Physical Enter normally submits text; virtual keyboard editors can activate focus instead.
+    virtual Key text_enter_key() const { return Key::Green; }
     virtual void on_text(const std::string&) {}
     virtual void on_key_down(Key k, bool repeat) { if(!repeat || accepts_repeat(k)) on_key(k); }
     virtual void on_key_up(Key) {}
