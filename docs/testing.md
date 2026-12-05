@@ -69,6 +69,20 @@ Use disposable installations and controlled release assets. Check automatic and 
 When the host OpenSSL development package is available, shared conformance also compiles the real relay transport and checks DNS/SNI and IPv4/IPv6 certificate identity configuration, including rejection of empty and embedded-NUL identities. These are local parameter checks, not a live TLS handshake or platform acceptance.
 
 
+### Reproduce Windows CI locally in VS Code
+
+Use native Windows 10/11 (or a Windows VM), MSYS2 UCRT64 and a regular non-elevated user account. Run `pacman -Syu`, restart MSYS2 if requested, complete the update, then `./scripts/dev-windows.sh deps`. Open the repository in VS Code. The checked-in `.vscode/tasks.json` assumes MSYS2 is installed in `C:\msys64`; change its Bash executable path locally if needed. Run **Terminal → Run Task** and select `Webzy: Windows release material tests` for the targeted collector fixtures, `Webzy: Windows tooling` for the exact Windows CI tooling step, or `Webzy: Windows CI (local)` for tooling followed by the native Release build and tests. The tasks use a UCRT64 login shell and the current working tree, including uncommitted changes. The GitHub Actions extension monitors hosted runs; these tasks actually execute locally. No push, tag, or published release is required.
+
+The equivalent commands from a UCRT64 terminal are:
+
+```sh
+/usr/bin/python.exe tests/test_windows_release_materials.py
+./scripts/test-windows-tooling.sh
+WEBZY_BUILD_TYPE=Release ./scripts/dev-windows.sh test
+```
+
+The collector's verification home is created below a disposable `mktemp` directory with a scoped `umask 077`, not explicit `mkdir -m` or `chmod` operations that can fail on MSYS2 Windows mounts. Copies contain only public keys and trust data. The regression simulates denied explicit mode changes and still checks trusted/untrusted signatures. Native Windows acceptance is distinct from Linux aggregate conformance. The local CI task does not reproduce all hosted runner setup, artifact upload, system-PATH smoke or live release downloads; see [releases](releases.md) for a local release-material rehearsal.
+
 ### Windows update acceptance
 
 Host conformance covers release/manifest identity, Windows asset availability, explicit confirmation and normal quit, real libarchive ZIP extraction and rejection of unsafe members, and Python staging/release generation. Native Windows CI compiles the helper and invokes its self-test with SDK DLLs removed from PATH. These tests are not proof that directory moves and process-handle handoff work on the user's Windows or Wine installation. Test only with disposable copies of complete portable bundles, with per-user configuration outside them. Verify success (new stable build ID, first-frame acknowledgement and retained `old/`), corrupted/missing manifests and ZIPs (no install), a wrong-version executable (no replacement), locked directory/permission failures (old bundle preserved), and a valid new package that exits before rendering (rollback). Do not advertise production self-update until these real-platform tests pass.

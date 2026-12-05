@@ -139,6 +139,27 @@ if [[ -n "${MOCK_SIGNATURE_STATUS:-}" ]]; then printf '[GNUPG:] %s fixture\n' "$
             self.assertIn('LICENSE',archive.getnames())
             self.assertIn('THIRD_PARTY_NOTICES.md',archive.getnames())
 
+    def test_msys_acl_mode_changes_are_not_required(self):
+        # A Windows runner can create ordinary files and directories but refuse
+        # explicit POSIX mode changes. Exercise that failure without weakening
+        # the source-signature assertions in the GPG fixture.
+        self.mock('mkdir', r'''for arg in "$@"; do
+  case "$arg" in -m|-m[0-9]*|--mode|--mode=*) echo 'mkdir: cannot change permissions: Permission denied' >&2; exit 1;; esac
+done
+exec /usr/bin/mkdir "$@"
+''')
+        self.mock('chmod', 'echo "chmod: Permission denied" >&2; exit 1\n')
+        result = self.run_collector()
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertTrue((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').is_file())
+        self.assertEqual((self.keyring / 'trustdb.gpg').read_bytes(), b'fixture trusted keys')
+        # A valid mathematical signature from an untrusted key remains fatal.
+        shutil.rmtree(self.project / 'dist')
+        result = self.run_collector(MOCK_TRUST='TRUST_MARGINAL')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('MSYS2 source signature not fully trusted', result.stderr)
+        self.assertFalse((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').exists())
+
     def test_comparison_tool_failure_is_not_a_dll_mismatch(self):
         for status in (2, 127):
             with self.subTest(status=status):

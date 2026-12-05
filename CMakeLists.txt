@@ -18,6 +18,7 @@ endif()
 
 option(WEBZY_OFFICIAL_RELEASE "Build an official stable release without local Git suffix" OFF)
 option(WEBZY_BUILD_TESTS "Build unit tests" ON)
+# Local Linux conformance is an aggregate suite; CI splits platform tooling.
 option(WEBZY_TEST_WEBOS_TOOLING "Include webOS deployment tooling tests in Linux conformance" ON)
 option(WEBZY_TEST_WINDOWS_TOOLING "Include Windows-specific tooling and bundle tests in Linux conformance" ON)
 option(WEBZY_SANITIZE "Build with AddressSanitizer + UBSan (desktop debugging)" OFF)

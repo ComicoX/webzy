@@ -7,7 +7,7 @@ case "$mode" in deps|all|build|test|run) ;; *) die "usage: $0 [deps|all|build|te
 [[ "${MSYSTEM:-}" == UCRT64 ]] || die 'Open the MSYS2 UCRT64 shell (not MSYS or MINGW64).'
 if [[ "$mode" == deps ]]; then
   # Update the complete MSYS2 installation with pacman -Syu before this command.
-  pacman -S --needed --noconfirm git \
+  pacman -S --needed --noconfirm git python diffutils gnupg msys2-keyring zstd \
     mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,python,SDL2,SDL2_ttf,SDL2_image,curl,openssl,mpv,libass,libarchive,ca-certificates}
   exit 0
 fi

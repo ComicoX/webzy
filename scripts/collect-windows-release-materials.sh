@@ -29,13 +29,20 @@ installed_keyring="$(cygpath -au "$(pacman-conf GPGDir)")"
 [[ -s "$installed_keyring/trustdb.gpg" ]] || die 'MSYS2 signing trust database missing or empty; repair the installed MSYS2 keyring.'
 [[ -s "$installed_keyring/pubring.gpg" || -s "$installed_keyring/pubring.kbx" ]] || die 'MSYS2 public signing keyring missing or empty; repair the installed MSYS2 keyring.'
 keyring="$work/verify-keyring"
-mkdir -m 700 "$keyring"
-for keyfile in pubring.gpg pubring.kbx trustdb.gpg; do
-  if [[ -f "$installed_keyring/$keyfile" ]]; then
-    cp "$installed_keyring/$keyfile" "$keyring/$keyfile"
-    chmod 600 "$keyring/$keyfile"
-  fi
-done
+# mktemp already created the private outer directory. Set the creation mask
+# before creating the child and copying public data, rather than asking MSYS2
+# to rewrite Windows ACLs with mkdir -m or chmod. Some Windows mounts deny
+# those operations even for directories created by the current user.
+(
+  umask 077
+  mkdir "$keyring" || die 'Cannot create temporary MSYS2 signature verification directory.'
+  for keyfile in pubring.gpg pubring.kbx trustdb.gpg; do
+    if [[ -f "$installed_keyring/$keyfile" ]]; then
+      # Create a new writable file; do not inherit source ACLs/read-only flags.
+      cat "$installed_keyring/$keyfile" > "$keyring/$keyfile" || die "Cannot copy MSYS2 public verification data: $keyfile"
+    fi
+  done
+)
 # Require both a successful cryptographic verification and a fully trusted
 # signing key, just as pacman-key requires full/ultimate trust. GPG may exit
 # successfully for a mathematically valid signature from an untrusted key.

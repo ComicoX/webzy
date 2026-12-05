@@ -2,7 +2,8 @@
 /dist/
 /.cache/
 /.idea/
-/.vscode/
+/.vscode/*
+!/.vscode/tasks.json
 /.env
 .env.*
 CMakeUserPresets.json
@@ -27,7 +28,14 @@ core
 *.so
 *.so.*
 *.pem
+!/tests/fixtures/wind
+*.so.*
+*.pem
 !/tests/fixtures/windows-staging-test-ca.pem
+*.key
+*.p12
+.DS_Store
+ows-staging-test-ca.pem
 *.key
 *.p12
 .DS_Store
