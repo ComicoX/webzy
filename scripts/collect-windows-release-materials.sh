@@ -8,6 +8,7 @@ source "$(dirname "$0")/common.sh"
 [[ $# == 1 && "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'usage: collect-windows-release-materials.sh VERSION'
 version="$1"
 command -v cmp >/dev/null 2>&1 || die "Missing cmp; install MSYS2 diffutils (pacman -S --needed diffutils)."
+command -v gpg >/dev/null 2>&1 || die "Missing gpg; install MSYS2 gnupg (pacman -S --needed gnupg)."
 cd "$ROOT"
 prefix="${MINGW_PREFIX:-/ucrt64}"
 build=build/windows-native
@@ -16,9 +17,45 @@ portable="$build/portable"
 [[ ! -e "$portable/appfont.ttf" ]] || die 'CI release must not include a locally installed font.'
 [[ "$(cat "$build/webzy-version.txt" | tr -d '\r')" == "$version" ]] || die 'Version mismatch.'
 mkdir -p dist
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+scratch="$work/materials"
 mkdir -p "$scratch/sources" "$scratch/notices" "$scratch/package-info"
+# pacman-key --verify can reject non-root MSYS2 shells solely because the
+# system gpg.conf lacks lock-never. Use the same installed public keys and
+# trust database in a private, writable verification home instead. Never
+# copy secret keys, change the system keyring, or package verification state.
+installed_keyring="$(cygpath -au "$(pacman-conf GPGDir)")"
+[[ -s "$installed_keyring/trustdb.gpg" ]] || die 'MSYS2 signing trust database missing or empty; repair the installed MSYS2 keyring.'
+[[ -s "$installed_keyring/pubring.gpg" || -s "$installed_keyring/pubring.kbx" ]] || die 'MSYS2 public signing keyring missing or empty; repair the installed MSYS2 keyring.'
+keyring="$work/verify-keyring"
+mkdir -m 700 "$keyring"
+for keyfile in pubring.gpg pubring.kbx trustdb.gpg; do
+  if [[ -f "$installed_keyring/$keyfile" ]]; then
+    cp "$installed_keyring/$keyfile" "$keyring/$keyfile"
+    chmod 600 "$keyring/$keyfile"
+  fi
+done
+# Require both a successful cryptographic verification and a fully trusted
+# signing key, just as pacman-key requires full/ultimate trust. GPG may exit
+# successfully for a mathematically valid signature from an untrusted key.
+verify_source() {
+  local signature="$1" archive_file="$2" status
+  if ! status="$(gpg --no-options --homedir "$keyring" --batch --no-autostart \
+      --no-auto-key-retrieve --no-auto-key-import --trust-model pgp \
+      --status-fd 1 --verify "$signature" "$archive_file")"; then
+    die "MSYS2 source signature verification failed: ${archive_file##*/}"
+  fi
+  # Official source archives have a single detached signature. Fail closed
+  # on missing, ambiguous, expired, revoked or insufficiently trusted status.
+  if ! awk '$1 == "[GNUPG:]" {
+      if ($2 == "VALIDSIG") valid++
+      if ($2 == "TRUST_FULLY" || $2 == "TRUST_ULTIMATE") trusted++
+      if ($2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYEXPIRED|SIGEXPIRED|KEYREVOKED|NO_PUBKEY|TRUST_NEVER|TRUST_UNDEFINED|TRUST_MARGINAL|ERROR|FAILURE)$/) bad=1
+    } END { exit !(valid == 1 && trusted == 1 && !bad) }' <<< "$status"; then
+    die "MSYS2 source signature not fully trusted: ${archive_file##*/}"
+  fi
+}
 owner() { pacman -Qoq "$1"; }
 # Only collect source for packages actually shipped and the compiler/static CRT
 # inputs used by the standalone updater. No unrelated SDK binaries are copied.
@@ -83,7 +120,7 @@ for pkg in "${packages[@]}"; do
     echo "Fetching exact source for $pkg ($ver): $archive"
     curl --fail --location --proto "=https" --proto-redir "=https" --cacert "$portable/ca-bundle.crt" --retry 3 --connect-timeout 20 --max-time 600 --output "$scratch/sources/$archive" "$url"
     curl --fail --location --proto "=https" --proto-redir "=https" --cacert "$portable/ca-bundle.crt" --retry 3 --connect-timeout 20 --max-time 120 --output "$scratch/sources/$archive.sig" "$url.sig"
-    pacman-key --verify "$scratch/sources/$archive.sig" "$scratch/sources/$archive"
+    verify_source "$scratch/sources/$archive.sig" "$scratch/sources/$archive"
     tar -tf "$scratch/sources/$archive" >/dev/null
   fi
   printf '%s\t%s\t%s\t%s\n' "$pkg" "$ver" "$url" "$(sha256sum "$scratch/sources/$archive" | cut -d' ' -f1)" >> "$scratch/sources.tsv"

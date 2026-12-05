@@ -5,6 +5,7 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 [[ "${MSYSTEM:-}" == UCRT64 ]] || die 'Run in an MSYS2 UCRT64 shell.'
 command -v cmp >/dev/null 2>&1 || die 'Missing cmp; install MSYS2 diffutils (pacman -S --needed diffutils).'
+command -v gpg >/dev/null 2>&1 || die 'Missing gpg; install MSYS2 gnupg (pacman -S --needed gnupg).'
 for interpreter in /ucrt64/bin/python.exe /usr/bin/python.exe; do
   [[ -x "$interpreter" ]] || die "Missing $interpreter; install the native and MSYS Python packages."
 done

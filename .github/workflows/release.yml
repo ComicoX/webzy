@@ -154,6 +154,8 @@ jobs:
             git
             python
             diffutils
+            gnupg
+            msys2-keyring
             zstd
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake

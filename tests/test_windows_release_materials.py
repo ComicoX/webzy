@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the release material collector with simulated MSYS2 package ownership."""
+import io
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,12 @@ class MaterialsTest(unittest.TestCase):
         self.project.mkdir()
         self.sdk = self.root / 'ucrt64'
         self.db = self.root / 'db'
+        self.keyring = self.root / 'installed-keyring'
+        self.keyring.mkdir()
+        (self.keyring / 'pubring.gpg').write_bytes(b'fixture public keys')
+        (self.keyring / 'trustdb.gpg').write_bytes(b'fixture trusted keys')
+        (self.keyring / 'gpg.conf').write_text('# no lock-never setting\n')
+        (self.keyring / 'secring.gpg').write_bytes(b'fixture private material; never copy')
         self.bin = self.root / 'mock-bin'
         self.bin.mkdir()
         self.build = self.project / 'build/windows-native'
@@ -76,7 +83,7 @@ class MaterialsTest(unittest.TestCase):
 *) exit 2;;
 esac
 ''')
-        self.mock('pacman-conf', 'echo "$MOCK_ROOT/db"\n')
+        self.mock('pacman-conf', 'case "$1" in DBPath) echo "$MOCK_ROOT/db";; GPGDir) echo "$MOCK_ROOT/installed-keyring";; *) exit 2;; esac\n')
         self.mock('cygpath', 'printf "%s\\n" "${@: -1}"\n')
         self.mock('g++', 'echo "$MINGW_PREFIX/lib/${1#*=}"\n')
         self.mock('ninja', 'echo "fixture compiler/link command"\n')
@@ -87,7 +94,22 @@ done
 if [[ -n "${MOCK_MISSING_SOURCE:-}" && "$1" == *sdl2-compat* ]]; then exit 22; fi
 if [[ "$out" == *.sig ]]; then echo 'fixture signature' > "$out"; else cp "$MOCK_ROOT/fixture.tar" "$out"; fi
 ''')
-        self.mock('pacman-key', '[[ -z "${MOCK_BAD_SIGNATURE:-}" ]]\n')
+        # Reproduce the original runner failure if anyone tries the wrapper.
+        self.mock('pacman-key', 'echo "You do not have sufficient permissions to run this command." >&2; exit 1\n')
+        self.mock('gpg', r'''[[ "$1" == --no-options && "$2" == --homedir ]]
+keyring="$3"
+[[ "$keyring" != "$MOCK_ROOT/installed-keyring" ]]
+cmp -s "$keyring/pubring.gpg" "$MOCK_ROOT/installed-keyring/pubring.gpg"
+cmp -s "$keyring/trustdb.gpg" "$MOCK_ROOT/installed-keyring/trustdb.gpg"
+[[ ! -e "$keyring/secring.gpg" && ! -e "$keyring/gpg.conf" ]]
+shift 3
+[[ "$*" == '--batch --no-autostart --no-auto-key-retrieve --no-auto-key-import --trust-model pgp --status-fd 1 --verify '* ]]
+[[ "${@: -2:1}" == "${@: -1}.sig" && -s "${@: -1}" && -s "${@: -2:1}" ]]
+printf '%s\n' '[GNUPG:] VALIDSIG fixture'
+printf '[GNUPG:] %s 0 pgp\n' "${MOCK_TRUST:-TRUST_FULLY}"
+if [[ -n "${MOCK_SIGNATURE_STATUS:-}" ]]; then printf '[GNUPG:] %s fixture\n' "$MOCK_SIGNATURE_STATUS"; fi
+[[ -z "${MOCK_BAD_SIGNATURE:-}" ]]
+''')
 
     def mock(self, name, code):
         path = self.bin / name
@@ -110,6 +132,9 @@ if [[ "$out" == *.sig ]]; then echo 'fixture signature' > "$out"; else cp "$MOCK
             self.assertEqual(names.count('./sources/mingw-w64-gcc-16.2.0-7.src.tar.zst'),1)
             self.assertIn('./sources/mingw-w64-gcc-16.2.0-7.src.tar.zst.sig',names)
             self.assertIn('./relink/webzy-updater.dir/test.obj',names)
+            self.assertFalse(any('verify-keyring' in name or name.endswith(('/pubring.gpg', '/trustdb.gpg', '/secring.gpg', '/gpg.conf')) for name in names))
+        self.assertEqual((self.keyring / 'gpg.conf').read_text(), '# no lock-never setting\n')
+        self.assertEqual((self.keyring / 'trustdb.gpg').read_bytes(), b'fixture trusted keys')
         with tarfile.open(dist/'webzy-1.0.7-windows-notices.tar.gz') as archive:
             self.assertIn('LICENSE',archive.getnames())
             self.assertIn('THIRD_PARTY_NOTICES.md',archive.getnames())
@@ -138,6 +163,69 @@ if [[ "$out" == *.sig ]]; then echo 'fixture signature' > "$out"; else cp "$MOCK
                 result = self.run_collector(**{setting:'1'})
                 self.assertNotEqual(result.returncode,0)
                 self.assertFalse((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').exists())
+
+    def test_untrusted_or_invalid_signature_status_blocks_release(self):
+        cases = [('MOCK_TRUST', 'TRUST_UNDEFINED'), ('MOCK_TRUST', 'TRUST_MARGINAL'),
+                 ('MOCK_TRUST', 'TRUST_NEVER'), ('MOCK_TRUST', 'UNEXPECTED'),
+                 ('MOCK_SIGNATURE_STATUS', 'EXPKEYSIG'), ('MOCK_SIGNATURE_STATUS', 'REVKEYSIG'),
+                 ('MOCK_SIGNATURE_STATUS', 'BADSIG'), ('MOCK_SIGNATURE_STATUS', 'VALIDSIG')]
+        for setting, value in cases:
+            with self.subTest(setting=setting, value=value):
+                result = self.run_collector(**{setting: value})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('MSYS2 source signature not fully trusted', result.stderr)
+                self.assertFalse((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').exists())
+
+    def test_missing_installed_trust_database_blocks_before_download(self):
+        (self.keyring / 'trustdb.gpg').unlink()
+        result = self.run_collector()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('MSYS2 signing trust database missing or empty', result.stderr)
+        self.assertNotIn('Fetching exact source', result.stdout)
+
+    def test_real_gpg_trusted_untrusted_and_tampered_source(self):
+        # Only the public key and detached signature are shipped. The test
+        # trust database is generated locally; no real MSYS2 keys are changed.
+        fixtures = ROOT / 'tests/fixtures'
+        gpg = shutil.which('gpg')
+        self.assertIsNotNone(gpg, 'Install GnuPG for the Windows material verification regression.')
+        (self.bin / 'gpg').unlink()
+        (self.keyring / 'trustdb.gpg').unlink()
+        shutil.copyfile(fixtures / 'windows-release-test-public.gpg', self.keyring / 'pubring.gpg')
+        shutil.copyfile(fixtures / 'windows-release-test-source.sig', self.root / 'fixture.sig')
+        with tarfile.open(self.root / 'fixture.tar', 'w', format=tarfile.USTAR_FORMAT) as archive:
+            payload = b'Webzy test-only release source fixture\n'
+            info = tarfile.TarInfo('PKGBUILD')
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+        self.mock('curl', r'''while [[ $# -gt 1 ]]; do
+  if [[ "$1" == --output ]]; then out="$2"; shift; fi
+  shift
+done
+if [[ "$out" == *.sig ]]; then cp "$MOCK_ROOT/fixture.sig" "$out"; else cp "$MOCK_ROOT/fixture.tar" "$out"; fi
+''')
+        def ownertrust(value):
+            result = subprocess.run([gpg, '--no-options', '--homedir', str(self.keyring), '--batch',
+                                     '--no-autostart', '--trust-model', 'pgp', '--import-ownertrust'],
+                                    input=f'CD0108E1596C6A351E07B20EC2FD56678394CC1C:{value}:\n',
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        ownertrust(6)
+        result = self.run_collector()
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        shutil.rmtree(self.project / 'dist')
+        ownertrust(2)
+        result = self.run_collector()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('MSYS2 source signature not fully trusted', result.stderr)
+        self.assertFalse((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').exists())
+        ownertrust(6)
+        with (self.root / 'fixture.tar').open('ab') as archive:
+            archive.write(b'tampered')
+        result = self.run_collector()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('MSYS2 source signature verification failed', result.stderr)
+        self.assertFalse((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').exists())
 
     def test_staged_dll_mismatch_blocks_release(self):
         (self.portable/'SDL2.dll').write_bytes(b'altered')

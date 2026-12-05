@@ -76,6 +76,8 @@ jobs:
             git
             python
             diffutils
+            gnupg
+            msys2-keyring
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja

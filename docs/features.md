@@ -1,6 +1,6 @@
 # Supported features and limitations
 
-Webzy supports Plex on compatible rooted LG webOS TVs and Linux x86-64. Emby sign-in, movie/TV browsing and movie/episode playback are available. Jellyfin is not supported.
+Webzy supports Plex on compatible rooted LG webOS TVs (webOS 25 is the confirmed playback baseline) and Linux x86-64. Emby sign-in, movie/TV browsing and movie/episode playback are available. Jellyfin is not supported.
 
 ## Plex connections
 
