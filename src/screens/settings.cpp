@@ -4,6 +4,8 @@
 #include <cctype>
 
 #include "screens/screens.h"
+#include "app/launcher_management.h"
+#include "app/launcher_bridge.h"
 #include "ui/widgets.h"
 #include "owp/relay_list.h"
 
@@ -72,6 +74,7 @@ void SettingsScreen::reconnect(){
 void SettingsScreen::change(int dir) {
     const auto visible=group_rows();if(std::find(visible.begin(),visible.end(),row_)==visible.end())return;
     auto& st = ctx_.settings;
+    if(row_==launcher_row()){if(ctx_.launcher_bridge&&ctx_.settings_admin())ctx_.nav.push(std::make_unique<LauncherSettingsScreen>(ctx_));return;}
     if(row_==reset_row()){if(ctx_.settings_admin()&&!ctx_.update_install_submitted)reset_choice_=0;return;}
     if(row_==live_quality_row()){language_choice_=st.live_quality+1;return;}
     if(row_==ask_profile_row()){st.ask_profile_at_launch=!st.ask_profile_at_launch;ctx_.save_settings();return;}
@@ -188,7 +191,7 @@ std::vector<int> SettingsScreen::group_rows(int group) const {
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
         case 4:return {rr};
         case 5:{if(!ctx_.server&&(ctx_.standalone_emby()||ctx_.auth.token.empty())){std::vector<int> rows={marker_row()+17,marker_row()+18,rr+11+bool(ctx_.set_desktop_fullscreen)};rows.push_back(ask_profile_row());return rows;}std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};rows.push_back(marker_row()+7);rows.push_back(marker_row()+14);rows.push_back(marker_row()+15);rows.push_back(marker_row()+16);rows.push_back(marker_row()+17);rows.push_back(marker_row()+18);rows.push_back(ask_profile_row());return rows;}
-        case 6:{std::vector<int> rows;if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}rows.push_back(reset_row());return rows;}
+        case 6:{std::vector<int> rows;if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}if(ctx_.launcher_bridge)rows.push_back(launcher_row());rows.push_back(reset_row());return rows;}
         default:return {};
     }
     };
@@ -414,6 +417,8 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Shared content preference",source_options[std::clamp(st.shared_content_preference,0,2)],"When a title is available on both servers, choose which provider to play."});
     rows.push_back({"Live TV quality",st.live_quality<0?"Use default":app::quality_options()[st.live_quality].label,"Preferred quality for Live TV only. Use default follows Video quality."});
     rows.push_back({"Ask profile at launch",st.ask_profile_at_launch?"On":"Off","Show the profile picker whenever Webzy starts."});
+    rows.push_back({"Reset app","",""});
+    rows.push_back({"Webzy Launcher","Manage","Install, enable, disable or update the optional television launcher."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account","App information"};
     const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profiles, connections and watch history","Version, updates, storage and reset"};
     const auto visible_groups=available_groups();
@@ -442,10 +447,12 @@ void SettingsScreen::draw(IRenderer& r) {
             {"Connected providers",ctx_.catalog()?(ctx_.catalog(provider::Kind::Emby)?"Plex + Emby":"Plex"):(ctx_.catalog(provider::Kind::Emby)?"Emby":"None")}};
         for(int i=0;i<6;++i){const int y=247+i*48;r.draw_text(info[i].first,538,y+8,27,theme::kTextDim);r.draw_text(info[i].second,1770,y+8,27,theme::kText,Align::Right,730);if(i!=5)r.fill_rect({530,y+47,1240,1},theme::kPanelLight);}
         const auto ids=group_rows();
-        r.fill_round_rect({500,560,1310,90*int(ids.size())},20,theme::kPanel);
+        const int info_step=ctx_.launcher_bridge?75:90;
+        const int info_hint=ctx_.launcher_bridge?920:882;
+        r.fill_round_rect({500,560,1310,info_step*int(ids.size())},20,theme::kPanel);
         for(int n=0;n<int(ids.size());++n){
             const int id=ids[n];const bool focus=!group_focus_&&row_==id;
-            const Rect rc{510,565+n*90,1290,80};
+            const Rect rc{510,565+n*info_step,1290,info_step-10};
             if(focus){r.fill_round_rect(rc,12,theme::kPanelLight);r.fill_round_rect({rc.x+5,rc.y+15,4,rc.h-30},2,theme::kAccent);}
             if(id==reset_row()){
                 r.draw_text("Reset app",rc.x+28,rc.y+24,30,theme::kText);
@@ -465,10 +472,10 @@ void SettingsScreen::draw(IRenderer& r) {
             add_hit(rc,id);
         }
         if(!group_focus_&&row_==reset_row()){
-            r.draw_text("Removes local accounts, preferences and cached data.",535,882,27,theme::kTextDim);
-            r.draw_text("Media and watch history on your servers are not affected.",535,922,27,theme::kTextDim);
+            r.draw_text("Removes local accounts, preferences and cached data.",535,info_hint,27,theme::kTextDim);
+            r.draw_text("Media and watch history on your servers are not affected.",535,info_hint+40,27,theme::kTextDim);
         }else if(!group_focus_&&std::find(ids.begin(),ids.end(),row_)!=ids.end()){
-            int y=882;for(const auto& line:wrap_text(r,rows[row_].hint,26,1280,2)){r.draw_text(line,535,y,26,theme::kTextDim);y+=32;}
+            int y=info_hint;for(const auto& line:wrap_text(r,rows[row_].hint,26,1280,2)){r.draw_text(line,535,y,26,theme::kTextDim);y+=32;}
         }
         if(reset_choice_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({460,300,1000,430},24,theme::kPanel);
             r.draw_text("Reset Webzy?",960,345,44,theme::kText,Align::Center);
@@ -669,6 +676,90 @@ void WatchHistoryScreen::draw(IRenderer& r){
         Rect retry{kScreenW-kMargin-220,165,220,60};draw_button(r,retry,"Retry",focus_==3+n);add_hit(retry,3+n);
     }else if(busy_)r.draw_text("Loading more…",kScreenW-kMargin,183,25,theme::kTextDim,Align::Right);
     else if(!more_&&n&&scroll_+history_height>=content_height_)r.draw_text("End of history",kScreenW-kMargin,183,25,theme::kTextDim,Align::Right);
+}
+
+void LauncherSettingsScreen::update(int dt){
+    elapsed_+=std::max(0,dt);if(elapsed_<500)return;elapsed_=0;
+    status_=app::launcher_management_status(ctx_.storage,ctx_.now_epoch());
+    if(pending_.empty())return;
+    if(status_.available&&status_.id==pending_&&!status_.busy){message_=status_.message;pending_.clear();focus_=0;}
+    else if(ctx_.now_epoch()>deadline_){message_="No completion received. Check launcher service status before retrying.";pending_.clear();}
+}
+bool LauncherSettingsScreen::live_on() const {
+    // The local effective mode may still be On while a manager status is being
+    // upgraded or reconciled. Always offer a way to turn that mode off.
+    return status_.live_enabled||app::launcher_mode(ctx_.storage,ctx_.live_service_enabled);
+}
+void LauncherSettingsScreen::submit_action(){
+    pending_=app::request_launcher_management(ctx_.storage,ctx_.now_epoch(),action_);
+    deadline_=ctx_.now_epoch()+300;
+    message_=pending_.empty()?"Could not submit launcher request. Check the manager status.":"Launcher request submitted.";
+}
+void LauncherSettingsScreen::on_key(Key k){
+    if(k==Key::Back){if(confirm_){confirm_=false;focus_=0;}else ctx_.nav.pop();return;}
+    if(!ctx_.launcher_bridge||!ctx_.settings_admin()||ctx_.update_install_submitted)return;
+    status_=app::launcher_management_status(ctx_.storage,ctx_.now_epoch());const auto& st=status_;
+    if(!st.available||st.busy||!pending_.empty()||checking_live_)return;
+    const bool live_option=!st.installed.empty();
+    const int max_focus=confirm_?1:live_option?2:st.installed.empty()?0:1;
+    if(k==Key::Left||k==Key::Up)focus_=std::max(0,focus_-1);
+    if(k==Key::Right||k==Key::Down)focus_=std::min(max_focus,focus_+1);
+    focus_=std::clamp(focus_,0,max_focus);
+    if(k!=Key::Ok)return;
+    if(confirm_){
+        confirm_=false;
+        if(focus_==1){
+            if(action_=="live-enable"||action_=="live-disable"){
+                if(!st.live_known){message_="Update the launcher manager using launcher-install before changing Live TV replacement.";focus_=0;return;}
+                if(action_=="live-enable"){
+                    if(!st.enabled||!st.ready){message_="Enable Webzy Launcher before enabling Live TV replacement.";focus_=0;return;}
+                    auto srv=ctx_.server;
+                    if(!srv||!ctx_.supports(provider::Capability::LiveTv)){message_="Plex Live TV setup could not be found. Connect a Plex server with Live TV first.";focus_=0;return;}
+                    // Validate on demand, not against a possibly stale status snapshot.
+                    const auto auth=ctx_.auth;
+                    checking_live_=true;message_="Checking Plex Live TV setup…";
+                    ctx_.exec.async<util::Result<std::vector<plex::Dvr>>>([srv]{return srv->dvrs();},[this,srv,auth](auto result){
+                        checking_live_=false;
+                        if(srv!=ctx_.server||auth.scope()!=ctx_.auth.scope()||auth.account_scope!=ctx_.auth.account_scope||auth.token!=ctx_.auth.token||!ctx_.settings_admin()||ctx_.update_install_submitted){message_="Plex account or application state changed. Try again.";return;}
+                        if(!result){message_="Could not verify Plex Live TV setup. Check the server connection and try again.";return;}
+                        if(!app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,!result->empty())){message_="Could not save the verified Live TV setup. Check Webzy storage.";return;}
+                        if(result->empty()){message_="No Plex Live TV setup found. Configure Live TV on your Plex server first.";return;}
+                        submit_action();
+                    },life_);
+                    focus_=0;return;
+                }
+            }
+            submit_action();
+        }
+        focus_=0;return;
+    }
+    if(st.installed.empty()&&focus_==1)return;
+    action_=focus_==2?(live_on()?"live-disable":"live-enable"):focus_==1?"update":st.installed.empty()?"install":st.enabled?"disable":"enable";
+    confirm_=true;focus_=0;
+}
+void LauncherSettingsScreen::draw(ui::IRenderer& r){
+    draw_background(r);draw_header(r,"Webzy Launcher","Optional webOS integration");
+    r.fill_round_rect({80,170,1760,740},24,theme::kPanel);
+    const auto& st=status_;
+    if(!st.available){
+        r.draw_text("Launcher management service unavailable",120,215,38,theme::kText);
+        r.draw_text("On a rooted TV, run the launcher or launcher-bootstrap command once.",120,300,30,theme::kTextDim,Align::Left,1650);
+        r.draw_text("Glasshouse Bar and the Homebrew startup facility must be available.",120,350,28,theme::kTextDim,Align::Left,1650);return;
+    }
+    r.draw_text(st.installed.empty()?"Not installed":st.enabled?(st.ready?"Enabled":"Enabled — service unavailable"):"Disabled",120,215,40,theme::kText);
+    r.draw_text("Launcher version: "+(st.installed.empty()?std::string("—"):st.installed+(st.official?" (release)":" (local)")),120,280,30,theme::kTextDim);
+    r.draw_text("Webzy: "+ctx_.installed_version(),120,328,30,theme::kTextDim);
+    r.draw_text("Live TV replacement: "+std::string(live_on()?"On":"Off"),120,380,30,theme::kText);
+    r.draw_text("Enabled launchers follow official Webzy updates. Disabled launchers stay disabled.",120,425,28,theme::kTextDim,Align::Left,1650);
+    r.draw_text("Install / repair requires a published matching release. Home routing is reversible.",120,470,28,theme::kTextDim,Align::Left,1650);
+    const auto notice=st.busy?st.message:!pending_.empty()?std::string("Waiting for launcher manager…"):message_.empty()?st.message:message_;
+    int y=530;for(const auto& line:wrap_server_notice(r,notice,28,1650,4)){r.draw_text(line,120,y,28,theme::kText);y+=36;}
+    if(ctx_.update_install_submitted){r.draw_text("A Webzy update has already been submitted. Reopen after restarting.",120,715,29,theme::kTextDim);return;}
+    if(!ctx_.settings_admin()||st.busy||!pending_.empty()||checking_live_)return;
+    if(confirm_)r.draw_text(action_=="live-enable"?"Enable Live TV replacement?":action_=="live-disable"?"Disable Live TV replacement?":"Confirm launcher "+action_+"?",120,715,32,theme::kText);
+    Rect a{120,790,480,76};draw_button(r,a,confirm_?"Cancel":st.installed.empty()?"Install launcher":st.enabled?"Disable launcher":"Enable launcher",focus_==0);add_hit(a,0);
+    if(confirm_||!st.installed.empty()){Rect b{620,790,480,76};draw_button(r,b,confirm_?"Confirm":"Update / repair",focus_==1);add_hit(b,1);}
+    if(!confirm_&&!st.installed.empty()){Rect b{1120,790,640,76};draw_button(r,b,live_on()?"Disable Live TV replacement":"Enable Live TV replacement",focus_==2);add_hit(b,2);}
 }
 
 }  // namespace screens

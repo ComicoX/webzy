@@ -6,6 +6,7 @@ APPDIR="/media/developer/apps/usr/palm/applications/$APP_ID"
 RUNDIR="/tmp/$APP_ID"
 BIN="$ROOT/build/webos/webzy.stripped"
 STAGE="$ROOT/build/webos/stage"
+[[ "$#" -le 1 ]] || die 'deploy-tv.sh accepts one command'
 build() { "$ROOT/scripts/build-webos.sh"; }
 ipk() {
   mkdir -p "$ROOT/build/pkg"
@@ -16,7 +17,14 @@ ipk() {
 close_app() { timeout 15s ssh "${SSH_OPTS[@]}" "root@$(tv_host)" "luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{\"id\":\"$APP_ID\"}' >/dev/null 2>&1; true"; }
 install() {
   build; local f; f="$(ipk)"; echo "package: $f"
-  echo 'Closing existing application...'
+  if [[ "${1:-}" == launcher ]]; then
+    # Stop an existing manager and lifecycle helper before replacing native Webzy.
+    "$ROOT/scripts/webos-bar.sh" manager-stop
+    if timeout 20s ssh "${SSH_OPTS[@]}" "root@$(tv_host)" "test -f /var/lib/webzy-launcher/service-enabled -o -f /var/lib/webzy-launcher/service.json"; then
+      "$ROOT/scripts/webos-bar.sh" pause
+    fi
+  fi
+  echo 'Closing existing application...' 
   close_app || die 'could not close existing application'
   echo 'Uploading IPK...'
   timeout 90s scp "${SSH_OPTS[@]}" "$f" "root@$(tv_host):/tmp/$(basename "$f")" || die 'IPK upload failed'
@@ -71,6 +79,26 @@ case "${1:-all}" in
   build) build ;;
   conformance) "$ROOT/scripts/dev-desktop.sh" conformance ;;
   install|deploy) install ;;
+  launcher) install launcher; "$0" launcher-install ;;
+  launcher-package|launcher-bootstrap|launcher-run|launcher-home|launcher-home-restore|launcher-enable|launcher-disable|launcher-live-disable|launcher-service-status|launcher-artwork-status|launcher-install|launcher-status|launcher-remove|input-register|input-remove)
+    [[ "$#" == 1 ]] || die 'launcher commands take no extra arguments'
+    case "$1" in
+      launcher-package) "$ROOT/scripts/webos-bar.sh" package ;;
+      launcher-bootstrap) "$ROOT/scripts/webos-bar.sh" bootstrap ;;
+      launcher-run) exec "$ROOT/scripts/webos-bar.sh" run ;;
+      launcher-home) exec "$ROOT/scripts/webos-bar.sh" home ;;
+      launcher-enable) "$ROOT/scripts/webos-bar.sh" enable ;;
+      launcher-disable) "$ROOT/scripts/webos-bar.sh" disable ;;
+      launcher-live-disable) "$ROOT/scripts/webos-bar.sh" live-disable ;;
+      launcher-service-status) "$ROOT/scripts/webos-bar.sh" service-status ;;
+      launcher-artwork-status) "$ROOT/scripts/webos-bar.sh" artwork-status ;;
+      launcher-home-restore) "$ROOT/scripts/webos-bar.sh" home-restore ;;
+      launcher-install) "$ROOT/scripts/webos-bar.sh" install; "$ROOT/scripts/webos-bar.sh" activate-local; "$ROOT/scripts/webos-bar.sh" bootstrap; "$ROOT/scripts/webos-bar.sh" manager-local ;;
+      input-register) "$ROOT/scripts/webos-input.sh" register ;;
+      launcher-status) "$ROOT/scripts/webos-input.sh" status ;;
+      input-remove) "$ROOT/scripts/webos-input.sh" remove ;;
+      launcher-remove) "$ROOT/scripts/webos-bar.sh" remove; "$ROOT/scripts/webos-input.sh" remove ;;
+    esac ;;
   test|install-tests)
     echo "=== Webzy on-device install tests (headless) ==="
     "$0" check
@@ -154,5 +182,5 @@ case "${1:-all}" in
   native|m7) "$0" install; "$0" run ;;
   all) "$0" install ;;
   uninstall) tv_ssh "script -qc \"luna-send -i -a com.webos.appInstallService luna://com.webos.appInstallService/dev/remove '{\\\"id\\\":\\\"$APP_ID\\\",\\\"subscribe\\\":true}'\" /dev/null | head -20" ;;
-  *) echo "usage: $0 {all|build|test|install|run|conformance|info|package|deploy|install-tests|check|logs|starfish|feed|av|demux|matrix|pcm-matrix|native|m7|native-suite|uninstall}"; exit 1 ;;
+  *) echo "usage: $0 {all|build|test|install|run|conformance|info|package|deploy|launcher|launcher-package|launcher-bootstrap|launcher-run|launcher-home|launcher-home-restore|launcher-enable|launcher-disable|launcher-live-disable|launcher-service-status|launcher-artwork-status|launcher-install|launcher-status|launcher-remove|input-register|input-remove|install-tests|check|logs|starfish|feed|av|demux|matrix|pcm-matrix|native|m7|native-suite|uninstall}"; exit 1 ;;
 esac

@@ -1,7 +1,9 @@
 #include "app/app.h"
-#include "app/glasshouse.h"
+#include "app/launcher_bridge.h"
+#include "app/launcher_management.h"
 
 #include <typeinfo>
+#include <algorithm>
 
 #include "screens/screens.h"
 #include "util/log.h"
@@ -32,13 +34,28 @@ App::App(util::Executor& exec, net::IHttpClient& http, ui::IRenderer& renderer, 
     ctx_.activate_profile_settings();
 }
 
-App::~App(){if(ctx_.glasshouse_bridge)ctx_.storage.remove("glasshouse-status.json");}
+App::~App(){if(ctx_.launcher_bridge)ctx_.storage.remove("glasshouse-status.json");}
 
 void App::start() {
+    if(ctx_.launcher_bridge)ctx_.live_service_enabled=launcher_mode(ctx_.storage,ctx_.live_service_enabled);
+    live_service_pending_=ctx_.launcher_bridge&&ctx_.live_service_enabled;
+    // A cold full-app tile is an explicit opt-out from automatic television mode.
+    if(live_service_pending_&&!launcher_pending_)if(auto raw=ctx_.storage.take("glasshouse-command.json",4096)){
+        if(auto cmd=parse_launcher_command(*raw,ctx_.now_epoch());cmd&&cmd->request_id!=launcher_last_id_){
+            if(cmd->action=="suspendLive"){
+                launcher_last_id_=cmd->request_id;launcher_last_result_="notReady";
+            }else if(cmd->action=="browse"&&(cmd->scope.empty()||cmd->scope==launcher_scope(ctx_.auth))){
+                live_service_pending_=false;launcher_last_id_=cmd->request_id;launcher_last_result_="accepted";
+            }else launcher_pending_=std::move(cmd);
+        }
+    }
     const int setup=ctx_.settings.profile_setup_mode;
     if((setup==1||setup==3)&&!ctx_.auth.token.empty()){ctx_.nav.reset(std::make_unique<screens::ProfileMatchScreen>(ctx_,true,setup==3));apply_nav();return;}
     if(setup==2&&ctx_.auth.token.empty()&&!ctx_.emby_profiles.entries.empty()){ctx_.refresh_emby_selection();ctx_.nav.reset(std::make_unique<screens::ProfileMatchScreen>(ctx_,true,true));apply_nav();return;}
-    const bool choose=(setup==4||ctx_.settings.ask_profile_at_launch||(!ctx_.standalone_emby()&&!ctx_.auth.token.empty()&&ctx_.plex_profile_hidden(ctx_.auth.profile_uuid)))&&(!ctx_.auth.token.empty()||!ctx_.emby_profiles.entries.empty());
+    // A dedicated television cold launch reuses the already authorized Plex profile.
+    // First-time setup, hidden profiles and missing credentials still require selection.
+    const bool resume_live=live_service_pending_&&(launcher_live_configured(ctx_.storage,ctx_.auth)||!last_live_channel(ctx_.storage,ctx_.auth).empty())&&setup==0&&!ctx_.standalone_emby()&&!ctx_.auth.token.empty()&&!ctx_.plex_profile_hidden(ctx_.auth.profile_uuid);
+    const bool choose=(setup==4||(ctx_.settings.ask_profile_at_launch&&!resume_live)||(!ctx_.standalone_emby()&&!ctx_.auth.token.empty()&&ctx_.plex_profile_hidden(ctx_.auth.profile_uuid)))&&(!ctx_.auth.token.empty()||!ctx_.emby_profiles.entries.empty());
     if(!choose)ctx_.refresh_emby_selection();
     if(ctx_.settings.auto_check_updates&&!ctx_.update_repository.empty()&&!ctx_.update_check_started){
         ctx_.update_check_started=true;auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=ctx_.installed_version(),platform=ctx_.update_platform;
@@ -47,7 +64,7 @@ void App::start() {
     if(choose)ctx_.nav.reset(std::make_unique<screens::ProfileScreen>(ctx_,true,true));
     else ctx_.nav.reset(std::make_unique<screens::BootScreen>(ctx_));
     apply_nav();
-    publish_glasshouse_status();
+    publish_launcher_status();
 }
 
 void App::begin_reset(){
@@ -61,7 +78,7 @@ void App::begin_reset(){
     ++ctx_.emby_generation;ctx_.emby_busy=false;
     ctx_.disconnect_plex();ctx_.providers.disconnect(provider::Kind::Emby);
     ctx_.player.stop();
-    glasshouse_pending_.reset();glasshouse_last_id_.clear();glasshouse_last_result_.clear();glasshouse_status_.clear();
+    launcher_pending_.reset();launcher_last_id_.clear();launcher_last_result_.clear();launcher_status_.clear();
 }
 void App::finish_reset(){
     if(reset_failed_||!ctx_.exec.idle())return;
@@ -163,62 +180,94 @@ void App::on_scroll(int dy) {
     apply_nav();
 }
 
-void App::poll_glasshouse(){
-    if(!ctx_.glasshouse_bridge)return;
-    const auto now=ctx_.now_epoch();
-    if(auto raw=ctx_.storage.take("glasshouse-command.json",4096)){
-        if(auto cmd=parse_glasshouse_command(*raw,now);cmd&&cmd->request_id!=glasshouse_last_id_&&(!glasshouse_pending_||cmd->request_id!=glasshouse_pending_->request_id))glasshouse_pending_=std::move(cmd);
+void App::poll_launcher(){
+    if(!ctx_.launcher_bridge)return;
+    const bool previously_enabled=ctx_.live_service_enabled;
+    ctx_.live_service_enabled=launcher_mode(ctx_.storage,ctx_.live_service_enabled);
+    if(previously_enabled&&!ctx_.live_service_enabled){
+        live_service_pending_=false;
+        auto* live=dynamic_cast<screens::LivePlayerScreen*>(top());auto* guide=dynamic_cast<screens::LiveTvScreen*>(top());
+        if((live&&live->service_mode())||(guide&&guide->service_mode())){
+            auto home=std::find_if(stack_.begin(),stack_.end(),[](const auto& screen){return dynamic_cast<screens::HomeScreen*>(screen.get())!=nullptr;});
+            if(home!=stack_.end()){while(top()!=home->get())stack_.pop_back();top()->on_resume();}
+        }
     }
-    if(!glasshouse_pending_)return;
-    const auto& cmd=*glasshouse_pending_;
-    auto complete=[&](const char* result){glasshouse_last_id_=cmd.request_id;glasshouse_last_result_=result;glasshouse_pending_.reset();};
+    const auto now=ctx_.now_epoch();
+    if(!launcher_pending_)if(auto raw=ctx_.storage.take("glasshouse-command.json",4096)){
+        if(auto cmd=parse_launcher_command(*raw,now);cmd&&cmd->request_id!=launcher_last_id_&&(!launcher_pending_||cmd->request_id!=launcher_pending_->request_id))launcher_pending_=std::move(cmd);
+    }
+    if(!launcher_pending_)return;
+    const auto& cmd=*launcher_pending_;
+    auto complete=[&](const char* result){launcher_last_id_=cmd.request_id;launcher_last_result_=result;launcher_pending_.reset();};
     if(cmd.expires<now){complete("expired");return;}
     if(dynamic_cast<screens::BootScreen*>(top()))return;
     // Do not discard an account screen with a credential request in flight.
-    if(ctx_.emby_busy&&dynamic_cast<screens::EmbyAccountScreen*>(top())&&cmd.action!="refresh"){complete("busy");return;}
+    if(ctx_.emby_busy&&dynamic_cast<screens::EmbyAccountScreen*>(top())){complete("busy");return;}
     if(ctx_.auth.token.empty()||!ctx_.server){complete("notReady");return;}
-    if(!cmd.scope.empty()&&cmd.scope!=glasshouse_scope(ctx_.auth)){complete("scopeMismatch");return;}
+    if(!cmd.scope.empty()&&cmd.scope!=launcher_scope(ctx_.auth)){complete("scopeMismatch");return;}
     auto* home=dynamic_cast<screens::HomeScreen*>(top());
     auto* tv=dynamic_cast<screens::LiveTvScreen*>(top());
     auto* live=dynamic_cast<screens::LivePlayerScreen*>(top());
-    // Explicit tile selections may leave an existing Webzy screen. Refresh is read-only.
+    // Explicit tile selections may leave an existing Webzy screen.
     auto find_home=[&]()->screens::HomeScreen*{for(auto& s:stack_)if(auto* h=dynamic_cast<screens::HomeScreen*>(s.get()))return h;return nullptr;};
     auto return_home=[&](screens::HomeScreen* h){if(top()!=h){while(top()!=h)stack_.pop_back();h->on_resume();}};
+    if(cmd.action=="browse"){
+        if(home){live_service_pending_=false;complete("accepted");return;}
+        if((live&&live->service_mode())||(tv&&tv->service_mode())){
+            if(auto* h=find_home()){live_service_pending_=false;return_home(h);complete("accepted");return;}
+        }
+        // The full app tile may also simply reactivate an existing browsing screen.
+        if(find_home()){live_service_pending_=false;complete("accepted");return;}
+        complete("busy");return;
+    }
+    if(cmd.action=="liveService"){
+        if(!ctx_.live_service_enabled){complete("disabled");return;}
+        if(ctx_.plex_profile_hidden(ctx_.auth.profile_uuid)){complete("notReady");return;}
+        if(live&&live->service_mode()){complete(live->launcher_active()?"accepted":"busy");return;}
+        if(tv&&tv->service_mode()){complete(tv->launcher_live()?"accepted":"notReady");return;}
+        if(!home)home=find_home();
+        if(!home){complete("busy");return;}
+        if(!home->launcher_dvr_checked())return;
+        if(!home->launcher_has_dvr()){complete("unavailable");return;}
+        if(!ctx_.player.available()||!ctx_.player.supports_hls()||!ctx_.settings.allow_server_transcoding){complete("unavailable");return;}
+        live_service_pending_=false;
+        return_home(home);
+        if(ctx_.watch)ctx_.watch->leave();
+        ctx_.nav.push(std::make_unique<screens::LiveTvScreen>(ctx_,true,true,true));complete("accepted");return;
+    }
     if(cmd.action=="open"){
         if(!home)home=find_home();
         if(!home){complete("notReady");return;}
-        auto item=home->glasshouse_item(cmd.id);if(!item){if(!home->glasshouse_loaded())return;complete("notFound");return;}
-        return_home(home);
+        auto item=home->launcher_item(cmd.id);if(!item){if(!home->launcher_loaded())return;complete("notFound");return;}
+        live_service_pending_=false;return_home(home);
         ctx_.nav.push(std::make_unique<screens::DetailScreen>(ctx_,std::move(*item)));complete("accepted");return;
     }
-    if(cmd.action=="refresh"){
-        if(!home)home=find_home();
-        if(home){home->glasshouse_refresh();complete("accepted");}else complete("busy");return;
-    }
-    if(cmd.action=="liveManual"){
-        if(live){complete(live->glasshouse_active()?"accepted":"busy");return;}
-        if(tv){complete(tv->glasshouse_live()?"accepted":"notReady");return;}
-        if(!ctx_.player.available()||!ctx_.player.supports_hls()){complete("unavailable");return;}
-        if(!home){home=find_home();if(!home){complete("busy");return;}return_home(home);}
-        if(ctx_.watch)ctx_.watch->leave();
-        ctx_.nav.push(std::make_unique<screens::LiveTvScreen>(ctx_,true));complete("accepted");return;
+    if(cmd.action=="suspendLive"){
+        // Only dedicated television may be retired by the foreground helper.
+        if(!ctx_.live_service_enabled){complete("disabled");return;}
+        if((live&&live->service_mode())||(tv&&tv->service_mode())){
+            if(auto* h=find_home()){live_service_pending_=false;return_home(h);complete("accepted");return;}
+        }
+        complete("notReady");return;
     }
     complete("unsupported");
 }
-void App::publish_glasshouse_status(){
-    if(!ctx_.glasshouse_bridge)return;
-    auto root=util::Json::object();root.set("version",util::Json::integer(kGlasshouseVersion));root.set("pid",util::Json::integer(ctx_.glasshouse_pid));
+void App::publish_launcher_status(){
+    if(!ctx_.launcher_bridge)return;
+    auto root=util::Json::object();root.set("version",util::Json::integer(kLauncherVersion));root.set("pid",util::Json::integer(ctx_.launcher_pid));
     auto* live=dynamic_cast<screens::LivePlayerScreen*>(top());
     const bool ready=ctx_.server&&!ctx_.auth.token.empty()&&!ctx_.auth.server_id.empty();
-    root.set("ready",util::Json::boolean(ready));root.set("scope",util::Json::string(ready?glasshouse_scope(ctx_.auth):std::string{}));
-    root.set("liveAvailable",util::Json::boolean(ctx_.player.available()&&ctx_.player.supports_hls()));
-    root.set("liveActive",util::Json::boolean(live&&live->glasshouse_active()));
-    root.set("channel",util::Json::string(live?live->glasshouse_channel_id():std::string{}));
+    root.set("ready",util::Json::boolean(ready));root.set("scope",util::Json::string(ready?launcher_scope(ctx_.auth):std::string{}));
+    root.set("liveAvailable",util::Json::boolean(ready&&launcher_live_configured(ctx_.storage,ctx_.auth)&&ctx_.player.available()&&ctx_.player.supports_hls()&&ctx_.settings.allow_server_transcoding));
+    auto* tv=dynamic_cast<screens::LiveTvScreen*>(top());
+    root.set("liveService",util::Json::boolean((live&&live->service_mode())||(tv&&tv->service_mode())));
+    root.set("liveActive",util::Json::boolean(live&&live->launcher_active()));
+    root.set("channel",util::Json::string(live?live->launcher_channel_id():std::string{}));
     const char* screen=live?"live":dynamic_cast<screens::HomeScreen*>(top())?"home":dynamic_cast<screens::LiveTvScreen*>(top())?"guide":dynamic_cast<screens::BootScreen*>(top())?"boot":"other";
-    root.set("screen",util::Json::string(screen));root.set("lastCommandId",util::Json::string(glasshouse_last_id_));root.set("lastCommandResult",util::Json::string(glasshouse_last_result_));
-    auto state=root.dump();if(state==glasshouse_status_)return;
+    root.set("screen",util::Json::string(screen));root.set("lastCommandId",util::Json::string(launcher_last_id_));root.set("lastCommandResult",util::Json::string(launcher_last_result_));
+    auto state=root.dump();if(state==launcher_status_)return;
     root.set("updated",util::Json::integer(ctx_.now_epoch()));
-    if(ctx_.storage.write("glasshouse-status.json",root.dump()))glasshouse_status_=std::move(state);
+    if(ctx_.storage.write("glasshouse-status.json",root.dump()))launcher_status_=std::move(state);
 }
 void App::tick(int dt_ms) {
     ctx_.exec.drain_main();
@@ -233,7 +282,19 @@ void App::tick(int dt_ms) {
     }
     if (ui::Screen* s = top()) s->update(dt_ms);
     apply_nav();
-    if(ctx_.glasshouse_bridge){glasshouse_poll_ms_+=std::clamp(dt_ms,0,250);if(glasshouse_poll_ms_>=250){glasshouse_poll_ms_=0;poll_glasshouse();apply_nav();publish_glasshouse_status();}images_.pump_disk_prefetch();}
+    // Only the normal authenticated Home route may start television mode.
+    // Never skip mandatory profile setup, sign-in or startup update confirmation.
+    // A trusted explicit launcher selection takes precedence over default cold tuning.
+    if(live_service_pending_&&!exit_confirm_&&dynamic_cast<screens::HomeScreen*>(top())&&!ctx_.startup_update_prompt){
+        poll_launcher();apply_nav();
+    }
+    if(auto* home=dynamic_cast<screens::HomeScreen*>(top());live_service_pending_&&!launcher_pending_&&!exit_confirm_&&home&&home->launcher_dvr_checked()&&!ctx_.startup_update_prompt){
+        live_service_pending_=false;
+        if(home->launcher_has_dvr()&&ctx_.server&&!ctx_.auth.token.empty()&&!ctx_.plex_profile_hidden(ctx_.auth.profile_uuid)&&ctx_.player.available()&&ctx_.player.supports_hls()&&ctx_.settings.allow_server_transcoding){
+            ctx_.nav.push(std::make_unique<screens::LiveTvScreen>(ctx_,true,true,true));apply_nav();
+        }
+    }
+    if(ctx_.launcher_bridge){launcher_poll_ms_+=std::clamp(dt_ms,0,250);if(launcher_poll_ms_>=250){launcher_poll_ms_=0;poll_launcher();apply_nav();publish_launcher_status();}images_.pump_disk_prefetch();}
 }
 
 void App::draw() {

@@ -1,8 +1,9 @@
 #include <algorithm>
 #include <cctype>
+#include <unordered_map>
 
 #include "screens/screens.h"
-#include "app/glasshouse.h"
+#include "app/launcher_bridge.h"
 #include "plex/catalog_identity.h"
 #include "provider/merged.h"
 #include "plex/media_versions.h"
@@ -29,7 +30,7 @@ HomeScreen::~HomeScreen(){if(drawer_logo_)ctx_.renderer.destroy_texture(drawer_l
 
 void HomeScreen::on_enter() {
     plex_home_catalog_=ctx_.catalog();emby_home_catalog_=ctx_.catalog(provider::Kind::Emby);
-    if(ctx_.server){load_libraries();load_cloud_shelves();load_dvr_availability();}
+    if(ctx_.server){load_libraries();load_cloud_shelves();}load_dvr_availability();
     load_continue();load_discovery();
 }
 void HomeScreen::update(int){
@@ -37,7 +38,7 @@ void HomeScreen::update(int){
     if(plex==plex_home_catalog_&&emby==emby_home_catalog_)return;
     if(plex!=plex_home_catalog_){
         plex_home_catalog_=plex;plex_home_.clear();plex_cw_.clear();libs_.clear();libs_loaded_=false;has_dvr_=false;
-        glasshouse_recent_.clear();glasshouse_recent_ready_=false;glasshouse_cw_ready_=false;
+        launcher_recent_.clear();launcher_recent_ready_=false;launcher_cw_ready_=false;
         replace_shelf_group({},0);load_libraries();load_cloud_shelves();load_dvr_availability();
     }
     if(emby!=emby_home_catalog_){emby_home_catalog_=emby;emby_home_.clear();emby_cw_.clear();}
@@ -52,13 +53,14 @@ void HomeScreen::on_resume() {
         if(selected!=entries.end())tile_col_=int(selected-entries.begin());
     }
     auto emby=ctx_.catalog(provider::Kind::Emby);
-    if(ctx_.catalog()!=plex_home_catalog_||emby!=emby_home_catalog_)update(0);else{load_continue();load_discovery();if(ctx_.server){load_cloud_shelves();load_dvr_availability();}}
+    if(ctx_.catalog()!=plex_home_catalog_||emby!=emby_home_catalog_)update(0);else{load_continue();load_discovery();if(ctx_.server)load_cloud_shelves();load_dvr_availability();}
 }
 
 void HomeScreen::load_dvr_availability() {
     auto srv = ctx_.server;
     const auto generation = ++dvr_generation_;
-    if (!srv || !ctx_.supports(provider::Capability::LiveTv)) { has_dvr_ = false; return; }
+    launcher_dvr_checked_=false;
+    if (!srv || !ctx_.supports(provider::Capability::LiveTv)) { has_dvr_ = false; launcher_dvr_checked_=true; if(ctx_.launcher_bridge)app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,false); return; }
     ctx_.exec.async<util::Result<std::vector<plex::Dvr>>>(
         [srv] { return srv->dvrs(); },
         [this, srv, generation](util::Result<std::vector<plex::Dvr>> r) {
@@ -66,7 +68,8 @@ void HomeScreen::load_dvr_availability() {
             const auto before = tiles();
             const int old = std::clamp(tile_col_, 0, int(before.size()) - 1);
             const auto selected = before[old];
-            has_dvr_ = r && !r->empty();
+            has_dvr_ = r && !r->empty();launcher_dvr_checked_=true;
+            if(ctx_.launcher_bridge)app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,has_dvr_);
             const auto after = tiles();
             auto match = std::find_if(after.begin(), after.end(), [&](const Tile& t) {
                 return t.kind == selected.kind && (t.kind != 1 || t.lib.id == selected.lib.id);
@@ -110,13 +113,13 @@ void HomeScreen::load_continue() {
     const auto generation=++cw_generation_;
     if(srv){
         const auto prior_size=plex_cw_.size();srv->reconcile_continue(plex_cw_,false);
-        if(plex_cw_.size()!=prior_size){refresh_continue();publish_glasshouse();}
+        if(plex_cw_.size()!=prior_size){refresh_continue();publish_launcher();}
         ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>(
             [srv] { return srv->continue_watching(); },
             [this,srv,generation](auto r) {
                 if(generation!=cw_generation_||srv!=ctx_.server)return;
                 cw_loaded_=true;
-                if(r){srv->reconcile_continue(*r,true);plex_cw_=std::move(*r);glasshouse_cw_ready_=true;refresh_continue();publish_glasshouse();}
+                if(r){srv->reconcile_continue(*r,true);plex_cw_=std::move(*r);launcher_cw_ready_=true;refresh_continue();publish_launcher();}
                 else handle_error(r.error,r.unauthorized());
             },life_);
     }else{plex_cw_.clear();cw_loaded_=!emby;}
@@ -224,30 +227,46 @@ void HomeScreen::load_discovery() {
             return result;
         },[this,srv,generation](auto r){if(generation!=home_generation_||!ctx_.providers.current(srv))return;if(r){
             if(srv->scope().kind==provider::Kind::Plex){
-                glasshouse_recent_.clear();for(const auto& h:*r)if(recent(h))for(const auto& i:h.items)glasshouse_recent_.push_back(i);
-                glasshouse_recent_ready_=true;plex_home_=std::move(*r);publish_glasshouse();
+                launcher_recent_.clear();for(const auto& h:*r)if(recent(h))for(const auto& i:h.items)launcher_recent_.push_back(i);
+                launcher_recent_ready_=true;plex_home_=std::move(*r);publish_launcher();
             }else emby_home_=std::move(*r);
             refresh_local_shelves();
         }else if(srv->scope().kind==provider::Kind::Emby)error_=r.error;},life_);
     };
     load(ctx_.catalog());load(emby_home_catalog_);
 }
-void HomeScreen::publish_glasshouse(){
-    if(!ctx_.glasshouse_bridge||(!glasshouse_cw_ready_&&!glasshouse_recent_ready_)||!ctx_.server)return;
-    auto items=glasshouse_recent_;
-    auto url=[this](const auto& item){return ctx_.server->image_url(item.landscape_image(),kCardW*2,kCardH*2);};
-    app::publish_glasshouse_home(ctx_.storage,ctx_.auth,plex_cw_,items,ctx_.now_epoch(),[&](const auto& item){return ui::ImageCache::disk_artwork_key(ctx_.server->scope(),url(item));},glasshouse_cw_ready_,glasshouse_recent_ready_);
-    {
-        std::stable_sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.added_at>b.added_at;});
-        std::vector<std::string> urls;for(size_t i=0;i<std::min<size_t>(25,plex_cw_.size());++i)urls.push_back(url(plex_cw_[i]));
-        for(size_t i=0;i<std::min<size_t>(25,items.size());++i)urls.push_back(url(items[i]));
+void HomeScreen::publish_launcher(){
+    if(!ctx_.launcher_bridge||(!launcher_cw_ready_&&!launcher_recent_ready_)||!ctx_.server)return;
+    auto items=launcher_recent_;
+    auto url=[this](const auto& item){const auto& landscape=item.landscape_image();const auto& fallback=item.card_image();return ctx_.server->image_url(landscape.empty()?(!item.art.empty()?item.art:fallback):landscape,kCardW*2,kCardH*2);};
+    std::unordered_map<std::string,std::string> sources;
+    app::publish_launcher_home(ctx_.storage,ctx_.auth,plex_cw_,items,ctx_.now_epoch(),[&](const auto& item){
+        auto source=url(item);auto key=ui::ImageCache::disk_artwork_key(ctx_.server->scope(),source);
+        if(!key.empty())sources.emplace(key,std::move(source));
+        return key;
+    },launcher_cw_ready_,launcher_recent_ready_);
+    // A partial response can preserve a previously published row. Include its
+    // current sources too, rather than resetting its pending disk downloads.
+    for(const auto* row:{&plex_cw_,&items})for(const auto& item:*row){
+        auto source=url(item);auto key=ui::ImageCache::disk_artwork_key(ctx_.server->scope(),source);
+        if(!key.empty())sources.emplace(key,std::move(source));
+    }
+    // Prefetch the exact deduplicated keys that the launcher sees. Interleave
+    // both rows so slow requests do not starve Recently Added behind CW.
+    if(auto raw=ctx_.storage.read("glasshouse-home.json"))if(auto snapshot=util::parse_json(*raw);snapshot&&snapshot->get("scope").as_string()==app::launcher_scope(ctx_.auth)){
+        const auto cw=snapshot->get("continueWatching"), recent_row=snapshot->get("recentlyAdded");
+        std::vector<std::string> urls;
+        for(size_t i=0;i<25;++i)for(const auto* row:{&cw,&recent_row})if(row->is_array()&&i<row->size()){
+            auto found=sources.find((*row)[i].get("artwork").as_string());
+            if(found!=sources.end())urls.push_back(found->second);
+        }
         ctx_.images.prefetch_disk(ctx_.server->scope(),std::move(urls));
     }
 }
-std::optional<plex::MediaItem> HomeScreen::glasshouse_item(const std::string& id) const {
+std::optional<plex::MediaItem> HomeScreen::launcher_item(const std::string& id) const {
     auto find=[&](const auto& items)->std::optional<plex::MediaItem>{for(const auto& i:items)if(i.rating_key==id)return i;return {};};
     if(auto item=find(plex_cw_))return item;
-    if(auto item=find(glasshouse_recent_))return item;
+    if(auto item=find(launcher_recent_))return item;
     return {};
 }
 void HomeScreen::load_cloud_shelves(){

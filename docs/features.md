@@ -92,3 +92,8 @@ Guide filters and recording choices depend on server metadata. History only cont
 ## Software updates
 
 Startup and manual update checks use the official GitHub releases. Installation requires confirmation and a compatible platform binary. See [update behavior](releases.md#update-behavior).
+
+
+### Optional webOS virtual input (experimental)
+
+The optional Webzy Launcher provides a three-row transparent Bar with persistent Home routing, independently of Live TV. A separate opt-in Live TV replacement preference, with a visible control that validates configured Plex DVRs on enable and permits disabling without DVR discovery, registers the native application input and restores dedicated Live TV using the last authorized profile/channel. A documented local media adapter is available for trusted third-party launcher hosts. Dedicated Back stays in TV mode; full Webzy is accessible from the Bar. The persistent helper supports conditional automatic return after closing an application and observed wake, without retuning on Home alone or deliberately switching inputs. Artwork and automatic app-exit return were accepted on the user’s TV, with a brief LG Home transition possible. WebOS administrator Settings can manage the optional launcher after a one-time trusted manager bootstrap; enabled launchers follow matching official updates. Glasshouse Input Bar changes are out of scope. See [Webzy Launcher](webzy-launcher.md).

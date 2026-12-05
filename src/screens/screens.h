@@ -6,6 +6,7 @@
 #include "ui/seek_preview.h"
 #include "ui/player_controls.h"
 #include "app/channel_favorites.h"
+#include "app/launcher_management.h"
 #include <memory>
 #include <map>
 #include <atomic>
@@ -162,11 +163,13 @@ private:
 class HomeScreen final : public ui::Screen {
 public:
     ~HomeScreen() override;
-    std::optional<plex::MediaItem> glasshouse_item(const std::string& id) const;
-    bool glasshouse_loaded() const {return glasshouse_cw_ready_&&glasshouse_recent_ready_;}
-    void glasshouse_refresh(){load_continue();load_discovery();}
+    std::optional<plex::MediaItem> launcher_item(const std::string& id) const;
+    bool launcher_dvr_checked() const { return launcher_dvr_checked_; }
+    bool launcher_has_dvr() const { return launcher_dvr_checked_&&has_dvr_; }
+    bool launcher_loaded() const {return launcher_cw_ready_&&launcher_recent_ready_;}
+    void refresh_home_media(){load_continue();load_discovery();}
     void update(int) override;
-    void publish_glasshouse();
+    void publish_launcher();
     using Screen::Screen;
     void on_enter() override;
     void on_resume() override;
@@ -198,11 +201,11 @@ private:
     std::vector<plex::MediaItem> cw_,plex_cw_,emby_cw_;
     std::vector<plex::Hub> plex_home_,emby_home_;
     std::map<std::string,provider::Ref> cw_alternatives_,home_alternatives_;
-    bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false;
+    bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false, launcher_dvr_checked_ = false;
     unsigned dvr_generation_ = 0, cw_generation_ = 0, home_generation_ = 0;
     void reconcile_continue_focus();
-    bool glasshouse_cw_ready_=false,glasshouse_recent_ready_=false;
-    std::vector<plex::MediaItem> glasshouse_recent_;
+    bool launcher_cw_ready_=false,launcher_recent_ready_=false;
+    std::vector<plex::MediaItem> launcher_recent_;
     std::string error_;
     int row_ = 1, cw_col_ = 0, tile_col_ = 0, shelf_first_=0;
 };
@@ -423,10 +426,10 @@ private:
 // Live TV: What's On, the Guide, and Recordings, plus the program sheet (watch / record).
 class LiveTvScreen final : public ui::Screen {
 public:
-    explicit LiveTvScreen(AppContext& c, bool auto_live=false, bool guide=false) : Screen(c), auto_live_(auto_live), whats_on_(kWoCols, 0) {if(guide){tab_=Tab::Guide;tab_cursor_=1;}}
+    explicit LiveTvScreen(AppContext& c, bool auto_live=false, bool guide=false, bool service=false) : Screen(c), auto_live_(auto_live), service_mode_(service), whats_on_(kWoCols, 0) {if(guide){tab_=Tab::Guide;tab_cursor_=1;}}
     ~LiveTvScreen() override { release_tune(); }
-    bool glasshouse_guide(){if(sheet_!=Sheet::None)return false;tab_=Tab::Guide;tab_cursor_=1;tab_focus_=false;return true;}
-    bool glasshouse_live();
+    bool launcher_live();
+    bool service_mode() const {return service_mode_;}
     static constexpr ui::Rect preview_rect{1392,24,448,252};
     void set_preview(std::string channel,std::string title,std::function<void(const plex::Channel&,const plex::Program&)> select) { preview_channel_=std::move(channel);preview_title_=std::move(title);preview_select_=std::move(select);tab_=Tab::Guide;tab_cursor_=1; }
     void record_current_on_load(){record_current_=true;}
@@ -506,7 +509,7 @@ private:
     std::vector<plex::Grab> grabs_;
     std::vector<plex::RecordingRule> rules_;
     bool loaded_ = false, tab_focus_ = false;
-    bool auto_live_=false;
+    bool auto_live_=false,service_mode_=false;
     Tab tab_ = Tab::WhatsOn;
     int tab_cursor_ = 0;                     // highlighted tab chip (hover/keys); the tab changes on click or Left/Right
     enum class RecTab { Upcoming, Rules, Completed, History, Calendar };
@@ -536,13 +539,13 @@ private:
 // Live playback of a tuned channel. Keeps the tuner session alive and releases it on exit.
 class LivePlayerScreen final : public ui::Screen {
 public:
-    LivePlayerScreen(AppContext& c, plex::TuneResult tune, plex::Program program, plex::Channel channel, std::optional<int> offset_seconds, std::string dvr = {}, std::vector<std::pair<plex::Channel,plex::Program>> channels = {})
-        : Screen(c), tune_(std::move(tune)), prog_(std::move(program)), chan_(std::move(channel)), offset_(offset_seconds), dvr_(std::move(dvr)), channels_(std::move(channels)) {}
+    LivePlayerScreen(AppContext& c, plex::TuneResult tune, plex::Program program, plex::Channel channel, std::optional<int> offset_seconds, std::string dvr = {}, std::vector<std::pair<plex::Channel,plex::Program>> channels = {}, bool service=false)
+        : Screen(c), tune_(std::move(tune)), prog_(std::move(program)), chan_(std::move(channel)), offset_(offset_seconds), dvr_(std::move(dvr)), channels_(std::move(channels)), service_mode_(service) {}
     ~LivePlayerScreen() override;
-    bool glasshouse_active() const {return started_&&!finished_&&!switching_&&error_.empty()&&ctx_.player.first_frame_shown();}
-    std::string glasshouse_channel_id() const {return glasshouse_active()?chan_.key:std::string{};}
-    bool glasshouse_channel(int direction){if(!glasshouse_active()||channels_.size()<2)return false;if(guide_)close_guide();menu_.close();switch_channel(direction);return switching_;}
-    bool glasshouse_guide(){if(!glasshouse_active())return false;open_guide();return bool(guide_);}
+    bool service_mode() const {return service_mode_;}
+    bool launcher_active() const {return started_&&!finished_&&!switching_&&error_.empty()&&ctx_.player.first_frame_shown();}
+    std::string launcher_channel_id() const {return launcher_active()?chan_.key:std::string{};}
+    bool launcher_channel(int direction){if(!launcher_active()||channels_.size()<2)return false;if(guide_)close_guide();menu_.close();switch_channel(direction);return switching_;}
     void on_enter() override;
     void on_key(Key k) override;
     void on_key_down(Key k, bool repeat) override;
@@ -588,6 +591,7 @@ private:
     bool remembered_channel_=false;
     std::string dvr_;
     std::vector<std::pair<plex::Channel,plex::Program>> channels_;
+    bool service_mode_=false;
     struct TunerGate { std::mutex mutex; bool stopped=false, terminated=false; bool pending=false; };
     std::shared_ptr<TunerGate> tuner_gate_=std::make_shared<TunerGate>();
     bool switching_=false;
@@ -798,6 +802,24 @@ private:
     std::optional<app::UpdateRelease> release_;
 };
 
+class LauncherSettingsScreen final : public ui::Screen {
+public:
+    using Screen::Screen;
+    void on_enter() override {status_=app::launcher_management_status(ctx_.storage,ctx_.now_epoch());}
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override {if(id>=0&&id<3)focus_=id;}
+    void update(int dt) override;
+private:
+    int focus_=0, elapsed_=0;
+    bool confirm_=false, checking_live_=false;
+    void submit_action();
+    bool live_on() const;
+    std::string action_,pending_,message_;
+    int64_t deadline_=0;
+    app::LauncherManagementStatus status_;
+};
+
 class WatchHistoryScreen final : public ui::Screen {
 public:
     using Screen::Screen;
@@ -847,6 +869,7 @@ private:
     int group_=0,language_choice_=-1,setting_first_=0;
     int signout_choice_=-1,reset_choice_=-1;
     int reset_row() const {return marker_row()+22;}
+    int launcher_row() const {return marker_row()+23;}
     int shelf_setting_=-1;
     bool group_focus_=false;
     bool editing_relay_=false,editing_pms_=false;

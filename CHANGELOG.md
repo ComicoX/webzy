@@ -2,6 +2,7 @@
 
 ## 1.0.7
 
+- Add optional Webzy Launcher management in App information, verified launcher release assets and automatic updates for enabled launchers. With 'native' like LiveTV
 - Move updates to app info
 - Add Windows build and Windows cros compile build
 - Fixed Enter activation on the Emby sign-in virtual keyboard.

@@ -114,6 +114,8 @@ Replace the address with your TV's LAN IP. You can also save it in `~/.config/we
 
 The default deploy command builds, installs and runs headless checks without launching the app. Launch with `./scripts/deploy-tv.sh run`.
 
+For the optional Webzy Launcher, use `TV=<tv-ip> ./scripts/deploy-tv.sh launcher` with Glasshouse Bar selected. This builds and installs native Webzy, installs the overlay and private helper, automatically enables the persistent Home service and installs the launcher manager. Fresh installs are bar-only; enable Live TV replacement separately in Settings; enabling checks Plex DVR setup and displays an error if unavailable. `launcher-bootstrap` installs only the trusted manager, allowing release-managed installation in Settings without enabling the launcher. `launcher-install` updates/enables the extension without a native rebuild; `launcher-disable`, `launcher-enable`, `launcher-live-disable` (replacement only), `launcher-service-status`, `launcher-artwork-status` and `launcher-remove` manage or diagnose it. TV Node and the Homebrew startup-hook facility are required for persistent routing. Aggregate local conformance requires Node.js and Python 3 for the webOS tooling fixtures. See [Webzy Launcher](webzy-launcher.md).
+
 To build an IPK without connecting to a TV:
 
 ```sh

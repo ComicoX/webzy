@@ -17,6 +17,9 @@ Keep a `## VERSION` section in `CHANGELOG.md`. The workflow uses that section as
 The workflow builds Linux, webOS and native Windows UCRT64 in parallel, verifies artifacts and publishes only when all three builds and their release gates succeed. The release must contain:
 
 - `webzy-VERSION-webos-arm.ipk`
+- `webzy-VERSION-webos-launcher.ipk` (optional overlay)
+- `webzy-VERSION-webos-launcher-helper.json` (optional verified helper bundle)
+- `dev.webzy.launcher-VERSION.manifest.json`
 - `webzy-VERSION-linux-x86_64`
 - `webzy-VERSION-windows-x86_64.zip`
 - `dev.webzy.app-VERSION.windows-x86_64.manifest.json`
@@ -48,6 +51,10 @@ The executable and its containing directory must belong to the current user, not
 ### LG webOS
 
 Updates use the TV's normal developer installer. Webzy checks the installed version before requesting relaunch. Firmware permissions can prevent installation or relaunch. If an update fails, logs and the staged package may remain in `/media/developer/temp/webzy-update-*`; use the regular IPK installer if necessary.
+
+### Optional Webzy Launcher
+
+The webOS release job generates the three launcher assets using `python3 tools/package-webzy-bar.py dist --release`. The publish job independently verifies their complete deterministic contents against the tagged source with `--verify-release` before computing the release checksums. The overlay IPK contains only the web app. The helper JSON contains only the allowlisted launcher/manager scripts; it is not an executable installer or generic archive. The manifest identifies `dev.webzy.launcher`, the exact stable version, protocol 1, both asset filenames/SHA-256 and installed overlay file hashes. These assets do not replace the required native IPK or any existing updater manifest. Users install the optional manager once through trusted rooted SSH (`launcher` or `launcher-bootstrap`); Settings then manages the matching release assets. Enabled launchers follow official native updates while retaining the independent Live TV replacement preference; bar-only installations stay bar-only. No automatic installation for users without the launcher opt-in. The manager and launcher verify independently; no atomic multi-package rollback. See [Webzy Launcher](webzy-launcher.md#settings-and-release-managed-installation).
 
 ### Manifest format
 

@@ -1,0 +1,17 @@
+{
+  "id": "dev.webzy.launcher",
+  "version": "@VERSION@",
+  "vendor": "Webzy",
+  "type": "web",
+  "main": "index.html",
+  "title": "Webzy Bar",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "resolution": "1920x1080",
+  "defaultWindowType": "overlay",
+  "transparent": true,
+  "disableBackHistoryAPI": true,
+  "noSplashOnLaunch": true,
+  "spinnerOnLaunch": false,
+  "visible": false
+}

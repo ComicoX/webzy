@@ -88,15 +88,32 @@ R request_install(Stage& stage,const std::string& version){
         umask 077
         exec >>"$dir/helper.log" 2>&1
         ulimit -f 256 || exit 1
-        "$luna" -i luna://com.webos.appInstallService/dev/install "$request" >"$dir/installer.log" 2>&1 &
+        # Keep the interactive Luna subscription alive even without an SSH TTY.
+        mkfifo "$dir/installer.stdin" || exit 1
+        exec 3<>"$dir/installer.stdin"
+        rm -f "$dir/installer.stdin"
+        "$luna" -i luna://com.webos.appInstallService/dev/install "$request" <&3 >"$dir/installer.log" 2>&1 &
         installer=$!
         trap 'kill "$installer" 2>/dev/null || true' EXIT
+        installer_state() {
+            # Terminal success is scoped to the main app. Only the exact
+            # subscription-disconnected notification AFTER success is benign.
+            awk '
+            /^[[:space:]]*\{/ && /\}[[:space:]]*$/ {
+                if ($0 ~ /"returnValue"[[:space:]]*:[[:space:]]*false/) {
+                    if (!(complete && $0 ~ /"methodName"[[:space:]]*:[[:space:]]*"install"/ && $0 ~ /"errorCode"[[:space:]]*:[[:space:]]*-1([,}[:space:]])/ && $0 ~ /"errorText"[[:space:]]*:[[:space:]]*"install has been disconnected[.]"/)) bad=1
+                }
+                if ($0 ~ /"status"[[:space:]]*:[[:space:]]*"(FAILED|failed)"/ || $0 ~ /"state"[[:space:]]*:[[:space:]]*"(failed|install failed|installation failed)"/) bad=1
+                if ($0 ~ /"id"[[:space:]]*:[[:space:]]*"dev[.]webzy[.]app"/ && $0 ~ /"statusValue"[[:space:]]*:[[:space:]]*30([,}[:space:]])/ && $0 ~ /"state"[[:space:]]*:[[:space:]]*"installed"/) complete=1
+            }
+            END { if (bad) print "failed"; else if (complete) print "installed"; else print "pending" }
+            ' "$1"
+        }
         i=0
         while [ "$i" -lt 120 ]; do
-            if grep -Eq '"returnValue"[[:space:]]*:[[:space:]]*false|"status"[[:space:]]*:[[:space:]]*"(FAILED|failed)"' "$dir/installer.log"; then
-                echo 'Installer refused or failed'; exit 1
-            fi
-            if grep -E '"statusValue"[[:space:]]*:[[:space:]]*30([,}[:space:]])' "$dir/installer.log" | grep -Eq '"packageId"[[:space:]]*:[[:space:]]*"dev\.webzy\.app"'; then
+            state=$(installer_state "$dir/installer.log") || exit 1
+            if [ "$state" = failed ]; then echo 'Installer refused or failed'; exit 1; fi
+            if [ "$state" = installed ]; then
                 # Older official binaries predate the build ID. Accept their numeric
                 # marker only when no build-ID marker exists at all.
                 if [ -x "$exe" ] && { grep -aqF "WEBZY_BUILD_ID=$version;" "$exe" ||

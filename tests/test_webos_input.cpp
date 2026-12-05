@@ -22,6 +22,10 @@ void run_webos_input_tests(){
         CHECK(key(layout,40,13,true).key==Key::None,"no repeated OK");
         CHECK(key(layout,80,80|(1u<<30),true).key==Key::Left,"direction repeat");
     }
+    CHECK(key(KeyLayout::Lg,480,0).key==Key::ChannelUp,"LG channel up");
+    CHECK(key(KeyLayout::Lg,481,0).key==Key::ChannelDown,"LG channel down");
+    CHECK(key(KeyLayout::Lg,495,0).key==Key::Guide,"LG guide");
+    CHECK(key(KeyLayout::Lg,480,0,true).key==Key::None,"held channel key does not start multiple tunes");
     CHECK(key(KeyLayout::Lg,482,0).key==Key::Back,"LG back");
     CHECK(key(KeyLayout::Lg,486,0).key==Key::Red,"LG red");
     CHECK(key(KeyLayout::Lg,487,0).key==Key::Green,"LG green");

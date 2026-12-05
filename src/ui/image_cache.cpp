@@ -171,12 +171,15 @@ void ImageCache::pump_disk_prefetch(){
     auto entry=std::move(disk_prefetch_.front());disk_prefetch_.pop_front();disk_prefetch_busy_=true;
     auto* http=&http_;
     exec_.async<bool>([http,entry=std::move(entry),disk=disk_]{
-        if(!read_disk(disk,entry.cache_id).empty())return true;
+        auto supported=[](const std::string& b){return (b.size()>=3&&static_cast<unsigned char>(b[0])==0xff&&static_cast<unsigned char>(b[1])==0xd8&&static_cast<unsigned char>(b[2])==0xff)||(b.size()>=8&&b.compare(0,8,"\x89PNG\r\n\x1a\n",8)==0)||(b.size()>=12&&b.compare(0,4,"RIFF")==0&&b.compare(8,4,"WEBP")==0);};
+        auto cached=read_disk(disk,entry.cache_id);
+        if(supported(cached))return true;
+        if(!cached.empty())remove_disk(disk,entry.cache_id);
         net::HttpRequest rq;rq.url=entry.url;rq.timeout_ms=5000;rq.max_body_bytes=12*1024*1024;rq.follow_redirects=entry.redirects;
+        rq.headers.emplace_back("Accept","image/jpeg,image/png,image/webp,*/*");
         auto r=http->send(rq);if(!r.ok())return false;
-        // The server's photo endpoint should return compressed JPEG or PNG, not an HTML error page.
         const auto& b=r.body;
-        if(!(b.size()>=3&&static_cast<unsigned char>(b[0])==0xff&&static_cast<unsigned char>(b[1])==0xd8&&static_cast<unsigned char>(b[2])==0xff)&&!(b.size()>=8&&b.compare(0,8,"\x89PNG\r\n\x1a\n",8)==0))return false;
+        if(!supported(b))return false;
         write_disk(disk,entry.cache_id,b);return true;
     },[this](bool){disk_prefetch_busy_=false;},life_);
 }

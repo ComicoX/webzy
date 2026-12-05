@@ -1,4 +1,5 @@
 #include "screens/screens.h"
+#include "app/launcher_management.h"
 #include "ui/widgets.h"
 namespace screens {
 using namespace ui;
@@ -17,6 +18,10 @@ void UpdateScreen::check(){
 }
 void UpdateScreen::install(){
     if(busy_||submitted_||!release_||!release_->available||!ctx_.install_update)return;
+    if(ctx_.launcher_bridge){
+        const auto launcher=app::launcher_management_status(ctx_.storage,ctx_.now_epoch());
+        if(launcher.busy||app::launcher_management_pending(ctx_.storage,ctx_.now_epoch())){confirm_=false;status_="Launcher operation pending. Wait for it to complete before updating Webzy.";return;}
+    }
     busy_=true;confirm_=false;status_="Downloading, verifying and requesting installation…";
     auto* http=&ctx_.http;auto repo=ctx_.update_repository,version=release_->version;auto installer=ctx_.install_update;auto platform=ctx_.update_platform;
     ctx_.exec.async<util::Result<bool>>([http,repo,version,installer,platform]{auto p=app::update_package(*http,repo,version,platform);if(!p)return util::Result<bool>::fail(p.error);return installer(*p);},[this](auto r){busy_=false;submitted_=bool(r);if(submitted_)ctx_.update_install_submitted=true;if(r&&*r&&(ctx_.update_platform=="linux-x86_64"||ctx_.update_platform=="windows-x86_64")){ctx_.restart_after_update=true;ctx_.quit=true;}status_=r?(*r?(ctx_.update_platform=="linux-x86_64"?"Update installed. Restarting Webzy…":"Installer helper started. Waiting for verified installation and relaunch."):"Installer status unknown. Check the installed version before retrying."):r.error;},life_);

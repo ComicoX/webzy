@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "ui/screen.h"
-#include "app/glasshouse.h"
+#include "app/launcher_bridge.h"
 
 namespace app {
 
@@ -38,11 +38,12 @@ private:
     void intercept_quit();
     bool exit_key(ui::Key k);
     bool exit_confirm_=false,exit_yes_=false;
-    void poll_glasshouse();
-    void publish_glasshouse_status();
-    std::optional<GlasshouseCommand> glasshouse_pending_;
-    std::string glasshouse_last_id_,glasshouse_last_result_,glasshouse_status_;
-    int glasshouse_poll_ms_=0;
+    void poll_launcher();
+    void publish_launcher_status();
+    std::optional<LauncherCommand> launcher_pending_;
+    std::string launcher_last_id_,launcher_last_result_,launcher_status_;
+    int launcher_poll_ms_=0;
+    bool live_service_pending_=false;
     ui::ImageCache images_;
     ui::AppContext ctx_;
     std::vector<std::unique_ptr<ui::Screen>> stack_;

@@ -102,8 +102,9 @@ struct AppContext {
     bool has_updater() const { return !update_repository.empty() || bool(install_update); }
     std::function<util::Result<bool>(const app::UpdatePackage&)> install_update;
     std::optional<app::UpdateRelease> update_release;
-    int glasshouse_pid=0;
-    bool glasshouse_bridge=false; // webOS only; private local file protocol
+    int launcher_pid=0;
+    bool live_service_enabled=false; // opt-in installation marker, TV only
+    bool launcher_bridge=false; // webOS only; private local file protocol
     bool update_check_started=false,update_install_submitted=false;
     bool startup_update_prompt=false, update_prompt_handled=false, restart_after_update=false;
     // Plex-specific operations retain their typed handle. Common catalog callers
@@ -190,7 +191,13 @@ struct AppContext {
     std::string default_party_relay; // packaged or environment default, not a saved user setting
     std::function<int64_t()> now_epoch = [] { return static_cast<int64_t>(std::time(nullptr)); };  // tests replace it
 
-    void save_auth() { app::save_auth(storage, auth); }
+    void save_auth() {
+        app::save_auth(storage, auth);
+        if(auto raw=storage.read("launcher-live-setup.json")){
+            auto j=util::parse_json(*raw);auto scope=util::Json::array();scope.push(util::Json::string(auth.server_id));scope.push(util::Json::string(auth.profile_uuid));
+            if(auth.token.empty()||!j||j->get("scope").as_string()!=scope.dump()||j->get("account").as_string()!=auth.account_scope)storage.remove("launcher-live-setup.json");
+        }
+    }
     void save_settings() { app::save_profile_settings(storage,settings_profile,settings,settings_profile.empty()||settings_admin()); }
     // Forget the account entirely (keeps only the client id) and persist.
     void sign_out_plex() {

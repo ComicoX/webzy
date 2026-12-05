@@ -13,7 +13,7 @@
 # Env: WEBZY_FULLSCREEN=1, WEBZY_RUN_SECS=10 (auto-exit), WEBZY_JOBS=4
 #      WEBZY_PARTY_RELAY=wss://your-relay/v1/ws (optional custom relay)
 #      WEBZY_SANITIZER=none|address|thread (separate build directories)
-#      WEBZY_TEST_WINDOWS_TOOLING=OFF for Linux-only CI (local default ON)
+#      WEBZY_TEST_WINDOWS_TOOLING=OFF / WEBZY_TEST_WEBOS_TOOLING=OFF for Linux-only CI (local defaults ON)
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 mode="${1:-all}"
@@ -44,7 +44,7 @@ esac
 configure_ccache
 cmake -S "$ROOT" -B "$B" "${CMAKE_CACHE_ARGS[@]}" -DCMAKE_BUILD_TYPE=Debug -DWEBZY_OFFICIAL_RELEASE=OFF -DWEBZY_BUILD_TESTS=ON \
   -DWEBZY_SANITIZE="$asan" -DWEBZY_TSAN="$tsan" -DWEBZY_STRICT_PARTY_TRACES=ON \
-  -DWEBZY_TEST_WINDOWS_TOOLING="${WEBZY_TEST_WINDOWS_TOOLING:-ON}"
+  -DWEBZY_TEST_WINDOWS_TOOLING="${WEBZY_TEST_WINDOWS_TOOLING:-ON}" -DWEBZY_TEST_WEBOS_TOOLING="${WEBZY_TEST_WEBOS_TOOLING:-ON}"
 jobs="$(build_jobs)"
 case "$mode" in
   core|conformance)

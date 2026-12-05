@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 35
     env:
       WEBZY_TEST_WINDOWS_TOOLING: "OFF"
+      WEBZY_TEST_WEBOS_TOOLING: "OFF"
     steps:
       - uses: actions/checkout@v4
       - name: Validate private TLS dependency staging
@@ -53,6 +54,7 @@ jobs:
     timeout-minutes: 25
     env:
       WEBZY_TEST_WINDOWS_TOOLING: "OFF"
+      WEBZY_TEST_WEBOS_TOOLING: "OFF"
     steps:
       - uses: actions/checkout@v4
       - name: Headless address and undefined behavior sanitizers

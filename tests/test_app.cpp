@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "app/app.h"
+#include "app/launcher_management.h"
 #include "app/preferred_versions.h"
 #include "plex/parse.h"
 #include "provider/merged.h"
@@ -22,6 +23,8 @@
 #include "null_renderer.h"
 #include "playback/mock_engine.h"
 #include "util/log.h"
+#include <fstream>
+#include <iterator>
 #include "util/strutil.h"
 #include "ui/widgets.h"
 #include "ui/theme.h"
@@ -165,8 +168,8 @@ void test_provider_isolation(){
     CHECK(ui::ImageCache::disk_artwork_key(own,url)!=ui::ImageCache::disk_artwork_key(other,url)&&ui::ImageCache::disk_artwork_key(own,url)!=ui::ImageCache::disk_artwork_key(user,url),"disk artwork scoped by provider and user");
 }
 
-void test_glasshouse_bridge(){
-    Rig t;auto& c=t.app->context();c.glasshouse_bridge=true;c.glasshouse_pid=123;
+void test_launcher_bridge(){
+    Rig t;auto& c=t.app->context();c.launcher_bridge=true;c.launcher_pid=123;
     c.now_epoch=[] {return int64_t(1700000000);};
     t.http.on("GET","/livetv/dvrs",200,kDvrs);t.http.on("GET","/media/providers",200,kProviders);
     t.http.on("GET","/lineups/plex/channels",200,kChannels);t.http.on("GET","/tv.plex.providers.epg.cloud:3/grid",200,kGrid);
@@ -183,21 +186,123 @@ void test_glasshouse_bridge(){
     auto published=util::parse_json(snapshot.value_or("{}"));
     CHECK(published&&published->get("continueReady").as_bool()&&published->get("continueWatching").size()>0,"bridge publishes real continue watching independently");
     CHECK(published&&published->get("recentReady").as_bool(),"bridge reports recent row readiness");
-    app::publish_glasshouse_home(t.storage,c.auth,{}, {},1700000001,{},false,true);
+    app::publish_launcher_home(t.storage,c.auth,{}, {},1700000001,{},false,true);
     auto partial=util::parse_json(t.storage.read("glasshouse-home.json").value_or("{}"));
     CHECK(partial&&published&&partial->get("continueWatching").size()==published->get("continueWatching").size(),"partial update preserves successful profile row");
-    CHECK(!app::parse_glasshouse_command(R"({"version":2,"expires":1700000060,"action":"live","requestId":"x"})",1700000000),"bridge rejects incompatible versions");
-    CHECK(!app::parse_glasshouse_command(R"({"version":1,"expires":1699999999,"action":"live","requestId":"x"})",1700000000),"bridge rejects expired commands");
-    CHECK(!app::parse_glasshouse_command(R"({"version":1,"expires":1700000060,"action":"open","requestId":"x","scope":"s","id":"../101"})",1700000000),"bridge rejects nonlocal media keys");
-    command("liveManual","wrong","wrong");CHECK(status()->get("lastCommandResult").as_string()=="scopeMismatch","bridge rejects stale profile scope");
+    CHECK(!app::parse_launcher_command(R"({"version":2,"expires":1700000060,"action":"live","requestId":"x"})",1700000000),"bridge rejects incompatible versions");
+    CHECK(!app::parse_launcher_command(R"({"version":1,"expires":1699999999,"action":"live","requestId":"x"})",1700000000),"bridge rejects expired commands");
+    CHECK(!app::parse_launcher_command(R"({"version":1,"expires":1700000060,"action":"open","requestId":"x","scope":"s","id":"../101"})",1700000000),"bridge rejects nonlocal media keys");
+    command("liveService","wrong","wrong");CHECK(status()->get("lastCommandResult").as_string()=="scopeMismatch","bridge rejects stale profile scope");
     app::remember_live_channel(t.storage,c.auth,"10");
     auto other=c.auth;other.profile_uuid="other";CHECK(app::last_live_channel(t.storage,other).empty(),"last channel scoped to profile");
-    command("liveManual","manual");CHECK(status()->get("liveActive").as_bool()&&status()->get("channel").as_string()=="10","bridge resumes saved live channel");
+    c.live_service_enabled=true;command("liveService","manual");CHECK(status()->get("liveActive").as_bool()&&status()->get("channel").as_string()=="10","bridge resumes saved live channel");
     int tunes=t.http.count("/tune");
-    for(const auto* action:{"live","guide","channelUp","channelDown"}){command(action,action);CHECK(status()->get("lastCommandId").as_string()=="manual"&&t.http.count("/tune")==tunes,"legacy automatic and remote commands ignored");}
-    command("open","open",app::glasshouse_scope(c.auth),"101");CHECK(status()->get("lastCommandResult").as_string()=="accepted"&&!status()->get("liveActive").as_bool(),"bridge opens local detail and exits live");
+    for(const auto* action:{"live","guide","channelUp","channelDown","liveManual","refresh"}){command(action,action);CHECK(status()->get("lastCommandId").as_string()=="manual"&&t.http.count("/tune")==tunes,"legacy automatic and remote commands ignored");}
+    command("open","open",app::launcher_scope(c.auth),"101");CHECK(status()->get("lastCommandResult").as_string()=="accepted"&&!status()->get("liveActive").as_bool(),"bridge opens local detail and exits live");
     CHECK(!t.storage.read("glasshouse-command.json"),"mailbox consumed");
     Rig standalone;standalone.sign_in();standalone.tick(250);CHECK(!standalone.storage.read("glasshouse-status.json")&&!standalone.storage.read("glasshouse-home.json"),"standalone desktop has no bridge dependency");
+}
+
+void test_live_service_mode(){
+    Rig t;auto& c=t.app->context();c.launcher_bridge=true;c.now_epoch=[] {return int64_t(1700000000);};
+    t.http.on("GET","/livetv/dvrs",200,kDvrs);t.http.on("GET","/media/providers",200,kProviders);
+    t.http.on("GET","/lineups/plex/channels",200,kChannels);t.http.on("GET","/tv.plex.providers.epg.cloud:3/grid",200,kGrid);
+    t.http.on("POST","/tune",200,kTune);t.http.on("GET","/transcode/universal/decision",200,"{}");
+    t.http.on("GET","/:/timeline",200,"");t.http.on("GET","/media/subscriptions?",200,kRules);
+    t.http.on("GET","/media/subscriptions/scheduled",200,kGrabs);
+    auto settle=[&]{for(int i=0;i<10;++i)t.tick(250);};
+    t.sign_in();settle();CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"ordinary Webzy still starts at Home");
+    app::remember_live_channel(t.storage,c.auth,"10");c.live_service_enabled=true;c.settings.ask_profile_at_launch=true;t.app->start();settle();
+    auto* player=dynamic_cast<screens::LivePlayerScreen*>(t.app->top());
+    CHECK(player&&player->service_mode()&&player->launcher_channel_id()=="10","opt-in cold start restores last channel despite optional profile picker");
+    if(!player)return;
+    int stopped=t.http.count("state=stopped"),tunes=t.http.count("/tune");
+    t.key(Key::Back);t.key(Key::Back);CHECK(t.app->top()==player&&t.http.count("state=stopped")==stopped,"service Back never releases an active tuner");
+    t.key(Key::Guide);settle();CHECK(t.shows("Now playing")&&t.http.count("/tune")==tunes,"service guide reuses tuner");
+    t.key(Key::Back);CHECK(t.app->top()==player&&!t.shows("Now playing"),"Back closes only guide in service mode");
+    t.key(Key::ChannelDown);settle();CHECK(player->launcher_active()&&player->launcher_channel_id()!="10"&&app::last_live_channel(t.storage,c.auth)==player->launcher_channel_id(),"service CH- changes channel");
+    t.key(Key::ChannelUp);settle();CHECK(player->launcher_channel_id()=="10"&&app::last_live_channel(t.storage,c.auth)=="10","service CH+ and saved channel follow successful presentation");
+    t.key(Key::Yellow);CHECK(t.shows("Quality")&&!t.shows("Browse Webzy"),"dedicated mode has ordinary options and no local browse action");
+    t.key(Key::Back);CHECK(t.app->top()==player,"options Back retains dedicated playback");
+    auto command=[&](const std::string& action,const std::string& request){
+        auto j=util::Json::object();j.set("version",util::Json::integer(1));j.set("expires",util::Json::integer(1700000060));j.set("action",util::Json::string(action));j.set("requestId",util::Json::string(request));j.set("scope",util::Json::string(app::launcher_scope(c.auth)));t.storage.write("glasshouse-command.json",j.dump());settle();
+    };
+    const int before_suspend=t.http.count("state=stopped");
+    command("suspendLive","service-suspend");
+    CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&t.player.state()==webzy::PlaybackState::Idle&&t.http.count("state=stopped")>before_suspend,"external card suspension retires dedicated tuner");
+    command("liveService","service-resume");
+    player=dynamic_cast<screens::LivePlayerScreen*>(t.app->top());
+    CHECK(player&&player->service_mode()&&player->launcher_channel_id()=="10","external app return retunes remembered channel");
+    command("browse","service-browse-first");CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&t.player.state()==webzy::PlaybackState::Idle,"launcher browse releases tuner and restores Home");
+    command("liveService","service-reenter");player=dynamic_cast<screens::LivePlayerScreen*>(t.app->top());
+    CHECK(player&&player->service_mode()&&player->launcher_channel_id()=="10","trusted explicit Live TV action re-enters dedicated mode");
+    command("browse","service-browse");CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"trusted browse action returns to ordinary Home");
+    command("suspendLive","ignore-browsing");CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"lifecycle suspend does not close ordinary Webzy browsing");
+    c.live_service_enabled=false;t.app->start();settle();CHECK(dynamic_cast<screens::ProfileScreen*>(t.app->top()),"ordinary startup still honors optional profile picker");
+    c.settings.ask_profile_at_launch=false;t.app->start();settle();CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"disabled service does not auto tune");
+    command("liveService","service-disabled");CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"disabled installation refuses service launch");
+    command("browse","bar-only-browse");CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"bar-only browse still works");
+    CHECK(app::launcher_live_configured(t.storage,c.auth),"successful DVR discovery records scoped Live TV availability");
+    auto other=c.auth;other.profile_uuid="other";CHECK(!app::launcher_live_configured(t.storage,other),"DVR availability cannot cross profiles");
+    t.storage.remove("last-live-channel.json");c.live_service_enabled=true;t.app->start();settle();
+    CHECK(dynamic_cast<screens::LiveTvScreen*>(t.app->top())&&t.shows("Guide"),"missing saved channel leaves a usable guide");
+    t.key(Key::Back);settle();CHECK(dynamic_cast<screens::LiveTvScreen*>(t.app->top()),"dedicated fallback guide Back cannot leave television mode");
+    command("browse","fallback-browse");CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"launcher opens full app from fallback guide");
+    // Queue explicit full-app launch before a cold startup: no tuner should start.
+    c.settings.ask_profile_at_launch=true;app::remember_live_channel(t.storage,c.auth,"10");
+    t.storage.write("glasshouse-command.json",R"({"version":1,"expires":1700000060,"action":"browse","requestId":"cold-browse"})");
+    const int before=t.http.count("/tune");t.app->start();settle();
+    CHECK(dynamic_cast<screens::ProfileScreen*>(t.app->top())&&t.http.count("/tune")==before,"cold explicit browse beats service startup and honors profile picker");
+    Rig noTv;auto& nc=noTv.app->context();nc.launcher_bridge=true;nc.now_epoch=[] {return int64_t(1700000000);};
+    noTv.http.on("GET","/livetv/dvrs",200,R"({"MediaContainer":{"size":0,"Dvr":[]}})");
+    noTv.sign_in();for(int i=0;i<8;++i)noTv.tick(250);
+    CHECK(!app::launcher_live_configured(noTv.storage,nc.auth),"empty DVR inventory does not make replacement available");
+    nc.live_service_enabled=true;noTv.app->start();for(int i=0;i<8;++i)noTv.tick(250);
+    CHECK(dynamic_cast<screens::HomeScreen*>(noTv.app->top())&&noTv.http.count("/tune")==0,"no DVR never cold-starts replacement playback");
+}
+
+void test_launcher_management_screen(){
+    Rig t;t.sign_in();auto& c=t.app->context();c.now_epoch=[] {return int64_t(1700000000);};
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,810);t.frame();
+    CHECK(!t.shows("Webzy Launcher"),"desktop Settings excludes webOS launcher");t.key(Key::Back);
+    c.launcher_bridge=true;c.identity.platform="webOS";c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,810);t.frame();
+    CHECK(t.shows("Webzy Launcher"),"webOS administrator Settings exposes launcher management");
+    t.app->on_pointer_click(700,t.r.text_y("Webzy Launcher")+8);t.tick();CHECK(t.shows("Launcher management service unavailable"),"missing manager requires explicit bootstrap");
+    auto publish=[&](bool enabled,bool busy,std::string version,std::string id,std::string message,int64_t updated,bool live_enabled=false,bool live_configured=false,bool mode_known=true){auto j=util::Json::object();j.set("protocol",util::Json::integer(1));j.set("updated",util::Json::integer(updated));j.set("installed",util::Json::string(version));j.set("enabled",util::Json::boolean(enabled));j.set("ready",util::Json::boolean(enabled));j.set("busy",util::Json::boolean(busy));if(mode_known){j.set("liveEnabled",util::Json::boolean(live_enabled));j.set("liveConfigured",util::Json::boolean(live_configured));}j.set("id",util::Json::string(id));j.set("message",util::Json::string(message));t.storage.write("launcher-manager-status.json",j.dump());};
+    publish(false,false,"","","",1699999900);t.tick(500);t.tick(500);CHECK(t.shows("Launcher management service unavailable"),"stale manager status is not considered available");
+    publish(false,false,"","","",1700000000);t.tick(500);t.tick(500);CHECK(t.shows("Install launcher"),"fresh manager offers optional installation");
+    t.key(Key::Ok);CHECK(t.shows("Confirm launcher install?")&&!t.storage.read("launcher-manager-request.json"),"launcher install requires approval");
+    t.key(Key::Ok);CHECK(!t.storage.read("launcher-manager-request.json"),"default cancel makes no request");
+    t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);
+    auto request=t.storage.read("launcher-manager-request.json");auto j=util::parse_json(request.value_or(""));CHECK(j&&j->get("action").as_string()=="install"&&j->get("id").as_string().size()==32&&j->get("expires").as_int()==1700000120,"confirmed install submits bounded fixed action");
+    const auto id=j?j->get("id").as_string():std::string{};
+    publish(false,true,"",id,"Working",1700000000);t.tick(500);CHECK(!t.shows("Install launcher"),"busy manager cannot resubmit");
+    t.storage.remove("launcher-manager-request.json");publish(true,false,"1.0.7",id,"Launcher install complete.",1700000000);t.tick(500);t.tick(500);
+    CHECK(t.shows("Disable launcher")&&t.shows("Update / repair"),"completion exposes enable and repair actions");
+    t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);request=t.storage.read("launcher-manager-request.json");j=util::parse_json(request.value_or(""));CHECK(j&&j->get("action").as_string()=="disable","disable uses explicit confirmation");
+    t.storage.write("launcher-mode","on");CHECK(app::launcher_mode(t.storage,false),"private mode survives missing installed marker");t.storage.write("launcher-mode","off");CHECK(!app::launcher_mode(t.storage,true),"disabled mode overrides legacy marker");
+    CHECK(app::request_launcher_management(t.storage,c.now_epoch(),"execute").empty(),"manager request rejects arbitrary actions");
+    t.storage.remove("launcher-manager-request.json");
+    publish(true,false,"1.0.7",j?j->get("id").as_string():std::string{},"Manager ready",1700000000);t.tick(500);
+    CHECK(t.shows("Enable Live TV replacement"),"replacement control visible even when cached setup is absent");
+    auto choose_live=[&]{t.frame();t.app->on_pointer_click(1300,820);t.tick();t.key(Key::Right);t.key(Key::Ok);t.tick();};
+    t.http.on("GET","/livetv/dvrs",200,R"({"MediaContainer":{"size":0,"Dvr":[]}})");
+    choose_live();CHECK(t.shows_part("No Plex Live TV setup found")&&!t.storage.read("launcher-manager-request.json"),"confirmed enable reports missing setup without submitting");
+    t.http.on("GET","/livetv/dvrs",503,"unavailable");
+    choose_live();CHECK(t.shows_part("Could not verify Plex Live TV setup")&&!t.storage.read("launcher-manager-request.json"),"failed lookup is not proof of missing DVR");
+    t.http.on("GET","/livetv/dvrs",200,kDvrs);
+    choose_live();request=t.storage.read("launcher-manager-request.json");j=util::parse_json(request.value_or(""));
+    CHECK(j&&j->get("action").as_string()=="live-enable"&&app::launcher_live_configured(t.storage,c.auth),"fresh DVR check enables despite stale manager availability");
+    t.storage.remove("launcher-manager-request.json");publish(true,false,"1.0.7",j?j->get("id").as_string():std::string{},"Enabled",1700000000,true,false);t.tick(500);
+    t.storage.write("launcher-mode","on");
+    const auto dvr_queries=t.http.count("/livetv/dvrs");
+    CHECK(t.shows("Disable Live TV replacement"),"saved On remains visible even when setup is not reported");
+    choose_live();request=t.storage.read("launcher-manager-request.json");j=util::parse_json(request.value_or(""));
+    CHECK(j&&j->get("action").as_string()=="live-disable"&&t.http.count("/livetv/dvrs")==dvr_queries,"disable does not query DVR or require availability");
+    t.storage.remove("launcher-manager-request.json");publish(true,false,"1.0.7",j?j->get("id").as_string():std::string{},"Disabled",1700000000,false,false,false);t.tick(500);
+    CHECK(t.shows("Disable Live TV replacement"),"effective local On remains visible with older manager status");
+    choose_live();CHECK(t.shows_part("Update the launcher manager")&&!t.storage.read("launcher-manager-request.json"),"old manager gives compatibility error rather than silently dropping a request");
+
 }
 
 void test_update_screen(){
@@ -2104,7 +2209,7 @@ void test_video_frames_and_resume_guard() {
 }
 
 void test_continue_removal_refresh(){
-    Rig t;auto& c=t.app->context();c.glasshouse_bridge=true;t.sign_in();
+    Rig t;auto& c=t.app->context();c.launcher_bridge=true;t.sign_in();
     auto snapshot=[&]{return util::parse_json(t.storage.read("glasshouse-home.json").value_or("{}"));};
     auto count=[&]{auto j=snapshot();return j?j->get("continueWatching").size():0;};
     CHECK(count()==3,"initial Continue Watching snapshot has three cards");
@@ -2116,16 +2221,16 @@ void test_continue_removal_refresh(){
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top())&&count()==2,"successful removal updates shelf despite stale hub response");
     auto* home=dynamic_cast<screens::HomeScreen*>(t.app->top());if(!home)return;
-    home->glasshouse_refresh();t.tick();t.tick();
+    home->refresh_home_media();t.tick();t.tick();
     CHECK(count()==2,"stale refresh cannot restore removed card");
     CHECK(c.server->remove_continue_watching("202","90"),"episode removal succeeds");
-    home->glasshouse_refresh();t.tick();t.tick();CHECK(count()==1,"episode removal hides deduplicated show card");
+    home->refresh_home_media();t.tick();t.tick();CHECK(count()==1,"episode removal hides deduplicated show card");
     CHECK(c.server->remove_continue_watching("301","91"),"last card removal succeeds");
-    home->glasshouse_refresh();t.tick();t.tick();CHECK(count()==0,"empty Continue Watching removes shelf and safely restores focus");
+    home->refresh_home_media();t.tick();t.tick();CHECK(count()==0,"empty Continue Watching removes shelf and safely restores focus");
     t.http.on("GET","/hubs?",200,R"({"MediaContainer":{"Hub":[]}})");
-    home->glasshouse_refresh();t.tick();t.tick();
+    home->refresh_home_media();t.tick();t.tick();
     t.http.on("GET","/hubs?",200,kHubs);
-    home->glasshouse_refresh();t.tick();t.tick();CHECK(count()==3,"confirmed absence permits legitimate later reappearance");
+    home->refresh_home_media();t.tick();t.tick();CHECK(count()==3,"confirmed absence permits legitimate later reappearance");
 }
 
 void test_personal_ratings_history(){
@@ -3299,6 +3404,17 @@ void test_image_cache_eviction() {
     {ui::ImageCache first(exec,http,r);first.configure_disk(disk.string());first.get("http://x/img-disk");exec.drain_main();}
     auto disk_fetches=http.count("img-disk");
     {ui::ImageCache second(exec,http,r);second.configure_disk(disk.string());second.get("http://x/img-disk");exec.drain_main();CHECK(second.get("http://x/img-disk")!=0&&http.count("img-disk")==disk_fetches,"disk artwork survives cache restart");}
+    {ui::ImageCache prefetch(exec,http,r);prefetch.configure_disk(disk.string());
+        const auto scope=provider::Scope{provider::Kind::Plex,"server","profile"};
+        const std::string url="http://x/webp-art", image="RIFF1234WEBPdata";
+        http.on("GET","webp-art",200,image);
+        auto file=disk/ui::ImageCache::disk_artwork_key(scope,url);
+        {std::ofstream stale(file,std::ios::binary);stale<<"not image";}
+        prefetch.prefetch_disk(scope,{url});prefetch.pump_disk_prefetch();exec.drain_main();
+        std::ifstream refreshed(file,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(refreshed)),{});
+        CHECK(bytes==image,"prefetch repairs unsupported cached artwork instead of accepting it");
+        CHECK(std::filesystem::exists(disk/ui::ImageCache::disk_artwork_key(scope,url)),"launcher prefetch caches WebP under the scoped snapshot key");
+    }
     std::filesystem::remove_all(disk);
     struct SizedRenderer:NullRenderer{size_t texture_bytes(int)const override{return 64;}} sized;
     ui::ImageCache bounded(exec,http,sized,160,100);
@@ -3599,7 +3715,9 @@ void run_app_tests() {
     test_threaded_home();
     test_sign_in_and_home();
     test_update_screen();
-    test_glasshouse_bridge();
+    test_launcher_management_screen();
+    test_launcher_bridge();
+    test_live_service_mode();
     test_home_discovery();
     test_home_recent_dedup_and_drawer();
     test_home_layout_and_profiles();

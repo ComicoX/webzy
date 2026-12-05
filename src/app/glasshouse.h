@@ -31,7 +31,7 @@ inline std::optional<GlasshouseCommand> parse_glasshouse_command(const std::stri
     GlasshouseCommand c{j->get("action").as_string(),j->get("id").as_string(),j->get("requestId").as_string(),j->get("scope").as_string(),expiry};
     if(c.request_id.empty()||c.request_id.size()>64||!std::all_of(c.request_id.begin(),c.request_id.end(),[](char ch){return (ch>='0'&&ch<='9')||(ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||ch=='-'||ch=='_';})||c.scope.size()>512)return {};
     if(c.action=="open"){if(!glasshouse_media_id(c.id)||c.scope.empty())return {};}
-    else if(c.action!="liveManual"&&c.action!="refresh")return {};
+    else if(c.action!="liveManual"&&c.action!="refresh"&&c.action!="liveService"&&c.action!="browse")return {};
     return c;
 }
 inline void publish_glasshouse_home(Storage& st,const AuthState& auth,const std::vector<plex::MediaItem>& cw,std::vector<plex::MediaItem> recent,int64_t now,const std::function<std::string(const plex::MediaItem&)>& artwork={},bool cw_ready=true,bool recent_ready=true){

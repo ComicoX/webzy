@@ -1,7 +1,7 @@
 #include <algorithm>
 
 #include "screens/screens.h"
-#include "app/glasshouse.h"
+#include "app/launcher_bridge.h"
 #include "ui/widgets.h"
 #include "util/log.h"
 #include "util/strutil.h"
@@ -84,7 +84,7 @@ void LiveTvScreen::load() {
             if(preview_select_){auto it=std::find_if(guide_rows_.begin(),guide_rows_.end(),[this](const Row& row){return row.ch.key==preview_channel_;});if(it!=guide_rows_.end()){g_row_=int(it-guide_rows_.begin());g_first_row_=std::max(0,g_row_-1);}}
             WLOG_I("live tv: %d channels with guide data", static_cast<int>(rows_.size()));
             if(record_current_){record_current_=false;auto it=std::find_if(rows_.begin(),rows_.end(),[this](const Row& row){return row.ch.key==preview_channel_;});if(it!=rows_.end()){if(auto* p=current_program(*it)){open_sheet(*p,it->ch,true);if(p->subscription_id.empty())begin_record();}}if(sheet_==Sheet::None){status_="No current program available to record";status_ms_=5000;}}
-            if(auto_live_)glasshouse_live();
+            if(auto_live_)launcher_live();
         },
         life_);
 }
@@ -263,10 +263,10 @@ void LiveTvScreen::open_player(std::optional<int> offset) {
     plex::TuneResult t = *tune_;
     tune_.reset();  // the player owns the session from here on
     sheet_ = Sheet::None;
-    ctx_.nav.push(std::make_unique<LivePlayerScreen>(ctx_, std::move(t), sheet_prog_, sheet_chan_, offset,dvr_key_,current_channels()));
+    ctx_.nav.push(std::make_unique<LivePlayerScreen>(ctx_, std::move(t), sheet_prog_, sheet_chan_, offset,dvr_key_,current_channels(),service_mode_));
 }
 
-bool LiveTvScreen::glasshouse_live(){
+bool LiveTvScreen::launcher_live(){
     if(sheet_!=Sheet::None)return false;
     if(!loaded_){auto_live_=true;return true;}
     auto_live_=false;
@@ -480,14 +480,14 @@ void LiveTvScreen::recordings_key(Key k) {
     if(done){
         if(k==Key::Up){if(rec_idx_==0)rec_area_=RecArea::Chips;else --rec_idx_;}
         else if(k==Key::Down)rec_idx_=std::min(rec_idx_+1,std::max(0,n-1));
-        else if(k==Key::Ok&&rec_idx_>=0&&rec_idx_<n)ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,completed_[rec_idx_],completed_[rec_idx_].view_offset_ms));
+        else if(k==Key::Ok&&rec_idx_>=0&&rec_idx_<n){if(service_mode_){status_="Open Webzy from the launcher to watch recordings";status_ms_=5000;}else ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,completed_[rec_idx_],completed_[rec_idx_].view_offset_ms));}
         else if(k==Key::Left)rec_area_=RecArea::Chips;
         return;
     }
     if (rec_area_ == RecArea::Panel) {
         if (k == Key::Left || k == Key::Back) { rec_area_ = RecArea::List; return; }
         if (k == Key::Ok && n > 0 && rec_idx_ >= 0 && rec_idx_ < n) {
-            if (up) {const auto& g=recording_rows()[rec_idx_];if(g.conflicting()){action_grab_=g;sheet_=Sheet::Conflict;sheet_btn_=0;}else if(g.can_cancel())ask_cancel_grab(g);else if(g.completed()){auto it=std::find_if(completed_.begin(),completed_.end(),[&](const auto& m){return m.rating_key==g.rating_key;});if(it!=completed_.end())ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,*it,it->view_offset_ms));}} else {action_rule_=rules_[rec_idx_];sheet_=Sheet::RuleActions;sheet_btn_=0;}
+            if (up) {const auto& g=recording_rows()[rec_idx_];if(g.conflicting()){action_grab_=g;sheet_=Sheet::Conflict;sheet_btn_=0;}else if(g.can_cancel())ask_cancel_grab(g);else if(g.completed()){auto it=std::find_if(completed_.begin(),completed_.end(),[&](const auto& m){return m.rating_key==g.rating_key;});if(it!=completed_.end()){if(service_mode_){status_="Open Webzy from the launcher to watch recordings";status_ms_=5000;}else ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,*it,it->view_offset_ms));}}} else {action_rule_=rules_[rec_idx_];sheet_=Sheet::RuleActions;sheet_btn_=0;}
         }
         return;
     }
@@ -503,7 +503,7 @@ void LiveTvScreen::on_key(Key k) {
     if (k == Key::Back) {
         auto_live_=false;
         if (tab_ == Tab::Recordings && !tab_focus_ && rec_area_ == RecArea::Panel) { rec_area_ = RecArea::List; return; }
-        ctx_.nav.pop();
+        if(!service_mode_)ctx_.nav.pop();
         return;
     }
     if(tab_==Tab::Guide&&k==Key::Green){open_guide_filters();return;}

@@ -11,6 +11,7 @@
   "iconColor": "#0b1020",
   "nativeLifeCycleInterfaceVersion": 2,
   "handlesRelaunch": false,
+  "supportGIP": true,
   "transparent": true,
   "requiredMemory": 160
 }

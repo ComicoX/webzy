@@ -20,6 +20,11 @@ RemoteKey decode_remote_key(const void* bytes,size_t size,KeyLayout layout) {
     using ui::Key;
     // LG private scancodes, measured in PlxNative docs/remote-keys.md.
     if(lg) switch(out.scancode){
+        // SDL-webOS include/SDL_scancode.h: WEBOS_CH_UP/DOWN and GUIDE.
+        // Delivery to the application is firmware-dependent.
+        case 480: out.key=Key::ChannelUp; break;
+        case 481: out.key=Key::ChannelDown; break;
+        case 495: out.key=Key::Guide; break;
         case 482: out.key=Key::Back; break;
         case 451: out.key=Key::Forward; break;
         case 452: out.key=Key::Rewind; break;

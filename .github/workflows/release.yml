@@ -24,7 +24,7 @@ jobs:
         run: ./scripts/ci-linux-deps.sh release
       - name: Build and test release configuration
         run: |
-          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE=ON -DWEBZY_BUILD_TESTS=ON -DWEBZY_STRICT_PARTY_TRACES=ON -DWEBZY_TEST_WINDOWS_TOOLING=OFF
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DWEBZY_OFFICIAL_RELEASE=ON -DWEBZY_BUILD_TESTS=ON -DWEBZY_STRICT_PARTY_TRACES=ON -DWEBZY_TEST_WINDOWS_TOOLING=OFF -DWEBZY_TEST_WEBOS_TOOLING=OFF
           cmake --build build/release --parallel "$(nproc)" --target webzy webzy_tests webzy_party_traces webzy_native_engine_tests
           ctest --test-dir build/release --output-on-failure
           build/release/webzy --verify-update-version "${GITHUB_REF_NAME#v}"
@@ -57,6 +57,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/check-version.py "$GITHUB_REF_NAME"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate optional webOS launcher tooling
+        run: |
+          python3 tests/test_webos_virtual_input.py
+          python3 tests/test_webos_bar.py
       - name: Cache pinned SDK download
         uses: actions/cache@v4
         with:
@@ -113,8 +120,9 @@ jobs:
           done
           if grep -E '/lib(ssl|crypto)\.so\.1(\.|$)|/lib(lib)?playerAPIs|/lib/lib(SDL2-2\.0|GLESv2|EGL)\.so' "$RUNNER_TEMP/ipk-contents.txt"; then exit 1; fi
           ar p "$ipk" data.tar.gz | tar xOzf - "$app/appinfo.json" > "$RUNNER_TEMP/appinfo.json"
-          python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="dev.webzy.app" and j["version"]==sys.argv[2]' "$RUNNER_TEMP/appinfo.json" "${GITHUB_REF_NAME#v}"
+          python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="dev.webzy.app" and j["version"]==sys.argv[2] and j["supportGIP"] is True' "$RUNNER_TEMP/appinfo.json" "${GITHUB_REF_NAME#v}"
           cp "$ipk" "dist/webzy-${GITHUB_REF_NAME#v}-webos-arm.ipk"
+          python3 tools/package-webzy-bar.py dist --release
           cp build/webos/stage/libraries.txt "dist/webzy-${GITHUB_REF_NAME#v}-webos-libraries.txt"
           cp "$RUNNER_TEMP/ipk-contents.txt" "dist/webzy-${GITHUB_REF_NAME#v}-webos-ipk-contents.txt"
           # Retain exact fetched dependency sources and relinking inputs, not SDK/firmware binaries.
@@ -243,6 +251,7 @@ jobs:
           test -s "dist/webzy-${GITHUB_REF_NAME#v}-windows-runtime-dependencies.tsv"
           test -s "dist/webzy-${GITHUB_REF_NAME#v}-windows-source-inventory.tsv"
           test -s "dist/webzy-${GITHUB_REF_NAME#v}-windows-notices.tar.gz"
+          python3 tools/package-webzy-bar.py dist --verify-release
           python3 tools/make-release-assets.py dist "${GITHUB_REF_NAME#v}" --require-windows
           (cd dist && sha256sum -c "webzy-${GITHUB_REF_NAME#v}-SHA256SUMS.txt")
       - name: Publish complete release (never source-only)

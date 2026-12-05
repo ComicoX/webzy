@@ -86,7 +86,7 @@ Replace the example address with your TV's LAN address. This builds and installs
 - [Testing](docs/testing.md)
 - [Release process](docs/releases.md)
 - [Dependency licensing](docs/dependency-licensing.md)
-- [Optional Glasshouse integration](docs/glasshouse-integration.md)
+- [Optional Webzy Launcher](docs/webzy-launcher.md)
 - [Changelog](CHANGELOG.md)
 - [Security policy](SECURITY.md)
 

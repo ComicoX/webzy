@@ -264,8 +264,10 @@ int main(int argc,char** argv) {
             application.context().images.configure_disk(config_dir+"/artwork-cache",4);
             application.context().update_repository=std::string(app::kUpdateRepository);
 #ifdef WEBZY_WEBOS
-            application.context().glasshouse_bridge=true;
-            application.context().glasshouse_pid=static_cast<int>(platform::process_id());
+            application.context().launcher_bridge=true;
+            std::error_code marker_error;
+            application.context().live_service_enabled=std::filesystem::is_regular_file(assets+"/live-service.enabled",marker_error);
+            application.context().launcher_pid=static_cast<int>(platform::process_id());
             application.context().install_update=platform::webos::install_update;
             application.context().request_tv_power_off=platform::webos::request_power_off;
 #else

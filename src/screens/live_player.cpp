@@ -2,7 +2,7 @@
 #include <utility>
 
 #include "screens/screens.h"
-#include "app/glasshouse.h"
+#include "app/launcher_bridge.h"
 #include "ui/widgets.h"
 #include "util/log.h"
 #include "util/strutil.h"
@@ -85,7 +85,6 @@ void LivePlayerScreen::open_menu(int column) {
 
 void LivePlayerScreen::menu_select(int col, int value) {
     if(sleep_menu_){select_sleep_timer(menu_,ctx_,false,col,value);return;}
-    if(col==3)return;
     if(col==2&&value==-111){menu_.close();preview_.cancel();subtitle_appearance_.open();controls_.info=false;return;}
     if (col == 0) {
         if (value == quality_) return;
@@ -284,6 +283,7 @@ void LivePlayerScreen::on_key(Key k) {
     if(server_stopped_){if(k==Key::Ok||k==Key::Back)finish();return;}
     if(terminal_pending_||(started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return;
     if(subtitle_appearance_.is_open()){if(subtitle_appearance_.key(k,ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}overlay_ms_=5000;return;}
+    if(k==Key::ChannelUp||k==Key::ChannelDown){if(!menu_.is_open()&&(!guide_||!guide_->has_sheet()))launcher_channel(k==Key::ChannelUp?1:-1);return;}
     if(guide_){if((k==Key::Back||k==Key::Guide)&&!guide_->has_sheet()){close_guide();return;}guide_->on_key(k);apply_guide_selection();return;}
     if(k==Key::Guide){open_guide();return;}
     if (menu_.is_open()) {
@@ -291,7 +291,14 @@ void LivePlayerScreen::on_key(Key k) {
         if (menu_.on_key(k, &col, &value)) menu_select(col, value);
         return;
     }
-    if (k == Key::Back) { if(!started_||!error_.empty()||switching_){finish();return;} if(controls_.info){controls_.info=false;return;} if(controls_.focus>=0){controls_.timeline();overlay_ms_=0;return;} finish(); return; }
+    if (k == Key::Back) {
+        if(!error_.empty()){finish();return;}
+        if(!started_||switching_){if(!service_mode_)finish();return;}
+        if(controls_.info){controls_.info=false;return;}
+        if(controls_.focus>=0){controls_.timeline();overlay_ms_=0;return;}
+        if(service_mode_){controls_.hidden=true;overlay_ms_=0;return;}
+        finish();return;
+    }
     if (!error_.empty() || !started_) return;
     const bool was_visible = !controls_.hidden && (overlay_ms_>0 || controls_.focus>=0 || ctx_.player.state()==webzy::PlaybackState::Paused);
     if(k==Key::Up && was_visible && controls_.focus<0){controls_.hidden=true;overlay_ms_=0;return;}
