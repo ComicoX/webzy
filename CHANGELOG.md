@@ -2,6 +2,7 @@
 
 ## 1.0.7
 
+- Improve native webOS playback compatibility with runtime Starfish ABI selection, post-load video-plane placement and targeted crash diagnostics.
 - Fix missing MSYS2 comparison utility in Windows CI and release tooling; distinguish comparison errors from DLL mismatches.
 - Add optional Webzy Launcher management in App information, verified launcher release assets and automatic updates for enabled launchers. With 'native' like LiveTV
 - Move updates to app info

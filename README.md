@@ -6,7 +6,7 @@ Webzy brings a remote-friendly Plex experience to LG televisions without a brows
 
 **Official updates:** All three platforms can check [GitHub Releases](https://github.com/ComicoX/webzy/releases) at startup (enabled by default) or manually. Confirm an update to download, verify, install and relaunch on supported installations.
 
-Webzy targets compatible rooted LG webOS 25 televisions (ARMv7), Linux x86-64 and Windows 10/11.  Webzy is an independent project and is not endorsed by Plex or LG or MS. Binary publication is conditional on the [release gates](docs/releases.md); the presence of a version number does not guarantee a published binary or compatibility with every device.
+Webzy targets compatible rooted LG webOS televisions (single ARMv7 package; webOS 25 is the confirmed playback baseline), Linux x86-64 and Windows 10/11.  Webzy is an independent project and is not endorsed by Plex or LG or MS. Binary publication is conditional on the [release gates](docs/releases.md); the presence of a version number does not guarantee a published binary or compatibility with every device.
 
 ## Features
 

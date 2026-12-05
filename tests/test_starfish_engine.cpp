@@ -1,4 +1,7 @@
 #include "platform/webos/starfish_engine.h"
+#include "platform/webos/native_diagnostics.h"
+#include "platform/webos/starfish_abi.h"
+#include <dlfcn.h>
 #include "watch_together/player_adapter.h"
 #include "owp/party.h"
 #include <chrono>
@@ -11,9 +14,10 @@
 using webzy::PlaybackState;
 using namespace std::chrono_literals;
 static int windows=0;
+static bool(*fake_pipeline_loaded)()=nullptr;
 static std::array<int,4> last_viewport{};
 extern "C" const char* SDL_webOSCreateExportedWindow(int){++windows;return "test-window";}
-extern "C" int SDL_webOSSetExportedWindow(const char*,void*,void* dst){std::memcpy(last_viewport.data(),dst,sizeof(last_viewport));return 1;}
+extern "C" int SDL_webOSSetExportedWindow(const char*,void*,void* dst){if(!fake_pipeline_loaded||!fake_pipeline_loaded())std::abort();std::memcpy(last_viewport.data(),dst,sizeof(last_viewport));return 1;}
 extern "C" void SDL_webOSDestroyExportedWindow(const char*){--windows;}
 static void check(bool ok,const char* message){if(!ok){std::cerr<<"FAIL: "<<message<<'\n';std::exit(1);}}
 template<class Predicate> static bool until(platform::webos::StarfishEngine& p,Predicate pred){auto end=std::chrono::steady_clock::now()+5s;while(std::chrono::steady_clock::now()<end){p.update(5);if(pred())return true;std::this_thread::sleep_for(5ms);}return false;}
@@ -59,6 +63,15 @@ void party_native(platform::webos::StarfishEngine& engine){
 }
 }
 int main(){
+    auto* lib=platform::webos::open_starfish_library();
+    check(lib!=nullptr,"fake firmware library");
+    fake_pipeline_loaded=reinterpret_cast<bool(*)()>(dlsym(lib,"webzy_fake_pipeline_loaded"));
+    check(fake_pipeline_loaded!=nullptr,"fake firmware placement guard");
+    platform::webos::StarfishFeedAbi feed;
+    check(feed.resolve(lib),"matching Feed and destructor");
+    check(feed.legacy==(std::getenv("WEBZY_TEST_LEGACY_FEED")!=nullptr),"expected Feed ABI selected");
+    check(!feed.resolve(nullptr)&&!feed.feed&&!feed.string_dtor,"missing library clears Feed binding");
+    check(platform::webos::run_starfish_preflight()==0,"preflight matches playback requirements");
     platform::webos::StarfishEngine p;
     check(p.available(),"fake firmware ABI");check(p.supports_hls(),"HLS capability");
     check(p.load({"http://test.invalid/fixture",0,12000}),"initial load");

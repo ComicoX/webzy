@@ -6,7 +6,7 @@
 ./scripts/dev-desktop.sh conformance
 ```
 
-Runs core/app-flow tests, Open Watch Party protocol vectors and fake Starfish tests. The internal container cases check stable fixture ordering, empty inputs, median cache eviction with ties, and exact transfer of retired opaque texture handles. No graphical dependencies or TV are required.
+Runs core/app-flow tests, Open Watch Party protocol vectors and fake Starfish tests for modern and legacy Feed ABIs and post-load window placement. The internal container cases check stable fixture ordering, empty inputs, median cache eviction with ties, and exact transfer of retired opaque texture handles. No graphical dependencies or TV are required.
 
 For sanitizer builds, set `WEBZY_SANITIZER=address` (ASan/UBSan) or `WEBZY_SANITIZER=thread` (TSan).
 
@@ -19,6 +19,7 @@ For sanitizer builds, set `WEBZY_SANITIZER=address` (ASan/UBSan) or `WEBZY_SANIT
 | `./scripts/dev-desktop.sh demuxcheck [FILE]` | FFmpeg demux and seek |
 | `./scripts/dev-desktop.sh wscheck` | Relay diagnostic build |
 | `./scripts/dev-desktop.sh resolvecheck [descriptor.json]` | Read-only Plex media matching |
+| `./scripts/deploy-tv.sh compatibility` | Read-only firmware, native-library and filtered playback milestone diagnostics |
 | `./scripts/deploy-tv.sh matrix` | Native codec fixtures |
 | `./scripts/deploy-tv.sh native-suite` | Audio fallback and native playback diagnostics |
 
@@ -45,6 +46,8 @@ Local aggregate conformance requires Node.js for the optional Bar model, private
 On the rooted TV with Glasshouse Bar selected, install with `launcher` and confirm automatic persistent activation in bar-only mode on a fresh install. Verify no virtual input, no dedicated tile, and no return or retune while replacement is Off; without a DVR, verify the replacement control stays visible and confirmed enable reports a setup error without changing the mode. Verify failed DVR requests give a connection error, stale manager availability does not block a successful fresh check, and disabling is allowed regardless of DVR availability. With an authorized Plex DVR configured, explicitly enable Live TV replacement in Settings and recheck dedicated last-profile/channel startup, CH+/CH−, Guide, Back, full-app tile, all three overlay rows, artwork and Home over other apps. Confirm Home does not tune TV or interrupt the current app. Open another app from Live TV, check tuner cleanup where observable, close it (not just Home), and verify return to the last channel. Repeat with full Webzy, HDMI selection, standby/wake and reboot; deliberate input switches must not trigger return. For missing artwork use `launcher-artwork-status` and the visible error. Confirm `launcher-disable` restores Glasshouse Home routing and `launcher-remove` preserves the native app/data. Test Settings → App information → Webzy Launcher from a full app session: cancel install/disable, disable then re-enable, manager status and version, and repair against a published matching release. On a normal build, bootstrap only the manager and install from Settings; test a missing release, checksum rejection, and no automatic install when disabled. Test an approved native update with the extension enabled, check both installed versions and reboot; check that a disabled launcher stays disabled and that enabled bar-only updates stay bar-only. Disable replacement while keeping Home routing enabled and verify input removal, all rows and normal app switching. Re-enable and verify last-channel restoration. Confirm the manager restart preserves operation acknowledgment. The brief LG Home transition is an accepted limitation; do not assume that fixture success establishes firmware/installer behavior. See [Webzy Launcher](webzy-launcher.md).
 
 ## Hardware acceptance
+
+User-confirmed LG C2/webOS 25 is the regression baseline; LG C3/webOS 26 currently crashes on playback in the prior build. Install the same updated IPK on both models and compare ordinary H.264 playback, HEVC, Live TV, seeking, track changes and repeated playback/exit. If a crash persists, run `TV=<tv-ip> ./scripts/deploy-tv.sh compatibility` immediately afterward; it collects selected firmware information, library names, filtered playback milestones from current/previous logs and available kernel crash messages without launching playback or altering settings. A symbol match is not proof of a callable firmware ABI or real decoder compatibility. Older TVs and the optional launcher require separate acceptance.
 
 Before publishing, check actual video and audio on supported devices, remote and pointer navigation, sign-in and profile changes, seeking, track changes, episode switching, progress, Live TV tuning and cleanup, remote Plex stop, and Watch Together with compatible clients. Include long playback sessions and verify that leaving playback releases resources.
 

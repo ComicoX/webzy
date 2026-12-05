@@ -3,6 +3,7 @@
 // (Copyright 2026 Gleb Linnik, GPL-3.0-or-later), src/starfish.c and play-feed/src/lib.rs.
 // No private object offsets, no destructor or object reuse without a callback retirement fence.
 #include "platform/webos/native_diagnostics.h"
+#include "platform/webos/starfish_abi.h"
 #include "platform/internal_containers.h"
 #include "util/json.h"
 #include "util/log.h"
@@ -46,7 +47,7 @@ void callback(int type,long long number,const char* text,void* context) {
     if(type!=0&&type!=49&&type!=48&&type!=47) WLOG_I("Native feed callback type=%d value=%lld",type,number);
 }
 using Callback=void(*)(int,long long,const char*,void*);
-struct Api {
+struct Api : StarfishFeedAbi {
     void* lib=nullptr;
     void(*ctor)(void*,const char*)=nullptr;
     void(*foreground)(void*)=nullptr;
@@ -55,14 +56,10 @@ struct Api {
     int(*play)(void*)=nullptr;
     int(*pause)(void*)=nullptr;
     int(*unload)(void*)=nullptr;
-    void(*feed)(void*,void*,const char*)=nullptr;
-    void(*string_dtor)(void*)=nullptr;
     template<class T> bool get(T& f,const char* n){ f=reinterpret_cast<T>(dlsym(lib,n)); if(!f) WLOG_E("Native feed missing %s",n);return f!=nullptr; }
     bool open(){
-        lib=dlopen("libplayerAPIs.so.1",RTLD_NOW|RTLD_LOCAL); if(!lib)return false;
-        auto* stdlib=dlopen("libstdc++.so.6",RTLD_NOW|RTLD_LOCAL);
-        if(stdlib)string_dtor=reinterpret_cast<decltype(string_dtor)>(dlsym(stdlib,"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev"));
-        return string_dtor&&get(ctor,"_ZN17StarfishMediaAPIsC1EPKc")&&get(foreground,"_ZN17StarfishMediaAPIs16notifyForegroundEv")&&get(load,"_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_")&&get(loaded,"_ZN17StarfishMediaAPIs15isLoadCompletedEv")&&get(play,"_ZN17StarfishMediaAPIs4PlayEv")&&get(pause,"_ZN17StarfishMediaAPIs5PauseEv")&&get(unload,"_ZN17StarfishMediaAPIs6UnloadEv")&&get(feed,"_ZN17StarfishMediaAPIs4FeedB5cxx11EPKc");
+        lib=open_starfish_library(); if(!lib)return false;
+        return resolve(lib)&&get(ctor,"_ZN17StarfishMediaAPIsC1EPKc")&&get(foreground,"_ZN17StarfishMediaAPIs16notifyForegroundEv")&&get(load,"_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_")&&get(loaded,"_ZN17StarfishMediaAPIs15isLoadCompletedEv")&&get(play,"_ZN17StarfishMediaAPIs4PlayEv")&&get(pause,"_ZN17StarfishMediaAPIs5PauseEv")&&get(unload,"_ZN17StarfishMediaAPIs6UnloadEv");
     }
 };
 bool read_fixture(const std::string& path,Probe& p){
@@ -175,7 +172,7 @@ int run_feed_probe(const std::string& path,void* renderer){
     auto destroy=reinterpret_cast<void(*)(const char*)>(dlsym(RTLD_DEFAULT,"SDL_webOSDestroyExportedWindow"));
     if(!create||!place||!destroy){delete p;return 24;}
     const char* id=create(0);if(!id||!*id){delete p;return 24;}std::string window(id);
-    Rect src{0,0,1280,720},dst{0,0,1920,1080};if(!place(window.c_str(),&src,&dst)){destroy(window.c_str());delete p;return 24;}
+    Rect src{0,0,1280,720},dst{0,0,1920,1080};
     std::string payload=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":"dev.webzy.app","windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":"H264"},"esInfo":{"pauseAtDecodeTime":false,"ptsToDecode":0,"seperatedPTS":true},"format":"RAW","provider":"plxnative"},"streamQualityInfo":true,"streamQualityInfoNonFlushable":true,"audioSync":true,"restartStreaming":false,"bufferingCtrInfo":{"bufferMaxLevel":0,"bufferMinLevel":0,"preBufferByte":0,"qBufferLevelAudio":0,"qBufferLevelVideo":0,"srcBufferLevelAudio":{"minimum":1,"maximum":32768},"srcBufferLevelVideo":{"minimum":1,"maximum":8388608}}},"needAudio":false,"queryPosition":false,"lowDelayMode":true,"transmission":{"contentsType":"LIVE"},"adaptiveStreaming":{"audioOnly":false,"maxWidth":1920,"maxHeight":1080,"maxFrameRate":30}}}]})";
     if(p->audio){
         auto replace=[&](const std::string& from,const std::string& to){auto at=payload.find(from);if(at!=std::string::npos)payload.replace(at,from.size(),to);};

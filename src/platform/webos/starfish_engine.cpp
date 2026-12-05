@@ -3,6 +3,7 @@
 // Native ABI/payload derived from PlxNative, Copyright 2026 Gleb Linnik (GPL-3.0-or-later),
 // src/starfish.c and rust-modules/play-feed/src/lib.rs. No private firmware object offsets.
 #include "platform/webos/starfish_engine.h"
+#include "platform/webos/starfish_abi.h"
 #include "media/packet_demux.h"
 #include "media/ass_overlay.h"
 #include "media/srt.h"
@@ -33,7 +34,7 @@ std::atomic<Hook> real_hook{nullptr};
 std::atomic<bool> lifecycle_blocked{false};
 constexpr size_t object_size=65536;
 
-struct Api {
+struct Api : StarfishFeedAbi {
     void* lib=nullptr;
     void(*ctor)(void*,const char*)=nullptr;
     void(*dtor)(void*)=nullptr;
@@ -46,26 +47,24 @@ struct Api {
     int(*unload)(void*)=nullptr;
     int(*eos)(void*)=nullptr;
     int(*volume)(void*,const char*)=nullptr;
-    void(*feed)(void*,void*,const char*)=nullptr;
-    void(*string_dtor)(void*)=nullptr;
     const char*(*create)(int)=nullptr;
     int(*place)(const char*,Rect*,Rect*)=nullptr;
     void(*destroy)(const char*)=nullptr;
     template<class T> bool get(T& f,const char* n){f=reinterpret_cast<T>(dlsym(lib,n));if(!f)WLOG_E("Native playback missing %s",n);return f!=nullptr;}
     bool open(){
-        lib=dlopen("libplayerAPIs.so.1",RTLD_NOW|RTLD_LOCAL);if(!lib)return false;
-        auto* stdlib=dlopen("libstdc++.so.6",RTLD_NOW|RTLD_LOCAL);
-        if(stdlib)string_dtor=reinterpret_cast<decltype(string_dtor)>(dlsym(stdlib,"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEED1Ev"));
+        lib=open_starfish_library();if(!lib)return false;
+        const bool feed_ready=resolve(lib);
         create=reinterpret_cast<decltype(create)>(dlsym(RTLD_DEFAULT,"SDL_webOSCreateExportedWindow"));
         place=reinterpret_cast<decltype(place)>(dlsym(RTLD_DEFAULT,"SDL_webOSSetExportedWindow"));
         destroy=reinterpret_cast<decltype(destroy)>(dlsym(RTLD_DEFAULT,"SDL_webOSDestroyExportedWindow"));
+        WLOG_I("Native compat: SDL exported window create=%d place=%d destroy=%d",create!=nullptr,place!=nullptr,destroy!=nullptr);
         volume=reinterpret_cast<decltype(volume)>(dlsym(lib,"_ZN17StarfishMediaAPIs9setVolumeEPKc"));
         Hook hook=nullptr;
         if(!get(hook,"_ZN17StarfishMediaAPIs20callbackFunctionHookEixPKc"))return false;
         Dl_info owner{};
         if(!dladdr(reinterpret_cast<void*>(hook),&owner)||!owner.dli_fname||!std::strstr(owner.dli_fname,"libplayerAPIs.so"))return false;
         real_hook=hook;
-        return string_dtor&&create&&place&&destroy&&get(dtor,"_ZN17StarfishMediaAPIsD1Ev")&&get(ctor,"_ZN17StarfishMediaAPIsC1EPKc")&&get(foreground,"_ZN17StarfishMediaAPIs16notifyForegroundEv")&&get(load,"_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_")&&get(loaded,"_ZN17StarfishMediaAPIs15isLoadCompletedEv")&&get(play,"_ZN17StarfishMediaAPIs4PlayEv")&&get(pause,"_ZN17StarfishMediaAPIs5PauseEv")&&get(seek,"_ZN17StarfishMediaAPIs4SeekEPKc")&&get(unload,"_ZN17StarfishMediaAPIs6UnloadEv")&&get(eos,"_ZN17StarfishMediaAPIs7pushEOSEv")&&get(feed,"_ZN17StarfishMediaAPIs4FeedB5cxx11EPKc");
+        return feed_ready&&create&&place&&destroy&&get(dtor,"_ZN17StarfishMediaAPIsD1Ev")&&get(ctor,"_ZN17StarfishMediaAPIsC1EPKc")&&get(foreground,"_ZN17StarfishMediaAPIs16notifyForegroundEv")&&get(load,"_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_")&&get(loaded,"_ZN17StarfishMediaAPIs15isLoadCompletedEv")&&get(play,"_ZN17StarfishMediaAPIs4PlayEv")&&get(pause,"_ZN17StarfishMediaAPIs5PauseEv")&&get(seek,"_ZN17StarfishMediaAPIs4SeekEPKc")&&get(unload,"_ZN17StarfishMediaAPIs6UnloadEv")&&get(eos,"_ZN17StarfishMediaAPIs7pushEOSEv");
     }
 };
 struct Session {
@@ -84,6 +83,7 @@ struct Session {
     std::atomic<int> width{0},height{0};
     std::atomic<int64_t> position_ns{0},duration_ms{0};
     std::atomic<unsigned> frames{0},fed_video{0};
+    bool feed_started[2]{}; // demux worker only; log first call per stream
     std::atomic<PlaybackState> state{PlaybackState::Loading};
     std::mutex control;
     mutable std::mutex error_mutex;
@@ -150,15 +150,19 @@ enum class Feed {Accepted,Full,Error};
 Feed feed(const Api& api,Session& s,media::EncodedPacket& packet){
     char json[160];
     std::snprintf(json,sizeof json,"{\"bufferAddr\":\"%p\",\"bufferSize\":%u,\"pts\":%lld,\"esData\":%u}",static_cast<void*>(packet.bytes.data()),static_cast<unsigned>(packet.bytes.size()),static_cast<long long>(std::max<int64_t>(0,packet.pts_ns)),packet.es);
+    const bool first=!s.feed_started[packet.es-1];
+    if(first){s.feed_started[packet.es-1]=true;WLOG_I("Native compat: first Feed es=%u begin",packet.es);}
     alignas(16) unsigned char ret[32]{};api.feed(ret,s.object,json);
+    if(first)WLOG_I("Native compat: first Feed es=%u returned",packet.es);
     char* reply=nullptr;std::memcpy(&reply,ret,sizeof reply);
     auto result=Feed::Error;
     if(reply){
         if(std::strstr(reply,"BufferFull"))result=Feed::Full;
         else if(std::strstr(reply,"Ok"))result=Feed::Accepted;
         else WLOG_E("Native playback feed refused es=%u",packet.es);
-        api.string_dtor(ret);
     }
+    if(reply)api.string_dtor(ret);
+    if(first)WLOG_I("Native compat: first Feed es=%u reply destroyed",packet.es);
     return result;
 }
 bool healthy(const Session& s){return !s.cancel&&!s.failed;}
@@ -167,10 +171,12 @@ void playback(Session& s,const Api& api){
     media::PacketDemux demux;
     demux.set_audio_preference(s.audio_language,s.audio_track_id);demux.set_allow_missing_preferred_audio(s.initial_audio_hint);demux.set_audio_boost(s.audio_boost);demux.set_allow_audio_downmix(s.allow_audio_downmix);demux.set_force_pcm(s.force_pcm);
     const auto cancelled=[&]{return !healthy(s);};
+    WLOG_I("Native compat: demux open begin");
     if(s.source.hls)WLOG_I("Native playback opening MPEG-TS HLS (complete segments)");
     if(!(s.source.hls?demux.open_hls(s.source.url,cancelled):demux.open_http(s.source.url,cancelled))){if(!s.cancel)fail(s,demux.error().c_str());return;}
     // Credentials are only retained by the active demux transport. Never log the URL.
     std::string{}.swap(s.source.url);
+    WLOG_I("Native compat: demux open returned");
     const auto info=demux.info();
     s.native_candidate=s.allow_audio_downmix&&!s.force_pcm&&!info.audio_codec.empty()&&info.audio_codec!="PCM";
     if(info.width<=0||info.height<=0||info.width>3840||info.height>2160){fail(s,"unsupported video dimensions");return;}
@@ -185,31 +191,40 @@ void playback(Session& s,const Api& api){
     if(obj==MAP_FAILED){fail(s,"cannot reserve native object");return;}
     s.object=obj;
     {auto& r=registry();std::lock_guard lock(r.lock);r.slots.emplace(obj,&s);}
-    s.constructed=true;api.ctor(obj,nullptr);api.foreground(obj);
+    s.constructed=true;WLOG_I("Native compat: constructor begin");api.ctor(obj,nullptr);
+    WLOG_I("Native compat: constructor returned; notifyForeground begin");api.foreground(obj);
+    WLOG_I("Native compat: notifyForeground returned");
     {std::lock_guard lock(s.gate);s.evidence_armed=true;}
     const auto load_payload=payload(s.window,info);
     if(!util::parse_json(load_payload)){fail(s,"invalid native Load payload");return;}
-    if(!(api.load(obj,load_payload.c_str(),callback,&s)&255)){s.retry_audio=s.native_candidate.load();fail(s,("TV decoder Load refused (video "+info.video_codec+", audio "+info.audio_codec+" / "+info.source_audio_codec+")").c_str());return;}
+    WLOG_I("Native compat: Load begin");
+    const int load_result=api.load(obj,load_payload.c_str(),callback,&s)&255;
+    WLOG_I("Native compat: Load returned=%d",load_result);
+    if(!load_result){s.retry_audio=s.native_candidate.load();fail(s,("TV decoder Load refused (video "+info.video_codec+", audio "+info.audio_codec+" / "+info.source_audio_codec+")").c_str());return;}
     auto deadline=Clock::now()+15s;
     while(healthy(s)&&Clock::now()<deadline&&!s.loaded&&!(api.loaded(obj)&255))std::this_thread::sleep_for(20ms);
     if(!healthy(s))return;
     if(!s.loaded&&!(api.loaded(obj)&255)){s.retry_audio=s.native_candidate.load();fail(s,("TV decoder Load timed out (video "+info.video_codec+", audio "+info.audio_codec+" / "+info.source_audio_codec+")").c_str());return;}
+    WLOG_I("Native compat: Load completed");
     s.placement_request=true;
     deadline=Clock::now()+3s;
     while(healthy(s)&&!s.placed&&!s.placement_failed&&Clock::now()<deadline)std::this_thread::sleep_for(10ms);
     if(!healthy(s))return;
     if(!s.placed){fail(s,"video plane placement failed");return;}
     bool playing=true,muted=false;
-    if(api.volume)api.volume(obj,"{\"volume\":100}");
+    if(api.volume){WLOG_I("Native compat: setVolume begin");api.volume(obj,"{\"volume\":100}");WLOG_I("Native compat: setVolume returned");}
     auto set_muted=[&](bool value){if(value==muted)return;if(api.volume)api.volume(obj,value?"{\"volume\":0}":"{\"volume\":100}");muted=value;};
     if(!s.want_play)set_muted(true);
-    if(!(api.play(obj)&255)){fail(s,"initial Play refused");return;}
+    WLOG_I("Native compat: initial Play begin");
+    const int play_result=api.play(obj)&255;
+    WLOG_I("Native compat: initial Play returned=%d",play_result);
+    if(!play_result){fail(s,"initial Play refused");return;}
     media::EncodedPacket packet;
     bool pending=false,at_end=false,eos_sent=false,landing=false;
     uint64_t active_seek=0;
     int64_t target=0;
     unsigned seek_frames=0,last_frames=s.frames.load();
-    bool seek_video=false;
+    bool seek_video=false, presentation_logged=false;
     auto last_progress=Clock::now(),seek_deadline=last_progress+10s,eos_deadline=last_progress;
     while(healthy(s)){
         uint64_t generation;int64_t requested;
@@ -234,6 +249,7 @@ void playback(Session& s,const Api& api){
             WLOG_I("Native playback seek landed=%lldms",static_cast<long long>(at));
         }
         if(landing&&now>seek_deadline){fail(s,"seek presentation timeout");break;}
+        if(s.first_frame&&!presentation_logged){presentation_logged=true;WLOG_I("Native compat: first presentation confirmed");}
         const bool preroll=!s.first_frame||landing||generation!=active_seek;
         const bool should_play=s.want_play||preroll;
         if(should_play!=playing){
@@ -341,7 +357,10 @@ struct StarfishEngine::Impl {
     }
     void place_if_needed(){
         if(!s||!s->placement_request||s->placed||s->placement_failed||s->done)return;
-        if(place_video(viewport))s->placed=true;else s->placement_failed=true;
+        WLOG_I("Native compat: post-load window placement begin");
+        const bool ok=place_video(viewport);
+        WLOG_I("Native compat: post-load window placement returned=%d",ok);
+        if(ok)s->placed=true;else s->placement_failed=true;
     }
     void finish(){
         if(!s)return;
@@ -353,7 +372,7 @@ struct StarfishEngine::Impl {
         else s.reset();
     }
 };
-StarfishEngine::StarfishEngine():p_(std::make_unique<Impl>()){WLOG_I("Native playback experimental Direct Play available=%d",available());}
+StarfishEngine::StarfishEngine():p_(std::make_unique<Impl>()){WLOG_I("Native compat: native playback available=%d",available());}
 StarfishEngine::~StarfishEngine(){stop();}
 bool StarfishEngine::available()const{return p_->ready&&!p_->poisoned&&!lifecycle_blocked;}
 bool StarfishEngine::hardware_video_plane()const{return p_->s&&p_->s->placed&&!p_->s->done;}
@@ -370,9 +389,13 @@ bool StarfishEngine::load(const webzy::PlaybackSource& src){
     if(src.url.rfind("http://",0)!=0&&src.url.rfind("https://",0)!=0)return false;
     auto s=std::make_unique<Session>();s->source=src;s->initial_audio_hint=hint;s->audio_language=p_->audio_language;s->audio_track_id=track;s->allow_audio_downmix=p_->allow_audio_downmix;s->audio_boost=p_->allow_audio_downmix?media::native_audio_gain(p_->audio_boost):100;s->force_pcm=p_->allow_audio_downmix&&(force||s->audio_boost>100);s->subtitles_on=subtitle<0?p_->subtitles_on:subtitle>0;s->subtitle_id=std::max(0,subtitle);s->subtitle_language=p_->subtitle_language;s->duration_ms=src.duration_hint_ms;
     if(src.start_ms>0){s->seek_target=src.start_ms;s->seek_generation=1;s->seeking=true;}
-    const char* id=p_->api.create(0);if(!id||!*id)return false;s->window=id;
-    Rect src_rect{0,0,1920,1080},dst=p_->viewport;
-    if(!p_->api.place(s->window.c_str(),&src_rect,&dst)){p_->api.destroy(s->window.c_str());return false;}
+    WLOG_I("Native compat: create exported window begin");
+    const char* id=p_->api.create(0);
+    WLOG_I("Native compat: create exported window returned=%d",id&&*id);
+    if(!id||!*id)return false;
+    s->window=id;
+    // Bind the window ID in Load first. Do not position a video plane whose
+    // media pipeline has not completed Load yet. Owner thread places it below.
     p_->active_source=src;
     p_->s=std::move(s);
     try{p_->worker=std::thread(run,p_->s.get(),p_->api);}catch(...){p_->finish();return false;}

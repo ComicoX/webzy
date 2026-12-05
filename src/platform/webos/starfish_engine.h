@@ -3,7 +3,7 @@
 #include "playback/playback_engine.h"
 #include <memory>
 namespace platform::webos {
-// Experimental progressive Direct Play engine for the verified webOS 25 BUFFERSTREAM ABI.
+// Native BUFFERSTREAM engine; firmware capability resolution at runtime.
 // UI methods are main-thread only; a single worker serializes all player and demux calls.
 class StarfishEngine final : public webzy::IPlaybackEngine {
 public:

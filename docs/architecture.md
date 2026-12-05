@@ -62,7 +62,7 @@ VOD and Live TV report state changes and send a two-second timeline heartbeat. A
 
 Track selection uses verified Plex stream IDs. Direct Play metadata refreshes report track changes without starting a transcoder. Intro, credit and commercial skips use server markers, not estimated timestamps. Standalone queues and autoplay are independent of room playback.
 
-The native Starfish backend uses asynchronous demuxing and bounded feed queues. Do not reuse firmware state until teardown is confirmed. See [features and limitations](features.md) for codec and subtitle restrictions.
+The native Starfish backend uses asynchronous demuxing and bounded feed queues. Keep compatibility at the platform boundary: one ARMv7 IPK, no TV-model branches or guessed firmware offsets. `starfish_abi.h` selects the observed modern or legacy Feed return ABI with its matching destructor. Exported-window placement follows successful pipeline Load and stays on the UI owner thread; the worker waits for the placement result. Missing required interfaces are rejected. Do not reuse firmware state until teardown is confirmed. See [features and limitations](features.md) for codec and subtitle restrictions.
 
 ## Updates
 

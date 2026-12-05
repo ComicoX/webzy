@@ -101,9 +101,9 @@ For Wine, an isolated prefix is useful: `WINEPREFIX="$HOME/.wine-webzy" wine bui
 
 Local development staging includes `webzy-updater.exe` and a portable-bundle marker. The helper is independently linked and must have no third-party DLL imports. Keep Webzy in a dedicated writable folder, separate from user data and unrelated files; do not run it elevated. Settings → App information uses the shared update UI when launched from the complete bundle. Windows checks do not offer a release unless the required Windows ZIP and versioned manifest are both present. The native Windows updater requires libarchive (already used transitively by many multimedia SDKs); if CMake reports missing headers/import libraries, run the Windows build script with `deps` once. See [releases](releases.md) for controlled candidate packaging and rollback details. Public redistribution remains gated on actual native acceptance and corresponding-source/license review.
 
-## LG webOS 25 (ARMv7)
+## LG webOS (ARMv7)
 
-You need a compatible rooted TV with SSH access and a Linux build host. The scripts do not root the TV.
+You need a compatible rooted TV with SSH access and a Linux build host. The scripts do not root the TV. Use the same ARMv7 IPK on compatible 32-bit userspace TVs, including models with 64-bit kernels. Native playback selects supported firmware symbols at runtime; compatibility outside the verified webOS 25 baseline requires device acceptance.
 
 ```sh
 ./scripts/setup-ndk.sh
@@ -137,7 +137,7 @@ For a published release, verify `webzy-VERSION-webos-arm.ipk` against its SHA256
 | `run` | Build and launch | Launch installed app |
 | `conformance` | Host regression suite | Same host regression suite |
 
-TV commands: `package`, `check` (dependencies), `logs` (application log), `uninstall`, `info`. See [testing](testing.md) for diagnostic modes.
+TV commands: `package`, `check` (dependencies), `logs` (application log), `uninstall`, `info`, `compatibility` (read-only firmware and playback milestones). See [testing](testing.md) for diagnostic modes.
 
 ## Build options
 
