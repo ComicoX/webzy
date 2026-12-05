@@ -84,12 +84,12 @@ case "$1" in
   # A single foreground SSH invocation owns the session. The helper exits on
   # Back, successful tile activation, Ctrl-C or a ten-minute hard limit.
   echo "Connecting to TV for manual Webzy Bar test (Back or Ctrl-C stops it)..."
-  exec timeout --foreground --kill-after=10s 630s ssh -tt "${SSH_OPTS[@]}" "$host" "test -d '$BAR_APPDIR' && test ! -L '$HELPER' && test \"\$(stat -c %u:%a '$HELPER')\" = 0:700 && test -f '$HELPER/server.js' || { echo 'Webzy Bar/helper missing or unsafe; run launcher-install.' >&2; exit 1; }; exec /usr/bin/node '$HELPER/server.js'"
+  exec timeout --foreground --preserve-status --kill-after=10s 630s ssh -tt "${SSH_OPTS[@]}" "$host" "test -d '$BAR_APPDIR' && test ! -L '$HELPER' && test \"\$(stat -c %u:%a '$HELPER')\" = 0:700 && test -f '$HELPER/server.js' || { echo 'Webzy Bar/helper missing or unsafe; run launcher-install.' >&2; exit 1; }; exec /usr/bin/node '$HELPER/server.js'"
   ;;
  home)
   # Temporary Home remap uses the existing Glasshouse JS filter, never changes its files.
   echo "Connecting to TV for Home-key test; wait for routing acknowledgement (Ctrl-C stops it)..."
-  exec timeout --foreground --kill-after=10s 1830s ssh -tt "${SSH_OPTS[@]}" "$host" "test -d '$BAR_APPDIR' && test ! -L '$HELPER' && test \"\$(stat -c %u:%a '$HELPER')\" = 0:700 && test -f '$HELPER/server.js' || { echo 'Webzy Bar/helper missing or unsafe; run launcher-install.' >&2; exit 1; }; exec /usr/bin/node '$HELPER/server.js' --home"
+  exec timeout --foreground --preserve-status --kill-after=10s 1830s ssh -tt "${SSH_OPTS[@]}" "$host" "test -d '$BAR_APPDIR' && test ! -L '$HELPER' && test \"\$(stat -c %u:%a '$HELPER')\" = 0:700 && test -f '$HELPER/server.js' || { echo 'Webzy Bar/helper missing or unsafe; run launcher-install.' >&2; exit 1; }; exec /usr/bin/node '$HELPER/server.js' --home"
   ;;
  enable|disable|pause|activate-local|service-status)
   action="$1"; [[ "$action" != service-status ]] || action=status

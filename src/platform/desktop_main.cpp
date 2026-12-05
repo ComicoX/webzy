@@ -17,7 +17,9 @@
 #include <filesystem>
 #include <fstream>
 #include "platform/portable.h"
+#ifdef WEBZY_WEBOS
 #include "platform/webos_input.h"
+#endif
 #include "platform/desktop_instance.h"
 #ifdef WEBZY_WINDOWS_UPDATER
 #include "platform/windows_update.h"

@@ -81,7 +81,7 @@ case "${1:-all}" in
     timeout 25s ssh "${SSH_OPTS[@]}" "root@$(tv_host)" 'echo "=== Firmware ==="; uname -m; nyx-cmd OSInfo query webos_release webos_build_id webos_name 2>/dev/null || true; if test -r /usr/lib/os-release; then grep -E "^(NAME|VERSION|VERSION_ID)=" /usr/lib/os-release; elif test -r /etc/os-release; then grep -E "^(NAME|VERSION|VERSION_ID)=" /etc/os-release; fi; echo "=== Native libraries ==="; for f in /usr/lib/libplayerAPIs.so* /usr/lib/libAcbAPI.so* /usr/lib/libSDL2* /usr/lib/libNDL_media.so*; do test ! -e "$f" || ls -ld "$f"; done; echo "=== Playback milestones (latest / previous app log) ==="; for f in /tmp/dev.webzy.app/webzy.log /tmp/dev.webzy.app/webzy.log.1; do if test -r "$f" && test ! -L "$f"; then echo "$f"; grep -E "Native compat:|Native playback source |Native playback pipeline error=|Native lifecycle (destroyed|unload=)" "$f" | tail -n 100; fi; done; echo "=== Kernel crash messages (if available) ==="; dmesg 2>/dev/null | grep -Ei "webzy.*(segfault|fault|trap|killed process)|(segfault|fault|trap|killed process).*webzy" | tail -n 15; true' ;;
   package) build; ipk ;;
   build) build ;;
-  conformance) "$ROOT/scripts/dev-desktop.sh" conformance ;;
+  conformance) "$ROOT/scripts/test-webos-tooling.sh" ;;
   install|deploy) install ;;
   launcher) install launcher; "$0" launcher-install ;;
   launcher-package|launcher-bootstrap|launcher-run|launcher-home|launcher-home-restore|launcher-enable|launcher-disable|launcher-live-disable|launcher-service-status|launcher-artwork-status|launcher-install|launcher-status|launcher-remove|input-register|input-remove)

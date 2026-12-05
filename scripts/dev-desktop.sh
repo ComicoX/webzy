@@ -13,7 +13,6 @@
 # Env: WEBZY_FULLSCREEN=1, WEBZY_RUN_SECS=10 (auto-exit), WEBZY_JOBS=4
 #      WEBZY_PARTY_RELAY=wss://your-relay/v1/ws (optional custom relay)
 #      WEBZY_SANITIZER=none|address|thread (separate build directories)
-#      WEBZY_TEST_WINDOWS_TOOLING=OFF / WEBZY_TEST_WEBOS_TOOLING=OFF for Linux-only CI (local defaults ON)
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 mode="${1:-all}"
@@ -44,11 +43,11 @@ esac
 configure_ccache
 cmake -S "$ROOT" -B "$B" "${CMAKE_CACHE_ARGS[@]}" -DCMAKE_BUILD_TYPE=Debug -DWEBZY_OFFICIAL_RELEASE=OFF -DWEBZY_BUILD_TESTS=ON \
   -DWEBZY_SANITIZE="$asan" -DWEBZY_TSAN="$tsan" -DWEBZY_STRICT_PARTY_TRACES=ON \
-  -DWEBZY_TEST_WINDOWS_TOOLING="${WEBZY_TEST_WINDOWS_TOOLING:-ON}" -DWEBZY_TEST_WEBOS_TOOLING="${WEBZY_TEST_WEBOS_TOOLING:-ON}"
+  -DWEBZY_WEBOS_HOST_TESTS=OFF
 jobs="$(build_jobs)"
 case "$mode" in
   core|conformance)
-    cmake --build "$B" -j"$jobs" --target webzy_tests webzy_party_traces webzy_native_engine_tests
+    cmake --build "$B" -j"$jobs" --target webzy_tests webzy_party_traces
     if [ "$mode" = conformance ]; then
       ctest --test-dir "$B" -V
     else
@@ -75,7 +74,7 @@ case "$mode" in
     echo "Relay diagnostic: $B/webzy_wscheck"
     exit 0;;
 esac
-cmake --build "$B" -j"$jobs" --target webzy webzy_tests webzy_party_traces webzy_native_engine_tests
+cmake --build "$B" -j"$jobs" --target webzy webzy_tests webzy_party_traces
 [ -x "$B/webzy" ] || die "the app was not built (see the CMake warning above for missing packages)"
 if [ "$mode" = build ]; then exit 0; fi
 if [ "$mode" = install ]; then "$ROOT/scripts/install-desktop-launcher.sh"; exit 0; fi

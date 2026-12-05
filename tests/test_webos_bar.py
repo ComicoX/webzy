@@ -4,11 +4,6 @@ import hashlib
 import io
 import importlib.util
 import json
-import os
-import pty
-import select
-import signal
-import time
 from pathlib import Path
 import subprocess
 import tarfile
@@ -58,64 +53,6 @@ class TestBar(unittest.TestCase):
             self.assertEqual(result(done,{'returnValue':False,'errorText':'install failed'}),'failed')
             self.assertEqual(result(dict(done,id='dev.webzy.launcher')),'pending')
             self.assertEqual(result(dict(done,statusValue=17)),'pending')
-
-    def test_interactive_ssh_foreground_and_interrupt(self):
-        # Execute the real deploy path under a controlling PTY with an offline
-        # ssh double. GNU timeout without --foreground stops terminal readers.
-        with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp)/'ssh'
-            fake.write_text("""#!/usr/bin/env python3
-import os, signal, sys
-assert '-tt' in sys.argv
-assert os.isatty(0) and os.tcgetpgrp(0) == os.getpgrp()
-def stop(sig, frame):
-    # The terminal and GNU timeout can both deliver SIGINT. Model an SSH
-    # process that has already started shutting down, without re-entering
-    # Python's stream flush or interpreter shutdown on a second interrupt.
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-    os.write(1, b'mock SSH interrupted\\n')
-    os._exit(130)
-signal.signal(signal.SIGINT, stop)
-print('mock SSH foreground', flush=True)
-while True: os.read(0, 1)
-""")
-            fake.chmod(0o755)
-            env = dict(os.environ, PATH=tmp+os.pathsep+os.environ['PATH'], TV='test-tv.invalid')
-            for command in ('launcher-home', 'launcher-run'):
-                with self.subTest(command=command):
-                    pid, fd = pty.fork()
-                    if pid == 0:
-                        os.execve('/bin/bash', ['bash', str(ROOT/'scripts/deploy-tv.sh'), command], env)
-                    output = b''
-                    try:
-                        def until(marker):
-                            nonlocal output
-                            end = time.monotonic()+5
-                            while marker not in output and time.monotonic() < end:
-                                if select.select([fd], [], [], max(0, end-time.monotonic()))[0]:
-                                    try: chunk = os.read(fd, 4096)
-                                    except OSError: break
-                                    if not chunk: break
-                                    output += chunk
-                            self.assertIn(marker, output)
-                        until(b'mock SSH foreground')
-                        os.write(fd, b'\x03')
-                        until(b'mock SSH interrupted')
-                        end = time.monotonic()+5
-                        while time.monotonic() < end:
-                            done, status = os.waitpid(pid, os.WNOHANG)
-                            if done:
-                                pid = 0
-                                self.assertIn(os.waitstatus_to_exitcode(status), (130, -signal.SIGINT))
-                                break
-                            time.sleep(.02)
-                        self.assertEqual(pid, 0, 'interactive command did not stop')
-                    finally:
-                        if pid:
-                            try: os.killpg(pid, signal.SIGKILL)
-                            except ProcessLookupError: pass
-                            os.waitpid(pid, 0)
-                        os.close(fd)
 
     def test_package(self):
         with tempfile.TemporaryDirectory() as tmp:

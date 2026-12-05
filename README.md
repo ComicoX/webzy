@@ -37,7 +37,7 @@ The 1.0.6 development build supports signing in to Plex, Emby or both, with unif
 
 Open [GitHub Releases](https://github.com/ComicoX/webzy/releases) and select a stable release with the assets for your platform. A source ZIP alone is not installable by the updater.
 
-- **Linux x86-64:** download `webzy-VERSION-linux-x86_64` and `webzy-VERSION-SHA256SUMS.txt`, verify the checksum, and follow the [binary installation instructions](docs/building.md#installing-a-published-linux-binary). The release build uses Ubuntu 24.04 system libraries; it is not a standalone AppImage.
+- **Linux x86-64:** download `webzy-linux-x86_64` and `webzy-VERSION-SHA256SUMS.txt`, verify the checksum, and follow the [binary installation instructions](docs/building.md#installing-a-published-linux-binary). The release build uses Ubuntu 24.04 system libraries; it is not a standalone AppImage.
 - **Windows x86-64:** download `webzy-VERSION-windows-x86_64.zip`, verify its SHA-256 using the release checksum list, and extract every file into a dedicated writable folder. Run `webzy.exe` from that folder; keep the adjacent DLLs, updater and certificate bundle.
 - **LG webOS:** download `webzy-VERSION-webos-arm.ipk`, verify the checksum and install it using your compatible TV’s trusted IPK installer. Installation and self-update require appropriate developer installer permissions. See [building and deployment](docs/building.md#lg-webos-25-armv7).
 

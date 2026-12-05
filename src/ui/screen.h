@@ -102,9 +102,13 @@ struct AppContext {
     bool has_updater() const { return !update_repository.empty() || bool(install_update); }
     std::function<util::Result<bool>(const app::UpdatePackage&)> install_update;
     std::optional<app::UpdateRelease> update_release;
+#ifdef WEBZY_TV_LAUNCHER
     int launcher_pid=0;
     bool live_service_enabled=false; // opt-in installation marker, TV only
     bool launcher_bridge=false; // webOS only; private local file protocol
+#else
+    static constexpr bool launcher_bridge=false;
+#endif
     bool update_check_started=false,update_install_submitted=false;
     bool startup_update_prompt=false, update_prompt_handled=false, restart_after_update=false;
     // Plex-specific operations retain their typed handle. Common catalog callers

@@ -4,8 +4,10 @@
 #include <cctype>
 
 #include "screens/screens.h"
+#ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_management.h"
 #include "app/launcher_bridge.h"
+#endif
 #include "ui/widgets.h"
 #include "owp/relay_list.h"
 
@@ -74,7 +76,9 @@ void SettingsScreen::reconnect(){
 void SettingsScreen::change(int dir) {
     const auto visible=group_rows();if(std::find(visible.begin(),visible.end(),row_)==visible.end())return;
     auto& st = ctx_.settings;
+#ifdef WEBZY_TV_LAUNCHER
     if(row_==launcher_row()){if(ctx_.launcher_bridge&&ctx_.settings_admin())ctx_.nav.push(std::make_unique<LauncherSettingsScreen>(ctx_));return;}
+#endif
     if(row_==reset_row()){if(ctx_.settings_admin()&&!ctx_.update_install_submitted)reset_choice_=0;return;}
     if(row_==live_quality_row()){language_choice_=st.live_quality+1;return;}
     if(row_==ask_profile_row()){st.ask_profile_at_launch=!st.ask_profile_at_launch;ctx_.save_settings();return;}
@@ -418,7 +422,9 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Live TV quality",st.live_quality<0?"Use default":app::quality_options()[st.live_quality].label,"Preferred quality for Live TV only. Use default follows Video quality."});
     rows.push_back({"Ask profile at launch",st.ask_profile_at_launch?"On":"Off","Show the profile picker whenever Webzy starts."});
     rows.push_back({"Reset app","",""});
+#ifdef WEBZY_TV_LAUNCHER
     rows.push_back({"Webzy Launcher","Manage","Install, enable, disable or update the optional television launcher."});
+#endif
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account","App information"};
     const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profiles, connections and watch history","Version, updates, storage and reset"};
     const auto visible_groups=available_groups();
@@ -678,6 +684,7 @@ void WatchHistoryScreen::draw(IRenderer& r){
     else if(!more_&&n&&scroll_+history_height>=content_height_)r.draw_text("End of history",kScreenW-kMargin,183,25,theme::kTextDim,Align::Right);
 }
 
+#ifdef WEBZY_TV_LAUNCHER
 void LauncherSettingsScreen::update(int dt){
     elapsed_+=std::max(0,dt);if(elapsed_<500)return;elapsed_=0;
     status_=app::launcher_management_status(ctx_.storage,ctx_.now_epoch());
@@ -762,4 +769,5 @@ void LauncherSettingsScreen::draw(ui::IRenderer& r){
     if(!confirm_&&!st.installed.empty()){Rect b{1120,790,640,76};draw_button(r,b,live_on()?"Disable Live TV replacement":"Enable Live TV replacement",focus_==2);add_hit(b,2);}
 }
 
+#endif
 }  // namespace screens

@@ -5,7 +5,9 @@
 #include <vector>
 
 #include "ui/screen.h"
+#ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_bridge.h"
+#endif
 
 namespace app {
 
@@ -38,12 +40,14 @@ private:
     void intercept_quit();
     bool exit_key(ui::Key k);
     bool exit_confirm_=false,exit_yes_=false;
+#ifdef WEBZY_TV_LAUNCHER
     void poll_launcher();
     void publish_launcher_status();
     std::optional<LauncherCommand> launcher_pending_;
     std::string launcher_last_id_,launcher_last_result_,launcher_status_;
     int launcher_poll_ms_=0;
     bool live_service_pending_=false;
+#endif
     ui::ImageCache images_;
     ui::AppContext ctx_;
     std::vector<std::unique_ptr<ui::Screen>> stack_;

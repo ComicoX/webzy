@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import shutil
 import sys
 import zipfile
 from windows_release import validate_zip
@@ -25,7 +24,8 @@ def generate(directory, version, *, require_windows=False):
     if not re.fullmatch(r'(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}', version):
         raise ValueError('Invalid stable version')
     tv = directory / f'webzy-{version}-webos-arm.ipk'
-    linux = directory / f'webzy-{version}-linux-x86_64'
+    # Use the basename accepted by both current and older Linux updaters.
+    linux = directory / 'webzy-linux-x86_64'
     for path in (tv, linux):
         if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= MAX_PACKAGE:
             raise ValueError(f'Missing, invalid or oversized update asset: {path}')
@@ -36,13 +36,11 @@ def generate(directory, version, *, require_windows=False):
         header = stream.read(20)
         if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00':
             raise ValueError('Linux asset is not an x86-64 ELF')
-    # Already shipped desktop clients only accept the old executable basename.
-    legacy_linux = directory / 'webzy-linux-x86_64'
     manifests = {
         f'{APP}-{version}.manifest.json': dict(id=APP, version=version, ipkUrl=tv.name, ipkHash={'sha256': digest(tv)}),
         f'{APP}-{version}.linux-x86_64.manifest.json': dict(id=APP, version=version, platform='linux-x86_64', file=linux.name, sha256=digest(linux)),
         f'{APP}.manifest.json': dict(id=APP, version=version, ipkUrl=tv.name, ipkHash={'sha256': digest(tv)}),
-        f'{APP}.linux-x86_64.manifest.json': dict(id=APP, version=version, platform='linux-x86_64', file=legacy_linux.name, sha256=digest(linux)),
+        f'{APP}.linux-x86_64.manifest.json': dict(id=APP, version=version, platform='linux-x86_64', file=linux.name, sha256=digest(linux)),
     }
     # Tagged publication requires Windows as well. Local candidate generation
     # can still validate a Linux/TV-only directory.
@@ -60,7 +58,6 @@ def generate(directory, version, *, require_windows=False):
         raise ValueError("Missing required Windows ZIP")
     elif (directory / f'{APP}-{version}.windows-x86_64.manifest.json').exists():
         raise ValueError('Windows manifest present without its ZIP')
-    shutil.copy2(linux, legacy_linux)
     for name, manifest in manifests.items():
         (directory / name).write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     assets = sorted(p for p in directory.iterdir() if p.is_file() and not p.is_symlink() and p.name != f'webzy-{version}-SHA256SUMS.txt')

@@ -69,3 +69,7 @@ The native Starfish backend uses asynchronous demuxing and bounded feed queues. 
 `src/app/update.*` validates versions and release manifests. `src/screens/update.cpp` handles confirmation and status. Platform adapters verify the binary checksum, install and request relaunch. The tag workflow generates release assets using `tools/make-release-assets.py`.
 
 See [releases](releases.md), [testing](testing.md) and [dependency licensing](dependency-licensing.md).
+
+### Platform build boundaries
+
+Launcher integration, private media snapshot publishing, launcher Settings and firmware input decoding are compiled only for the webOS target or its explicit host-test configuration. Shared Plex/Emby browsing, Live TV playback and Watch Together remain in the common core. Linux and Windows applications use their own platform targets. TV host regression targets live in `build/webos-host-tests`, never in the desktop build.

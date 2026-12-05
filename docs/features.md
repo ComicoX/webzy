@@ -61,7 +61,7 @@ Watch Together supports Plex, Emby and mixed-provider rooms using the same relay
 
 ## Video and audio
 
-Linux uses libmpv, with hardware decoding and software fallback. webOS uses Starfish; H.264, HEVC, VP9 and AV1 have been exercised on compatible webOS 25 hardware. Native HLS is limited to the supported MPEG-TS playlist path. Full HDR/Dolby Vision, codec and multichannel compatibility is not guaranteed. A failed native teardown may require restarting Webzy. The same ARMv7 build probes the Starfish Feed string ABI and required exported-window functions at runtime. Unsupported interfaces fail capability checks rather than guessing offsets. Older video-plane APIs are not implemented. The C3/webOS 26 playback crash is under investigation; the compatibility changes are not a confirmed fix. Launcher compatibility is separate and depends on Glasshouse and firmware support.
+Linux uses libmpv, with hardware decoding and software fallback. webOS uses Starfish; H.264, HEVC, VP9 and AV1 have been exercised on compatible webOS 25 hardware. Native HLS is limited to the supported MPEG-TS playlist path. Full HDR/Dolby Vision, codec and multichannel compatibility is not guaranteed. A failed native teardown may require restarting Webzy. The same ARMv7 build probes the Starfish Feed string ABI and required exported-window functions at runtime. Unsupported interfaces fail capability checks rather than guessing offsets. Older video-plane APIs are not implemented. Launcher compatibility is separate and depends on Glasshouse and firmware support.
 
 ### Audio routing and gain
 

@@ -5,13 +5,13 @@
 Download the Linux executable and SHA256SUMS file from the same [release](https://github.com/ComicoX/webzy/releases). In the download directory:
 
 ```sh
-VERSION=1.0.5 # replace with the downloaded version
-grep -F "  webzy-${VERSION}-linux-x86_64" "webzy-${VERSION}-SHA256SUMS.txt" | sha256sum -c - &&
-  install -D -m 755 "webzy-${VERSION}-linux-x86_64" "$HOME/.local/bin/webzy" &&
+VERSION=1.0.8 # replace with the downloaded version
+grep -F "  webzy-linux-x86_64" "webzy-${VERSION}-SHA256SUMS.txt" | sha256sum -c - &&
+  install -D -m 755 "webzy-linux-x86_64" "$HOME/.local/bin/webzy" &&
   "$HOME/.local/bin/webzy"
 ```
 
-Release binaries use Ubuntu 24.04 system libraries. See the release's `webzy-VERSION-linux-runtime-dependencies.txt` for dependencies. Do not run Webzy as root. The executable can [update itself](releases.md#linux) if its location and permissions allow it.
+Release binaries use Ubuntu 24.04 system libraries. Use `ldd webzy-linux-x86_64` to check the installed runtime dependencies. The release CI retains its dependency report in the Linux job artifact. Do not run Webzy as root. The executable can [update itself](releases.md#linux) if its location and permissions allow it.
 
 ## Compiler warning policy
 
@@ -114,7 +114,7 @@ Replace the address with your TV's LAN IP. You can also save it in `~/.config/we
 
 The default deploy command builds, installs and runs headless checks without launching the app. Launch with `./scripts/deploy-tv.sh run`.
 
-For the optional Webzy Launcher, use `TV=<tv-ip> ./scripts/deploy-tv.sh launcher` with Glasshouse Bar selected. This builds and installs native Webzy, installs the overlay and private helper, automatically enables the persistent Home service and installs the launcher manager. Fresh installs are bar-only; enable Live TV replacement separately in Settings; enabling checks Plex DVR setup and displays an error if unavailable. `launcher-bootstrap` installs only the trusted manager, allowing release-managed installation in Settings without enabling the launcher. `launcher-install` updates/enables the extension without a native rebuild; `launcher-disable`, `launcher-enable`, `launcher-live-disable` (replacement only), `launcher-service-status`, `launcher-artwork-status` and `launcher-remove` manage or diagnose it. TV Node and the Homebrew startup-hook facility are required for persistent routing. Aggregate local conformance requires Node.js and Python 3 for the webOS tooling fixtures. See [Webzy Launcher](webzy-launcher.md).
+For the optional Webzy Launcher, use `TV=<tv-ip> ./scripts/deploy-tv.sh launcher` with Glasshouse Bar selected. This builds and installs native Webzy, installs the overlay and private helper, automatically enables the persistent Home service and installs the launcher manager. Fresh installs are bar-only; enable Live TV replacement separately in Settings; enabling checks Plex DVR setup and displays an error if unavailable. `launcher-bootstrap` installs only the trusted manager, allowing release-managed installation in Settings without enabling the launcher. `launcher-install` updates/enables the extension without a native rebuild; `launcher-disable`, `launcher-enable`, `launcher-live-disable` (replacement only), `launcher-service-status`, `launcher-artwork-status` and `launcher-remove` manage or diagnose it. TV Node and the Homebrew startup-hook facility are required for persistent routing. Only the webOS host conformance command (`./scripts/deploy-tv.sh conformance`) requires Node.js for the launcher tooling fixtures. See [Webzy Launcher](webzy-launcher.md).
 
 To build an IPK without connecting to a TV:
 
@@ -135,7 +135,7 @@ For a published release, verify `webzy-VERSION-webos-arm.ipk` against its SHA256
 | `test` | Build graphical app and run tests | Repeat installed headless checks |
 | `install` | Build and install launcher | Build, install and verify |
 | `run` | Build and launch | Launch installed app |
-| `conformance` | Host regression suite | Same host regression suite |
+| `conformance` | Linux/shared regression suite | Separate webOS host regression suite (no TV connection) |
 
 TV commands: `package`, `check` (dependencies), `logs` (application log), `uninstall`, `info`, `compatibility` (read-only firmware and playback milestones). See [testing](testing.md) for diagnostic modes.
 

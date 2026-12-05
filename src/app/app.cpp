@@ -1,6 +1,8 @@
 #include "app/app.h"
+#ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_bridge.h"
 #include "app/launcher_management.h"
+#endif
 
 #include <typeinfo>
 #include <algorithm>
@@ -34,9 +36,14 @@ App::App(util::Executor& exec, net::IHttpClient& http, ui::IRenderer& renderer, 
     ctx_.activate_profile_settings();
 }
 
-App::~App(){if(ctx_.launcher_bridge)ctx_.storage.remove("glasshouse-status.json");}
+App::~App(){
+#ifdef WEBZY_TV_LAUNCHER
+    if(ctx_.launcher_bridge)ctx_.storage.remove("glasshouse-status.json");
+#endif
+}
 
 void App::start() {
+#ifdef WEBZY_TV_LAUNCHER
     if(ctx_.launcher_bridge)ctx_.live_service_enabled=launcher_mode(ctx_.storage,ctx_.live_service_enabled);
     live_service_pending_=ctx_.launcher_bridge&&ctx_.live_service_enabled;
     // A cold full-app tile is an explicit opt-out from automatic television mode.
@@ -49,12 +56,17 @@ void App::start() {
             }else launcher_pending_=std::move(cmd);
         }
     }
+#endif
     const int setup=ctx_.settings.profile_setup_mode;
     if((setup==1||setup==3)&&!ctx_.auth.token.empty()){ctx_.nav.reset(std::make_unique<screens::ProfileMatchScreen>(ctx_,true,setup==3));apply_nav();return;}
     if(setup==2&&ctx_.auth.token.empty()&&!ctx_.emby_profiles.entries.empty()){ctx_.refresh_emby_selection();ctx_.nav.reset(std::make_unique<screens::ProfileMatchScreen>(ctx_,true,true));apply_nav();return;}
+#ifdef WEBZY_TV_LAUNCHER
     // A dedicated television cold launch reuses the already authorized Plex profile.
     // First-time setup, hidden profiles and missing credentials still require selection.
     const bool resume_live=live_service_pending_&&(launcher_live_configured(ctx_.storage,ctx_.auth)||!last_live_channel(ctx_.storage,ctx_.auth).empty())&&setup==0&&!ctx_.standalone_emby()&&!ctx_.auth.token.empty()&&!ctx_.plex_profile_hidden(ctx_.auth.profile_uuid);
+#else
+    constexpr bool resume_live=false;
+#endif
     const bool choose=(setup==4||(ctx_.settings.ask_profile_at_launch&&!resume_live)||(!ctx_.standalone_emby()&&!ctx_.auth.token.empty()&&ctx_.plex_profile_hidden(ctx_.auth.profile_uuid)))&&(!ctx_.auth.token.empty()||!ctx_.emby_profiles.entries.empty());
     if(!choose)ctx_.refresh_emby_selection();
     if(ctx_.settings.auto_check_updates&&!ctx_.update_repository.empty()&&!ctx_.update_check_started){
@@ -64,7 +76,9 @@ void App::start() {
     if(choose)ctx_.nav.reset(std::make_unique<screens::ProfileScreen>(ctx_,true,true));
     else ctx_.nav.reset(std::make_unique<screens::BootScreen>(ctx_));
     apply_nav();
+#ifdef WEBZY_TV_LAUNCHER
     publish_launcher_status();
+#endif
 }
 
 void App::begin_reset(){
@@ -78,7 +92,9 @@ void App::begin_reset(){
     ++ctx_.emby_generation;ctx_.emby_busy=false;
     ctx_.disconnect_plex();ctx_.providers.disconnect(provider::Kind::Emby);
     ctx_.player.stop();
+#ifdef WEBZY_TV_LAUNCHER
     launcher_pending_.reset();launcher_last_id_.clear();launcher_last_result_.clear();launcher_status_.clear();
+#endif
 }
 void App::finish_reset(){
     if(reset_failed_||!ctx_.exec.idle())return;
@@ -180,6 +196,7 @@ void App::on_scroll(int dy) {
     apply_nav();
 }
 
+#ifdef WEBZY_TV_LAUNCHER
 void App::poll_launcher(){
     if(!ctx_.launcher_bridge)return;
     const bool previously_enabled=ctx_.live_service_enabled;
@@ -269,6 +286,7 @@ void App::publish_launcher_status(){
     root.set("updated",util::Json::integer(ctx_.now_epoch()));
     if(ctx_.storage.write("glasshouse-status.json",root.dump()))launcher_status_=std::move(state);
 }
+#endif
 void App::tick(int dt_ms) {
     ctx_.exec.drain_main();
     if(resetting_){finish_reset();return;}
@@ -282,6 +300,7 @@ void App::tick(int dt_ms) {
     }
     if (ui::Screen* s = top()) s->update(dt_ms);
     apply_nav();
+#ifdef WEBZY_TV_LAUNCHER
     // Only the normal authenticated Home route may start television mode.
     // Never skip mandatory profile setup, sign-in or startup update confirmation.
     // A trusted explicit launcher selection takes precedence over default cold tuning.
@@ -295,6 +314,7 @@ void App::tick(int dt_ms) {
         }
     }
     if(ctx_.launcher_bridge){launcher_poll_ms_+=std::clamp(dt_ms,0,250);if(launcher_poll_ms_>=250){launcher_poll_ms_=0;poll_launcher();apply_nav();publish_launcher_status();}images_.pump_disk_prefetch();}
+#endif
 }
 
 void App::draw() {

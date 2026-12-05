@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8 (in development)
+
+- Simplify release downloads: one binary per platform, automatic GitHub source archives, and a separate linked page for dependency build materials.
+
 ## 1.0.7
 
 - Accept MSYS2 tilde-versioned dependency sources, validate the full inventory before downloads, and clarify release collection progress.

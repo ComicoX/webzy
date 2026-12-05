@@ -22,7 +22,9 @@ void run_log_tests();
 void run_plex_tests();
 void run_plex_resolver_tests();
 void run_app_tests();
+#ifdef WEBZY_TV_LAUNCHER
 void run_webos_input_tests();
+#endif
 void run_livetv_tests();
 void run_protocol_tests(const std::string& vectors_dir);
 void run_websocket_tests();
@@ -291,7 +293,9 @@ int main(int argc, char** argv) {
     run_protocol_tests(argc > 1 ? argv[1] : "tests/vectors");
     run_app_tests();
     test_subtitle_formats();
+#ifdef WEBZY_TV_LAUNCHER
     run_webos_input_tests();
+#endif
     run_vectors(argc > 1 ? argv[1] : "tests/vectors");
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

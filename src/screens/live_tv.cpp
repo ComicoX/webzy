@@ -1,7 +1,9 @@
 #include <algorithm>
 
 #include "screens/screens.h"
+#ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_bridge.h"
+#endif
 #include "ui/widgets.h"
 #include "util/log.h"
 #include "util/strutil.h"
@@ -84,7 +86,9 @@ void LiveTvScreen::load() {
             if(preview_select_){auto it=std::find_if(guide_rows_.begin(),guide_rows_.end(),[this](const Row& row){return row.ch.key==preview_channel_;});if(it!=guide_rows_.end()){g_row_=int(it-guide_rows_.begin());g_first_row_=std::max(0,g_row_-1);}}
             WLOG_I("live tv: %d channels with guide data", static_cast<int>(rows_.size()));
             if(record_current_){record_current_=false;auto it=std::find_if(rows_.begin(),rows_.end(),[this](const Row& row){return row.ch.key==preview_channel_;});if(it!=rows_.end()){if(auto* p=current_program(*it)){open_sheet(*p,it->ch,true);if(p->subscription_id.empty())begin_record();}}if(sheet_==Sheet::None){status_="No current program available to record";status_ms_=5000;}}
+#ifdef WEBZY_TV_LAUNCHER
             if(auto_live_)launcher_live();
+#endif
         },
         life_);
 }
@@ -266,6 +270,7 @@ void LiveTvScreen::open_player(std::optional<int> offset) {
     ctx_.nav.push(std::make_unique<LivePlayerScreen>(ctx_, std::move(t), sheet_prog_, sheet_chan_, offset,dvr_key_,current_channels(),service_mode_));
 }
 
+#ifdef WEBZY_TV_LAUNCHER
 bool LiveTvScreen::launcher_live(){
     if(sheet_!=Sheet::None)return false;
     if(!loaded_){auto_live_=true;return true;}
@@ -276,6 +281,7 @@ bool LiveTvScreen::launcher_live(){
     if(!ctx_.player.available()||!ctx_.player.supports_hls()){status_="Live playback is unavailable";status_ms_=6000;return false;}
     sheet_chan_=it->ch;sheet_prog_=*current_program(*it);auto_live_=true;tune_and_watch();return true;
 }
+#endif
 void LiveTvScreen::tune_and_watch() {
     if(!ctx_.settings.allow_server_transcoding){status_="Live TV requires server streaming; enable server side transcoding";status_ms_=6000;return;}
     if (!ctx_.player.available()) { status_ = "Native video playback is not available in this build"; status_ms_ = 6000; return; }

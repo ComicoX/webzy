@@ -2,7 +2,9 @@
 #include <utility>
 
 #include "screens/screens.h"
+#ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_bridge.h"
+#endif
 #include "ui/widgets.h"
 #include "util/log.h"
 #include "util/strutil.h"
@@ -153,7 +155,9 @@ void LivePlayerScreen::update(int dt_ms) {
         if(!tuner_gate_->pending)heartbeat("playing",true);
         return;
     }
+#ifdef WEBZY_TV_LAUNCHER
     if(started_&&!remembered_channel_&&ctx_.player.first_frame_shown()){app::remember_live_channel(ctx_.storage,ctx_.auth,chan_.key);remembered_channel_=true;}
+#endif
     if(guide_){
         if(!guide_plane_attempted_&&ctx_.player.hardware_video_plane()){
             guide_plane_attempted_=true;const auto v=LiveTvScreen::preview_rect;guide_plane_=ctx_.player.set_video_viewport(v.x,v.y,v.w,v.h);

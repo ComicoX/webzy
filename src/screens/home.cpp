@@ -3,7 +3,9 @@
 #include <unordered_map>
 
 #include "screens/screens.h"
+#ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_bridge.h"
+#endif
 #include "plex/catalog_identity.h"
 #include "provider/merged.h"
 #include "plex/media_versions.h"
@@ -38,7 +40,9 @@ void HomeScreen::update(int){
     if(plex==plex_home_catalog_&&emby==emby_home_catalog_)return;
     if(plex!=plex_home_catalog_){
         plex_home_catalog_=plex;plex_home_.clear();plex_cw_.clear();libs_.clear();libs_loaded_=false;has_dvr_=false;
+#ifdef WEBZY_TV_LAUNCHER
         launcher_recent_.clear();launcher_recent_ready_=false;launcher_cw_ready_=false;
+#endif
         replace_shelf_group({},0);load_libraries();load_cloud_shelves();load_dvr_availability();
     }
     if(emby!=emby_home_catalog_){emby_home_catalog_=emby;emby_home_.clear();emby_cw_.clear();}
@@ -59,8 +63,17 @@ void HomeScreen::on_resume() {
 void HomeScreen::load_dvr_availability() {
     auto srv = ctx_.server;
     const auto generation = ++dvr_generation_;
+#ifdef WEBZY_TV_LAUNCHER
     launcher_dvr_checked_=false;
-    if (!srv || !ctx_.supports(provider::Capability::LiveTv)) { has_dvr_ = false; launcher_dvr_checked_=true; if(ctx_.launcher_bridge)app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,false); return; }
+#endif
+    if (!srv || !ctx_.supports(provider::Capability::LiveTv)) {
+        has_dvr_ = false;
+#ifdef WEBZY_TV_LAUNCHER
+        launcher_dvr_checked_=true;
+        if(ctx_.launcher_bridge)app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,false);
+#endif
+        return;
+    }
     ctx_.exec.async<util::Result<std::vector<plex::Dvr>>>(
         [srv] { return srv->dvrs(); },
         [this, srv, generation](util::Result<std::vector<plex::Dvr>> r) {
@@ -68,8 +81,11 @@ void HomeScreen::load_dvr_availability() {
             const auto before = tiles();
             const int old = std::clamp(tile_col_, 0, int(before.size()) - 1);
             const auto selected = before[old];
-            has_dvr_ = r && !r->empty();launcher_dvr_checked_=true;
+            has_dvr_ = r && !r->empty();
+#ifdef WEBZY_TV_LAUNCHER
+            launcher_dvr_checked_=true;
             if(ctx_.launcher_bridge)app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,has_dvr_);
+#endif
             const auto after = tiles();
             auto match = std::find_if(after.begin(), after.end(), [&](const Tile& t) {
                 return t.kind == selected.kind && (t.kind != 1 || t.lib.id == selected.lib.id);
@@ -119,7 +135,11 @@ void HomeScreen::load_continue() {
             [this,srv,generation](auto r) {
                 if(generation!=cw_generation_||srv!=ctx_.server)return;
                 cw_loaded_=true;
-                if(r){srv->reconcile_continue(*r,true);plex_cw_=std::move(*r);launcher_cw_ready_=true;refresh_continue();publish_launcher();}
+                if(r){srv->reconcile_continue(*r,true);plex_cw_=std::move(*r);
+#ifdef WEBZY_TV_LAUNCHER
+                    launcher_cw_ready_=true;
+#endif
+                    refresh_continue();publish_launcher();}
                 else handle_error(r.error,r.unauthorized());
             },life_);
     }else{plex_cw_.clear();cw_loaded_=!emby;}
@@ -227,14 +247,18 @@ void HomeScreen::load_discovery() {
             return result;
         },[this,srv,generation](auto r){if(generation!=home_generation_||!ctx_.providers.current(srv))return;if(r){
             if(srv->scope().kind==provider::Kind::Plex){
+#ifdef WEBZY_TV_LAUNCHER
                 launcher_recent_.clear();for(const auto& h:*r)if(recent(h))for(const auto& i:h.items)launcher_recent_.push_back(i);
-                launcher_recent_ready_=true;plex_home_=std::move(*r);publish_launcher();
+                launcher_recent_ready_=true;
+#endif
+                plex_home_=std::move(*r);publish_launcher();
             }else emby_home_=std::move(*r);
             refresh_local_shelves();
         }else if(srv->scope().kind==provider::Kind::Emby)error_=r.error;},life_);
     };
     load(ctx_.catalog());load(emby_home_catalog_);
 }
+#ifdef WEBZY_TV_LAUNCHER
 void HomeScreen::publish_launcher(){
     if(!ctx_.launcher_bridge||(!launcher_cw_ready_&&!launcher_recent_ready_)||!ctx_.server)return;
     auto items=launcher_recent_;
@@ -269,6 +293,7 @@ std::optional<plex::MediaItem> HomeScreen::launcher_item(const std::string& id) 
     if(auto item=find(launcher_recent_))return item;
     return {};
 }
+#endif
 void HomeScreen::load_cloud_shelves(){
     if(!ctx_.supports(provider::Capability::Discover))return;
     auto srv=ctx_.catalog();auto tv=ctx_.tv;auto token=ctx_.auth.token;

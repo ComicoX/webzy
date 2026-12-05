@@ -15,10 +15,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate optional webOS launcher tooling
-        run: |
-          python3 tests/test_webos_virtual_input.py
-          python3 tests/test_webos_bar.py
+      - name: Install host webOS test dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libcurl4-openssl-dev libssl-dev
+      - name: Validate webOS playback and launcher tooling
+        run: WEBZY_JOBS=4 ./scripts/deploy-tv.sh conformance
       - name: Cache pinned SDK download
         uses: actions/cache@v4
         with:

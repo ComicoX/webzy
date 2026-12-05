@@ -8,7 +8,9 @@
 #include <thread>
 
 #include "app/app.h"
+#ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_management.h"
+#endif
 #include "app/preferred_versions.h"
 #include "plex/parse.h"
 #include "provider/merged.h"
@@ -168,6 +170,7 @@ void test_provider_isolation(){
     CHECK(ui::ImageCache::disk_artwork_key(own,url)!=ui::ImageCache::disk_artwork_key(other,url)&&ui::ImageCache::disk_artwork_key(own,url)!=ui::ImageCache::disk_artwork_key(user,url),"disk artwork scoped by provider and user");
 }
 
+#ifdef WEBZY_TV_LAUNCHER
 void test_launcher_bridge(){
     Rig t;auto& c=t.app->context();c.launcher_bridge=true;c.launcher_pid=123;
     c.now_epoch=[] {return int64_t(1700000000);};
@@ -304,6 +307,8 @@ void test_launcher_management_screen(){
     choose_live();CHECK(t.shows_part("Update the launcher manager")&&!t.storage.read("launcher-manager-request.json"),"old manager gives compatibility error rather than silently dropping a request");
 
 }
+
+#endif
 
 void test_update_screen(){
     Rig t;auto& c=t.app->context();int installs=0; c.identity.version="1.0.1"; c.build_id="1.0.1-g123456789abc-dirty";
@@ -2209,9 +2214,24 @@ void test_video_frames_and_resume_guard() {
 }
 
 void test_continue_removal_refresh(){
-    Rig t;auto& c=t.app->context();c.launcher_bridge=true;t.sign_in();
-    auto snapshot=[&]{return util::parse_json(t.storage.read("glasshouse-home.json").value_or("{}"));};
-    auto count=[&]{auto j=snapshot();return j?j->get("continueWatching").size():0;};
+    Rig t;auto& c=t.app->context();
+#ifdef WEBZY_TV_LAUNCHER
+    c.launcher_bridge=true;
+#endif
+    t.sign_in();
+    auto* original_home=dynamic_cast<screens::HomeScreen*>(t.app->top());
+    CHECK(original_home,"Continue Watching Home loaded");if(!original_home)return;
+    auto count=[&]{
+        auto* home=original_home;
+#ifdef WEBZY_TV_LAUNCHER
+        auto snapshot=util::parse_json(t.storage.read("glasshouse-home.json").value_or("{}"));
+        auto n=snapshot?snapshot->get("continueWatching").size():0;
+        if(home)CHECK(home->continue_watching_count()==n,"launcher snapshot agrees with Home");
+        return n;
+#else
+        return home->continue_watching_count();
+#endif
+    };
     CHECK(count()==3,"initial Continue Watching snapshot has three cards");
     t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);t.tick();t.tick();
     t.http.on("PUT","/actions/removeFromContinueWatching",503,"unavailable");
@@ -3715,9 +3735,11 @@ void run_app_tests() {
     test_threaded_home();
     test_sign_in_and_home();
     test_update_screen();
+#ifdef WEBZY_TV_LAUNCHER
     test_launcher_management_screen();
     test_launcher_bridge();
     test_live_service_mode();
+#endif
     test_home_discovery();
     test_home_recent_dedup_and_drawer();
     test_home_layout_and_profiles();

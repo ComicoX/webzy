@@ -58,15 +58,19 @@ class ReleaseTest(unittest.TestCase):
         # Optional Windows asset never replaces mandatory TV/Linux artifacts.
         (self.out / f'webzy-{self.version}-webos-arm.ipk').write_bytes(b'!<arch>\nfixture')
         elf = bytearray(20); elf[:6] = b'\x7fELF\x02\x01'; elf[18:20] = b'\x3e\x00'
-        (self.out / f'webzy-{self.version}-linux-x86_64').write_bytes(elf)
+        (self.out / 'webzy-linux-x86_64').write_bytes(elf)
         subprocess.run([sys.executable, str(ROOT / 'tools/make-release-assets.py'), str(self.out), self.version], check=True)
         self.assertIn(path.name, (self.out / f'webzy-{self.version}-SHA256SUMS.txt').read_text())
+        for name in (f'dev.webzy.app-{self.version}.linux-x86_64.manifest.json',
+                     'dev.webzy.app.linux-x86_64.manifest.json'):
+            self.assertEqual(json.loads((self.out / name).read_text())['file'], 'webzy-linux-x86_64')
+        self.assertFalse((self.out / f'webzy-{self.version}-linux-x86_64').exists())
 
     def test_required_windows_release_gate(self):
         self.out.mkdir()
         (self.out / f'webzy-{self.version}-webos-arm.ipk').write_bytes(b'!<arch>\nfixture')
         elf = bytearray(20); elf[:6] = b'\x7fELF\x02\x01'; elf[18:20] = b'\x3e\x00'
-        (self.out / f'webzy-{self.version}-linux-x86_64').write_bytes(elf)
+        (self.out / 'webzy-linux-x86_64').write_bytes(elf)
         cmd = [sys.executable, str(ROOT / 'tools/make-release-assets.py'), str(self.out), self.version, '--require-windows']
         def reject(message):
             result = subprocess.run(cmd, capture_output=True, text=True)

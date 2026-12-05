@@ -23,7 +23,7 @@ This builds and installs native Webzy, performs the normal installation checks, 
 | `launcher-status` | Inspect EIM registration. |
 | `launcher-remove` | Stop and remove the extension and virtual input; preserve native app and media data. |
 | `launcher-package` | Build only the overlay IPK. |
-| `launcher-run` / `launcher-home` | Temporary foreground overlay/Home routing diagnostics (disable persistence first). |
+| `launcher-run` / `launcher-home` | Temporary foreground overlay/Home routing diagnostics (disable persistence first). Ctrl+C preserves SSH's interruption status; the existing host/TV session deadlines remain active. |
 | `launcher-home-restore` | Stop persistent routing and recover an interrupted Home mapping. |
 
 Reinstallation stops the previous helper before replacing components and enables only after successful installation. Input registration is conditional on the separate Live TV preference and verified setup. Failed replacement may require manual recovery. Home routing uses the existing Glasshouse Qt JS filter, changing only the Home target in `glasshouse.remoteKeys`. A root-private recovery record preserves the previous mapping; rollback does not overwrite unrelated changes or a newer Home selection. Incompatible filters and mappings are refused. The helper is installed in root-owned `/var/lib/webzy-launcher`; a single Homebrew init hook starts it after reboot. No SSH terminal needs to remain open. The service does not fight external changes to the Home mapping.

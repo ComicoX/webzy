@@ -6,7 +6,9 @@
 #include "ui/seek_preview.h"
 #include "ui/player_controls.h"
 #include "app/channel_favorites.h"
+#ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_management.h"
+#endif
 #include <memory>
 #include <map>
 #include <atomic>
@@ -163,13 +165,20 @@ private:
 class HomeScreen final : public ui::Screen {
 public:
     ~HomeScreen() override;
+#ifdef WEBZY_TV_LAUNCHER
     std::optional<plex::MediaItem> launcher_item(const std::string& id) const;
     bool launcher_dvr_checked() const { return launcher_dvr_checked_; }
     bool launcher_has_dvr() const { return launcher_dvr_checked_&&has_dvr_; }
     bool launcher_loaded() const {return launcher_cw_ready_&&launcher_recent_ready_;}
+#endif
     void refresh_home_media(){load_continue();load_discovery();}
+    size_t continue_watching_count() const {return cw_.size();}
     void update(int) override;
+#ifdef WEBZY_TV_LAUNCHER
     void publish_launcher();
+#else
+    void publish_launcher() {}
+#endif
     using Screen::Screen;
     void on_enter() override;
     void on_resume() override;
@@ -201,11 +210,14 @@ private:
     std::vector<plex::MediaItem> cw_,plex_cw_,emby_cw_;
     std::vector<plex::Hub> plex_home_,emby_home_;
     std::map<std::string,provider::Ref> cw_alternatives_,home_alternatives_;
-    bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false, launcher_dvr_checked_ = false;
+    bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false;
     unsigned dvr_generation_ = 0, cw_generation_ = 0, home_generation_ = 0;
     void reconcile_continue_focus();
+#ifdef WEBZY_TV_LAUNCHER
+    bool launcher_dvr_checked_=false;
     bool launcher_cw_ready_=false,launcher_recent_ready_=false;
     std::vector<plex::MediaItem> launcher_recent_;
+#endif
     std::string error_;
     int row_ = 1, cw_col_ = 0, tile_col_ = 0, shelf_first_=0;
 };
@@ -428,7 +440,9 @@ class LiveTvScreen final : public ui::Screen {
 public:
     explicit LiveTvScreen(AppContext& c, bool auto_live=false, bool guide=false, bool service=false) : Screen(c), auto_live_(auto_live), service_mode_(service), whats_on_(kWoCols, 0) {if(guide){tab_=Tab::Guide;tab_cursor_=1;}}
     ~LiveTvScreen() override { release_tune(); }
+#ifdef WEBZY_TV_LAUNCHER
     bool launcher_live();
+#endif
     bool service_mode() const {return service_mode_;}
     static constexpr ui::Rect preview_rect{1392,24,448,252};
     void set_preview(std::string channel,std::string title,std::function<void(const plex::Channel&,const plex::Program&)> select) { preview_channel_=std::move(channel);preview_title_=std::move(title);preview_select_=std::move(select);tab_=Tab::Guide;tab_cursor_=1; }
@@ -802,6 +816,7 @@ private:
     std::optional<app::UpdateRelease> release_;
 };
 
+#ifdef WEBZY_TV_LAUNCHER
 class LauncherSettingsScreen final : public ui::Screen {
 public:
     using Screen::Screen;
@@ -820,6 +835,7 @@ private:
     app::LauncherManagementStatus status_;
 };
 
+#endif
 class WatchHistoryScreen final : public ui::Screen {
 public:
     using Screen::Screen;

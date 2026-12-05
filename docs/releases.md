@@ -1,6 +1,6 @@
 # Release process
 
-Official releases are published at [ComicoX/webzy](https://github.com/ComicoX/webzy/releases). Stable tags use `vMAJOR.MINOR.PATCH`; the tag sets the version for the app, Plex identity, IPK and update manifests. For local development, edit only `VERSION`.
+Official releases are published at [ComicoX/webzy](https://github.com/ComicoX/webzy/releases). Stable tags use `vMAJOR.MINOR.PATCH`; the tag sets the version for the app, Plex identity, IPK and update manifests. For local development, edit only `VERSION`. Before tagging, commit the matching numeric value in `VERSION` so GitHub’s automatic source archives build with the correct baseline.
 
 ## Local build identity
 
@@ -10,33 +10,21 @@ Local Git builds append `-g<commit>` and, if modified, `-dirty`. Source archives
 
 Enable GitHub Actions and protect the main branch with CI. The release workflow uses the repository's `GITHUB_TOKEN` with `contents: write`.
 
-Before tagging, check the version with `python3 tools/check-version.py`, run `./scripts/dev-desktop.sh conformance`, complete hardware acceptance and review [dependency licensing](dependency-licensing.md). Commit and push the changes, then tag the accepted version and push the tag. Do not reuse a published tag.
+Before tagging, check the version with `python3 tools/check-version.py`, run platform-specific conformance (`./scripts/dev-desktop.sh conformance`, `./scripts/deploy-tv.sh conformance` and native Windows tooling/build tests), complete hardware acceptance and review [dependency licensing](dependency-licensing.md). Commit and push the changes, then tag the accepted version and push the tag. Do not reuse a published tag.
 
 Keep a `## VERSION` section in `CHANGELOG.md`. The workflow uses that section as the GitHub release notes, including when publishing an existing draft. Missing, empty or duplicate sections block publication. The full section is published. The updater displays as many lines as fit and adds `...` if more text remains.
 
-The workflow builds Linux, webOS and native Windows UCRT64 in parallel, verifies artifacts and publishes only when all three builds and their release gates succeed. The release must contain:
+The workflow builds Linux, webOS and native Windows UCRT64 in parallel, verifies artifacts and publishes only when all three builds and their release gates succeed. The stable release has three main downloads:
 
-- `webzy-VERSION-webos-arm.ipk`
-- `webzy-VERSION-webos-launcher.ipk` (optional overlay)
-- `webzy-VERSION-webos-launcher-helper.json` (optional verified helper bundle)
-- `dev.webzy.launcher-VERSION.manifest.json`
-- `webzy-VERSION-linux-x86_64`
+- `webzy-linux-x86_64`
 - `webzy-VERSION-windows-x86_64.zip`
-- `dev.webzy.app-VERSION.windows-x86_64.manifest.json`
-- `webzy-VERSION-windows-runtime-dependencies.tsv`
-- `webzy-VERSION-windows-source-inventory.tsv`
-- `webzy-VERSION-windows-build-materials.tar`
-- `webzy-VERSION-windows-notices.tar.gz`
-- `dev.webzy.app-VERSION.manifest.json`
-- `dev.webzy.app-VERSION.linux-x86_64.manifest.json`
-- `webzy-VERSION-SHA256SUMS.txt`
-- `webzy-VERSION-source.tar.gz`
-- `webzy-VERSION-linux-runtime-dependencies.txt`
-- `webzy-VERSION-webos-build-materials.tar.gz`
-- `webzy-VERSION-webos-libraries.txt`
-- `webzy-VERSION-webos-ipk-contents.txt`
+- `webzy-VERSION-webos-arm.ipk`
 
-`VERSION` is the tag without `v`. Legacy manifest names and `webzy-linux-x86_64` are also included for older clients. GitHub's automatic source archives are not installers. The separate webOS package-validation workflow does not publish releases.
+The remaining assets are the optional launcher IPK/helper and its manifest, the platform updater manifests (including the existing unversioned TV/Linux compatibility names), and `webzy-VERSION-SHA256SUMS.txt`. Linux has only one executable, with both manifests pointing to it. GitHub generates **Source code (zip)** and **Source code (tar.gz)** automatically from the exact stable tag. Do not generate or upload a duplicate Webzy source archive.
+
+The release notes link to the three installers and a separate `sources-vVERSION` companion release. That companion contains the exact Windows and webOS dependency build-material archives, with a checksum file; inventories, license notices and relinking inputs are retained inside the archives. Other diagnostic reports remain available in the CI job artifacts, not as individual public release downloads. The companion is marked as a prerelease and never latest. It is not installable. Publication requires it to be publicly available and verified against the same source commit and hashes before the stable binary release goes live. If the companion has already been published, reuse the original matching artifacts for a retry; do not overwrite a published companion with different inputs from a later rolling SDK build. Retain the companion as long as the corresponding binaries are distributed. See [dependency licensing](dependency-licensing.md).
+
+The separate webOS package-validation workflow does not publish releases.
 
 ## Update behavior
 
@@ -63,7 +51,7 @@ Generate with `python3 tools/make-release-assets.py dist VERSION --require-windo
 
 ## Windows release target
 
-The Windows x86-64 updater uses the same GitHub stable-release check and App information confirmation. Windows assets are `webzy-VERSION-windows-x86_64.zip` and `dev.webzy.app-VERSION.windows-x86_64.manifest.json` (id, version, platform, filename, SHA-256). A release without both assets is not offered for Windows. The native Windows job now participates in tagged release publication. The existing mandatory Linux/webOS gates and compatibility aliases remain unchanged. The ZIP is a portable bundle, not an installer; extract it fully to a dedicated writable folder before launch.
+The Windows x86-64 updater uses the same GitHub stable-release check and App information confirmation. Windows assets are `webzy-VERSION-windows-x86_64.zip` and `dev.webzy.app-VERSION.windows-x86_64.manifest.json` (id, version, platform, filename, SHA-256). A release without both assets is not offered for Windows. The native Windows job now participates in tagged release publication. The existing mandatory Linux/webOS gates and compatibility manifest names remain unchanged. The ZIP is a portable bundle, not an installer; extract it fully to a dedicated writable folder before launch.
 
 For an audited release candidate (replace the example CA path with the maintained public trust bundle reviewed for redistribution):
 
@@ -72,7 +60,7 @@ WEBZY_WINDOWS_RELEASE=1 WEBZY_WINDOWS_CA_BUNDLE=/path/to/audited-public-ca.pem .
 python3 tools/package-windows.py --build build/windows-cross --output dist --version 1.0.7
 ```
 
-On native UCRT64 use the same release variables with `scripts/dev-windows.sh build`, and `python tools/package-windows.py --build build/windows-native --output dist --version 1.0.7`. The release scripts use a stable build identity and optimized build by default. `package-windows.py` requires the stable build ID, rejects local-development bundles, validates the flat ZIP member contract and x86-64 PE application/helper headers, and emits the ZIP and its manifest. The official workflow uses `windows-latest` and a fully updated UCRT64 SDK, explicitly extracts server-auth public trust from the fresh runner's MSYS2 CA package with `p11-kit`, builds with `WEBZY_WINDOWS_RELEASE=1` and `WEBZY_BUILD_TYPE=Release`, runs Windows tooling regressions, shared tests and native PE resource checks, and verifies the stable build ID, standalone helper and a timed UI startup with only Windows system paths on PATH. It stages no local font and does not use a developer's trust store. The existing publish job downloads all three artifacts, independently validates the Windows ZIP/manifest pair and hashes every release asset. There is no separate Windows tag or manual upload. The build-material collector requires MSYS2 `diffutils` (`cmp`) to compare staged DLLs byte for byte with their SDK originals; missing files, comparison errors and differences all block publication with distinct diagnostics. It uses GnuPG with a temporary copy of the installed MSYS2 public signing keyring and trust database, requiring a valid signature and full or ultimate signer trust without changing system keyring permissions. It requires exact versioned source archives and signatures from the MSYS2 source repository for every staged DLL owner and compiler/CRT/CA inputs, retains installed license notices, package inventory, checksums and first-party relinking inputs; missing sources or verification failures block publication. Review these materials and any embedded dependencies before tagging. Do not mutate a published release; if the tag is already public, use a new accepted version. The updater helper startup smoke is not end-to-end update/rollback acceptance.
+On native UCRT64 use the same release variables with `scripts/dev-windows.sh build`, and `python tools/package-windows.py --build build/windows-native --output dist --version 1.0.7`. The release scripts use a stable build identity and optimized build by default. `package-windows.py` requires the stable build ID, rejects local-development bundles, validates the flat ZIP member contract and x86-64 PE application/helper headers, and emits the ZIP and its manifest. The official workflow uses `windows-latest` and a fully updated UCRT64 SDK, explicitly extracts server-auth public trust from the fresh runner's MSYS2 CA package with `p11-kit`, builds with `WEBZY_WINDOWS_RELEASE=1` and `WEBZY_BUILD_TYPE=Release`, runs Windows tooling regressions, shared tests and native PE resource checks, and verifies the stable build ID, standalone helper and a timed UI startup with only Windows system paths on PATH. It stages no local font and does not use a developer's trust store. The existing publish job downloads all three artifacts, independently validates the Windows ZIP/manifest pair, and hashes every published installer and build-material asset. The stable release links to the verified source companion. There is no separate Windows tag or manual upload. The build-material collector requires MSYS2 `diffutils` (`cmp`) to compare staged DLLs byte for byte with their SDK originals; missing files, comparison errors and differences all block publication with distinct diagnostics. It uses GnuPG with a temporary copy of the installed MSYS2 public signing keyring and trust database, requiring a valid signature and full or ultimate signer trust without changing system keyring permissions. It requires exact versioned source archives and signatures from the MSYS2 source repository for every staged DLL owner and compiler/CRT/CA inputs, retains installed license notices, package inventory, checksums and first-party relinking inputs; missing sources or verification failures block publication. Review these materials and any embedded dependencies before tagging. Do not mutate a published release; if the tag is already public, use a new accepted version. The updater helper startup smoke is not end-to-end update/rollback acceptance.
 
 To rehearse the real Windows source collection before tagging, use a fully updated UCRT64 shell and run `./scripts/dev-windows.sh deps`. Run the tooling tests first. For release trust use the same packaged MSYS2 server-auth CA extraction as CI (on a clean, trusted SDK; never use the regression CA or an unreviewed host bundle). Then run the native release build and collector locally:
 
