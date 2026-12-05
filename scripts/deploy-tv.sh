@@ -6,6 +6,7 @@ APPDIR="/media/developer/apps/usr/palm/applications/$APP_ID"
 RUNDIR="/tmp/$APP_ID"
 BIN="$ROOT/build/webos/webzy.stripped"
 STAGE="$ROOT/build/webos/stage"
+# The optional launcher is a command, like install; plain install is unchanged.
 [[ "$#" -le 1 ]] || die 'deploy-tv.sh accepts one command'
 build() { "$ROOT/scripts/build-webos.sh"; }
 ipk() {

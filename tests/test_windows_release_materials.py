@@ -114,6 +114,24 @@ if [[ "$out" == *.sig ]]; then echo 'fixture signature' > "$out"; else cp "$MOCK
             self.assertIn('LICENSE',archive.getnames())
             self.assertIn('THIRD_PARTY_NOTICES.md',archive.getnames())
 
+    def test_comparison_tool_failure_is_not_a_dll_mismatch(self):
+        for status in (2, 127):
+            with self.subTest(status=status):
+                self.mock('cmp', f'exit {status}\n')
+                result = self.run_collector()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Cannot compare staged DLL with SDK:', result.stderr)
+                self.assertIn(f'(cmp exit {status})', result.stderr)
+                self.assertNotIn('Staged DLL differs from SDK', result.stderr)
+                self.assertFalse((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').exists())
+
+    def test_missing_sdk_dll_blocks_release(self):
+        (self.sdk/'bin/SDL2.dll').unlink()
+        result = self.run_collector()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing SDK DLL: SDL2.dll', result.stderr)
+        self.assertFalse((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').exists())
+
     def test_source_or_signature_failure_blocks_release(self):
         for setting in ('MOCK_MISSING_SOURCE', 'MOCK_BAD_SIGNATURE'):
             with self.subTest(setting=setting):

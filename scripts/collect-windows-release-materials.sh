@@ -7,6 +7,7 @@ source "$(dirname "$0")/common.sh"
 [[ "${MSYSTEM:-}" == UCRT64 ]] || die 'Run in a native UCRT64 shell.'
 [[ $# == 1 && "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'usage: collect-windows-release-materials.sh VERSION'
 version="$1"
+command -v cmp >/dev/null 2>&1 || die "Missing cmp; install MSYS2 diffutils (pacman -S --needed diffutils)."
 cd "$ROOT"
 prefix="${MINGW_PREFIX:-/ucrt64}"
 build=build/windows-native
@@ -27,7 +28,16 @@ printf 'File\tPackage\tSHA256\n' > "$scratch/runtime.tsv"
 for dll in "$portable"/*.dll; do
   name="${dll##*/}"
   sdk="$prefix/bin/$name"
-  [[ -f "$sdk" ]] && cmp -s "$dll" "$sdk" || die "Staged DLL differs from SDK: $name"
+  [[ -f "$sdk" ]] || die "Missing SDK DLL: $name"
+  if cmp -s "$dll" "$sdk"; then
+    :
+  else
+    status=$?
+    if [[ "$status" == 1 ]]; then
+      die "Staged DLL differs from SDK: $name"
+    fi
+    die "Cannot compare staged DLL with SDK: $name (cmp exit $status); check MSYS2 diffutils and file access."
+  fi
   pkg="$(owner "$sdk")"
   packages+=("$pkg")
   printf '%s\t%s\t%s\n' "$name" "$pkg" "$(sha256sum "$dll" | cut -d' ' -f1)" >> "$scratch/runtime.tsv"

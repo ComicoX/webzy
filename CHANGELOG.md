@@ -2,6 +2,7 @@
 
 ## 1.0.7
 
+- Fix missing MSYS2 comparison utility in Windows CI and release tooling; distinguish comparison errors from DLL mismatches.
 - Add optional Webzy Launcher management in App information, verified launcher release assets and automatic updates for enabled launchers. With 'native' like LiveTV
 - Move updates to app info
 - Add Windows build and Windows cros compile build
