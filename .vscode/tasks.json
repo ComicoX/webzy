@@ -25,6 +25,29 @@
       }
     },
     {
+      "label": "Webzy: Collect real Windows release materials",
+      "type": "process",
+      "command": "C:\\msys64\\usr\\bin\\bash.exe",
+      "args": [
+        "--login",
+        "-c",
+        "./scripts/collect-windows-release-materials.sh \"$(tr -d '\\r\\n' < VERSION)\""
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "MSYSTEM": "UCRT64",
+          "CHERE_INVOKING": "1",
+          "MSYS2_PATH_TYPE": "strict"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
       "label": "Webzy: Windows tooling",
       "type": "process",
       "command": "C:\\msys64\\usr\\bin\\bash.exe",

@@ -2,9 +2,28 @@
 
 ## 1.0.7
 
+- Accept MSYS2 tilde-versioned dependency sources, validate the full inventory before downloads, and clarify release collection progress.
+
+- Fix MSYS2 verification-directory creation on Windows and add local VS Code CI tasks.
+
+- Fix Windows release source signature verification on non-root MSYS2 runners without relaxing signing trust.
+
 - Improve native webOS playback compatibility with runtime Starfish ABI selection, post-load video-plane placement and targeted crash diagnostics.
+
 - Fix missing MSYS2 comparison utility in Windows CI and release tooling; distinguish comparison errors from DLL mismatches.
-- Add optional Webzy Launcher management in App information, verified launcher release assets and automatic updates for enabled launchers. With 'native' like LiveTV
+
+- Keep Live TV replacement controls visible, validate setup on enable and allow disabling without DVR discovery.
+
+- Make Webzy Bar independent of optional Live TV replacement, restrict replacement to configured Plex DVRs, and document a local media provider for third-party launchers.
+
+- Add optional Webzy Launcher management in App information, verified launcher release assets and automatic updates for enabled launchers.
+
+- Correct legacy launcher artwork cache validation and improve automatic Live TV return across webOS application transitions.
+
+- Add optional Webzy Launcher with one-command installation, virtual input, native-like television, persistent Home routing and conditional automatic return after closing other apps.
+- Improve scoped launcher artwork delivery, retry/cache handling and diagnostics; remove obsolete Glasshouse custom-launcher bridge commands.
+- Dedicated Live TV restores the last authorized profile and channel, protects Back, and supports channel/guide keys; the Bar opens full Webzy explicitly.
+
 - Move updates to app info
 - Add Windows build and Windows cros compile build
 - Fixed Enter activation on the Emby sign-in virtual keyboard.

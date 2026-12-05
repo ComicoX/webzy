@@ -106,6 +106,9 @@ cp -r "$build/CMakeFiles/webzy.dir" "$build/CMakeFiles/webzy-updater.dir" "$scra
 cp "$build/libwebzy_core.a" "$scratch/relink/"
 db="$(cygpath -au "$(pacman-conf DBPath)")"
 printf 'Package\tVersion\tSource URL\tSHA256\n' > "$scratch/sources.tsv"
+# Resolve and validate the entire installed dependency inventory before any network I/O.
+source_versions=()
+source_archives=()
 for pkg in "${packages[@]}"; do
   [[ "$pkg" =~ ^mingw-w64-ucrt-x86_64-[A-Za-z0-9._+\-]+$ ]] || die "Unexpected package owner: $pkg"
   installed="$(pacman -Q "$pkg")"
@@ -120,15 +123,28 @@ for pkg in "${packages[@]}"; do
   done
   [[ -n "$base" ]] || die "Cannot determine installed source package base for $pkg ($ver)"
   base="${base/mingw-w64-ucrt-x86_64-/mingw-w64-}"
-  archive="$base-${ver##*:}.src.tar.zst"
-  [[ "$archive" =~ ^mingw-w64-[A-Za-z0-9._+\-]+\.src\.tar\.zst$ ]] || die "Invalid source archive name: $archive"
+  # MSYS2 package versions can contain a literal tilde (e.g. SPIRV-Cross
+  # 1~1.4.363.0-1). Preserve it; only pacman's separate colon epoch is
+  # omitted from the source filename. Keep the basename/filename allowlists.
+  archive_version="${ver##*:}"
+  archive="$base-$archive_version.src.tar.zst"
+  [[ "$base" =~ ^mingw-w64-[A-Za-z0-9._+\-]+$ && "$ver" =~ ^([0-9]+:)?[A-Za-z0-9._+~\-]+$ ]] || die "Invalid source archive name: $archive"
+  source_versions+=("$ver")
+  source_archives+=("$archive")
+done
+printf 'Validated exact source names for %s installed packages.\n' "${#packages[@]}"
+for i in "${!packages[@]}"; do
+  pkg="${packages[i]}"
+  ver="${source_versions[i]}"
+  archive="${source_archives[i]}"
   url="https://repo.msys2.org/mingw/sources/$archive"
   if [[ ! -s "$scratch/sources/$archive" ]]; then
-    echo "Fetching exact source for $pkg ($ver): $archive"
-    curl --fail --location --proto "=https" --proto-redir "=https" --cacert "$portable/ca-bundle.crt" --retry 3 --connect-timeout 20 --max-time 600 --output "$scratch/sources/$archive" "$url"
-    curl --fail --location --proto "=https" --proto-redir "=https" --cacert "$portable/ca-bundle.crt" --retry 3 --connect-timeout 20 --max-time 120 --output "$scratch/sources/$archive.sig" "$url.sig"
+    echo "[$((i + 1))/${#packages[@]}] Fetching exact source for $pkg ($ver): $archive"
+    curl --silent --show-error --fail --location --proto "=https" --proto-redir "=https" --cacert "$portable/ca-bundle.crt" --retry 3 --connect-timeout 20 --max-time 600 --output "$scratch/sources/$archive" "$url"
+    curl --silent --show-error --fail --location --proto "=https" --proto-redir "=https" --cacert "$portable/ca-bundle.crt" --retry 3 --connect-timeout 20 --max-time 120 --output "$scratch/sources/$archive.sig" "$url.sig"
     verify_source "$scratch/sources/$archive.sig" "$scratch/sources/$archive"
     tar -tf "$scratch/sources/$archive" >/dev/null
+    echo "Verified exact source archive: $archive"
   fi
   printf '%s\t%s\t%s\t%s\n' "$pkg" "$ver" "$url" "$(sha256sum "$scratch/sources/$archive" | cut -d' ' -f1)" >> "$scratch/sources.tsv"
   pacman -Qi "$pkg" > "$scratch/package-info/$pkg.txt"

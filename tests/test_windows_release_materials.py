@@ -51,9 +51,12 @@ class MaterialsTest(unittest.TestCase):
                          'libstdc++': ('gcc', '16.2.0-7'), 'gcc': ('gcc', '16.2.0-7'),
                          'headers': ('headers', '14.0-1'), 'crt': ('crt', '14.0-1'),
                          'winpthreads': ('winpthreads', '14.0-1'), 'ca-certificates': ('ca-certificates', '20261123-2'),
-                         'p11-kit': ('p11-kit', '0.26-2')}
+                         'p11-kit': ('p11-kit', '0.26-2'),
+                         'spirv-cross': ('spirv-cross', '1~1.4.363.0-1'),
+                         'spirv-tools': ('spirv-tools', '3~1.4.363.0-1')}
         self.owners = {}
         for name, pkg in [('bin/SDL2.dll', 'sdl2-compat'), ('bin/libstdc++-6.dll', 'libstdc++'),
+                          ('bin/libspirv-cross-c-shared.dll', 'spirv-cross'), ('bin/libSPIRV-Tools.dll', 'spirv-tools'),
                           ('lib/libstdc++.a', 'libstdc++'), ('lib/libgcc.a', 'gcc'),
                           ('lib/crt2.o', 'crt'), ('lib/libucrt.a', 'crt'), ('lib/libwinpthread.a', 'winpthreads')]:
             path = self.sdk / name
@@ -127,10 +130,15 @@ if [[ -n "${MOCK_SIGNATURE_STATUS:-}" ]]; then printf '[GNUPG:] %s fixture\n' "$
         manifest = (dist/'webzy-1.0.7-windows-source-inventory.tsv').read_text()
         self.assertIn('mingw-w64-sdl2-compat-2.0-3.src.tar.zst', manifest)
         self.assertIn('1:2.0-3', manifest)
+        self.assertIn('mingw-w64-spirv-cross-1~1.4.363.0-1.src.tar.zst', manifest)
+        self.assertIn('mingw-w64-spirv-tools-3~1.4.363.0-1.src.tar.zst', manifest)
+        self.assertIn('Validated exact source names for', result.stdout)
         with tarfile.open(dist/'webzy-1.0.7-windows-build-materials.tar') as archive:
             names = archive.getnames()
             self.assertEqual(names.count('./sources/mingw-w64-gcc-16.2.0-7.src.tar.zst'),1)
             self.assertIn('./sources/mingw-w64-gcc-16.2.0-7.src.tar.zst.sig',names)
+            self.assertIn('./sources/mingw-w64-spirv-cross-1~1.4.363.0-1.src.tar.zst.sig', names)
+            self.assertIn('./sources/mingw-w64-spirv-tools-3~1.4.363.0-1.src.tar.zst', names)
             self.assertIn('./relink/webzy-updater.dir/test.obj',names)
             self.assertFalse(any('verify-keyring' in name or name.endswith(('/pubring.gpg', '/trustdb.gpg', '/secring.gpg', '/gpg.conf')) for name in names))
         self.assertEqual((self.keyring / 'gpg.conf').read_text(), '# no lock-never setting\n')
@@ -138,6 +146,18 @@ if [[ -n "${MOCK_SIGNATURE_STATUS:-}" ]]; then printf '[GNUPG:] %s fixture\n' "$
         with tarfile.open(dist/'webzy-1.0.7-windows-notices.tar.gz') as archive:
             self.assertIn('LICENSE',archive.getnames())
             self.assertIn('THIRD_PARTY_NOTICES.md',archive.getnames())
+
+    def test_invalid_late_source_name_fails_before_downloads(self):
+        # winpthreads sorts last; all earlier valid packages must remain untouched.
+        desc = self.db / 'local' / (PREFIX + 'winpthreads-14.0-1') / 'desc'
+        desc.write_text(desc.read_text().replace('mingw-w64-winpthreads', 'mingw-w64-../winpthreads'))
+        self.mock('curl', 'echo "unexpected download" >&2; exit 99\n')
+        result = self.run_collector()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Invalid source archive name', result.stderr)
+        self.assertNotIn('Fetching exact source', result.stdout)
+        self.assertNotIn('unexpected download', result.stderr)
+        self.assertFalse((self.project/'dist/webzy-1.0.7-windows-build-materials.tar').exists())
 
     def test_msys_acl_mode_changes_are_not_required(self):
         # A Windows runner can create ordinary files and directories but refuse
