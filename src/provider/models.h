@@ -90,6 +90,7 @@ struct MediaItem {
     bool episode_numbers_known = false;
     bool index_known = false, parent_index_known = false;
     bool explicit_version = false;
+    int emby_part_count = 1;
     size_t part_index = 0; // active file index within the selected Media entry
     size_t media_index = 0;  // selected Plex Media array index for transcoding
     std::string video_resolution, video_codec, audio_codec, container;  // from the first Media entry

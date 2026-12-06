@@ -49,7 +49,7 @@ void DetailScreen::load_emby(){
         if(!ctx_.providers.current(catalog))return;
         emby_loading_=false;
         if(!data.item||data.item->type!=preview.type||data.item->ref()!=preview.ref()){error_=data.item?"Unexpected Emby metadata":data.item.error;return;}
-        item_=std::move(*data.item);loaded_=true;kids_loaded_=true;
+        item_=std::move(*data.item);restore_emby_choice();loaded_=true;kids_loaded_=true;
         if(!data.children){error_=data.children.error;return;}
         if(item_.type=="movie")return;
         if(data.show&&data.show->type=="show")series_=std::move(*data.show);
@@ -97,7 +97,7 @@ void DetailScreen::load_emby_episode(){
     ctx_.exec.async<ItemResult>([catalog,ref=preview.ref()]{return catalog->item(ref);},[this,catalog,preview,generation](auto result){
         if(!ctx_.providers.current(catalog)||generation!=episode_generation_)return;
         if(!result||result->type!="episode"||result->ref()!=preview.ref()){error_=result?"Unexpected Emby episode":result.error;return;}
-        retain_preview(*result,preview);item_=std::move(*result);loaded_=true;
+        retain_preview(*result,preview);item_=std::move(*result);restore_emby_choice();loaded_=true;
         if(in_children_&&shelf_!=0){if(shelf_count()==0)select_shelf(0);else kids_.set_count(shelf_count());}
         for(auto& e:children_)if(e.ref()==item_.ref())e=item_;
     },life_);

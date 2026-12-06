@@ -28,7 +28,7 @@ function testManager(){
 }
 function testHome(){
  const file=path.join(root,'home-backup.json'), key='glasshouse.remoteKeys', chain='com.webos.surfacemanager.keyFilters';
- const old='com.tvweb.homebar';let config={home:old,keys:{guide:'dev.webzy.app'},brightnessStep:10}, writes=0, compatible=true;
+ const old='com.tvweb.homebar';let config={home:old,keys:{guide:'io.github.comicox.webzy'},brightnessStep:10}, writes=0, compatible=true;
  function luna(uri,p){
    if(uri.endsWith('/getConfigs'))return {returnValue:true,configs:{[key]:JSON.parse(JSON.stringify(config)),[chain]:compatible?[{file:'/var/lib/tvweb/remotekeys-filter.js',handler:'handleGlasshouseKeys'}]:[]}};
    assert(uri.endsWith('/setConfigs'));config=JSON.parse(JSON.stringify(p.configs[key]));writes++;return {returnValue:true};
@@ -36,7 +36,7 @@ function testHome(){
  const route=home.makeRoute(file,luna,()=>true);
  compatible=false;assert.throws(()=>route.enable(),/filter/);assert.strictEqual(writes,0);compatible=true;
  config.home='com.webos.app.home';assert.throws(()=>route.enable(),/Select Glasshouse Bar/);assert.strictEqual(writes,0);
- config.home=old;route.enable();assert.strictEqual(config.home,app);assert.strictEqual(config.keys.guide,'dev.webzy.app');assert.strictEqual(config.brightnessStep,10);assert.strictEqual(fs.statSync(file).mode&511,384);assert(route.stillEnabled());
+ config.home=old;route.enable();assert.strictEqual(config.home,app);assert.strictEqual(config.keys.guide,'io.github.comicox.webzy');assert.strictEqual(config.brightnessStep,10);assert.strictEqual(fs.statSync(file).mode&511,384);assert(route.stillEnabled());
  assert.throws(()=>route.enable());config.keys.red='new.app';route.restore();assert.strictEqual(config.home,old);assert.strictEqual(config.keys.red,'new.app');assert(!fs.existsSync(file));
  route.enable();config.home='com.webos.app.home';let count=writes;route.restore();assert.strictEqual(writes,count);assert.strictEqual(config.home,'com.webos.app.home');
  config.home=old;route.enable();home.makeRoute(file,luna,()=>false).restore();assert.strictEqual(config.home,old);
@@ -82,7 +82,7 @@ function testPersistentLease(){
 }
 function testLifecycle(){
  const controller=require('../launcher/helper/lifecycle').controller;
- const W='dev.webzy.app',B='dev.webzy.launcher',H='com.webos.app.home',A='netflix',HD='com.webos.app.hdmi1';
+ const W='io.github.comicox.webzy',B='dev.webzy.launcher',H='com.webos.app.home',A='netflix',HD='com.webos.app.hdmi1';
  let tv=true, power=true, selected=true, fg=W, overlay=false, suspended=0, restores=0, next=0, timers=new Map();
  const make=()=>controller({dedicated:()=>tv,powerActive:()=>power,selected:()=>selected,foreground:()=>fg,overlayOpen:()=>overlay,
    suspend:()=>{suspended++;tv=false;},restore:()=>{restores++;return true;},warn:()=>{},delay:(fn)=>{timers.set(++next,fn);return next;},cancel:id=>timers.delete(id)});
@@ -126,7 +126,7 @@ async function main(){
  testLifecycle();
  testHome();
  testSubscription();
- const cat=model.catalogue({apps:[{id:'a',title:'A',icon:'/icons/a.png'},{id:'b',title:'B'},{id:'dev.webzy.app'},{id:'hidden'}],order:{app:['b','hidden','a','dev.webzy.app']},layout:{hidden:{app:['hidden']}}},'http://localhost:8080');
+ const cat=model.catalogue({apps:[{id:'a',title:'A',icon:'/icons/a.png'},{id:'b',title:'B'},{id:'io.github.comicox.webzy'},{id:'hidden'}],order:{app:['b','hidden','a','io.github.comicox.webzy']},layout:{hidden:{app:['hidden']}}},'http://localhost:8080');
  assert.deepStrictEqual(cat.map(i=>i.name),['Webzy','B','A']);
  assert.deepStrictEqual(model.catalogue(null,'http://localhost:8080',true).map(i=>i.name),['Live TV','Webzy']);
  const media=model.media(snap,'continueWatching');assert.strictEqual(media[0].progress,.4);assert.strictEqual(media[0].scope,snap.scope);

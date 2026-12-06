@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 'use strict';
-var WEBZY='dev.webzy.app', BAR='dev.webzy.launcher', CARD='_WEBOS_WINDOW_TYPE_CARD';
+var WEBZY='io.github.comicox.webzy', BAR='dev.webzy.launcher', CARD='_WEBOS_WINDOW_TYPE_CARD';
 function isHome(id){return ['com.webos.app.home','com.webos.app.fullhome','com.tvweb.home'].indexOf(id)>=0;}
 function isInput(id){return /^com\.webos\.app\.(hdmi\d+|av\d*|component\d*|livetv|externalinput|displayport\d*|usbc\d*)$/.test(id);}
 // SAM may deliver close before or after Home foreground, omit windowType,

@@ -41,7 +41,7 @@ class TestBar(unittest.TestCase):
         source = (ROOT/'src/platform/webos/update_install.cpp').read_text()
         parser = source.split('        installer_state() {', 1)[1].split('        i=0', 1)[0]
         shell = 'installer_state() {'+parser+'\ninstaller_state "$1"'
-        done = {'id':'dev.webzy.app','statusValue':30,'details':{'state':'installed'}}
+        done = {'id':'io.github.comicox.webzy','statusValue':30,'details':{'state':'installed'}}
         disconnect = {'methodName':'install','returnValue':False,'errorCode':-1,'errorText':'install has been disconnected.'}
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp)/'installer.log'

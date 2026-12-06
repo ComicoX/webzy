@@ -145,7 +145,7 @@ void callback(int type,long long n,const char* text,void* ctx){
 }
 std::string payload(const std::string& window,const media::StreamInfo& info,bool vision){
     // Use the same BUFFERSTREAM load vocabulary proven by the diagnostic matrix.
-    std::string p=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":"dev.webzy.app","windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":)"+util::Json::string(info.video_codec).dump();
+    std::string p=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":"io.github.comicox.webzy","windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":)"+util::Json::string(info.video_codec).dump();
     if(!info.audio_codec.empty())p+=",\"audio\":"+util::Json::string(info.audio_codec).dump();
     p+=R"(},"esInfo":{"pauseAtDecodeTime":false,"ptsToDecode":0,"seperatedPTS":true},"format":"RAW","provider":"plxnative")";
     if(info.audio_codec=="PCM")p+=R"(,"pcmInfo":{"format":"S16LE","channelMode":"stereo","layout":"interleaved","sampleRate":48,"bitsPerSample":16})";

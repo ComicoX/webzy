@@ -1,6 +1,6 @@
 # Shared helpers. Sourced by the other scripts. GPL-3.0-or-later.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_ID="dev.webzy.app"
+APP_ID="io.github.comicox.webzy"
 WEBOS_SDK="${WEBOS_SDK:-$HOME/webos-ndk/arm-webos-linux-gnueabi_sdk-buildroot}"
 die() { echo "error: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "missing '$1'. On Pop!_OS: sudo apt install ${2:-$1}"; }

@@ -35,7 +35,7 @@ try:
     app = json.load(sys.stdin)
 except (ValueError, UnicodeError):
     sys.exit("Invalid installed appinfo.json")
-if not isinstance(app, dict) or app.get("id") != "dev.webzy.app" or app.get("type") != "native" or app.get("main") != "webzy" or app.get("supportGIP") is not True:
+if not isinstance(app, dict) or app.get("id") != "io.github.comicox.webzy" or app.get("type") != "native" or app.get("main") != "webzy" or app.get("supportGIP") is not True:
     sys.exit("Installed Webzy manifest does not advertise virtual input support; rebuild/install Webzy first")
 ' || die 'virtual input registration refused'
     # Preserve the already-confirmed input and its firmware-selected state.
@@ -45,13 +45,13 @@ import json, sys
 value = json.load(sys.stdin).get("devices")
 if not isinstance(value, list):
     sys.exit("EIM status did not include a device list")
-print("present" if any(isinstance(d, dict) and d.get("id") == "MVPD_IP-dev.webzy.app" and d.get("appId") == "dev.webzy.app" for d in value) else "absent")
+print("present" if any(isinstance(d, dict) and d.get("id") == "MVPD_IP-io.github.comicox.webzy" and d.get("appId") == "io.github.comicox.webzy" for d in value) else "absent")
 ')" || die 'Could not inspect existing Webzy registration'
     if [[ "$registration" == present ]]; then
       echo 'Webzy IP application input already registered; preserving it.'
     else
       echo 'Registering Webzy as an IP application input (not the LG tuner)...'
-      eim addDevice '{"appId":"dev.webzy.app","pigImage":"","mvpdIcon":"","type":"MVPD_IP","showPopup":false,"label":"Webzy","description":"Webzy network media"}'
+      eim addDevice '{"appId":"io.github.comicox.webzy","pigImage":"","mvpdIcon":"","type":"MVPD_IP","showPopup":false,"label":"Webzy","description":"Webzy network media"}'
     fi
     echo 'Registration acknowledged. This diagnostic does not enable dedicated television mode.'
     ;;
@@ -65,9 +65,9 @@ print("present" if any(isinstance(d, dict) and d.get("id") == "MVPD_IP-dev.webzy
 import json, sys
 value = json.load(sys.stdin).get("devices")
 if not isinstance(value, list): sys.exit("EIM status did not include a device list")
-print("present" if any(isinstance(d, dict) and d.get("id") == "MVPD_IP-dev.webzy.app" and d.get("appId") == "dev.webzy.app" for d in value) else "absent")
+print("present" if any(isinstance(d, dict) and d.get("id") == "MVPD_IP-io.github.comicox.webzy" and d.get("appId") == "io.github.comicox.webzy" for d in value) else "absent")
 ')" || die 'Could not inspect existing Webzy registration'
-    if [[ "$registration" == present ]]; then eim deleteDevice '{"appId":"dev.webzy.app"}'; fi
+    if [[ "$registration" == present ]]; then eim deleteDevice '{"appId":"io.github.comicox.webzy"}'; fi
     remote "rm -f '$appdir/live-service.enabled'" || die 'Input removed but television mode marker could not be removed'
     echo 'Webzy input removal acknowledged. Manage dedicated mode in Webzy Settings.'
     ;;

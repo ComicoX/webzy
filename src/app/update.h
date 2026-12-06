@@ -6,7 +6,7 @@
 namespace app {
 // Official public release repository. Empty in a context disables checks.
 inline constexpr std::string_view kUpdateRepository = "ComicoX/webzy";
-inline constexpr std::string_view kUpdateAppId = "dev.webzy.app";
+inline constexpr std::string_view kUpdateAppId = "io.github.comicox.webzy";
 struct UpdateRelease { std::string version, notes; bool available=false; };
 struct UpdatePackage { std::string version, url, sha256; };
 bool valid_update_repository(std::string_view repo);

@@ -43,6 +43,9 @@ App::~App(){
 }
 
 void App::start() {
+    if(ctx_.update_platform=="webos-migration"){
+        ctx_.nav.reset(std::make_unique<screens::UpdateScreen>(ctx_));apply_nav();return;
+    }
 #ifdef WEBZY_TV_LAUNCHER
     if(ctx_.launcher_bridge)ctx_.live_service_enabled=launcher_mode(ctx_.storage,ctx_.live_service_enabled);
     live_service_pending_=ctx_.launcher_bridge&&ctx_.live_service_enabled;

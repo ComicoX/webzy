@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 (function(root){
     'use strict';
-    var WEBZY='dev.webzy.app', BAR='dev.webzy.launcher';
+    var WEBZY='io.github.comicox.webzy', BAR='dev.webzy.launcher';
     function validApp(id){return typeof id==='string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);}
     function list(value){return Array.isArray(value)?value:[];}
     function text(value,fallback){return typeof value==='string'&&value?value.slice(0,512):fallback;}

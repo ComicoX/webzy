@@ -64,12 +64,12 @@ jobs:
           for ipk in build/ipk/*.ipk; do
             ar t "$ipk"
             ar p "$ipk" data.tar.gz | tar tzf - > "$RUNNER_TEMP/ipk-contents.txt"
-            ar p "$ipk" data.tar.gz | tar xOzf - usr/palm/applications/dev.webzy.app/appinfo.json > "$RUNNER_TEMP/appinfo.json"
-            python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="dev.webzy.app" and j["supportGIP"] is True' "$RUNNER_TEMP/appinfo.json"
-            grep -Fx 'usr/palm/applications/dev.webzy.app/webzy' "$RUNNER_TEMP/ipk-contents.txt"
-            grep -Fx 'usr/palm/applications/dev.webzy.app/lib/libass-plx.so.0' "$RUNNER_TEMP/ipk-contents.txt"
+            ar p "$ipk" data.tar.gz | tar xOzf - usr/palm/applications/io.github.comicox.webzy/appinfo.json > "$RUNNER_TEMP/appinfo.json"
+            python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="io.github.comicox.webzy" and j["supportGIP"] is True' "$RUNNER_TEMP/appinfo.json"
+            grep -Fx 'usr/palm/applications/io.github.comicox.webzy/webzy' "$RUNNER_TEMP/ipk-contents.txt"
+            grep -Fx 'usr/palm/applications/io.github.comicox.webzy/lib/libass-plx.so.0' "$RUNNER_TEMP/ipk-contents.txt"
             for lib in libcurl.so.4 libssl.so.3 libcrypto.so.3; do
-              grep -Fx "usr/palm/applications/dev.webzy.app/lib/$lib" "$RUNNER_TEMP/ipk-contents.txt"
+              grep -Fx "usr/palm/applications/io.github.comicox.webzy/lib/$lib" "$RUNNER_TEMP/ipk-contents.txt"
             done
             if grep -E '/lib(ssl|crypto)\.so\.1(\.|$)' "$RUNNER_TEMP/ipk-contents.txt"; then exit 1; fi
           done

@@ -55,17 +55,17 @@ else:
         commands = self.commands()
         self.assertEqual(len(commands), 3)
         self.assertFalse(any("live-service.enabled" in c for c in commands))
-        self.assertIn('dev.webzy.app/appinfo.json', commands[0])
+        self.assertIn('io.github.comicox.webzy/appinfo.json', commands[0])
         self.assertIn('com.webos.service.eim/getAllInputStatus', commands[1])
         self.assertIn('com.webos.service.eim/addDevice', commands[2])
-        self.assertIn('"appId":"dev.webzy.app"', commands[2])
+        self.assertIn('"appId":"io.github.comicox.webzy"', commands[2])
         self.assertIn('"type":"MVPD_IP"', commands[2])
         self.assertIn('"pigImage":""', commands[2])
         self.assertIn('"mvpdIcon":""', commands[2])
         self.assertIn('Registration acknowledged', result.stdout)
 
     def test_already_registered_preserves_input(self):
-        self.env['STATUS_REPLY'] = json.dumps({'returnValue': True, 'devices': [{'id': 'MVPD_IP-dev.webzy.app', 'appId': 'dev.webzy.app', 'chosen': True}]})
+        self.env['STATUS_REPLY'] = json.dumps({'returnValue': True, 'devices': [{'id': 'MVPD_IP-io.github.comicox.webzy', 'appId': 'io.github.comicox.webzy', 'chosen': True}]})
         result = self.run_deploy('input-register')
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = self.commands()
@@ -95,7 +95,7 @@ else:
 
     def test_status_is_read_only_and_removal_targets_only_webzy(self):
         self.assertEqual(self.run_deploy('launcher-status').returncode, 0)
-        self.env['STATUS_REPLY'] = json.dumps({'returnValue': True, 'devices': [{'id': 'MVPD_IP-dev.webzy.app', 'appId': 'dev.webzy.app'}]})
+        self.env['STATUS_REPLY'] = json.dumps({'returnValue': True, 'devices': [{'id': 'MVPD_IP-io.github.comicox.webzy', 'appId': 'io.github.comicox.webzy'}]})
         self.assertEqual(self.run_deploy('input-remove').returncode, 0)
         status, inspect, remove, disable = self.commands()
         self.assertIn('getAllInputStatus', inspect)
@@ -104,7 +104,7 @@ else:
         self.assertIn('com.webos.service.eim/getAllInputStatus', status)
         self.assertNotIn('addDevice', status)
         self.assertIn('com.webos.service.eim/deleteDevice', remove)
-        self.assertIn('{"appId":"dev.webzy.app"}', remove)
+        self.assertIn('{"appId":"io.github.comicox.webzy"}', remove)
 
     def test_launcher_install_order_and_failed_registration(self):
         # Exercise the actual command dispatcher without packaging or a TV.

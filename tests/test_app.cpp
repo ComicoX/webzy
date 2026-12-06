@@ -333,7 +333,7 @@ void test_update_screen(){
     CHECK(t.http.count("api.github.com")==0&&installs==0,"disabled update screen does not request or install");t.key(Key::Back);
     c.update_repository="owner/webzy";
     t.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.1","body":"- Test release\n- Second change"})");
-    t.http.on("GET",".manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.1\",\"ipkUrl\":\"webzy.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
+    t.http.on("GET",".manifest.json",200,"{\"id\":\"io.github.comicox.webzy\",\"version\":\"1.0.1\",\"ipkUrl\":\"webzy.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
     t.frame();t.app->on_pointer_click(700,t.r.text_y("Check for updates")+8);t.tick();t.tick();
     CHECK(t.shows("Webzy 1.0.1 is available")&&t.shows("- Test release")&&t.shows("- Second change"),"update screen checks release and displays separate changelog lines");
     CHECK(t.shows("Yes")&&installs==0,"update install needs a separate confirmation");
@@ -362,25 +362,25 @@ void test_update_screen(){
     Rig tv_yes;auto& tc=tv_yes.app->context();int tv_installs=0;tc.identity.version="1.0.1";tc.update_repository="ComicoX/webzy";
     tc.install_update=[&](const app::UpdatePackage& p){++tv_installs;CHECK(p.url.ends_with("/webzy-1.0.2-webos-arm.ipk"),"TV startup selects versioned IPK");return util::Result<bool>::ok(true);};
     tv_yes.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"TV release"})");
-    tv_yes.http.on("GET",".manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"ipkUrl\":\"webzy-1.0.2-webos-arm.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
+    tv_yes.http.on("GET",".manifest.json",200,"{\"id\":\"io.github.comicox.webzy\",\"version\":\"1.0.2\",\"ipkUrl\":\"webzy-1.0.2-webos-arm.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
     tv_yes.sign_in();CHECK(tv_yes.shows("Yes")&&tv_installs==0,"TV startup prompts before installation");
     tv_yes.key(Key::Right);tv_yes.key(Key::Ok);CHECK(tv_installs==1&&tc.update_install_submitted&&!tv_yes.app->wants_quit(),"TV startup confirmation hands off installation and relaunch to helper");
 
     Rig yes;auto& yc=yes.app->context();int desktop_installs=0;yc.identity.version="1.0.2";yc.build_id="1.0.2-g123456789abc-dirty";yc.update_repository="ComicoX/webzy";yc.update_platform="linux-x86_64";
     yc.install_update=[&](const app::UpdatePackage& p){++desktop_installs;CHECK(p.url.ends_with("/webzy-linux-x86_64")&&p.version=="1.0.2","startup Yes uses correct desktop asset");return util::Result<bool>::ok(true);};
     yes.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");
-    yes.http.on("GET",".linux-x86_64.manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"platform\":\"linux-x86_64\",\"file\":\"webzy-linux-x86_64\",\"sha256\":\""+std::string(64,'a')+"\"}");
+    yes.http.on("GET",".linux-x86_64.manifest.json",200,"{\"id\":\"io.github.comicox.webzy\",\"version\":\"1.0.2\",\"platform\":\"linux-x86_64\",\"file\":\"webzy-linux-x86_64\",\"sha256\":\""+std::string(64,'a')+"\"}");
     yes.sign_in();CHECK(yes.shows("Yes")&&desktop_installs==0,"startup confirmation requires explicit Yes");
     yes.key(Key::Right);yes.key(Key::Ok);CHECK(desktop_installs==1&&yc.restart_after_update&&yes.app->wants_quit(),"successful desktop installation requests normal shutdown and relaunch");
     Rig windows;auto& wc=windows.app->context();int windows_installs=0;wc.identity.version="1.0.1";wc.update_repository="ComicoX/webzy";wc.update_platform="windows-x86_64";
     wc.install_update=[&](const app::UpdatePackage& p){++windows_installs;CHECK(p.url.ends_with("/webzy-1.0.2-windows-x86_64.zip"),"Windows selects full bundle");return util::Result<bool>::ok(true);};
-    windows.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","assets":[{"name":"webzy-1.0.2-windows-x86_64.zip"},{"name":"dev.webzy.app-1.0.2.windows-x86_64.manifest.json"}]})");
-    windows.http.on("GET",".windows-x86_64.manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"platform\":\"windows-x86_64\",\"file\":\"webzy-1.0.2-windows-x86_64.zip\",\"sha256\":\""+std::string(64,'a')+"\"}");
+    windows.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","assets":[{"name":"webzy-1.0.2-windows-x86_64.zip"},{"name":"io.github.comicox.webzy-1.0.2.windows-x86_64.manifest.json"}]})");
+    windows.http.on("GET",".windows-x86_64.manifest.json",200,"{\"id\":\"io.github.comicox.webzy\",\"version\":\"1.0.2\",\"platform\":\"windows-x86_64\",\"file\":\"webzy-1.0.2-windows-x86_64.zip\",\"sha256\":\""+std::string(64,'a')+"\"}");
     windows.sign_in();CHECK(windows.shows("Yes")&&windows_installs==0,"Windows asks before installing");windows.key(Key::Right);windows.key(Key::Ok);CHECK(windows_installs==1&&wc.restart_after_update&&windows.app->wants_quit(),"Windows helper handoff requests normal shutdown");
     // A failed update must not restart, and a manual check must work with auto-check off.
     disabled.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");
     off.update_platform="linux-x86_64";off.install_update=[](const app::UpdatePackage&){return util::Result<bool>::fail("Synthetic install failure");};
-    disabled.http.on("GET",".linux-x86_64.manifest.json",200,"{\"id\":\"dev.webzy.app\",\"version\":\"1.0.2\",\"platform\":\"linux-x86_64\",\"file\":\"webzy-linux-x86_64\",\"sha256\":\""+std::string(64,'a')+"\"}");
+    disabled.http.on("GET",".linux-x86_64.manifest.json",200,"{\"id\":\"io.github.comicox.webzy\",\"version\":\"1.0.2\",\"platform\":\"linux-x86_64\",\"file\":\"webzy-linux-x86_64\",\"sha256\":\""+std::string(64,'a')+"\"}");
     off.nav.push(std::make_unique<screens::UpdateScreen>(off));disabled.tick();disabled.tick();
     CHECK(disabled.shows("Webzy 1.0.2 is available")&&disabled.http.count("api.github.com")==1,"manual check remains enabled when startup is off");
     disabled.key(Key::Right);disabled.key(Key::Ok);CHECK(disabled.shows("Synthetic install failure")&&!off.restart_after_update&&!disabled.app->wants_quit(),"failed desktop installation leaves current application running");
@@ -1679,11 +1679,18 @@ void test_emby_stream_controls(){
     t.app->start();for(int i=0;i<5;++i)t.tick();
     auto cat=c.catalog(provider::Kind::Emby);CHECK(bool(cat),"Emby stream test has active profile");if(!cat)return;
     provider::Ref ref{session.scope(),provider::Resource::Item,"101"};
-    t.http.on("GET","/emby/Items/101/PlaybackInfo",200,R"({"PlaySessionId":"stream-test","MediaSources":[{"Id":"movie-source","Protocol":"File","Container":"mkv","SupportsDirectPlay":true,"SupportsDirectStream":true,"SupportsTranscoding":true,"RunTimeTicks":72000000000,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Index":1,"Type":"Audio","Codec":"aac","DisplayTitle":"English audio"},{"Index":4,"Type":"Audio","Codec":"ac3","DisplayTitle":"Romanian audio"},{"Index":6,"Type":"Subtitle","Codec":"srt","DisplayTitle":"English subtitles"},{"Index":8,"Type":"Subtitle","Codec":"pgs","DisplayTitle":"Bitmap subtitles"},{"Index":9,"Type":"Subtitle","Codec":"srt","IsExternal":true,"DisplayTitle":"External subtitles"}]}]})");
+    t.http.on("GET","/emby/Items/101/PlaybackInfo",200,R"({"PlaySessionId":"stream-test","MediaSources":[{"Id":"movie-source","Protocol":"File","Container":"mkv","SupportsDirectPlay":true,"SupportsDirectStream":true,"SupportsTranscoding":true,"RunTimeTicks":72000000000,"DefaultAudioStreamIndex":1,"Chapters":[{"MarkerType":"IntroStart","StartPositionTicks":50000000},{"MarkerType":"IntroEnd","StartPositionTicks":300000000}],"MediaStreams":[{"Index":1,"Type":"Audio","Codec":"aac","DisplayTitle":"English audio"},{"Index":4,"Type":"Audio","Codec":"ac3","DisplayTitle":"Romanian audio"},{"Index":6,"Type":"Subtitle","Codec":"srt","DisplayTitle":"English subtitles"},{"Index":8,"Type":"Subtitle","Codec":"pgs","DisplayTitle":"Bitmap subtitles"},{"Index":9,"Type":"Subtitle","Codec":"srt","IsExternal":true,"IsTextSubtitleStream":true,"DisplayTitle":"External subtitles"}]}]})");
     t.http.on("DELETE","/Videos/ActiveEncodings",204,"");
     emby::PlaybackOptions opt;opt.native=true;
     auto direct=emby::prepare_playback(*cat,ref,true,opt);
     CHECK(direct&&!direct->source.hls&&direct->source.start_ms==120000&&direct->source.preferred_audio_index==1&&direct->source.preferred_subtitle_index==-2,"original Emby file uses resume and explicit default track indexes");
+    CHECK(direct&&direct->item.markers.size()==1&&direct->item.markers.front().start_ms==5000&&direct->item.markers.front().end_ms==30000,"Emby reads source-relative intro markers in milliseconds");
+    t.http.on("GET","/Videos/101/movie-source/Subtitles/9/Stream.srt",200,"1\n00:02:00,000 --> 00:02:02,000\nExternal cue\n\n");
+    opt.media_source_id="movie-source";opt.subtitle_index=9;opt.transcode=false;
+    auto external=emby::prepare_playback(*cat,ref,true,opt);
+    CHECK(external&&!external->source.hls&&external->source.preferred_subtitle_index==-2&&external->external_cues.size()==1&&external->external_cues[0].start==120000,"Emby authenticated external text stays local without transcoding");
+    opt.media_source_id="missing-source";CHECK(!emby::prepare_playback(*cat,ref,true,opt),"Emby refuses missing explicit source rather than switching versions");
+    opt.media_source_id.clear();opt.transcode=true;
     opt.audio_index=4;opt.subtitle_index=6;
     auto text=emby::prepare_playback(*cat,ref,true,opt);
     CHECK(text&&!text->source.hls&&text->source.preferred_audio_index==4&&text->source.preferred_subtitle_index==6,"embedded native text track can stay local");
@@ -1731,8 +1738,8 @@ void test_emby_stream_controls(){
     CHECK(standby==1&&!c.sleep_timer.active()&&t.player.state()==webzy::PlaybackState::Idle,"Emby sleep expiry stops playback and requests standby once");
     for(const auto& req:t.http.log)if(req.url.find("/Videos/ActiveEncodings")!=std::string::npos)CHECK(req.method=="DELETE"&&req.url.find("PlaySessionId=")!=std::string::npos&&FakeHttp::header(req,"X-Emby-Token")==session.token&&!req.follow_redirects,"Emby encoding cleanup is authenticated and session-scoped");
     c.settings.allow_sleep_timer=false;c.settings.quality=0;c.nav.push(screens::emby_player(c,ref,true));t.tick();t.tick();t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);CHECK(t.shows("Info")&&!t.shows("Sleep timer"),"disabled timer remains hidden in Emby");
-    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Subtitle timing"),"Emby uses shared subtitle timing panel");t.key(Key::Ok);CHECK(t.player.last_subtitle_delay==-250,"local subtitle timing uses same 250ms step");t.key(Key::Back);
-    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Subtitle appearance"),"Emby opens shared subtitle appearance panel");t.key(Key::Right);CHECK(t.player.appearance_size==125&&t.app->context().stored_settings().subtitle_size==125,"Emby subtitle style updates engine and settings");t.key(Key::Back);t.key(Key::Back);
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows("Subtitle timing"),"Emby uses shared subtitle timing panel");t.key(Key::Ok);CHECK(t.player.last_subtitle_delay==-250,"local subtitle timing uses same 250ms step");t.key(Key::Back);
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Up);t.key(Key::Ok);CHECK(t.shows("Subtitle appearance"),"Emby opens shared subtitle appearance panel");t.key(Key::Right);CHECK(t.player.appearance_size==125&&t.app->context().stored_settings().subtitle_size==125,"Emby subtitle style updates engine and settings");t.key(Key::Back);t.key(Key::Back);
 }
 void test_emby_standalone_playback_settings(){
     Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
@@ -1761,7 +1768,7 @@ void test_emby_standalone_playback_settings(){
     c.settings.quality=0;c.settings.allow_direct_play=true;c.settings.allow_direct_stream=true;c.settings.allow_server_transcoding=true;
     auto first=t.http.log.size();int loads=t.player.loads;t.player.reject_next_original=true;
     c.nav.push(screens::emby_player(c,ref,true));for(int i=0;i<5;++i)t.tick();
-    CHECK(t.player.loads==loads+2&&t.player.state()==webzy::PlaybackState::Playing&&t.player.last_url.starts_with(session.endpoint+"/Videos/101/master.m3u8?")&&t.player.last_url.find("EnableAutoStreamCopy=false")!=std::string::npos,"failed original retries only on Emby with encoding");
+    CHECK(t.player.loads==loads+2&&t.player.state()==webzy::PlaybackState::Playing&&t.player.last_url.starts_with(session.endpoint+"/Videos/101/master.m3u8?")&&t.player.last_url.find("EnableAutoStreamCopy=true")!=std::string::npos,"failed original retries only on Emby with permitted stream copy");
     c.nav.pop();t.tick();t.tick();verify_em(first);
     t.http.on("GET","/emby/Items/101/PlaybackInfo",500,"unavailable");first=t.http.log.size();loads=t.player.loads;
     c.nav.push(screens::emby_player(c,ref,true));for(int i=0;i<3;++i)t.tick();

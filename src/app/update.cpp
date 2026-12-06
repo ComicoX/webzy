@@ -48,12 +48,24 @@ util::Result<UpdateRelease> check_update(net::IHttpClient& http,std::string_view
         }
         if(!have_asset||!have_manifest)return R::fail("No Windows package is published for the latest stable release");
     }
+    const bool migration=platform=="webos-migration";
+    if(migration&&*parsed>=*base){
+        const auto asset="webzy-"+v+"-webos-arm.ipk";
+        const auto manifest=std::string(kUpdateAppId)+"-"+v+".manifest.json";
+        bool have_asset=false,have_manifest=false;
+        for(const auto& item:j->get("assets").items()){
+            have_asset|=item.get("name").as_string()==asset;
+            have_manifest|=item.get("name").as_string()==manifest;
+        }
+        if(!have_asset||!have_manifest)return R::fail("The new Webzy package is not available yet");
+    }
     auto notes=j->get("body").as_string();
-    return R::ok({v,std::move(notes),*parsed>*base||(local&&*parsed==*base)});
+    return R::ok({v,std::move(notes),*parsed>*base||((local||migration)&&*parsed==*base)});
 }
 util::Result<UpdatePackage> update_package(net::IHttpClient& http,std::string_view repo,std::string_view version,std::string_view platform){
     using R=util::Result<UpdatePackage>;
     if(!valid_update_repository(repo)||!version_parts(version))return R::fail("Invalid package release");
+    if(platform=="webos-migration")platform="webos";
     if(platform!="webos"&&platform!="linux-x86_64"&&platform!="windows-x86_64")return R::fail("Unsupported update platform");
     const bool tv=platform=="webos";
     auto base=download_base(repo,version);

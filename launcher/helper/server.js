@@ -121,16 +121,16 @@ function run(){
             lifecycle=require('./lifecycle').controller({
                 delay:setTimeout,cancel:clearTimeout,note:console.log,enabled:dispatch.liveEnabled,
                 dedicated:function(){var r=dispatch.status();if(r.version!==1||!r.ready||r.liveService!==true||!Number.isInteger(r.pid)||r.pid<=1)return false;
-                    try{var running=fs.statSync('/proc/'+r.pid+'/exe'), installed=fs.statSync('/media/developer/apps/usr/palm/applications/dev.webzy.app/webzy');
+                    try{var running=fs.statSync('/proc/'+r.pid+'/exe'), installed=fs.statSync('/media/developer/apps/usr/palm/applications/io.github.comicox.webzy/webzy');
                         return running.dev===installed.dev&&running.ino===installed.ino;}catch(e){return false;}
                 },
                 powerActive:function(){var r=home.luna('luna://com.webos.service.tvpower/power/getPowerState',{});return r.state==='Active'&&(!r.onOff||r.onOff==='on');},
-                selected:function(){var r=home.luna('luna://com.webos.service.eim/getAllInputStatus',{});if(!Array.isArray(r.devices)||!r.devices.every(function(d){return d&&typeof d.chosen==='boolean';})||!r.devices.some(function(d){return d.id==='MVPD_IP-dev.webzy.app'&&d.appId==='dev.webzy.app';}))return false; if(r.devices.some(function(d){return d.appId!=='dev.webzy.app'&&d.chosen===true;}))return false;return r.devices.some(function(d){return d.id==='MVPD_IP-dev.webzy.app'&&d.chosen===true;})?true:'none';},
+                selected:function(){var r=home.luna('luna://com.webos.service.eim/getAllInputStatus',{});if(!Array.isArray(r.devices)||!r.devices.every(function(d){return d&&typeof d.chosen==='boolean';})||!r.devices.some(function(d){return d.id==='MVPD_IP-io.github.comicox.webzy'&&d.appId==='io.github.comicox.webzy';}))return false; if(r.devices.some(function(d){return d.appId!=='io.github.comicox.webzy'&&d.chosen===true;}))return false;return r.devices.some(function(d){return d.id==='MVPD_IP-io.github.comicox.webzy'&&d.chosen===true;})?true:'none';},
                 foreground:function(){var fg=readForeground();if(fg!==lastForeground){lastForeground=fg;console.log('Foreground card: '+(/^[a-zA-Z0-9._-]{1,128}$/.test(fg)?fg:'unavailable'));}return fg;},
                 overlayOpen:function(){return state.isActive();},
                 suspend:function(){console.log(dispatch.suspend()?'Dedicated Live TV suspension requested.':'Dedicated Live TV suspension mailbox busy.');},
                 restore:function(fg){var id=dispatch.restore();if(!id)return false;
-                    try{if(fg!=='dev.webzy.app')home.luna(sam+'launch',{id:'dev.webzy.app'});}catch(e){dispatch.cancelRestore(id);throw e;}
+                    try{if(fg!=='io.github.comicox.webzy')home.luna(sam+'launch',{id:'io.github.comicox.webzy'});}catch(e){dispatch.cancelRestore(id);throw e;}
                     returnRequest=id;returnDeadline=Date.now()+45000;console.log('Restoring dedicated Live TV after app exit or wake.');return true;}
 
             });

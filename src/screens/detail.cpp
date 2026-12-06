@@ -1,3 +1,4 @@
+#include "emby/playback_choices.h"
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -67,7 +68,10 @@ std::vector<DetailScreen::Button> DetailScreen::buttons() const {
                 b.push_back({"Resume from "+util::format_clock(item_.view_offset_ms),item_.view_offset_ms,false});
                 b.push_back({"Start over",0,false});
             }else b.push_back({"Play",0,false});
-            if(loaded_)b.push_back({item_.watched()?"Mark unwatched":"Mark watched",0,true});
+            if(loaded_){b.push_back({item_.watched()?"Mark unwatched":"Mark watched",0,true});
+                if((!ctx_.watch||!ctx_.watch->active())&&(item_.versions.size()>1||(!emby_version()&&!item_.versions.empty())))b.push_back({"Version",0,false,false,true});
+                if((!ctx_.watch||!ctx_.watch->active())&&emby_version()&&!emby_version()->parts.empty())b.push_back({"More",0,false,false,false,true});
+            }
         }
         return b;
     }
@@ -93,6 +97,13 @@ std::vector<DetailScreen::Button> DetailScreen::buttons() const {
 
 std::vector<std::pair<std::string,int>> DetailScreen::more_actions() const {
     std::vector<std::pair<std::string,int>> actions;
+    if(emby_detail()){
+        if(const auto* v=emby_version();v&&!v->parts.empty()){
+            if(std::any_of(v->parts.front().streams.begin(),v->parts.front().streams.end(),[](const auto& t){return t.type==2&&t.index>=0;}))actions.emplace_back("Audio",5);
+            actions.emplace_back("Subtitles",6);
+        }
+        return actions;
+    }
     actions.emplace_back("Rate",0);
     if(item_.type=="movie"&&(!ctx_.watch||!ctx_.watch->active())&&std::any_of(item_.extras.begin(),item_.extras.end(),[](const auto& e){return e.trailer()&&!e.rating_key.empty()&&e.rating_key.find_first_not_of("0123456789")==std::string::npos;}))actions.emplace_back("Watch Trailer",4);
     if(selected_overview_season())actions.emplace_back("Rate season",1);
@@ -214,11 +225,53 @@ std::string DetailScreen::track_problem(const plex::MediaStream& s) const {
     if((room||!transcode||(ctx_.settings.allow_direct_play&&ctx_.settings.quality==0))&&!webzy::valid_stream_index(s.index))return "Stream index unavailable";
     return {};
 }
+const provider::MediaVersion* DetailScreen::emby_version() const {
+    if(item_.versions.empty())return nullptr;
+    const auto found=emby_choices_.find(item_.ref().key());
+    if(found==emby_choices_.end()||found->second.source.empty())return &item_.versions.front();
+    for(const auto& v:item_.versions)if(v.id==found->second.source)return &v;
+    return nullptr;
+}
+void DetailScreen::restore_emby_choice(){
+    if(!emby_detail())return;
+    auto it=emby_choices_.find(item_.ref().key());
+    if(!ctx_.watch||!ctx_.watch->active()){
+        if(auto choice=emby::load_choice(ctx_.storage,item_.ref());choice&&std::any_of(item_.versions.begin(),item_.versions.end(),[&](const auto& v){return v.id==choice->source;})){
+            emby_choices_[item_.ref().key()]={choice->source,choice->audio,choice->subtitle};
+        }
+        it=emby_choices_.find(item_.ref().key());
+    }
+    if(it==emby_choices_.end())return;
+    const auto* v=emby_version();if(!v){hint_="Selected version is no longer available";return;}
+    item_.width=v->width;item_.height=v->height;item_.hdr=v->hdr;item_.video_codec=v->video_codec;item_.audio_codec=v->audio_codec;
+    item_.container=v->container;item_.bitrate_kbps=v->bitrate_kbps;item_.frame_rate=v->frame_rate;item_.parts=v->parts;
+    if(v->duration_ms>0)item_.duration_ms=v->duration_ms;
+    if(!item_.parts.empty())for(auto& t:item_.parts.front().streams){int index=t.type==2?it->second.audio:it->second.subtitle;if(index!=-1)t.selected=t.index==index;}
+
+}
+void DetailScreen::save_emby_choice(){
+    const auto it=emby_choices_.find(item_.ref().key());if(it==emby_choices_.end()||!item_.ref().valid())return;
+    if(!emby::save_choice(ctx_.storage,item_.ref(),{it->second.source,it->second.audio,it->second.subtitle}))hint_="Could not save playback preference";
+}
 std::string DetailScreen::track_summary(bool audio) const {
+    if(emby_detail()){
+        auto it=emby_choices_.find(item_.ref().key());int index=it==emby_choices_.end()?-1:audio?it->second.audio:it->second.subtitle;
+        if(index==-2)return "Off";
+        if(const auto* v=emby_version();v&&!v->parts.empty())for(const auto& t:v->parts.front().streams)if(t.type==(audio?2:3)&&t.index==index)return t.label();
+        return "Automatic";
+    }
     if(const auto* part=plex::preplay_part(item_))for(const auto& s:part->streams)if(s.type==(audio?2:3)&&s.selected)return s.label();
     return audio?"Automatic":"Off";
 }
 void DetailScreen::open_tracks(bool audio){
+    if(emby_detail()){
+        const auto* v=emby_version();if(!v||v->parts.empty())return;
+        detail_option_=audio?DetailOption::Audio:DetailOption::Subtitles;OptionsMenu::Columns cols;
+        auto it=emby_choices_.find(item_.ref().key());int selected=it==emby_choices_.end()?-1:audio?it->second.audio:it->second.subtitle;
+        cols[0].push_back({"Automatic",-1,selected==-1});if(!audio)cols[0].push_back({"Off",-2,selected==-2});
+        for(const auto& t:v->parts.front().streams)if(t.type==(audio?2:3)&&t.index>=0&&cols[0].size()<100)cols[0].push_back({t.label(),t.index,t.index==selected});
+        version_menu_.set_titles({audio?"Audio":"Subtitles","",""});version_menu_.open(cols,0);return;
+    }
     auto target=plex::preplay_target(item_);if(!target)return;
     detail_option_=audio?DetailOption::Audio:DetailOption::Subtitles;OptionsMenu::Columns cols;
     const auto& streams=target->parts.front().streams;
@@ -227,6 +280,11 @@ void DetailScreen::open_tracks(bool audio){
     version_menu_.set_titles({audio?"Audio":"Subtitles","",""});version_menu_.open(cols,0);
 }
 void DetailScreen::choose_track(bool audio,int id){
+    if(emby_detail()){
+        const auto* v=emby_version();if(!v||v->parts.empty())return;
+        if(id!=-1&&(audio||id!=-2)&&std::none_of(v->parts.front().streams.begin(),v->parts.front().streams.end(),[&](const auto& t){return t.type==(audio?2:3)&&t.index==id;}))return;
+        auto& choice=emby_choices_[item_.ref().key()];choice.source=v->id;if(audio)choice.audio=id;else choice.subtitle=id;save_emby_choice();restore_emby_choice();return;
+    }
     if(track_busy_)return;
     auto choice=plex::preplay_target(item_);if(!choice)return;auto target=std::move(*choice);
     if(audio||id!=0){const auto* s=plex::preplay_stream(target,audio,id);if(!s)return;auto problem=track_problem(*s);if(!problem.empty()){hint_=problem;return;}}
@@ -305,11 +363,15 @@ void DetailScreen::draw_track_busy(IRenderer& r){
 void DetailScreen::open_versions(){
     rating_menu_=false;rating_target_.reset();detail_option_=DetailOption::Version;
     OptionsMenu::Columns cols;
-    for(size_t i=0;i<item_.versions.size()&&cols[0].size()<100;++i)if(plex::selectable_version(item_.versions[i]))cols[0].push_back({plex::version_label(item_.versions[i],i),int(i),i==item_.media_index});
+    for(size_t i=0;i<item_.versions.size()&&cols[0].size()<100;++i)if(emby_detail()||plex::selectable_version(item_.versions[i]))cols[0].push_back({plex::version_label(item_.versions[i],i),int(i),emby_detail()?emby_version()==&item_.versions[i]:i==item_.media_index});
     version_menu_.set_titles({item_.type=="episode"?"Episode version":"Movie version","",""});version_menu_.open(cols,0);
 }
 void DetailScreen::choose_version(int index){
     if(index<0)return;
+    if(emby_detail()){
+        if(size_t(index)>=item_.versions.size())return;
+        emby_choices_[item_.ref().key()]={item_.versions[index].id,-1,-1};hint_.clear();save_emby_choice();restore_emby_choice();return;
+    }
     if(auto selected=plex::select_media_version(item_,size_t(index))){
         item_=std::move(*selected);error_.clear();hint_.clear();
         if((!ctx_.watch||!ctx_.watch->active())&&!app::PreferredVersions::remember(ctx_.storage,ctx_.auth,item_))hint_="Version selected for this visit; preference could not be saved";
@@ -594,7 +656,11 @@ void DetailScreen::play_selected(int64_t start,bool primary){
         if(!item_.playable())return;
         if(!ctx_.providers.find(item_.source)){error_="Emby connection unavailable";return;}
         if(!loaded_){hint_="Still loading, try again in a moment";return;}
-        hint_.clear();error_.clear();ctx_.nav.push(emby_player(ctx_,item_.ref(),primary||start>0));return;
+        hint_.clear();error_.clear();EmbyChoice choice;
+        if((!ctx_.watch||!ctx_.watch->active()))if(auto it=emby_choices_.find(item_.ref().key());it!=emby_choices_.end()){
+            if(!emby_version()){hint_="Selected version is no longer available";return;}choice=it->second;
+        }
+        ctx_.nav.push(emby_player(ctx_,item_.ref(),primary||start>0,{},0,choice.source,choice.audio,choice.subtitle));return;
     }
     source_resume_=primary||start>0;
     if(!loaded_){if(tv_view_&&!error_.empty())return;if(tv_view_){pending_play_=start;pending_primary_=primary;hint_="Loading episode…";}else hint_="Still loading, try again in a moment";return;}

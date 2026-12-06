@@ -143,7 +143,7 @@ int main(int argc,char** argv) {
     else assets=exe.parent_path().string();
     if (const char* path = std::getenv("WEBZY_CONFIG_DIR"); path && *path) config_dir = path;
     else config_dir = "/media/developer/temp/dev.webzy.app-config";
-    log_path = "/tmp/dev.webzy.app/webzy.log";
+    log_path = "/tmp/io.github.comicox.webzy/webzy.log";
     if (const char* path = std::getenv("WEBZY_LOG"); path && *path) log_path = path;
     platform::env_set("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true", 1);
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
@@ -223,13 +223,13 @@ int main(int argc,char** argv) {
 
     int rc = 0;
 #ifdef WEBZY_WEBOS
-    std::ifstream probe_file("/tmp/dev.webzy.app/probe-request");
+    std::ifstream probe_file("/tmp/io.github.comicox.webzy/probe-request");
     std::string probe_name;
     if (std::getline(probe_file, probe_name) && !probe_name.empty()) {
         probe_file.close();
         // The root-owned request lives in a sticky directory. Consume it by
         // truncating rather than unlinking, which an app UID may not do.
-        std::ofstream consumed("/tmp/dev.webzy.app/probe-request", std::ios::trunc);
+        std::ofstream consumed("/tmp/io.github.comicox.webzy/probe-request", std::ios::trunc);
         consumed.close();
         if (consumed) {
             const bool matrix = probe_name=="matrix-h264-ac3"||probe_name=="matrix-hevc-eac3"||probe_name=="matrix-h264-aac"||probe_name=="matrix-hevc-dts"||probe_name=="matrix-vp9-ac3"||probe_name=="matrix-av1-ac3"||probe_name=="matrix-h264-opus"||probe_name=="matrix-h264-pcm";
@@ -284,7 +284,9 @@ int main(int argc,char** argv) {
             application.context().images.configure_disk(config_dir+"/artwork-cache",4);
             application.context().update_repository=std::string(app::kUpdateRepository);
 #ifdef WEBZY_WEBOS
-            application.context().launcher_bridge=true;
+            const bool migration=std::filesystem::path(assets).filename()=="dev.webzy.app";
+            if(migration)application.context().update_platform="webos-migration";
+            application.context().launcher_bridge=!migration;
             std::error_code marker_error;
             application.context().live_service_enabled=std::filesystem::is_regular_file(assets+"/live-service.enabled",marker_error);
             application.context().launcher_pid=static_cast<int>(platform::process_id());

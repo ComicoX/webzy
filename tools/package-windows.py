@@ -35,8 +35,8 @@ def package(build, output, version):
         with tmp.open('rb') as f:
             for block in iter(lambda: f.read(1024 * 1024), b''):
                 h.update(block)
-        manifest = dict(id='dev.webzy.app', version=version, platform='windows-x86_64', file=name, sha256=h.hexdigest())
-        manifest_name = f'dev.webzy.app-{version}.windows-x86_64.manifest.json'
+        manifest = dict(id='io.github.comicox.webzy', version=version, platform='windows-x86_64', file=name, sha256=h.hexdigest())
+        manifest_name = f'io.github.comicox.webzy-{version}.windows-x86_64.manifest.json'
         (Path(temp) / manifest_name).write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8')
         tmp.replace(output / name)
         (Path(temp) / manifest_name).replace(output / manifest_name)

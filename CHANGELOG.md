@@ -2,6 +2,7 @@
 
 ## 1.0.9
 
+- Complete Emby playback improvements with subtitle search/download, remembered in-player track choices, sequential multipart playback, commercial marker support and Direct Stream fallback.
 - Confirm removal of a scheduled recording before deleting its rule.
 - Fix Live TV time-shifting in active recordings
 

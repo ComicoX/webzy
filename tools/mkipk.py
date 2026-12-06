@@ -8,6 +8,13 @@ from pathlib import Path
 EPOCH = 1262304000
 binary, pkgdir, outdir = map(Path, sys.argv[1:4])
 app = json.loads((pkgdir / "appinfo.json").read_text())
+legacy_bridge = len(sys.argv) == 6 and sys.argv[5] == '--migration-bridge'
+if len(sys.argv) not in (4, 5) and not legacy_bridge:
+    raise SystemExit('Usage: mkipk.py BINARY PKG OUT [STAGE [--migration-bridge]]')
+if legacy_bridge:
+    if app['id'] != 'io.github.comicox.webzy':
+        raise ValueError('Migration bridge requires the new Webzy package')
+    app.update(id='dev.webzy.app', title='Webzy (migration)')
 aid = app["id"]
 
 def tar_gz(members):  # members: list of (arcname, bytes|None for dir, mode)
@@ -26,7 +33,7 @@ files = [("usr", None, 0o755), ("usr/palm", None, 0o755), ("usr/palm/application
          (appdir, None, 0o755), ("usr/palm/packages", None, 0o755), (f"usr/palm/packages/{aid}", None, 0o755)]
 files.append((f"{appdir}/{app['main']}", binary.read_bytes(), 0o755))
 for f in ("appinfo.json", "icon.png", "largeIcon.png", "webzy.png"):
-    files.append((f"{appdir}/{f}", (pkgdir / f).read_bytes(), 0o644))
+    files.append((f"{appdir}/{f}", (json.dumps(app, indent=2)+"\n").encode() if f=="appinfo.json" and legacy_bridge else (pkgdir / f).read_bytes(), 0o644))
 if len(sys.argv) > 4:
     stage = Path(sys.argv[4])
     for f in ("appfont.ttf", "font-license.txt", "ca-bundle.crt", "relay.txt", "libraries.txt"):

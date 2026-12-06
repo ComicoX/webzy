@@ -4,6 +4,7 @@
 #include "playback/playback_engine.h"
 #include "plex/preview_images.h"
 #include "util/executor.h"
+#include "media/srt.h"
 namespace emby {
 struct Session {
     std::string endpoint, server_id, server_name, user_id, user_name, token;
@@ -37,8 +38,11 @@ struct PlaybackOptions {
 struct PlaybackTrack {
     int index=-1;
     std::string type, label, codec, language;
-    bool external=false, forced=false;
+    bool external=false, forced=false, local_text=false;
 };
+struct RemoteSubtitle { std::string id,label; };
+util::Result<std::vector<RemoteSubtitle>> search_subtitles(provider::Catalog&,const provider::Ref&,const std::string& source,const std::string& language,net::Cancelled={});
+util::Result<int> download_subtitle(provider::Catalog&,const provider::Ref&,const std::string& source,const std::string& id,net::Cancelled={});
 struct DirectPlayback {
     provider::MediaItem item;
     webzy::PlaybackSource source;
@@ -48,7 +52,9 @@ struct DirectPlayback {
     int64_t offset_ms=0, duration_ms=0;
     bool remux_requested=false;
     bool preview_allowed=false;
+    std::vector<media::SrtCue> external_cues;
     std::optional<int64_t> size_bytes;
+    std::vector<provider::Ref> additional_parts;
 };
 // Exact, authenticated original-file candidates; no playback URL or token.
 struct RoomFile { std::string source_id; int64_t duration_ms=0; std::optional<int64_t> size_bytes; };

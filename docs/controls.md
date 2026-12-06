@@ -58,11 +58,11 @@ Desktop display mode and Home shelf preferences are under Interface. Configure t
 
 Select Version on movie or episode details to choose an available media file/version. The selection is remembered locally. Back cancels. Movie edition labels distinguish separately listed Plex titles.
 
-For single-part media, More → Audio or Subtitles selects tracks before playback, including subtitle Off and online search. For multipart titles, select tracks in the player for the current file. File transitions use the combined title timeline.
+For Plex single-part media, More → Audio or Subtitles selects tracks before playback, including subtitle Off and online search. For Plex multipart titles, select tracks in the player for the current file. File transitions use the combined title timeline. Emby also offers Version and More → Audio/Subtitles on movie and episode details when media-source/track metadata is available. Select Automatic to use normal language/default preferences, or Off for subtitles. Emby choices are saved locally for that exact account and media source; online subtitle search and multipart playback remain Plex-only.
 
 ### Skip markers and cinema
 
-Playback settings offer Off, Manual or Automatic for intro, credits and commercials. Manual displays a five-second Skip prompt; Automatic skips unless you select Watch. Intro also offers Auto except season premieres. Final-credit skip finishes playback.
+Playback settings offer Off, Manual or Automatic for intro, credits and commercials. Manual displays a five-second Skip prompt; Automatic skips unless you select Watch. Intro also offers Auto except season premieres. Final-credit skip finishes playback. Emby supports intro and credits markers where provided by the server; commercial markers remain Plex-only. Skip prompts are not offered in Watch Together.
 
 Cinema mode reveals trailer count and pre-roll options. Select Skip to movie above the timeline to bypass remaining clips. More → Watch Trailer plays an available trailer. Post-play recommendations can be disabled independently; select a card to open details or Done/Back to dismiss.
 
@@ -113,3 +113,7 @@ The optional webOS dedicated Live TV mode restores the saved channel and authori
 In Settings → Playback, select Picture size and choose Fit, Fill or Stretch with Up/Down and OK; Back cancels. In desktop Settings → Audio, choose Audio delay (50 ms increments) or toggle Night mode. In Settings → Subtitles, toggle Automatic forced subtitles to select matching forced text when normal subtitles are off. These preferences apply on media load and explicit pre-play subtitle choices override automatic selection. On native webOS, Player Info displays the playing video and audio formats, dimensions, dynamic range, audio path and network buffer. Firmware capability checks run silently.
 
 Green/I opens or closes the same playback information layout for Plex, Emby and Live TV. It displays the media being played, selected subtitles and available source/stream properties. For server streaming it also shows the quality limit and available conversion information.
+
+### Emby playback additions
+
+Use Subtitles → Search subtitles to select a language and choose a result from the connected server. A successful download with a returned track index selects the subtitle for the current source, preserving playback position. Back closes the search. Explicit audio/subtitle choices are remembered for the selected Emby item/source; version and pre-play choices remain available in details. Intro, credits and commercials use the existing skip controls when Emby provides markers. Additional video parts play in server order; the timeline shows the current part.

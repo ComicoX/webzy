@@ -24,11 +24,11 @@ def prepare(dist, version, out, repo):
     if (ROOT / 'VERSION').read_text().strip() != version:
         raise ValueError('VERSION must match the stable tag for automatic source archives')
     prefix = f'webzy-{version}'
-    app = f'dev.webzy.app-{version}'
+    app = f'io.github.comicox.webzy-{version}'
     launcher = f'dev.webzy.launcher-{version}'
     installers = [
         'webzy-linux-x86_64', f'{prefix}-windows-x86_64.zip',
-        f'{prefix}-webos-arm.ipk', f'{prefix}-webos-launcher.ipk',
+        f'{prefix}-webos-arm.ipk', f'{prefix}-webos-migration.ipk', f'{prefix}-webos-launcher.ipk',
         f'{prefix}-webos-launcher-helper.json', f'{launcher}.manifest.json',
         f'{app}.windows-x86_64.manifest.json',
     ]
@@ -68,7 +68,7 @@ def prepare(dist, version, out, repo):
 | Windows x86-64 | [{prefix}-windows-x86_64.zip]({base}/{prefix}-windows-x86_64.zip) |
 | Linux x86-64 | [webzy-linux-x86_64]({base}/webzy-linux-x86_64) |
 
-Use the [SHA-256 checksums]({base}/{prefix}-SHA256SUMS.txt) to verify downloads. The remaining small assets are used by the in-app updater and optional Webzy Launcher.
+Use the [SHA-256 checksums]({base}/{prefix}-SHA256SUMS.txt) to verify downloads. The remaining assets are used by the in-app updater and optional Webzy Launcher. Existing LG installations under `dev.webzy.app` receive the migration package through the normal update; new installations use the main IPK above.
 
 Webzy source: GitHub's automatic **Source code (zip)** or **Source code (tar.gz)** below. [Exact bundled dependency sources, notices and relinking materials]({source_url}).
 ''', encoding='utf-8')

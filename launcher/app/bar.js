@@ -39,7 +39,7 @@
         function failed(r){busy=false;notice.textContent=r&&r.errorText?r.errorText:'Could not open. Check the launcher service / TV permissions.';}
         function launch(id){call(sam,{id:id},function(r){if(r&&r.returnValue===true)close();else failed(r);});}
         if(tile.action){var p={action:tile.action};if(tile.action==='open'){p.scope=tile.scope;p.id=tile.id;}
-            bridge('queue',p,function(r){if(r&&r.returnValue===true)launch('dev.webzy.app');else failed(r);});
+            bridge('queue',p,function(r){if(r&&r.returnValue===true)launch('io.github.comicox.webzy');else failed(r);});
         }else bridge('depart',{id:tile.id},function(r){if(r&&r.returnValue===true)launch(tile.id);else failed(r);});
     }
     function addImage(visual,src){var image=elem('img');image.alt='';image.onerror=function(){if(image.parentNode)image.parentNode.removeChild(image);};image.src=src;visual.appendChild(image);}

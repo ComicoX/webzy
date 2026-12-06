@@ -5,7 +5,7 @@
 // independently over HTTPS before any installed helper is stopped or replaced.
 var fs=require('fs'), path=require('path'), cp=require('child_process'), crypto=require('crypto'), https=require('https');
 var dir=__dirname, config='/media/developer/temp/dev.webzy.app-config';
-var native='/media/developer/apps/usr/palm/applications/dev.webzy.app', bar='/media/developer/apps/usr/palm/applications/dev.webzy.launcher';
+var native='/media/developer/apps/usr/palm/applications/io.github.comicox.webzy', bar='/media/developer/apps/usr/palm/applications/dev.webzy.launcher';
 var id='dev.webzy.launcher', hook='/var/lib/webosbrew/init.d/94-webzy-launcher-manager';
 var record=path.join(dir,'manager.json'), stateFile=path.join(dir,'manager-state.json'), ready=path.join(dir,'manager-ready');
 var serviceFiles=['bridge.js','server.js','home.js','lifecycle.js','service.js','boot.sh'];
@@ -51,18 +51,18 @@ function enabled(){return fs.existsSync(path.join(dir,'service-enabled'));}
 function serviceReady(){try{var r=JSON.parse(fs.readFileSync(path.join(dir,'service.json'),'utf8'));return enabled()&&alive(r)&&fs.readFileSync(path.join(dir,'service-ready'),'utf8')===String(r.pid);}catch(e){return false;}}
 function autoUpdate(v,old,on,official,attempted){return !!(validVersion(v)&&old&&on&&official&&(compare(v,old.version)>0||(v===old.version&&!old.official))&&attempted!==v);}
 function installed(){try{var a=JSON.parse(fs.readFileSync(path.join(bar,'appinfo.json'),'utf8'));return a.id===id&&validVersion(a.version)&&helpers.every(function(n){return fs.existsSync(path.join(dir,n));})?a.version:'';}catch(e){return '';}}
-function nativeVersion(){try{var a=JSON.parse(fs.readFileSync(path.join(native,'appinfo.json'),'utf8'));return a.id==='dev.webzy.app'&&a.supportGIP===true&&validVersion(a.version)?a.version:'';}catch(e){return '';}}
+function nativeVersion(){try{var a=JSON.parse(fs.readFileSync(path.join(native,'appinfo.json'),'utf8'));return a.id==='io.github.comicox.webzy'&&a.supportGIP===true&&validVersion(a.version)?a.version:'';}catch(e){return '';}}
 var executableStamp='', officialMain=false;
 function nativeOfficial(v){try{var file=path.join(native,'webzy'), s=fs.statSync(file), stamp=[s.ino,s.size,s.mtimeMs,v].join(':');if(stamp===executableStamp)return officialMain;executableStamp=stamp;officialMain=false;if(!s.isFile()||s.size>128*1024*1024)return false;var fd=fs.openSync(file,'r'), mark=Buffer.from('WEBZY_BUILD_ID='+v+';'), buf=Buffer.alloc(64*1024+mark.length), tail=0;try{for(;;){var n=fs.readSync(fd,buf,tail,64*1024,null);if(!n)break;var part=buf.slice(0,tail+n);if(part.indexOf(mark)>=0){officialMain=true;break;}tail=Math.min(mark.length-1,part.length);part.copy(buf,0,part.length-tail);}}finally{fs.closeSync(fd);}return officialMain;}catch(e){return false;}}
 function run(file,args,ms){return new Promise(function(resolve,reject){cp.execFile(file,args,{timeout:ms,killSignal:'SIGKILL',maxBuffer:256*1024,encoding:'utf8'},function(e,stdout){if(e)reject(new Error('Launcher operation failed: '+path.basename(file)+'.'));else resolve(stdout);});});}
 async function luna(uri,p){var s=await run('/usr/bin/luna-send',['-n','1','-w','5000',uri,JSON.stringify(p)],8000);var r=JSON.parse(s);if(!r||r.returnValue!==true)throw new Error('TV rejected launcher request.');return r;}
-async function register(){var r=await luna('luna://com.webos.service.eim/getAllInputStatus',{});if(!Array.isArray(r.devices))throw new Error('TV input list unavailable.');if(!r.devices.some(function(d){return d.id==='MVPD_IP-dev.webzy.app'&&d.appId==='dev.webzy.app';}))await luna('luna://com.webos.service.eim/addDevice',{appId:'dev.webzy.app',pigImage:'',mvpdIcon:'',type:'MVPD_IP',showPopup:false,label:'Webzy',description:'Webzy network media'});}
+async function register(){var r=await luna('luna://com.webos.service.eim/getAllInputStatus',{});if(!Array.isArray(r.devices))throw new Error('TV input list unavailable.');if(!r.devices.some(function(d){return d.id==='MVPD_IP-io.github.comicox.webzy'&&d.appId==='io.github.comicox.webzy';}))await luna('luna://com.webos.service.eim/addDevice',{appId:'io.github.comicox.webzy',pigImage:'',mvpdIcon:'',type:'MVPD_IP',showPopup:false,label:'Webzy',description:'Webzy network media'});}
 var preferenceFile=path.join(dir,'live-tv-preference');
 function preference(){try{return fs.readFileSync(preferenceFile,'utf8')==='on';}catch(e){if(e.code!=='ENOENT')throw e;
     var old=enabled()&&fs.existsSync(path.join(native,'live-service.enabled'));atomic(preferenceFile,old?'on':'off',384);return old;}}
 function setPreference(on){atomic(preferenceFile,on?'on':'off',384);}
 function configured(){try{return require('./bridge')(config).liveConfigured();}catch(e){return false;}}
-async function unregister(){var r=await luna('luna://com.webos.service.eim/getAllInputStatus',{});if(!Array.isArray(r.devices))throw new Error('TV input list unavailable.');if(r.devices.some(function(d){return d.id==='MVPD_IP-dev.webzy.app'&&d.appId==='dev.webzy.app';}))await luna('luna://com.webos.service.eim/deleteDevice',{appId:'dev.webzy.app'});}
+async function unregister(){var r=await luna('luna://com.webos.service.eim/getAllInputStatus',{});if(!Array.isArray(r.devices))throw new Error('TV input list unavailable.');if(r.devices.some(function(d){return d.id==='MVPD_IP-io.github.comicox.webzy'&&d.appId==='io.github.comicox.webzy';}))await luna('luna://com.webos.service.eim/deleteDevice',{appId:'io.github.comicox.webzy'});}
 function mode(on){
     // The configuration flag survives a native IPK replacement. The installed
     // marker is a fallback for a fresh configuration, never a root command.

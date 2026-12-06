@@ -1,5 +1,5 @@
 {
-  "id": "dev.webzy.app",
+  "id": "io.github.comicox.webzy",
   "version": "@PROJECT_VERSION@",
   "vendor": "Webzy",
   "type": "native",

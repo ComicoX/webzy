@@ -53,22 +53,24 @@ class ReleaseTest(unittest.TestCase):
     def test_manifest_digest(self):
         path = self.package()
         validate_zip(path)
-        manifest = json.loads((self.out / f'dev.webzy.app-{self.version}.windows-x86_64.manifest.json').read_text())
-        self.assertEqual(manifest, dict(id='dev.webzy.app', version=self.version, platform='windows-x86_64', file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+        manifest = json.loads((self.out / f'io.github.comicox.webzy-{self.version}.windows-x86_64.manifest.json').read_text())
+        self.assertEqual(manifest, dict(id='io.github.comicox.webzy', version=self.version, platform='windows-x86_64', file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
         # Optional Windows asset never replaces mandatory TV/Linux artifacts.
         (self.out / f'webzy-{self.version}-webos-arm.ipk').write_bytes(b'!<arch>\nfixture')
+        (self.out / f'webzy-{self.version}-webos-migration.ipk').write_bytes(b'!<arch>\nbridge fixture')
         elf = bytearray(20); elf[:6] = b'\x7fELF\x02\x01'; elf[18:20] = b'\x3e\x00'
         (self.out / 'webzy-linux-x86_64').write_bytes(elf)
         subprocess.run([sys.executable, str(ROOT / 'tools/make-release-assets.py'), str(self.out), self.version], check=True)
         self.assertIn(path.name, (self.out / f'webzy-{self.version}-SHA256SUMS.txt').read_text())
-        for name in (f'dev.webzy.app-{self.version}.linux-x86_64.manifest.json',
-                     'dev.webzy.app.linux-x86_64.manifest.json'):
+        for name in (f'io.github.comicox.webzy-{self.version}.linux-x86_64.manifest.json',
+                     'io.github.comicox.webzy.linux-x86_64.manifest.json'):
             self.assertEqual(json.loads((self.out / name).read_text())['file'], 'webzy-linux-x86_64')
         self.assertFalse((self.out / f'webzy-{self.version}-linux-x86_64').exists())
 
     def test_required_windows_release_gate(self):
         self.out.mkdir()
         (self.out / f'webzy-{self.version}-webos-arm.ipk').write_bytes(b'!<arch>\nfixture')
+        (self.out / f'webzy-{self.version}-webos-migration.ipk').write_bytes(b'!<arch>\nbridge fixture')
         elf = bytearray(20); elf[:6] = b'\x7fELF\x02\x01'; elf[18:20] = b'\x3e\x00'
         (self.out / 'webzy-linux-x86_64').write_bytes(elf)
         cmd = [sys.executable, str(ROOT / 'tools/make-release-assets.py'), str(self.out), self.version, '--require-windows']
@@ -79,7 +81,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertFalse((self.out / f'webzy-{self.version}-SHA256SUMS.txt').exists())
         reject('Missing required Windows ZIP')
         path = self.package()
-        manifest = self.out / f'dev.webzy.app-{self.version}.windows-x86_64.manifest.json'
+        manifest = self.out / f'io.github.comicox.webzy-{self.version}.windows-x86_64.manifest.json'
         original = manifest.read_bytes()
         manifest.unlink()
         reject('Missing or inconsistent Windows build manifest')

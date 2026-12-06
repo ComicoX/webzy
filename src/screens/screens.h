@@ -33,7 +33,7 @@ using ui::AppContext;
 using ui::Key;
 
 // Emby original-file playback uses the same native/desktop engine and controls.
-std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume,std::string room_ref={},int64_t room_start_ms=0);
+std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume,std::string room_ref={},int64_t room_start_ms=0,std::string media_source_id={},int audio_index=-1,int subtitle_index=-1);
 struct RoomAction { std::string label; std::function<void()> run; };
 inline constexpr int room_action_hit=2000;
 std::vector<RoomAction> room_actions(AppContext&,std::function<void()> close,std::function<void()> leave);
@@ -390,6 +390,11 @@ private:
     void load_emby_episode();
     std::shared_ptr<provider::Catalog> emby_detail_catalog_;
     bool emby_loading_=false;
+    struct EmbyChoice { std::string source; int audio=-1,subtitle=-1; };
+    std::map<std::string,EmbyChoice> emby_choices_;
+    const provider::MediaVersion* emby_version() const;
+    void restore_emby_choice();
+    void save_emby_choice();
     void toggle_watched(bool season=false);
     void apply_watched(plex::MediaItem target);
     void play_selected(int64_t start,bool primary=false);

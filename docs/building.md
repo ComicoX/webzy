@@ -122,7 +122,7 @@ To build an IPK without connecting to a TV:
 ./scripts/deploy-tv.sh package
 ```
 
-Output: `build/ipk/dev.webzy.app_<version>_arm.ipk`. Native Starfish and FFmpeg are included in every TV build. The first build downloads pinned SDK and dependency sources; subsequent builds reuse compatible caches. Keep `build/` and the SDK to speed up rebuilds.
+Output: `build/ipk/io.github.comicox.webzy_<version>_arm.ipk`. Native Starfish and FFmpeg are included in every TV build. The first build downloads pinned SDK and dependency sources; subsequent builds reuse compatible caches. Keep `build/` and the SDK to speed up rebuilds.
 
 For a published release, verify `webzy-VERSION-webos-arm.ipk` against its SHA256SUMS file and use a trusted compatible IPK installer. A source ZIP is not an installable IPK.
 

@@ -4,7 +4,7 @@ Optional webOS-only integration. Webzy works without Glasshouse. This checkpoint
 
 ## Virtual input and native-like Live TV — 1.0.7
 
-The user's webOS 25 TV confirms the registered `MVPD_IP-dev.webzy.app` input appears in LG Inputs, launches Webzy, is active/chosen when selected and persists across power cycles. The native-like mode restores the saved channel, receives CH+/CH− and Guide, and protects Back during playback. Exiting another app still returns to LG Home (or Glasshouse Home); even Glasshouse Bar leaves Webzy merely as the recent input. Webzy is not LG's tuner. Glasshouse needs upstream MVPD_IP catalogue support. No Glasshouse files are patched.
+The user's webOS 25 TV confirms the registered `MVPD_IP-io.github.comicox.webzy` input appears in LG Inputs, launches Webzy, is active/chosen when selected and persists across power cycles. The native-like mode restores the saved channel, receives CH+/CH− and Guide, and protects Back during playback. Exiting another app still returns to LG Home (or Glasshouse Home); even Glasshouse Bar leaves Webzy merely as the recent input. Webzy is not LG's tuner. Glasshouse needs upstream MVPD_IP catalogue support. No Glasshouse files are patched.
 
 ```sh
 TV=<tv-ip> ./scripts/deploy-tv.sh --launcher
@@ -92,4 +92,4 @@ Actions:
 
 Results include `accepted`, `disabled`, `busy`, `notReady`, `scopeMismatch`, `notFound`, `unavailable`, `expired`. Accepted means dispatched, not proof of successful tuning; check `liveActive` and `channel` for actual playback readiness. Incompatible/missing bridge: keep original Glasshouse behavior. Legacy automatic startup, guide and channel mailbox commands remain unsupported. The new explicit service and browse actions do not establish global foreground ownership. Do not force Back into a player that is not playing.
 
-The Glasshouse adapter can write the mailbox before requesting normal SAM launch (`dev.webzy.app`); Webzy defers processing while its Boot screen is active. Do not override the normal sign-in flow. The Glasshouse fork owns overlay scrolling and compatibility fallback. The native Live TV opt-in marker is not a Settings preference. The separately enabled Home helper does not implement automatic Live TV foreground return. No firmware patches or privilege changes are required by Webzy itself.
+The Glasshouse adapter can write the mailbox before requesting normal SAM launch (`io.github.comicox.webzy`); Webzy defers processing while its Boot screen is active. Do not override the normal sign-in flow. The Glasshouse fork owns overlay scrolling and compatibility fallback. The native Live TV opt-in marker is not a Settings preference. The separately enabled Home helper does not implement automatic Live TV foreground return. No firmware patches or privilege changes are required by Webzy itself.

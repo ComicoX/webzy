@@ -104,18 +104,22 @@ jobs:
       - name: Verify IPK and assemble release materials
         run: |
           mkdir -p dist
-          ipk="build/ipk/dev.webzy.app_${GITHUB_REF_NAME#v}_arm.ipk"
+          ipk="build/ipk/io.github.comicox.webzy_${GITHUB_REF_NAME#v}_arm.ipk"
           test -s "$ipk"
           ar t "$ipk"
           ar p "$ipk" data.tar.gz | tar tzf - > "$RUNNER_TEMP/ipk-contents.txt"
-          app=usr/palm/applications/dev.webzy.app
+          app=usr/palm/applications/io.github.comicox.webzy
           for file in webzy appinfo.json lib/libass-plx.so.0 lib/libcurl.so.4 lib/libssl.so.3 lib/libcrypto.so.3; do
             grep -Fx "$app/$file" "$RUNNER_TEMP/ipk-contents.txt"
           done
           if grep -E '/lib(ssl|crypto)\.so\.1(\.|$)|/lib(lib)?playerAPIs|/lib/lib(SDL2-2\.0|GLESv2|EGL)\.so' "$RUNNER_TEMP/ipk-contents.txt"; then exit 1; fi
           ar p "$ipk" data.tar.gz | tar xOzf - "$app/appinfo.json" > "$RUNNER_TEMP/appinfo.json"
-          python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="dev.webzy.app" and j["version"]==sys.argv[2] and j["supportGIP"] is True' "$RUNNER_TEMP/appinfo.json" "${GITHUB_REF_NAME#v}"
+          python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="io.github.comicox.webzy" and j["version"]==sys.argv[2] and j["supportGIP"] is True' "$RUNNER_TEMP/appinfo.json" "${GITHUB_REF_NAME#v}"
           cp "$ipk" "dist/webzy-${GITHUB_REF_NAME#v}-webos-arm.ipk"
+          bridge=$(python3 tools/mkipk.py build/webos/webzy.stripped build/pkg build/ipk build/webos/stage --migration-bridge)
+          ar p "$bridge" data.tar.gz | tar xOzf - usr/palm/applications/dev.webzy.app/appinfo.json > "$RUNNER_TEMP/bridge-appinfo.json"
+          python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="dev.webzy.app" and j["version"]==sys.argv[2] and j["title"]=="Webzy (migration)"' "$RUNNER_TEMP/bridge-appinfo.json" "${GITHUB_REF_NAME#v}"
+          cp "$bridge" "dist/webzy-${GITHUB_REF_NAME#v}-webos-migration.ipk"
           python3 tools/package-webzy-bar.py dist --release
           cp build/webos/stage/libraries.txt "dist/webzy-${GITHUB_REF_NAME#v}-webos-libraries.txt"
           cp "$RUNNER_TEMP/ipk-contents.txt" "dist/webzy-${GITHUB_REF_NAME#v}-webos-ipk-contents.txt"

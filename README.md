@@ -55,10 +55,10 @@ Webzy brings your personal movie, TV and live television libraries together in a
 
 - Direct Play, supported HLS streaming and server transcoding, with clear source and playback information.
 - Native H.264, HEVC, VP9 and AV1 playback on compatible LG hardware; HDR10/HLG, supported Dolby Vision profiles and E-AC3 Dolby Atmos where firmware permits.
-- Audio and subtitle track selection, forced-subtitle preference, online Plex subtitle search, local text subtitle styling and subtitle timing.
+- Audio and subtitle track selection before and during Plex/Emby playback, saved media versions, forced-subtitle preference, online Plex and Emby subtitle search, local text subtitle styling and subtitle timing.
 - Audio downmix, PCM fallback and boost; Fit, Fill and Stretch picture controls; desktop audio delay and night mode.
 - Network speed tests to your Plex/Emby server, slow-connection suggestions, quality presets up to 4K 80 Mbps and larger VOD read-ahead buffers. Pause-to-buffer and bounded network retry behavior depend on the playback path.
-- Seek previews, chapters, resume, multipart playback (where supported), Plex intro/credits skipping, cinema trailers and sleep timer.
+- Seek previews, chapters, resume, multipart playback (where supported), Plex and Emby intro/credits and available commercial skipping, Plex cinema trailers and sleep timer.
 
 ### Watch live and together
 

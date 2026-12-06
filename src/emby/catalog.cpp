@@ -43,7 +43,7 @@ int64_t created_at(const std::string& value){
     return duration_cast<seconds>(sys_days{date}.time_since_epoch()).count()+h*3600+min*60+sec;
 }
 std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
-    MediaItem m;m.source=scope;m.rating_key=text(j,"Id");if(!safe_id(m.rating_key))return {};
+    MediaItem m;m.emby_part_count=std::max(1,number(j,"PartCount"));m.source=scope;m.rating_key=text(j,"Id");if(!safe_id(m.rating_key))return {};
     auto type=text(j,"Type");if(type=="Movie")m.type="movie";else if(type=="Series")m.type="show";else if(type=="Season")m.type="season";else if(type=="Episode")m.type="episode";else return {};
     auto server=text(j,"ServerId");if(!server.empty()&&server!=scope.server)return {};
     for(const auto& [key,prefix]:std::vector<std::pair<std::string,std::string>>{{"Imdb","imdb://"},{"Tmdb","tmdb://"},{"Tvdb","tvdb://"}}){
@@ -87,11 +87,12 @@ void describe_media(MediaItem& item,const util::Json* media,const util::Json& st
             else if(util::lowercase_trimmed(text(stream,"VideoRange"))=="hdr")item.hdr="HDR";
             else if(range=="sdr"||util::lowercase_trimmed(text(stream,"VideoRange"))=="sdr")item.hdr="SDR";
         }
-        if(type!="Audio"||part.streams.size()>=128)continue;
-        MediaStream audio;audio.type=2;audio.codec=text(stream,"Codec");audio.channels=number(stream,"Channels");audio.language_code=util::lowercase_trimmed(text(stream,"Language"));
+        if((type!="Audio"&&type!="Subtitle")||part.streams.size()>=128)continue;
+        MediaStream audio;audio.type=type=="Audio"?2:3;audio.display_title=text(stream,"DisplayTitle");audio.title=text(stream,"Title");audio.language=text(stream,"DisplayLanguage");if(audio.language.empty())audio.language=text(stream,"Language");audio.forced=stream.get("IsForced").as_bool();audio.codec=text(stream,"Codec");audio.channels=number(stream,"Channels");audio.language_code=util::lowercase_trimmed(text(stream,"Language"));
         audio.is_default=stream.get("IsDefault").as_bool();
         const auto& idx=stream.get("Index");if(idx.is_integer()&&idx.as_int()>=0&&idx.as_int()<65536)audio.index=int(idx.as_int());
-        if(media&&media->get("DefaultAudioStreamIndex").is_integer()&&audio.index>=0)audio.selected=audio.index==media->get("DefaultAudioStreamIndex").as_int();
+        const char* def=audio.type==2?"DefaultAudioStreamIndex":"DefaultSubtitleStreamIndex";
+        if(media&&media->get(def).is_integer()&&audio.index>=0)audio.selected=audio.index==media->get(def).as_int();
         part.streams.push_back(std::move(audio));
     }
     if(!part.streams.empty())item.parts.push_back(std::move(part));
@@ -119,6 +120,30 @@ std::vector<Chapter> chapters(const util::Json& arr,int64_t duration,const std::
     std::stable_sort(out.begin(),out.end(),[](auto& a,auto& b){return a.start_ms<b.start_ms;});
     out.erase(std::unique(out.begin(),out.end(),[](auto& a,auto& b){return a.start_ms==b.start_ms;}),out.end());return out;
 }
+// Emby ChapterInfo markers are source-relative ticks, not ordinary chapter names.
+std::vector<PlaybackMarker> playback_markers(const util::Json& arr,int64_t duration){
+    using Kind=PlaybackMarker::Kind;
+    std::vector<std::pair<std::string,int64_t>> points;
+    if(duration<=0||arr.size()>1000)return {};
+    for(const auto& row:arr.items()){
+        auto type=text(row,"MarkerType");const auto& t=row.get("StartPositionTicks");
+        if(!t.is_integer()||t.as_int()<0||t.as_int()/10000>duration){if(type=="IntroStart"||type=="IntroEnd"||type=="CreditsStart"||type=="CreditsEnd"||type=="CommercialsStart"||type=="CommercialsEnd")return {};continue;}
+        if(type=="IntroStart"||type=="IntroEnd"||type=="CreditsStart"||type=="CreditsEnd"||type=="CommercialsStart"||type=="CommercialsEnd")points.emplace_back(type,t.as_int()/10000);
+    }
+    std::stable_sort(points.begin(),points.end(),[](const auto& a,const auto& b){return a.second<b.second;});
+    points.erase(std::unique(points.begin(),points.end()),points.end());
+    std::vector<PlaybackMarker> out;
+    for(const auto& [start,end,kind]:std::vector<std::tuple<std::string,std::string,Kind>>{{"IntroStart","IntroEnd",Kind::Intro},{"CreditsStart","CreditsEnd",Kind::Credits},{"CommercialsStart","CommercialsEnd",Kind::Commercial}}){
+        std::optional<int64_t> pending;
+        for(const auto& [type,at]:points){
+            if(type==start)pending=at;
+            else if(type==end&&pending){if(at>*pending)out.push_back({kind,*pending,at,kind==Kind::Credits&&at==duration});pending.reset();}
+        }
+        if(kind==Kind::Credits&&pending&&*pending<duration)out.push_back({kind,*pending,duration,true});
+    }
+    std::stable_sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.start_ms<b.start_ms;});
+    return out;
+}
 // Shared source admission for playback and room matching. Relay data never becomes
 // a stream URL, path, header or server address.
 bool local_source(const util::Json& media,const Ref& ref){
@@ -128,6 +153,22 @@ bool local_source(const util::Json& media,const Ref& ref){
         &&!media.get("RequiresOpening").as_bool()&&!media.get("RequiresClosing").as_bool()
         &&!media.get("IsInfiniteStream").as_bool()&&!media.get("RequiredHttpHeaders").size()
         &&(source_item.empty()||source_item==ref.id)&&(source_server.empty()||source_server==ref.scope.server);
+}
+void describe_versions(MediaItem& item,const util::Json& j){
+    const auto& sources=j.get("MediaSources");
+    if(sources.size()>128)return;
+    std::unordered_set<std::string> ids;
+    for(const auto& media:sources.items())if(local_source(media,item.ref())&&!ids.insert(text(media,"Id")).second)return;
+    for(const auto& media:sources.items()){
+        if(!local_source(media,item.ref()))continue;
+        MediaItem description;describe_media(description,&media,media.get("MediaStreams"));
+        MediaVersion v;v.id=text(media,"Id");v.duration_ms=ticks(media,"RunTimeTicks");
+        v.parts=std::move(description.parts);v.width=description.width;v.height=description.height;v.hdr=description.hdr;
+        v.video_codec=description.video_codec;v.audio_codec=description.audio_codec;
+        if(!v.parts.empty()){for(const auto& t:v.parts.front().streams)if(t.type==2&&(v.audio_codec.empty()||t.selected))v.audio_codec=t.codec;}v.container=description.container;
+        v.bitrate_kbps=description.bitrate_kbps;v.frame_rate=description.frame_rate;
+        item.versions.push_back(std::move(v));
+    }
 }
 bool original_source(const util::Json& media){
     const auto c=util::lowercase_trimmed(text(media,"Container"));
@@ -211,7 +252,7 @@ public:
     std::optional<Page> cached_page(const Ref&,int,const util::Params&)const override{return {};}
     util::Result<MediaItem> item(const Ref& ref,net::Cancelled cancel)override{
         if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");
-        auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters,MediaSources,MediaStreams,ProviderIds"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);if(m->playable())describe_source(*m,*j);return util::Result<MediaItem>::ok(std::move(*m));
+        auto j=get(user_path()+"/Items/"+ref.id,{{"Fields","Chapters,MediaSources,MediaStreams,ProviderIds"}},cancel);if(!j)return util::Result<MediaItem>::fail(j.error,j.http_status);auto m=parse_item(*j,scope_);if(!m||m->rating_key!=ref.id)return util::Result<MediaItem>::fail("Emby item identity mismatch.");m->chapters=chapters(j->get("Chapters"),m->duration_ms,m->rating_key,true);if(m->playable()){describe_source(*m,*j);describe_versions(*m,*j);}m->markers=playback_markers(j->get("Chapters"),m->duration_ms);return util::Result<MediaItem>::ok(std::move(*m));
     }
     util::Result<RoomFiles> room_files(const Ref& ref,net::Cancelled cancel){
         using R=util::Result<RoomFiles>;
@@ -237,6 +278,20 @@ public:
         }
         return R::ok(std::move(result));
     }
+    util::Result<std::vector<Ref>> additional_parts(const Ref& ref,int count,net::Cancelled cancel){
+        using R=util::Result<std::vector<Ref>>;
+        if(count<=1)return R::ok({});
+        if(count>64||!owns(ref,Resource::Item)||!safe_id(ref.id))return R::fail("Invalid Emby multipart video.");
+        auto j=get("/Videos/"+ref.id+"/AdditionalParts",{{"UserId",session_.user_id}},cancel);
+        if(!j)return R::fail(j.error,j.http_status);
+        const auto& arr=j->get("Items");if(!arr.is_array()||arr.size()!=size_t(count-1))return R::fail("Emby returned incomplete video parts.");
+        std::unordered_set<std::string> seen{ref.id};std::vector<Ref> out;
+        for(const auto& row:arr.items()){
+            auto id=text(row,"Id"),server=text(row,"ServerId");
+            if(!safe_id(id)||(!server.empty()&&server!=scope_.server)||!seen.insert(id).second)return R::fail("Invalid Emby video part.");
+            out.push_back({scope_,Resource::Item,std::move(id)});
+        }return R::ok(std::move(out));
+    }
     util::Result<DirectPlayback> prepare_playback(const Ref& ref,bool resume,const PlaybackOptions& opt,net::Cancelled cancel){
         using R=util::Result<DirectPlayback>;
         auto metadata=item(ref,cancel);
@@ -251,29 +306,36 @@ public:
         auto sid=text(*info,"PlaySessionId");
         if(!sid.empty()&&!safe_id(sid))return R::fail("Invalid Emby playback session.");
         if(sid.empty()||sid==opt.previous_session){sid.clear();std::random_device random;for(int i=0;i<32;++i)sid+="0123456789abcdef"[random()&15];}
+        auto parts=additional_parts(ref,metadata->emby_part_count,cancel);
+        if(!parts)return R::fail(parts.error,parts.http_status);
+        if(opt.room&&!parts->empty())return R::fail("Multipart videos are not supported in Watch Together.");
         std::optional<DirectPlayback> fallback;
-        if(opt.room){std::unordered_set<std::string> ids;for(const auto& media:sources.items())if(local_source(media,ref)&&!ids.insert(text(media,"Id")).second)return R::fail("Ambiguous Emby source identity.");}
+        if(opt.room||!opt.media_source_id.empty()){std::unordered_set<std::string> ids;for(const auto& media:sources.items())if(local_source(media,ref)&&!ids.insert(text(media,"Id")).second)return R::fail("Ambiguous Emby source identity.");}
         for(const auto& media:sources.items()){
             auto id=text(media,"Id");
             if(!local_source(media,ref)||(!opt.media_source_id.empty()&&id!=opt.media_source_id))continue;
-            DirectPlayback out;out.item=*metadata;out.media_source_id=id;out.play_session_id=sid;out.size_bytes=file_size(media);
+            DirectPlayback out;out.additional_parts=*parts;out.item=*metadata;out.media_source_id=id;out.play_session_id=sid;out.size_bytes=file_size(media);
             describe_media(out.item,&media,media.get("MediaStreams"));
             auto duration=ticks(media,"RunTimeTicks");if(!duration&&(!opt.room||sources.size()==1))duration=out.item.duration_ms;
             if(opt.room&&(duration<=0||duration>604800000))continue;
             auto start=opt.position_ms>=0?opt.position_ms:resume?out.item.view_offset_ms:0;
-            if(duration>0&&start>=duration)start=opt.position_ms>=0?std::max<int64_t>(0,duration-1):0;
+            if(duration>0&&start>=duration){if(!opt.media_source_id.empty()&&opt.position_ms<0&&resume)continue;start=opt.position_ms>=0?std::max<int64_t>(0,duration-1):0;}
             if(start>604800000)continue;
             out.duration_ms=duration;
             // Item-level preview resources are ambiguous for alternate versions.
             out.preview_allowed=sources.size()==1;
             if(media.get("Chapters").is_array())out.item.chapters=chapters(media.get("Chapters"),duration,ref.id,out.preview_allowed);
             else if(!out.preview_allowed)out.item.chapters.clear();
+            if(media.get("Chapters").is_array())out.item.markers=playback_markers(media.get("Chapters"),duration);
+            else if(!out.preview_allowed||duration!=out.item.duration_ms)out.item.markers.clear();
             std::unordered_set<int> indexes;bool invalid=false;
             for(const auto& stream:media.get("MediaStreams").items()){
                 auto type=text(stream,"Type");if(type!="Audio"&&type!="Subtitle")continue;
                 const auto& idx=stream.get("Index");if(!idx.is_integer()||idx.as_int()<0||idx.as_int()>=65536||!indexes.insert(int(idx.as_int())).second){invalid=true;break;}
                 if(out.tracks.size()>=98){invalid=true;break;}
                 PlaybackTrack t;t.index=int(idx.as_int());t.type=type=="Audio"?"audio":"sub";t.codec=util::lowercase_trimmed(text(stream,"Codec"));t.language=util::lowercase_trimmed(text(stream,"Language"));t.external=stream.get("IsExternal").as_bool();t.forced=stream.get("IsForced").as_bool();
+                // Styled ASS/SSA stays on the existing rendering path; converting it to SRT would discard styles.
+                t.local_text=t.external&&stream.get("IsTextSubtitleStream").as_bool()&&(t.codec=="srt"||t.codec=="subrip"||t.codec=="webvtt"||t.codec=="text");
                 t.label=text(stream,"DisplayTitle");if(t.label.empty()||util::looks_like_media_filename(t.label))t.label=text(stream,"Title");if(t.label.empty()||util::looks_like_media_filename(t.label))t.label=(t.language.empty()?type:t.language)+(t.codec.empty()?"":" · "+t.codec)+" #"+std::to_string(t.index);
                 out.tracks.push_back(std::move(t));
             }
@@ -298,13 +360,21 @@ public:
             if((opt.audio_index>=0&&!audio)||(opt.subtitle_index>=0&&!sub))continue;
             if(out.subtitle_index<0)out.subtitle_index=-2;
             if(!out.item.parts.empty())for(auto& t:out.item.parts.front().streams)if(t.type==2)t.selected=t.index==out.audio_index&&out.audio_index>=0;
-            const bool burn=sub&&(sub->external||(opt.native&&!webzy::native_text_codec(sub->codec)));
+            const bool local_text=sub&&sub->local_text&&!opt.room;
+            const bool wants_direct=opt.direct_play&&!opt.force_hls&&!opt.force_encode&&!opt.quality_kbps&&(!audio||!audio->external)&&original_source(media);
+            if(local_text&&wants_direct){
+                net::HttpRequest req;req.url=session_.endpoint+"/Videos/"+ref.id+"/"+id+"/Subtitles/"+std::to_string(sub->index)+"/Stream.srt";
+                req.headers=artwork_headers();req.follow_redirects=false;req.https_only=session_.endpoint.starts_with("https://");req.timeout_ms=10000;req.max_body_bytes=4*1024*1024;req.cancelled=cancel;
+                auto response=http_.send(req);if(response.ok())out.external_cues=::media::parse_srt(response.body);
+                if(cancel&&cancel())return R::fail("Cancelled.");
+            }
+            const bool burn=sub&&((sub->external&&out.external_cues.empty())||(opt.native&&!webzy::native_text_codec(sub->codec)));
             util::Params q{{"MediaSourceId",id},{"PlaySessionId",sid},{"DeviceId",identity_.client_id},{"api_key",session_.token}};
             const bool copy_allowed=media.get("SupportsDirectStream").as_bool();
             const bool direct=opt.direct_play&&!opt.force_hls&&!opt.force_encode&&!opt.quality_kbps&&!burn&&(!audio||!audio->external)&&original_source(media);
             if(direct){
                 q.emplace_back("Static","true");out.source={util::with_query(session_.endpoint+"/Videos/"+ref.id+"/stream",q),start,duration};
-                out.source.preferred_audio_index=out.audio_index;out.source.preferred_subtitle_index=out.subtitle_index;
+                out.source.preferred_audio_index=out.audio_index;out.source.preferred_subtitle_index=out.external_cues.empty()?out.subtitle_index:-2;
                 return R::ok(std::move(out));
             }
             const bool encode_allowed=media.get("SupportsTranscoding").as_bool();
@@ -313,7 +383,7 @@ public:
             // HLS uses a conservative MPEG-TS H.264/AAC target. At Original allow
             // compatible stream copy if Direct Stream is permitted; a bitrate cap
             // or explicit burn-in requires encoding. The server decides actual copy.
-            out.remux_requested=can_copy;
+            out.external_cues.clear();out.remux_requested=can_copy;
             const int audio_bitrate=opt.downmix?192000:384000;
             const int video_bitrate=opt.quality_kbps?std::max(100000,opt.quality_kbps*1000-audio_bitrate):40000000;
             q.insert(q.end(),{{"Static","false"},{"Container","ts"},{"VideoCodec","h264"},{"AudioCodec","aac"},{"AudioBitRate",std::to_string(audio_bitrate)},{"VideoBitRate",std::to_string(video_bitrate)},{"MaxAudioChannels",opt.downmix?"2":"8"},{"EnableAutoStreamCopy",out.remux_requested?"true":"false"},{"StartTimeTicks",std::to_string(start*10000)},{"CopyTimestamps","false"},{"SegmentContainer","ts"}});
@@ -323,10 +393,34 @@ public:
             if(sub){q.emplace_back("SubtitleStreamIndex",std::to_string(sub->index));q.emplace_back("SubtitleMethod","Encode");}
             else q.emplace_back("SubtitleStreamIndex","-1");
             out.offset_ms=start;out.source={util::with_query(session_.endpoint+"/Videos/"+ref.id+"/master.m3u8",q),0,std::max<int64_t>(0,duration-start),true};out.source.preferred_subtitle_index=-2;
-            if(!fallback)fallback=std::move(out);
+            if(!fallback||(out.remux_requested&&!fallback->remux_requested))fallback=std::move(out);
         }
         if(fallback)return R::ok(std::move(*fallback));
         return R::fail(opt.transcode?"No compatible Emby stream for the selected quality or tracks.":"No compatible original Emby file. Server transcoding is disabled.");
+    }
+    util::Result<std::vector<RemoteSubtitle>> remote_subtitles(const Ref& ref,const std::string& source,const std::string& lang,net::Cancelled cancel){
+        using R=util::Result<std::vector<RemoteSubtitle>>;
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id)||!safe_id(source)||lang.size()<2||lang.size()>3||lang.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=lang.npos)return R::fail("Invalid subtitle search.");
+        auto j=get("/Items/"+ref.id+"/RemoteSearch/Subtitles/"+lang,{{"MediaSourceId",source}},cancel,true);
+        if(!j)return R::fail(j.error,j.http_status);
+        std::vector<RemoteSubtitle> out;std::unordered_set<std::string> seen;
+        for(const auto& row:j->items()){
+            auto id=text(row,"Id"),name=text(row,"Name"),provider=text(row,"ProviderName"),format=text(row,"Format");
+            if(id.empty()||id.size()>1024||id=="."||id==".."||id.find_first_of("\r\n\0",0,3)!=id.npos||!seen.insert(id).second)continue;
+            if(name.empty())name=provider.empty()?"Subtitle":provider;
+            if(!provider.empty()&&provider!=name)name+=" · "+provider;
+            if(!format.empty())name+=" · "+format;
+            if(row.get("IsHashMatch").as_bool())name+=" · Exact match";
+            out.push_back({std::move(id),std::move(name)});if(out.size()>=80)break;
+        }return R::ok(std::move(out));
+    }
+    util::Result<int> remote_download(const Ref& ref,const std::string& source,const std::string& id,net::Cancelled cancel){
+        using R=util::Result<int>;
+        if(!owns(ref,Resource::Item)||!safe_id(ref.id)||!safe_id(source)||id.empty()||id.size()>1024||id=="."||id==".."||id.find_first_of("\r\n\0",0,3)!=id.npos)return R::fail("Invalid subtitle selection.");
+        net::HttpRequest req;req.method="POST";req.url=util::with_query(session_.endpoint+"/Items/"+ref.id+"/RemoteSearch/Subtitles/"+util::url_encode(id),{{"MediaSourceId",source}});req.headers=artwork_headers();req.headers.emplace_back("Accept","application/json");req.follow_redirects=false;req.https_only=session_.endpoint.starts_with("https://");req.timeout_ms=20000;req.max_body_bytes=64*1024;req.cancelled=std::move(cancel);
+        auto res=http_.send(req);if(!res.ok())return R::fail("Emby could not download the subtitle.",res.status);
+        auto j=util::parse_json(res.body);if(!j||!j->get("NewIndex").is_integer()||j->get("NewIndex").as_int()<0||j->get("NewIndex").as_int()>=65536)return R::fail("Subtitle downloaded. Reopen playback to refresh tracks.");
+        return R::ok(int(j->get("NewIndex").as_int()));
     }
     util::Result<bool> mutate(const std::string& method,const std::string& path,const std::string& body={}){
         net::HttpRequest req;req.method=method;req.url=session_.endpoint+path;req.headers=artwork_headers();
@@ -469,6 +563,8 @@ util::Result<DirectPlayback> prepare_playback(provider::Catalog& catalog,const p
     if(!emby||!catalog.owns(ref,provider::Resource::Item))return util::Result<DirectPlayback>::fail("Invalid Emby playback connection.");
     return emby->prepare_playback(ref,resume,opt,std::move(cancelled));
 }
+util::Result<std::vector<RemoteSubtitle>> search_subtitles(provider::Catalog& c,const provider::Ref& ref,const std::string& source,const std::string& lang,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->remote_subtitles(ref,source,lang,std::move(cancel));return util::Result<std::vector<RemoteSubtitle>>::fail("Not an Emby connection.");}
+util::Result<int> download_subtitle(provider::Catalog& c,const provider::Ref& ref,const std::string& source,const std::string& id,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->remote_download(ref,source,id,std::move(cancel));return util::Result<int>::fail("Not an Emby connection.");}
 void stop_encoding(provider::Catalog& catalog,const std::string& sid){if(auto* e=dynamic_cast<EmbyCatalog*>(&catalog))e->stop_encoding(sid);}
 void queue_checkin(std::shared_ptr<provider::Catalog> c,util::Executor& exec,CheckIn k,PlaybackReport r,bool retire,std::function<void()> done){if(auto* e=dynamic_cast<EmbyCatalog*>(c.get()))e->enqueue(std::move(c),exec,k,std::move(r),retire,std::move(done));else if(done)done();}
 std::optional<plex::BifIndex> preview_index(provider::Catalog& c,const provider::Ref& ref,const std::string& source,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->preview(ref,source,std::move(cancel));return {};}

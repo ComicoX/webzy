@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / 'VERSION').read_text().strip()
 PREFIX = f'webzy-{VERSION}'
-APP = f'dev.webzy.app-{VERSION}'
+APP = f'io.github.comicox.webzy-{VERSION}'
 LAUNCHER = f'dev.webzy.launcher-{VERSION}'
 
 
@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
     elf[18:20] = b'\x3e\x00'
     (dist / 'webzy-linux-x86_64').write_bytes(elf)
     (dist / f'{PREFIX}-webos-arm.ipk').write_bytes(b'!<arch>\nfixture')
+    (dist / f'{PREFIX}-webos-migration.ipk').write_bytes(b'!<arch>\nbridge fixture')
     sources = {f'{PREFIX}-windows-build-materials.tar', f'{PREFIX}-webos-build-materials.tar.gz'}
     reports = {f'{PREFIX}-{suffix}' for suffix in (
         'linux-runtime-dependencies.txt', 'webos-libraries.txt', 'webos-ipk-contents.txt',
@@ -72,7 +73,10 @@ with tempfile.TemporaryDirectory() as tmp:
         'webzy-linux-x86_64', f'{PREFIX}-windows-x86_64.zip', f'{PREFIX}-webos-arm.ipk',
         f'{PREFIX}-webos-launcher.ipk', f'{PREFIX}-webos-launcher-helper.json', f'{LAUNCHER}.manifest.json',
         f'{APP}.manifest.json', f'{APP}.linux-x86_64.manifest.json', f'{APP}.windows-x86_64.manifest.json',
-        'dev.webzy.app.manifest.json', 'dev.webzy.app.linux-x86_64.manifest.json', f'{PREFIX}-SHA256SUMS.txt',
+        'io.github.comicox.webzy.manifest.json', 'io.github.comicox.webzy.linux-x86_64.manifest.json', f'{PREFIX}-SHA256SUMS.txt',
+        f'{PREFIX}-webos-migration.ipk', f'dev.webzy.app-{VERSION}.manifest.json', 'dev.webzy.app.manifest.json',
+        f'dev.webzy.app-{VERSION}.linux-x86_64.manifest.json', 'dev.webzy.app.linux-x86_64.manifest.json',
+        f'dev.webzy.app-{VERSION}.windows-x86_64.manifest.json',
     }
     assert {p.name for p in materials.iterdir()} == sources | {f'{PREFIX}-source-SHA256SUMS.txt'}
     for directory, checksum in ((assets, f'{PREFIX}-SHA256SUMS.txt'),
@@ -83,10 +87,12 @@ with tempfile.TemporaryDirectory() as tmp:
             assert digest == hashlib.sha256((directory / name).read_bytes()).hexdigest()
             seen.add(name)
         assert seen == {p.name for p in directory.iterdir()} - {checksum}
-    for name in (f'{APP}.linux-x86_64.manifest.json', 'dev.webzy.app.linux-x86_64.manifest.json'):
+    for name in (f'{APP}.linux-x86_64.manifest.json', 'io.github.comicox.webzy.linux-x86_64.manifest.json'):
         data = json.loads((assets / name).read_text())
         assert data['file'] == 'webzy-linux-x86_64'
         assert data['sha256'] == hashlib.sha256(elf).hexdigest()
+    legacy = json.loads((assets / f'dev.webzy.app-{VERSION}.manifest.json').read_text())
+    assert legacy['id'] == 'dev.webzy.app' and legacy['ipkUrl'] == f'{PREFIX}-webos-migration.ipk'
     notes = (out / 'release-notes.md').read_text()
     assert f'https://github.com/Example/webzy/releases/tag/sources-v{VERSION}' in notes
     assert f'https://github.com/Example/webzy/releases/download/v{VERSION}/webzy-linux-x86_64' in notes
