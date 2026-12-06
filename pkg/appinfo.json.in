@@ -10,6 +10,8 @@
   "largeIcon": "largeIcon.png",
   "iconColor": "#0b1020",
   "nativeLifeCycleInterfaceVersion": 2,
+  "noSplashOnLaunch": true,
+  "spinnerOnLaunch": false,
   "handlesRelaunch": false,
   "supportGIP": true,
   "transparent": true,

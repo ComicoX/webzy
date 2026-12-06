@@ -152,6 +152,7 @@ private:
 class BootScreen final : public ui::Screen {
 public:
     using Screen::Screen;
+    ~BootScreen() override;
     void on_enter() override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
@@ -159,7 +160,7 @@ public:
 private:
     void connect();
     bool busy_ = false;
-    int focus_=0;
+    int focus_=0, startup_logo_=0;
     std::string error_;
 };
 
@@ -193,6 +194,8 @@ private:
     void load_dvr_availability();
     void load_continue();
     void load_discovery();
+    void load_plex_recent_fallback();
+    void apply_plex_hubs(std::vector<plex::Hub> hubs,bool complete);
     void load_cloud_shelves();
     void refresh_continue();
     void refresh_local_shelves();
@@ -211,7 +214,9 @@ private:
     std::vector<plex::MediaItem> cw_,plex_cw_,emby_cw_;
     std::vector<plex::Hub> plex_home_,emby_home_;
     std::map<std::string,provider::Ref> cw_alternatives_,home_alternatives_;
-    bool libs_loaded_ = false, cw_loaded_ = false, has_dvr_ = false;
+    bool libs_loaded_ = false, libs_loading_=false, cw_loaded_ = false, has_dvr_ = false;
+    std::chrono::steady_clock::time_point libs_fetched_{};
+    std::optional<util::Result<std::vector<plex::Hub>>> pending_plex_hubs_;
     unsigned dvr_generation_ = 0, cw_generation_ = 0, home_generation_ = 0;
     void reconcile_continue_focus();
 #ifdef WEBZY_TV_LAUNCHER
@@ -273,7 +278,7 @@ public:
     LibraryScreen(AppContext& c, plex::Library lib) : Screen(c), lib_(std::move(lib)), grid_(kCols, 0) {}
     LibraryScreen(AppContext& c,plex::Library lib,bool merged):Screen(c),lib_(std::move(lib)),grid_(kCols,0),merged_(merged),merged_plex_(c.catalog()),merged_emby_(c.catalog(provider::Kind::Emby)){}
     LibraryScreen(AppContext& c,plex::Library lib,plex::PlexServer::Group group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(group){}
-    ~LibraryScreen() override { *group_cancel_=true; }
+    ~LibraryScreen() override { *group_cancel_=true;if(merged_cancel_)merged_cancel_->store(true); }
     void on_enter() override;
     void on_resume() override { if(merged_||lib_.source.kind==provider::Kind::Plex)refresh(); }  // watched state may have changed
     void on_key(Key k) override;
@@ -320,6 +325,7 @@ private:
     std::shared_ptr<std::atomic_bool> group_cancel_=std::make_shared<std::atomic_bool>(false);
     void activate_item();
     bool merged_=false;
+    std::shared_ptr<std::atomic_bool> merged_cancel_;
     std::shared_ptr<provider::Catalog> merged_plex_,merged_emby_;
     std::map<std::string,provider::Ref> alternatives_;
     void load_merged();

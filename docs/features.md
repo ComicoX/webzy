@@ -4,6 +4,10 @@ Webzy supports Plex on compatible rooted LG webOS TVs (webOS 25 is the confirmed
 
 ## Plex connections
 
+On launch, Webzy presents its own branded loading screen on Linux, Windows and LG webOS. The loading indicator animates during the asynchronous Plex connection, then gives way to Home or the required sign-in/profile/error screen without a fixed minimum delay. The webOS package disables the LG launch splash/spinner using its application manifest; the system may still display the previous screen until Webzy's SDL window opens. This does not disable system-wide loading indicators.
+
+Home requests local Continue Watching and server shelves before optional cloud shelves, and displays available shelves while missing-library fallbacks load. Plex library lists are reused briefly within the current Home connection. Combined Plex/Emby library collection runs concurrently, then merges and sorts the complete available results. Artwork requests avoid overlapping downloads of the same scoped disk cache entry. Existing cache limits, authorization and manual refresh through Settings remain in effect. Actual startup and loading times depend on the device, network and servers.
+
 Webzy tries local servers first, then remote direct connections and Relay. After online authorization, saved server details allow startup without internet while the PMS is reachable. Library browsing, local search, artwork, playback, server transcoding and progress use that connection.
 
 Settings → Account contains the connection status, **Plex server address**, **Local connections only** and **Reconnect to Plex**. Enter a trusted private IP (for example `192.168.1.10:32400`) or HTTPS origin for your authorized server; clear the field for automatic discovery. HTTP is unencrypted and only works if PMS permits it. LAN discovery refreshes known secure Plex addresses; it does not authorize new servers. HTTPS always requires a valid certificate. Native webOS streaming and Webzy API/artwork requests can resolve private IPv4 `plex.direct` hostnames from the encoded LAN address without public DNS. Desktop libmpv streaming still needs working DNS for HTTPS hostnames.

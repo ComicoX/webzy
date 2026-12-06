@@ -168,7 +168,9 @@ void ImageCache::queue_prefetch(std::vector<std::string> urls,const std::string&
 }
 void ImageCache::pump_disk_prefetch(){
     if(disk_.empty()||disk_prefetch_busy_||disk_prefetch_.empty()||pending_>=parallel_)return;
-    auto entry=std::move(disk_prefetch_.front());disk_prefetch_.pop_front();disk_prefetch_busy_=true;
+    // Do not fetch a file that a visible artwork job is already retrieving.
+    if(pending_disk_ids_.contains(disk_prefetch_.front().cache_id))return;
+    auto entry=std::move(disk_prefetch_.front());disk_prefetch_.pop_front();disk_prefetch_busy_=true;disk_prefetch_id_=entry.cache_id;
     auto* http=&http_;
     exec_.async<bool>([http,entry=std::move(entry),disk=disk_]{
         auto supported=[](const std::string& b){return (b.size()>=3&&static_cast<unsigned char>(b[0])==0xff&&static_cast<unsigned char>(b[1])==0xd8&&static_cast<unsigned char>(b[2])==0xff)||(b.size()>=8&&b.compare(0,8,"\x89PNG\r\n\x1a\n",8)==0)||(b.size()>=12&&b.compare(0,4,"RIFF")==0&&b.compare(8,4,"WEBP")==0);};
@@ -181,7 +183,7 @@ void ImageCache::pump_disk_prefetch(){
         const auto& b=r.body;
         if(!supported(b))return false;
         write_disk(disk,entry.cache_id,b);return true;
-    },[this](bool){disk_prefetch_busy_=false;},life_);
+    },[this](bool){disk_prefetch_busy_=false;disk_prefetch_id_.clear();},life_);
 }
 int ImageCache::get(const std::string& url,int max_side) {return get_impl(url,max_side,{},url);}
 int ImageCache::get_scoped(const provider::Scope& scope,const std::string& url,int max_side,net::Headers headers){
@@ -224,6 +226,9 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
     }
     // An off-screen request refused by the worker budget needs no cache entry.
     if(pending_>=parallel_) return 0;
+    const bool disk_request=!disk_.empty()&&encoded.empty();
+    if(disk_request&&(pending_disk_ids_.contains(cache_id)||disk_prefetch_id_==cache_id))return 0;
+    if(disk_request)pending_disk_ids_.insert(cache_id);
     Entry& e=map_[key];
     e.used=++clock_;
     e.failed=false; ++e.attempts;
@@ -244,7 +249,8 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
             if(out.response.ok()&&decoder){out.prepared=true;out.image=decoder(reinterpret_cast<const uint8_t*>(out.response.body.data()),out.response.body.size(),max_side);if(!out.image)remove_disk(disk,cache_id);std::string{}.swap(out.response.body);}
             return out;
         },
-        [this,key,max_side](Loaded loaded){
+        [this,key,max_side,cache_id,disk_request](Loaded loaded){
+            if(disk_request)pending_disk_ids_.erase(cache_id);
             Entry& en=map_[key];en.loading=false;en.status=loaded.response.status;--pending_;
             int tex=0;
             if(loaded.response.ok())tex=loaded.prepared?r_.upload_image(loaded.image):r_.create_texture_sized(reinterpret_cast<const uint8_t*>(loaded.response.body.data()),loaded.response.body.size(),max_side);

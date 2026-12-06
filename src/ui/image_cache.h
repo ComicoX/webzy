@@ -8,6 +8,7 @@
 #include <chrono>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "net/http.h"
 #include "provider/identity.h"
@@ -64,6 +65,8 @@ private:
     struct Prefetch { std::string url,cache_id; bool redirects=true; };
     std::deque<Prefetch> disk_prefetch_;
     bool disk_prefetch_busy_=false;
+    std::string disk_prefetch_id_;
+    std::unordered_set<std::string> pending_disk_ids_;
     std::unordered_map<std::string, Entry> map_;
     util::Lifetime life_;
 };

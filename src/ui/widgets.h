@@ -19,6 +19,8 @@ struct CardBadge {
 };
 
 void draw_background(IRenderer& r);  // full-screen gradient
+// Indeterminate startup indicator; never delay navigation to complete an animation.
+void draw_startup(IRenderer& r, int logo, std::string_view status);
 
 // Poster card: image (or placeholder), watch-progress bar, badges, focus ring, text below.
 void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,

@@ -54,7 +54,7 @@ inline MergedLibrary merge_libraries(std::vector<MediaItem> plex_items,std::vect
     }
     return result;
 }
-inline MergedLibrary load_merged_library(const std::shared_ptr<Catalog>& plex,const std::shared_ptr<Catalog>& emby,const std::string& type,net::Cancelled cancelled={}) {
+inline MergedLibrary collect_library(const std::shared_ptr<Catalog>& catalog,const std::string& type,net::Cancelled cancelled={}) {
     constexpr int page_size=100,max_items=20000,max_pages=512;
     std::string warning;
     auto collect=[&](const std::shared_ptr<Catalog>& cat){
@@ -91,8 +91,14 @@ inline MergedLibrary load_merged_library(const std::shared_ptr<Catalog>& plex,co
         if(failed)incomplete();
         return items;
     };
-    auto p=collect(plex),e=collect(emby);
-    auto result=merge_libraries(std::move(p),std::move(e));result.warning=std::move(warning);return result;
+    auto items=collect(catalog);
+    MergedLibrary result;result.items=std::move(items);result.warning=std::move(warning);return result;
+}
+inline MergedLibrary combine_libraries(MergedLibrary p,MergedLibrary e) {
+    auto result=merge_libraries(std::move(p.items),std::move(e.items));
+    result.warning=std::move(p.warning);
+    if(!e.warning.empty()){if(!result.warning.empty())result.warning+=" · ";result.warning+=e.warning;}
+    return result;
 }
 inline void sort_merged(std::vector<MediaItem>& items,const std::string& sort) {
     // Keep sorting deterministic for equal titles.

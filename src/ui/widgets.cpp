@@ -70,6 +70,22 @@ void draw_background(IRenderer& r) {
     r.fill_gradient({0, 0, kScreenW, kScreenH * 2 / 3}, theme::kBgTop, theme::kBg);
 }
 
+void draw_startup(IRenderer& r, int logo, std::string_view status) {
+    draw_background(r);
+    if(logo>0)r.draw_texture(logo,{kScreenW/2-76,318,152,152});
+    r.draw_text("webzy",kScreenW/2,488,80,theme::kText,Align::Center);
+    r.draw_text(status,kScreenW/2,614,30,theme::kTextDim,Align::Center,1400);
+    constexpr int width=260, segment=72;
+    const int left=(kScreenW-width)/2;
+    using namespace std::chrono;
+    const auto now=duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    constexpr int travel=width-segment;
+    const int phase=int((now/5)%(2*travel));
+    const int offset=phase<=travel?phase:2*travel-phase;
+    r.fill_round_rect({left,677,width,8},4,theme::kPanelLight);
+    r.fill_round_rect({left+offset,677,segment,8},4,theme::kAccent);
+}
+
 namespace {
 void card_label(IRenderer& r,const std::string& text,Rect rc,int px,Color color,bool focused,Align align){
     const int overflow=focused?r.text_width(text,px)-rc.w:0;

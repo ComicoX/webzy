@@ -3,12 +3,15 @@
 #include "screens/screens.h"
 #include "ui/plex_link_qr.h"
 #include "ui/widgets.h"
+#include "ui/brand_icon.h"
 #include "util/log.h"
 
 namespace screens {
 using namespace ui;
 
 // ---------------------------------------------------------------- Boot
+BootScreen::~BootScreen(){if(startup_logo_)ctx_.renderer.destroy_texture(startup_logo_);}
+
 void BootScreen::on_enter() {
     ctx_.activate_profile_settings();
     ctx_.refresh_emby_selection();
@@ -46,7 +49,7 @@ void BootScreen::connect() {
         },life_);
 }
 void BootScreen::on_key(Key k){
-    if(busy_)return;
+    if(busy_){if(k==Key::Back)ctx_.quit=true;return;}
     if(k==Key::Left||k==Key::Right){if(!ctx_.emby_auth.valid())focus_=1-std::min(focus_,1);else focus_=std::clamp(focus_+(k==Key::Right?1:-1),0,2);}
     if(k==Key::Down&&ctx_.emby_auth.valid())focus_=2;
     if(k==Key::Up&&focus_==2)focus_=1;
@@ -60,6 +63,11 @@ void BootScreen::on_key(Key k){
     if(k==Key::Back)ctx_.quit=true;
 }
 void BootScreen::draw(IRenderer& r){
+    if(busy_){
+        if(!startup_logo_)startup_logo_=r.create_texture(brand_icon,sizeof(brand_icon));
+        draw_startup(r,startup_logo_,"Connecting to your Plex server...");
+        return;
+    }
     draw_background(r);draw_header(r,"Webzy");
     if(!error_.empty()){
         r.draw_text("Could not connect",960,360,52,theme::kText,Align::Center);

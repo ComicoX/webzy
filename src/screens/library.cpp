@@ -202,23 +202,41 @@ void LibraryScreen::on_enter(){
 }
 void LibraryScreen::load_merged(){
     if(loading_||!accepts_library())return;
-    loading_=true;error_.clear();auto p=merged_plex_,e=merged_emby_;auto type=lib_.type;auto q=filters();auto cancel=group_cancel_;
-    ctx_.exec.async<provider::MergedLibrary>([p,e,type,q,cancel]{
-        auto result=provider::load_merged_library(p,e,type,[cancel]{return cancel->load();});
-        for(const auto& [key,v]:q){
-            if(key=="unwatched")std::erase_if(result.items,[&](const auto& m){return m.watched()==(v=="1");});
-            else if(key=="inProgress")std::erase_if(result.items,[](const auto& m){return m.view_offset_ms<=0;});
-        }
-        auto sort=std::find_if(q.begin(),q.end(),[](const auto& f){return f.first=="sort";});
-        provider::sort_merged(result.items,sort==q.end()?"":sort->second);return result;
-    },[this,generation=request_generation_](auto result){
-        if(generation!=request_generation_||!accepts_library())return;
-        loading_=false;std::string selected;if(grid_.index()>=0&&grid_.index()<int(items_.size()))selected=items_[grid_.index()].ref().key();
-        items_=std::move(result.items);alternatives_=std::move(result.alternatives);total_=int(items_.size());error_=std::move(result.warning);
-        grid_.set_count(total_);if(!selected.empty()){auto it=std::find_if(items_.begin(),items_.end(),[&](const auto& m){return m.ref().key()==selected;});if(it!=items_.end())grid_.set_index(int(it-items_.begin()));}
-        if(items_.empty())filter_focus_=true;
-        ensure_visible();
-    },life_);
+    loading_=true;error_.clear();
+    if(merged_cancel_)merged_cancel_->store(true);
+    auto cancel=merged_cancel_=std::make_shared<std::atomic_bool>(false);
+    struct Pending {std::optional<provider::MergedLibrary> plex,emby;};
+    auto pending=std::make_shared<Pending>();
+    const auto generation=request_generation_;
+    auto done=[this,pending,generation,cancel](bool plex,provider::MergedLibrary result){
+        if(cancel->load()||generation!=request_generation_||!accepts_library())return;
+        (plex?pending->plex:pending->emby)=std::move(result);
+        if(!pending->plex||!pending->emby)return;
+        auto q=filters();
+        ctx_.exec.async<provider::MergedLibrary>([pending,q=std::move(q),cancel]{
+            if(cancel->load())return provider::MergedLibrary{};
+            auto result=provider::combine_libraries(std::move(*pending->plex),std::move(*pending->emby));
+            for(const auto& [key,v]:q){
+                if(key=="unwatched")std::erase_if(result.items,[&](const auto& m){return m.watched()==(v=="1");});
+                else if(key=="inProgress")std::erase_if(result.items,[](const auto& m){return m.view_offset_ms<=0;});
+            }
+            auto sort=std::find_if(q.begin(),q.end(),[](const auto& f){return f.first=="sort";});
+            provider::sort_merged(result.items,sort==q.end()?"":sort->second);return result;
+        },[this,generation,cancel](auto result){
+            if(cancel->load()||generation!=request_generation_||!accepts_library())return;
+            loading_=false;std::string selected;if(grid_.index()>=0&&grid_.index()<int(items_.size()))selected=items_[grid_.index()].ref().key();
+            items_=std::move(result.items);alternatives_=std::move(result.alternatives);total_=int(items_.size());error_=std::move(result.warning);
+            grid_.set_count(total_);if(!selected.empty()){auto it=std::find_if(items_.begin(),items_.end(),[&](const auto& m){return m.ref().key()==selected;});if(it!=items_.end())grid_.set_index(int(it-items_.begin()));}
+            if(items_.empty())filter_focus_=true;
+            ensure_visible();
+        },life_);
+    };
+    auto load=[&](std::shared_ptr<provider::Catalog> cat,bool plex){
+        if(!cat){done(plex,{});return;}
+        ctx_.exec.async<provider::MergedLibrary>([cat,type=lib_.type,cancel]{return provider::collect_library(cat,type,[cancel]{return cancel->load();});},
+            [done,plex](auto result){done(plex,std::move(result));},life_);
+    };
+    load(merged_plex_,true);load(merged_emby_,false);
 }
 void LibraryScreen::load_more() {
     if(merged_){if(total_<0)load_merged();return;}
@@ -241,7 +259,7 @@ void LibraryScreen::load_more() {
                 std::unordered_set<std::string> seen;for(const auto& item:items_)seen.insert(item.rating_key);
                 for(const auto& item:r->items)if(!seen.insert(item.rating_key).second){error_="Emby returned repeated items. Reopen this library to retry.";return;}
             }
-            items_.insert(items_.end(), r->items.begin(), r->items.end());
+            items_.insert(items_.end(),std::make_move_iterator(r->items.begin()),std::make_move_iterator(r->items.end()));
             total_ = r->items.empty() ? static_cast<int>(items_.size()) : r->total;  // empty page: stop paging
             grid_.set_count(static_cast<int>(items_.size()));
             if(items_.empty())filter_focus_=true;
@@ -265,9 +283,11 @@ void LibraryScreen::refresh() {
             if(generation!=request_generation_||!ctx_.providers.current(srv))return;
             loading_ = false;
             if (!r) {error_=r.unauthorized()?"Server denied access. Reconnect in Settings.":r.error;return; }  // keep what is shown for transient errors
-            items_ = r->items;
+            const auto selected=grid_.index()>=0&&grid_.index()<int(items_.size())?items_[grid_.index()].ref():provider::Ref{};
+            items_=std::move(r->items);
             total_ = r->total;
             grid_.set_count(static_cast<int>(items_.size()));
+            if(selected.valid()){auto it=std::find_if(items_.begin(),items_.end(),[&](const auto& m){return m.ref()==selected;});if(it!=items_.end())grid_.set_index(int(it-items_.begin()));}
             if(items_.empty())filter_focus_=true;
             ensure_visible();
         },

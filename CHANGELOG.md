@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.0.8 (in development)
+## 1.0.8
 
+- Show a branded loading screen on all platforms and disable the LG system launch spinner.
 - Add Live TV Now/Next, last-channel switching, numeric channel entry, saved channel groups, program reminders and DVR source selection; streamline guide loading.
 - Show consistent resolution, codec, dynamic range, frame rate, bitrate and audio information in Plex and Emby details and playback Info, with clear source and conversion labels.
 - Add firmware-gated HDR and Dolby Vision metadata.

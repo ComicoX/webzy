@@ -43,6 +43,8 @@
 #include "app/storage.h"
 #include "net/curl_http.h"
 #include "platform/sdl_renderer.h"
+#include "ui/widgets.h"
+#include "ui/brand_icon.h"
 #include "util/log.h"
 #ifndef WEBZY_WEBOS
 #if !defined(WEBZY_HAVE_MPV)
@@ -249,6 +251,11 @@ int main(int argc,char** argv) {
 #endif
     try {
         platform::SdlRenderer renderer(sdl, font);
+        // Present the branded first frame before synchronous backend initialization.
+        const int startup_logo=renderer.create_texture(ui::brand_icon,sizeof(ui::brand_icon));
+        ui::draw_startup(renderer,startup_logo,"Starting Webzy...");
+        renderer.present();
+        if(startup_logo)renderer.destroy_texture(startup_logo);
         app::FileStorage storage(config_dir);
         net::CurlHttp http;
 #ifdef WEBZY_WEBOS

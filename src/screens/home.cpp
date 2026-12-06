@@ -32,26 +32,27 @@ HomeScreen::~HomeScreen(){if(drawer_logo_)ctx_.renderer.destroy_texture(drawer_l
 
 void HomeScreen::on_enter() {
     plex_home_catalog_=ctx_.catalog();emby_home_catalog_=ctx_.catalog(provider::Kind::Emby);
-    if(ctx_.server){load_libraries();load_cloud_shelves();}load_dvr_availability();
-    load_continue();load_discovery();
+    load_continue();load_discovery();load_dvr_availability();
+    if(ctx_.server)load_cloud_shelves();
 }
 void HomeScreen::update(int){
     auto plex=ctx_.catalog();auto emby=ctx_.catalog(provider::Kind::Emby);
     if(plex==plex_home_catalog_&&emby==emby_home_catalog_)return;
-    if(plex!=plex_home_catalog_){
-        plex_home_catalog_=plex;plex_home_.clear();plex_cw_.clear();libs_.clear();libs_loaded_=false;has_dvr_=false;
+    const bool plex_changed=plex!=plex_home_catalog_;
+    if(plex_changed){
+        plex_home_catalog_=plex;plex_home_.clear();plex_cw_.clear();libs_.clear();libs_loaded_=libs_loading_=false;pending_plex_hubs_.reset();has_dvr_=false;
 #ifdef WEBZY_TV_LAUNCHER
         launcher_recent_.clear();launcher_recent_ready_=false;launcher_cw_ready_=false;
 #endif
-        replace_shelf_group({},0);load_libraries();load_cloud_shelves();load_dvr_availability();
+        replace_shelf_group({},0);load_dvr_availability();
     }
     if(emby!=emby_home_catalog_){emby_home_catalog_=emby;emby_home_.clear();emby_cw_.clear();}
     error_.clear();refresh_continue();refresh_local_shelves();
-    load_continue();load_discovery();
+    load_continue();load_discovery();if(plex_changed&&ctx_.server)load_cloud_shelves();
 }
 void HomeScreen::on_resume() {
     if(returning_from_settings_){
-        returning_from_settings_=false;
+        returning_from_settings_=false;libs_loaded_=false;
         const auto entries=tiles();
         auto selected=std::find_if(entries.begin(),entries.end(),[](const Tile& t){return t.kind==5;});
         if(selected!=entries.end())tile_col_=int(selected-entries.begin());
@@ -100,13 +101,17 @@ void HomeScreen::handle_error(const std::string& err, bool unauthorized) {
 }
 
 void HomeScreen::load_libraries() {
-    auto srv = ctx_.catalog();if(!srv)return;
+    auto srv = ctx_.catalog();if(!srv||libs_loading_)return;
+    if(libs_loaded_&&std::chrono::steady_clock::now()-libs_fetched_<std::chrono::seconds(60))return;
+    libs_loading_=true;
     ctx_.exec.async<util::Result<std::vector<plex::Library>>>(
         [srv] { return srv->libraries(); },
         [this,srv](util::Result<std::vector<plex::Library>> r) {
             if(!ctx_.providers.current(srv))return;
-            libs_loaded_ = true;
-            if (r) libs_ = *r; else handle_error(r.error, r.unauthorized());
+            libs_loading_=false;libs_loaded_=bool(r);
+            if(r){libs_=std::move(*r);libs_fetched_=std::chrono::steady_clock::now();}
+            else handle_error(r.error,r.unauthorized());
+            load_plex_recent_fallback();
         },
         life_);
 }
@@ -228,35 +233,80 @@ void HomeScreen::refresh_local_shelves(){
     }
     replace_shelf_group(std::move(hubs),2);
 }
-void HomeScreen::load_discovery() {
-    const auto generation=++home_generation_;
-    auto load=[&](std::shared_ptr<provider::Catalog> srv){if(!srv)return;
-        ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([srv]{
-            auto result=srv->home_hubs();
-            if(srv->scope().kind==provider::Kind::Emby&&result&&!result->empty())return result;
-            auto libs=srv->libraries();
-            if(libs){
-                std::vector<plex::Hub> hubs;if(result)hubs=std::move(*result);
-                for(const auto& lib:*libs){if(lib.type!="movie"&&lib.type!="show")continue;
-                    if(std::any_of(hubs.begin(),hubs.end(),[&](const auto& h){const auto prefix=lib.type=="show"?std::string("tv.recentlyadded"):std::string("movie.recentlyadded");return h.identifier==prefix||h.identifier==prefix+"."+lib.id;}))continue;
-                    auto page=srv->library_page(lib.ref(),0,25,{{"sort","addedAt:desc"}});
-                    if(page&&!page->items.empty()){plex::Hub hub;hub.title="Recently Added · "+lib.title;hub.identifier="recent:"+lib.id;hub.items=std::move(page->items);hub.source=srv->scope();hubs.push_back(std::move(hub));}
-                }
-                return util::Result<std::vector<plex::Hub>>::ok(std::move(hubs));
-            }
-            return result;
-        },[this,srv,generation](auto r){if(generation!=home_generation_||!ctx_.providers.current(srv))return;if(r){
-            if(srv->scope().kind==provider::Kind::Plex){
+namespace {
+using HomeHubs=util::Result<std::vector<plex::Hub>>;
+std::vector<plex::Library> missing_recent_libraries(const std::vector<plex::Hub>& hubs,const std::vector<plex::Library>& libs){
+    std::vector<plex::Library> missing;
+    for(const auto& lib:libs){
+        if(lib.type!="movie"&&lib.type!="show")continue;
+        const std::string prefix=lib.type=="show"?"tv.recentlyadded":"movie.recentlyadded";
+        if(std::none_of(hubs.begin(),hubs.end(),[&](const auto& h){return h.identifier==prefix||h.identifier==prefix+"."+lib.id;}))missing.push_back(lib);
+    }
+    return missing;
+}
+std::vector<plex::Hub> recent_fallback(provider::Catalog& srv,const std::vector<plex::Library>& missing){
+    std::vector<plex::Hub> hubs;
+    for(const auto& lib:missing){
+        auto page=srv.library_page(lib.ref(),0,25,{{"sort","addedAt:desc"}});
+        if(page&&!page->items.empty()){
+            plex::Hub hub;hub.title="Recently Added · "+lib.title;hub.identifier="recent:"+lib.id;
+            hub.items=std::move(page->items);hub.source=srv.scope();hubs.push_back(std::move(hub));
+        }
+    }
+    return hubs;
+}
+}
+void HomeScreen::apply_plex_hubs(std::vector<plex::Hub> hubs,bool complete){
+    plex_home_=std::move(hubs);
 #ifdef WEBZY_TV_LAUNCHER
-                launcher_recent_.clear();for(const auto& h:*r)if(recent(h))for(const auto& i:h.items)launcher_recent_.push_back(i);
-                launcher_recent_ready_=true;
+    if(complete){
+        launcher_recent_.clear();for(const auto& h:plex_home_)if(recent(h))for(const auto& i:h.items)launcher_recent_.push_back(i);
+        launcher_recent_ready_=true;publish_launcher();
+    }
+#else
+    (void)complete;
 #endif
-                plex_home_=std::move(*r);publish_launcher();
-            }else emby_home_=std::move(*r);
-            refresh_local_shelves();
-        }else if(srv->scope().kind==provider::Kind::Emby)error_=r.error;},life_);
-    };
-    load(ctx_.catalog());load(emby_home_catalog_);
+    refresh_local_shelves();
+}
+void HomeScreen::load_plex_recent_fallback(){
+    auto srv=plex_home_catalog_;
+    if(!pending_plex_hubs_||libs_loading_||!ctx_.providers.current(srv))return;
+    auto result=std::move(*pending_plex_hubs_);pending_plex_hubs_.reset();
+    if(!libs_loaded_){if(result)apply_plex_hubs(std::move(*result),true);return;}
+    std::vector<plex::Hub> hubs;if(result)hubs=std::move(*result);
+    auto missing=missing_recent_libraries(hubs,libs_);
+    if(missing.empty()){apply_plex_hubs(std::move(hubs),true);return;}
+    // Let available server shelves render without waiting for missing-library fallbacks.
+    if(!hubs.empty())apply_plex_hubs(hubs,false);
+    ctx_.exec.async<std::vector<plex::Hub>>([srv,missing=std::move(missing)]{return recent_fallback(*srv,missing);},
+        [this,srv,generation=home_generation_,hubs=std::move(hubs)](auto extra)mutable{
+            if(generation!=home_generation_||!ctx_.providers.current(srv))return;
+            hubs.insert(hubs.end(),std::make_move_iterator(extra.begin()),std::make_move_iterator(extra.end()));
+            apply_plex_hubs(std::move(hubs),true);
+        },life_);
+}
+void HomeScreen::load_discovery() {
+    const auto generation=++home_generation_;pending_plex_hubs_.reset();
+    if(auto srv=ctx_.catalog()){
+        load_libraries();
+        ctx_.exec.async<HomeHubs>([srv]{return srv->home_hubs();},[this,srv,generation](auto r){
+            if(generation!=home_generation_||!ctx_.providers.current(srv))return;
+            // If library discovery is still busy, show the available shelves now.
+            if(libs_loading_&&r&&!r->empty())apply_plex_hubs(*r,false);
+            pending_plex_hubs_=std::move(r);load_plex_recent_fallback();
+        },life_);
+    }
+    if(auto srv=emby_home_catalog_)ctx_.exec.async<HomeHubs>([srv]{
+        auto result=srv->home_hubs();if(result&&!result->empty())return result;
+        auto libs=srv->libraries();if(!libs)return result;
+        std::vector<plex::Hub> hubs;if(result)hubs=std::move(*result);
+        auto extra=recent_fallback(*srv,missing_recent_libraries(hubs,*libs));
+        hubs.insert(hubs.end(),std::make_move_iterator(extra.begin()),std::make_move_iterator(extra.end()));
+        return HomeHubs::ok(std::move(hubs));
+    },[this,srv,generation](auto r){
+        if(generation!=home_generation_||!ctx_.providers.current(srv))return;
+        if(r){emby_home_=std::move(*r);refresh_local_shelves();}else error_=r.error;
+    },life_);
 }
 #ifdef WEBZY_TV_LAUNCHER
 void HomeScreen::publish_launcher(){
@@ -394,7 +444,6 @@ void HomeScreen::draw(IRenderer& r) {
     else if(!discovery_.empty())featured=&discovery_[0].items[0];
     // Cinematic backdrop with horizontal and vertical scrims; no stretched poster art.
     const int visible_rows=ctx_.settings.home_rows;
-    if(ctx_.update_release&&ctx_.update_release->available)r.draw_text("Update available · Settings",kScreenW-kMargin,82,22,theme::kAccent,Align::Right,600);
     if(featured&&visible_rows<3){
         const auto art=featured->art.empty()?featured->landscape_image():featured->art;
         const bool cloud=row_>=2?is_cloud(discovery_[row_-2]):cw_.empty()&&!discovery_.empty()&&is_cloud(discovery_[0]);
