@@ -6,6 +6,7 @@
 
 #include "screens/screens.h"
 #include "provider/merged.h"
+#include "provider/media_info.h"
 #include "plex/resume_selection.h"
 #include "plex/media_versions.h"
 #include "app/preferred_versions.h"
@@ -21,32 +22,7 @@ using namespace ui;
 namespace {
 // Source-file properties, not the negotiated output of a future transcode.
 std::string source_label(const std::string& name,const provider::MediaItem& item,const std::string& audio_lang={}){
-    auto resolution=util::lowercase_trimmed(item.video_resolution);
-    if(resolution=="4k"||resolution=="uhd"||resolution=="2160"||resolution=="2160p")resolution="4K";
-    else if(resolution=="8k"||resolution=="4320"||resolution=="4320p")resolution="8K";
-    else if(resolution=="1080"||resolution=="720"||resolution=="480"||resolution=="576")resolution+="p";
-    else if(resolution!="1080p"&&resolution!="720p"&&resolution!="480p"&&resolution!="576p"&&resolution!="sd"){
-        if(item.width>=7600||item.height>=4000)resolution="8K";
-        else if(item.width>=3800||item.height>=2000)resolution="4K";
-        else if(item.width>=1900||item.height>=1000)resolution="1080p";
-        else if(item.width>=1250||item.height>=700)resolution="720p";
-        else if(item.height>0)resolution=std::to_string(item.height)+"p";
-        else resolution="";
-    }
-    const provider::MediaStream* audio=nullptr;
-    auto tracks=item.audio_streams();
-    auto choose=[&](auto predicate){if(!audio)for(auto* t:tracks)if(predicate(*t)){audio=t;break;}};
-    if(item.source.kind==provider::Kind::Plex&&item.preplay_tracks.audio_id>0)choose([&](const auto& t){return t.id==item.preplay_tracks.audio_id;});
-    if(item.source.kind==provider::Kind::Emby&&!audio_lang.empty())choose([&](const auto& t){return t.language_code==util::lowercase_trimmed(audio_lang);});
-    choose([](const auto& t){return t.selected;});choose([](const auto& t){return t.is_default;});choose([](const auto&){return true;});
-    auto codec=util::lowercase_trimmed(audio&&!audio->codec.empty()?audio->codec:item.audio_codec);
-    if(codec=="eac3"||codec=="e-ac3")codec="E-AC3";
-    else if(codec=="truehd")codec="TrueHD";
-    else if(codec=="dca")codec="DTS";
-    else if(codec.size()<=16&&codec.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_")==std::string::npos){for(char& c:codec)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));}
-    else codec.clear();
-    if(audio&&audio->channels>0&&audio->channels<=32)codec+=(codec.empty()?"":" ")+std::to_string(audio->channels)+"ch";
-    return name+" · "+(resolution.empty()?"Resolution unknown":resolution)+" · "+(codec.empty()?"Audio unknown":codec);
+    auto out=name;util::append_media_field(out,provider::media_video(item));util::append_media_field(out,provider::media_audio(item,audio_lang));return out;
 }
 constexpr int kPosterW = 360, kPosterH = 540, kPosterY = 170;
 constexpr int kKidW = 160, kKidH = 208, kKidsY = 760;
@@ -859,7 +835,7 @@ void DetailScreen::draw(IRenderer& r) {
     r.draw_text(meta, x, posterY + 84, 30, theme::kTextDim, Align::Left, w);
 
     int y = posterY + 125;
-    std::string technical;for(const auto& v:{item_.video_resolution,item_.audio_codec,item_.hdr})if(!v.empty())technical+=(technical.empty()?"":"  ·  ")+v;
+    std::string technical=provider::media_summary(item_);
     if(plex::supports_version_selection(item_)&&item_.versions.size()>1)technical=plex::version_label(item_.versions[item_.media_index<item_.versions.size()?item_.media_index:0],item_.media_index<item_.versions.size()?item_.media_index:0);
     if(!technical.empty()){r.draw_text(technical,x,y,20,theme::kTextDim,Align::Left,w);y+=27;}
     std::string tags;for(const auto& g:item_.genres){if(!tags.empty())tags+="  ·  ";tags+=g;}

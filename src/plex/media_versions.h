@@ -1,5 +1,6 @@
 #pragma once
 #include "plex/models.h"
+#include "util/media_info.h"
 #include "plex/part_timeline.h"
 #include <optional>
 #include <algorithm>
@@ -13,8 +14,8 @@ inline std::string version_label(const MediaVersion& v, size_t index) {
     std::string label="Version "+std::to_string(index+1);
     auto add=[&](const std::string& value){if(!value.empty())label+=" · "+value;};
     if(v.parts.size()>1)add(std::to_string(v.parts.size())+" parts");
-    add(v.video_resolution);add(v.hdr);add(v.video_codec);add(v.audio_codec);
-    if(v.bitrate_kbps>0)add(std::to_string(v.bitrate_kbps)+" kbps");
+    add(util::media_resolution(v.video_resolution,v.width,v.height));add(v.hdr);add(util::media_codec(v.video_codec));add(util::media_fps(v.frame_rate));add(util::media_codec(v.audio_codec));
+    if(v.bitrate_kbps>0)add(util::media_bitrate(v.bitrate_kbps));
     return label;
 }
 inline bool supports_version_selection(const MediaItem& item) {
@@ -29,7 +30,7 @@ inline std::optional<MediaItem> select_media_version(const MediaItem& item,size_
     out.duration_ms=v.duration_ms>0?v.duration_ms:v.parts.front().duration_ms;
     if(auto t=PartTimeline::make(v.parts)){out.duration_ms=t->total;out.chapters.clear();for(size_t i=0;i<v.parts.size();++i)for(auto ch:v.parts[i].chapters){if(ch.start_ms>=0&&ch.start_ms<t->length(i)){ch.start_ms+=t->starts[i];out.chapters.push_back(std::move(ch));}}}
     out.video_resolution=v.video_resolution;out.video_codec=v.video_codec;out.audio_codec=v.audio_codec;
-    out.container=v.container;out.bitrate_kbps=v.bitrate_kbps;out.width=v.width;out.height=v.height;out.hdr=v.hdr;
+    out.container=v.container;out.bitrate_kbps=v.bitrate_kbps;out.width=v.width;out.height=v.height;out.hdr=v.hdr;out.frame_rate=v.frame_rate;
     if(out.duration_ms>0)std::erase_if(out.markers,[&](const auto& m){return m.end_ms>out.duration_ms;});
     return out;
 }

@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "util/log.h"
+#include "util/media_info.h"
 
 namespace platform {
 
@@ -270,24 +271,21 @@ std::string get_prop(mpv_handle* h, const std::string& name) {
 std::vector<std::string> MpvPlaybackEngine::playback_details() {
     std::vector<std::string> out;
     if(!ok()||!loaded_)return out;
-    auto add=[&](const char* label,const char* property){auto value=get_prop(h_,property);if(!value.empty())out.push_back(std::string(label)+value);};
-    add("Decoded video: ","video-codec");
-    auto w=get_prop(h_,"width"),h=get_prop(h_,"height");if(!w.empty()&&!h.empty())out.push_back("Video dimensions: "+w+" x "+h);
-    add("Decoded audio: ","audio-codec-name");
-    add("Buffered media (seconds): ","demuxer-cache-duration");
-    add("Dropped frames: ","frame-drop-count");
-    add("Video bitrate (bits/s): ","video-bitrate");
-    add("Audio bitrate (bits/s): ","audio-bitrate");
-    auto hw=get_prop(h_,"hwdec-current");out.push_back("Hardware decoding: "+(hw.empty()||hw=="no"?std::string("Software"):hw));
-    auto fmt=get_prop(h_,"audio-out-params/format");
-    auto in=get_prop(h_,"audio-params/channel-count"),output=get_prop(h_,"audio-out-params/channel-count");
-    if(!fmt.empty()){
-        bool passthrough=fmt.find("spdif")!=std::string::npos;
-        out.insert(out.begin(),"Audio path: "+(passthrough?std::string("Compressed passthrough"):std::string("libmpv decoded PCM"))+(in.empty()||output.empty()?std::string{}:std::string(" / ")+in+" -> "+output+" ch"));
-        if(!passthrough&&!in.empty()&&!output.empty()&&std::atoi(output.c_str())<std::atoi(in.c_str()))out.insert(out.begin()+1,"Audio channels reduced in player output");
-    }
-    add("Audio output format: ","audio-out-params/format");
-    add("Audio output layout: ","audio-out-params/channels");
+    auto add=[&](const char* label,const std::string& value){if(!value.empty())out.push_back(std::string(label)+value);};
+    auto prop=[&](const char* name){return get_prop(h_,name);};
+    add("Video: ",util::media_codec(prop("video-format")));
+    auto w=prop("width"),h=prop("height");if(!w.empty()&&!h.empty())add("Video dimensions: ",w+" x "+h);
+    add("Frame rate: ",util::media_fps(util::media_number(prop("container-fps"))));
+    const auto gamma=prop("video-params/gamma");
+    if(gamma=="pq")add("Dynamic range: ","HDR (PQ)");else if(gamma=="hlg")add("Dynamic range: ","HLG");
+    add("Video bitrate: ",util::media_bitrate(util::media_number(prop("video-bitrate"))/1000));
+    for(const auto& t:tracks())if(t.type=="audio"&&t.selected){auto value=util::media_codec(t.codec);if(t.channels>0)value+=(value.empty()?"":" / ")+std::to_string(t.channels)+" ch";add("Audio source: ",value);add("Audio language: ",t.lang);break;}
+    add("Audio bitrate: ",util::media_bitrate(util::media_number(prop("audio-bitrate"))/1000));
+    const auto fmt=prop("audio-out-params/format"),output=prop("audio-out-params/channel-count");
+    if(!fmt.empty())add("Audio path: ",(fmt.find("spdif")!=std::string::npos?std::string("Compressed passthrough"):std::string("PCM"))+(output.empty()?"":" / "+output+" ch"));
+    const auto hw=prop("hwdec-current");if(!hw.empty())add("Video decoding: ",hw=="no"?"Software":"Hardware");
+    const auto buffer=prop("demuxer-cache-duration");if(!buffer.empty())add("Buffered media: ",util::media_decimal(util::media_number(buffer),1)+" s");
+    add("Dropped frames: ",prop("frame-drop-count"));
     return out;
 }
 

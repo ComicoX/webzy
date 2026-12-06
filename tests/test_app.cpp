@@ -1662,7 +1662,7 @@ void test_emby_library(){
     open_home_destination(mixed,"Movies");CHECK(mixed.shows("Alpha")&&mixed.shows("Beta")&&mixed.shows("Only Emby")&&!mixed.shows("Emby Alpha"),"merged grid keeps Plex metadata and distinct scoped local IDs");
     const auto negotiations=mixed.http.count("/PlaybackInfo");
     mixed.key(Key::Ok);mixed.tick();mixed.key(Key::Ok);mixed.tick();CHECK(mixed.shows("Play from")&&mixed.shows_part("Plex")&&mixed.shows_part("Emby"),"Ask offers both playback sources");
-    CHECK(mixed.shows_part("Plex · 1080p · E-AC3 6ch")&&mixed.shows_part("Emby · 4K · TrueHD 8ch"),"Ask shows actual resolution and default audio codec for both sources");
+    CHECK(mixed.shows_part("Plex · 1080p · HEVC · E-AC3 6 ch")&&mixed.shows_part("Emby · 4K · Dolby TrueHD 8 ch"),"Ask shows actual resolution and default audio codec for both sources");
     CHECK(mixed.http.count("/PlaybackInfo")==negotiations&&mixed.player.loads==0,"source picker reads metadata without negotiating or starting playback");
     mixed.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":3100000000}})");
     mixed.key(Key::Down);mixed.key(Key::Ok);mixed.tick();CHECK(mixed.player.loads==1&&mixed.player.last_url.starts_with(s.endpoint+"/Videos/101/")&&mixed.player.position_ms()==310000,"choosing Emby uses Emby resume, not Plex");mixed.key(Key::Back);mixed.tick();
@@ -2549,14 +2549,14 @@ void test_movie_versions(){
     t.key(Key::Ok);
     CHECK(t.shows("Movie version"),"remote opens version selector");t.key(Key::Down);t.key(Key::Back);
     CHECK(t.shows_part("Version 1"),"Back cancels version choice");t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);
-    CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"remote selects second movie version");
+    CHECK(t.shows_part("Version 2")&&t.shows_part("4K"),"remote selects second movie version");
     for(int i=0;i<3;++i)t.key(Key::Left);
     t.key(Key::Ok);t.tick();t.tick();t.tick();
     CHECK(t.player.last_url.find("/library/parts/22/file")!=std::string::npos&&t.player.position_ms()==12000,"chosen movie version starts exact file at resume offset");
     t.key(Key::Back);t.tick();t.tick();CHECK(t.shows_part("Version 2"),"selected version retained after returning to details");
     CHECK(!app::PreferredVersions::choice(t.storage,c.auth,preview).empty(),"explicit version persisted");
     t.key(Key::Back);t.tick();c.nav.push(std::make_unique<screens::DetailScreen>(c,preview));t.tick();t.tick();
-    CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"reopening movie restores preferred version");
+    CHECK(t.shows_part("Version 2")&&t.shows_part("4K"),"reopening movie restores preferred version");
     t.key(Key::Back);t.tick();c.nav.push(std::make_unique<screens::PlayerScreen>(c,preview,12000));for(int i=0;i<5;++i)t.tick();
     CHECK(t.player.last_url.find("/library/parts/22/file")!=std::string::npos&&t.player.position_ms()==12000,"launch without details uses saved version");
 
@@ -2611,15 +2611,15 @@ void test_episode_versions(){
     CHECK(t.shows("Episode version"),"remote opens episode version list");
     t.key(Key::Down);t.key(Key::Back);CHECK(t.shows_part("Version 1"),"cancel leaves episode version unchanged");
     t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);
-    CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"episode details reflect exact selected version");
+    CHECK(t.shows_part("Version 2")&&t.shows_part("4K"),"episode details reflect exact selected version");
     t.key(Key::Down);t.key(Key::Right);t.tick();
     CHECK(t.shows("Single-version episode")&&!t.shows("Version"),"another episode does not inherit selected version");
-    t.key(Key::Left);t.tick();CHECK(t.shows_part("Version 2")&&t.shows_part("4k"),"returning to episode retains its own version choice");
+    t.key(Key::Left);t.tick();CHECK(t.shows_part("Version 2")&&t.shows_part("4K"),"returning to episode retains its own version choice");
     t.http.on("GET","/library/metadata/901?",200,page(reordered));
     t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
     CHECK(t.player.last_url.find("/library/parts/22/file")!=std::string::npos&&t.player.position_ms()==12000,"episode playback uses exact chosen part after metadata reorder and resumes at saved offset");
     t.key(Key::Back);for(int i=0;i<4;++i)t.tick();
-    CHECK(t.shows_part("Version 1")&&t.shows_part("4k"),"episode choice survives playback return and remaps reordered index");
+    CHECK(t.shows_part("Version 1")&&t.shows_part("4K"),"episode choice survives playback return and remaps reordered index");
 }
 
 void test_watched_flow() {
@@ -3120,7 +3120,7 @@ void test_settings_and_quality() {
     CHECK(t.player.last_url.find("hevc") == std::string::npos, "HEVC excluded when not allowed");
     CHECK(t.player.last_url.find("offset=120") != std::string::npos, "resume point passed to the transcoder");
     CHECK(t.shows_part("Transcoding  20 Mbps (1080p)") && t.shows("2:00"), "overlay shows the mode and the position within the whole item");
-    t.key(Key::Green);CHECK(t.shows("Plex server")&&t.shows("Transcoding")&&t.shows_part("Requested quality limit")&&t.shows("Server video")&&t.shows_part("transcode | audio: copy"),"info distinguishes server video/audio decision and reason");
+    t.key(Key::Green);CHECK(t.shows("Playback")&&t.shows("Transcoding")&&t.shows_part("Requested quality limit")&&t.shows("Video conversion")&&t.shows("Audio conversion")&&t.shows("Original"),"info distinguishes server video/audio decision and reason");
     CHECK(!t.shows_part("Live server session"),"Info hides session polling status");t.key(Key::Green);
 
     // Seeking a transcoded stream restarts it at the new position.

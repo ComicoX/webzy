@@ -33,7 +33,7 @@ void LivePlayerScreen::on_enter() {
 
 // Where the stream's own clock starts, so the overlay can show the wall-clock time being watched.
 void LivePlayerScreen::request_stream(std::optional<int> off) {
-    network_advisor_.reset();
+    network_advisor_.reset();diagnostic_ms_=0;diagnostic_lines_.clear();
     offset_ = off;
     error_.clear();
     if(!ctx_.settings.allow_server_transcoding){error_="Live TV requires server streaming; enable server side transcoding";release_tuner();return;}
@@ -440,19 +440,14 @@ void LivePlayerScreen::draw(IRenderer& r) {
     }
     if(menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0))) controls_.draw(r,paused,false,[this](Rect rc,int id){add_hit(rc,id);},true,false,false,false,false,false,985,sleep_timer_allowed(ctx_));
     if(controls_.info&&!menu_.is_open()) {
-        if(diagnostic_ms_<=0){diagnostic_lines_=ctx_.player.playback_details();diagnostic_ms_=1000;}
-        std::vector<std::string> lines{"Live TV / HLS: "+(server_decision_.mode.empty()?std::string("Awaiting decision"):server_decision_.mode),
-            std::string("Engine: ")+ctx_.player.backend_name(),
-            std::string("State: ")+(ctx_.player.buffering()?"Buffering":paused?"Paused":"Playing"),
-            "Position: "+util::format_clock(ctx_.player.position_ms()),
-            std::string("Seeking: ")+(ctx_.player.seek_pending()?"Yes":"No")};
-        lines.push_back("Channel: "+chan_.title); lines.push_back("Quality: "+std::string(app::quality_options()[quality_].label));
-        if(!server_decision_.reason.empty())lines.insert(lines.begin()+1,"Plex reason: "+server_decision_.reason);
-        if(!server_decision_.output.empty())lines.insert(lines.begin()+1,"Server output: "+server_decision_.output);
-        if(!server_decision_.video.empty()||!server_decision_.audio.empty())lines.insert(lines.begin()+1,"Server video: "+server_decision_.video+" | audio: "+server_decision_.audio);
-        auto insert_at=lines.begin()+1;
-        for(const auto& line:diagnostic_lines_)if(line.starts_with("Audio path:")||line.starts_with("Audio source:")||line.starts_with("Audio channels reduced")||line.starts_with("Effective audio gain:"))insert_at=lines.insert(insert_at,line)+1;
-        for(const auto& line:diagnostic_lines_)if(!line.starts_with("Audio path:")&&!line.starts_with("Audio source:")&&!line.starts_with("Audio channels reduced")&&!line.starts_with("Effective audio gain:")&&!line.starts_with("Audio volume:"))lines.push_back(line);
+        if(diagnostic_ms_<=0){diagnostic_lines_=started_?ctx_.player.playback_details():std::vector<std::string>{};diagnostic_ms_=1000;}
+        const auto method=server_decision_.mode=="Transcoding"||server_decision_.mode=="Direct Stream"?server_decision_.mode:std::string("HLS");
+        std::vector<std::string> lines{"Playback: "+method,"Server: Plex","Channel: "+chan_.title};
+        append_playing_media(lines,diagnostic_lines_);
+        info_field(lines,"Quality limit",app::quality_options()[quality_].label);
+        info_field(lines,"Video conversion",stream_conversion(server_decision_.video));
+        info_field(lines,"Audio conversion",stream_conversion(server_decision_.audio));
+        info_field(lines,"Reason",util::redact_secrets(server_decision_.reason));
         draw_playback_info(r,lines);
     }
     if(!menu_.is_open()&&!controls_.info)draw_network_advice(r,network_advisor_);

@@ -84,12 +84,12 @@ void run_plex_tests() {
     }
 
     {
-        auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"901","type":"movie","title":"Example","editionTitle":"Director's Cut","duration":90000,"viewOffset":12000,"Media":[{"id":"a","videoResolution":"1080","videoCodec":"h264","Part":[{"id":11,"key":"/part/11"}]},{"id":"b","duration":100000,"videoResolution":"4k","videoCodec":"hevc","audioCodec":"eac3","bitrate":24000,"Part":[{"id":22,"key":"/part/22","Stream":[{"id":23,"streamType":1,"displayTitle":"Dolby Vision"},{"id":24,"streamType":2}]}]},{"id":"c","Part":[{"key":"/part/31"},{"key":"/part/32"}]}]})"));
+        auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"901","type":"movie","title":"Example","editionTitle":"Director's Cut","duration":90000,"viewOffset":12000,"Media":[{"id":"a","videoResolution":"1080","videoCodec":"h264","Part":[{"id":11,"key":"/part/11"}]},{"id":"b","duration":100000,"videoResolution":"4k","videoCodec":"hevc","audioCodec":"eac3","bitrate":24000,"Part":[{"id":22,"key":"/part/22","Stream":[{"id":23,"streamType":1,"displayTitle":"Dolby Vision","frameRate":"23.976"},{"id":24,"streamType":2}]}]},{"id":"c","Part":[{"key":"/part/31"},{"key":"/part/32"}]}]})"));
         CHECK(item.edition_title=="Director's Cut"&&item.hdr.empty()&&item.versions[1].hdr=="Dolby Vision","edition and per-version HDR parsed independently");
         auto v=plex::select_media_version(item,1);
-        CHECK(v&&v->parts.size()==1&&v->parts.front().id==22&&v->media_index==1&&v->duration_ms==100000&&v->view_offset_ms==12000&&v->hdr=="Dolby Vision"&&v->audio_streams().size()==1,"movie selection preserves exact media part, duration, resume and tracks");
+        CHECK(v&&v->parts.size()==1&&v->parts.front().id==22&&v->media_index==1&&v->duration_ms==100000&&v->view_offset_ms==12000&&v->hdr=="Dolby Vision"&&v->frame_rate==23.976&&v->audio_streams().size()==1,"movie selection preserves exact media part, duration, resume and tracks");
         CHECK(!plex::select_media_version(item,2)&&!plex::select_media_version(item,3),"multipart and unavailable versions cannot be selected");
-        CHECK(plex::version_label(item.versions[1],1).find("24000 kbps")!=std::string::npos,"version label includes bitrate");
+        CHECK(plex::version_label(item.versions[1],1).find("24 Mbps")!=std::string::npos&&plex::version_label(item.versions[1],1).find("23.98 fps")!=std::string::npos,"version label includes bitrate and frame rate");
         if(v){
             FakeHttp http;plex::PlexServer srv(http,id,"http://server","token");
             CHECK(srv.direct_play_url(*v).find("/part/22?")!=std::string::npos,"direct play selects exact movie part");

@@ -282,6 +282,8 @@ bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancel
     else if(v->codec_id==AV_CODEC_ID_AV1){filter="null";p.info.video_codec="AV1";}
     else {p.error=std::string("Unsupported video codec: ")+avcodec_get_name(v->codec_id);return false;}
     p.info.width=v->width;p.info.height=v->height;
+    if(v->bit_rate>0)p.info.video_bitrate_kbps=v->bit_rate/1000.0;
+    if(stream->avg_frame_rate.num>0&&stream->avg_frame_rate.den>0)p.info.frame_rate=av_q2d(stream->avg_frame_rate);
     const auto sar=av_guess_sample_aspect_ratio(p.fmt,stream,nullptr);
     if(sar.num>0&&sar.den>0&&av_q2d(sar)>=0.1&&av_q2d(sar)<=10.0){p.info.sar_num=sar.num;p.info.sar_den=sar.den;}
     p.info.transfer=v->color_trc;p.info.primaries=v->color_primaries;p.info.matrix=v->color_space;p.info.full_range=v->color_range==AVCOL_RANGE_JPEG;
@@ -319,6 +321,7 @@ bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancel
     }
     if(p.audio>=0){auto* ap=p.fmt->streams[p.audio]->codecpar;auto codec=ap->codec_id;
         p.info.source_audio_codec=avcodec_get_name(codec);p.info.source_audio_channels=ap->ch_layout.nb_channels;
+        if(ap->bit_rate>0)p.info.audio_bitrate_kbps=ap->bit_rate/1000.0;
         auto pcm=[&](AVCodecParameters* par){if(!allow_audio_downmix_&&par->ch_layout.nb_channels!=2&&par->ch_layout.nb_channels!=1){p.error=std::string("Audio ")+avcodec_get_name(par->codec_id)+" ("+std::to_string(par->ch_layout.nb_channels)+"ch) requires stereo fallback; enable app audio downmix";return false;}return p.open_pcm(par,p.fmt->streams[p.audio]->time_base);};
 #if defined(AV_PROFILE_EAC3_DDP_ATMOS)
         const bool atmosphere=codec==AV_CODEC_ID_EAC3&&ap->profile==AV_PROFILE_EAC3_DDP_ATMOS&&allow_native_atmos_;

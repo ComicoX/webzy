@@ -2,6 +2,7 @@
 
 ## 1.0.8 (in development)
 
+- Show consistent resolution, codec, dynamic range, frame rate, bitrate and audio information in Plex and Emby details and playback Info, with clear source and conversion labels.
 - Add firmware-gated HDR and Dolby Vision metadata.
 - Increase on-demand video buffering, continue downloading while paused, and retry temporary network interruptions.
 - Add Plex and Emby server speed tests with longer timed downloads and non-intrusive lower-quality suggestions during playback.

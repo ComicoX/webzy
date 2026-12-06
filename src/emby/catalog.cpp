@@ -70,18 +70,23 @@ std::optional<MediaItem> parse_item(const util::Json& j,const Scope& scope){
     return m;
 }
 // Only presentation metadata: do not copy source URLs or file paths into the catalog.
-void describe_source(MediaItem& item,const util::Json& j){
-    const util::Json* media=nullptr;
-    for(const auto& source:j.get("MediaSources").items()){
-        auto protocol=text(source,"Protocol");
-        if((!protocol.empty()&&protocol!="File")||source.get("IsRemote").as_bool()||source.get("RequiresOpening").as_bool())continue;
-        media=&source;break;
-    }
-    const auto& streams=media&&media->get("MediaStreams").is_array()?media->get("MediaStreams"):j.get("MediaStreams");
-    MediaPart part;
+void describe_media(MediaItem& item,const util::Json* media,const util::Json& streams){
+    item.width=0;item.height=0;item.frame_rate=0;item.video_resolution.clear();item.video_codec.clear();item.audio_codec.clear();item.hdr.clear();item.container.clear();item.bitrate_kbps=0;item.parts.clear();
+    if(media){item.container=text(*media,"Container");const auto bitrate=media->get("Bitrate").as_int();if(bitrate>0&&bitrate<=2000000000)item.bitrate_kbps=int(bitrate/1000);}
+    MediaPart part;bool video_seen=false;
     for(const auto& stream:streams.items()){
         auto type=text(stream,"Type");
-        if(type=="Video"&&!item.width&&!item.height){item.width=number(stream,"Width");item.height=number(stream,"Height");item.video_codec=text(stream,"Codec");}
+        if(type=="Video"&&!video_seen){
+            video_seen=true;item.width=number(stream,"Width");item.height=number(stream,"Height");item.video_codec=text(stream,"Codec");
+            const auto fps=stream.get("AverageFrameRate").as_double();if(fps>0&&fps<=1000)item.frame_rate=fps;
+            const auto range=util::lowercase_trimmed(text(stream,"VideoRangeType"));
+            if(range.starts_with("dovi")||range=="dolby vision"||stream.get("DvProfile").as_int()>0)item.hdr="Dolby Vision";
+            else if(range=="hdr10plus"||range=="hdr10+")item.hdr="HDR10+";
+            else if(range=="hdr10")item.hdr="HDR10";
+            else if(range=="hlg")item.hdr="HLG";
+            else if(util::lowercase_trimmed(text(stream,"VideoRange"))=="hdr")item.hdr="HDR";
+            else if(range=="sdr"||util::lowercase_trimmed(text(stream,"VideoRange"))=="sdr")item.hdr="SDR";
+        }
         if(type!="Audio"||part.streams.size()>=128)continue;
         MediaStream audio;audio.type=2;audio.codec=text(stream,"Codec");audio.channels=number(stream,"Channels");audio.language_code=util::lowercase_trimmed(text(stream,"Language"));
         audio.is_default=stream.get("IsDefault").as_bool();
@@ -90,6 +95,15 @@ void describe_source(MediaItem& item,const util::Json& j){
         part.streams.push_back(std::move(audio));
     }
     if(!part.streams.empty())item.parts.push_back(std::move(part));
+}
+void describe_source(MediaItem& item,const util::Json& j){
+    const util::Json* media=nullptr;
+    for(const auto& source:j.get("MediaSources").items()){
+        auto protocol=text(source,"Protocol");
+        if((!protocol.empty()&&protocol!="File")||source.get("IsRemote").as_bool()||source.get("RequiresOpening").as_bool())continue;
+        media=&source;break;
+    }
+    describe_media(item,media,media&&media->get("MediaStreams").is_array()?media->get("MediaStreams"):j.get("MediaStreams"));
 }
 std::vector<Chapter> chapters(const util::Json& arr,int64_t duration,const std::string& item_id,bool images){
     std::vector<Chapter> out;int index=0;
@@ -243,8 +257,7 @@ public:
             auto id=text(media,"Id");
             if(!local_source(media,ref)||(!opt.media_source_id.empty()&&id!=opt.media_source_id))continue;
             DirectPlayback out;out.item=*metadata;out.media_source_id=id;out.play_session_id=sid;out.size_bytes=file_size(media);
-            const auto bitrate=media.get("Bitrate").as_int();
-            if(bitrate>0&&bitrate<=2000000000)out.item.bitrate_kbps=static_cast<int>(bitrate/1000);
+            describe_media(out.item,&media,media.get("MediaStreams"));
             auto duration=ticks(media,"RunTimeTicks");if(!duration&&(!opt.room||sources.size()==1))duration=out.item.duration_ms;
             if(opt.room&&(duration<=0||duration>604800000))continue;
             auto start=opt.position_ms>=0?opt.position_ms:resume?out.item.view_offset_ms:0;
@@ -284,6 +297,7 @@ public:
             const auto* audio=find_track(out.audio_index,"audio");const auto* sub=find_track(out.subtitle_index,"sub");
             if((opt.audio_index>=0&&!audio)||(opt.subtitle_index>=0&&!sub))continue;
             if(out.subtitle_index<0)out.subtitle_index=-2;
+            if(!out.item.parts.empty())for(auto& t:out.item.parts.front().streams)if(t.type==2)t.selected=t.index==out.audio_index&&out.audio_index>=0;
             const bool burn=sub&&(sub->external||(opt.native&&!webzy::native_text_codec(sub->codec)));
             util::Params q{{"MediaSourceId",id},{"PlaySessionId",sid},{"DeviceId",identity_.client_id},{"api_key",session_.token}};
             const bool copy_allowed=media.get("SupportsDirectStream").as_bool();

@@ -299,7 +299,7 @@ void PlayerScreen::change_part(int64_t at){
 }
 void PlayerScreen::start(int64_t start_ms) {
     if(server_stopped_||finished_||sleep_stop_.active()||up_next_||completion_pending_||completion_waiting_for_queue_)return;
-    network_advisor_.reset();
+    network_advisor_.reset();diagnostic_ms_=0;diagnostic_lines_.clear();
     start_ms_=start_ms;stream_started_=false;last_timeline_state_.clear();
     offset_ms_ = 0;
     const auto local_start=std::max<int64_t>(0,start_ms-part_base());
@@ -1529,26 +1529,22 @@ void PlayerScreen::draw(IRenderer& r) {
     }
     if(!episode_notice_.empty()&&overlay_ms_>0)r.draw_text(episode_notice_,kScreenW/2,850-lift,28,theme::kText,Align::Center);
     if(controls_.info&&!menu_.is_open()) {
-        if(diagnostic_ms_<=0){diagnostic_lines_=ctx_.player.playback_details();diagnostic_ms_=1000;}
-        std::vector<std::string> lines{"Plex server: "+(server_decision_.mode.empty()?std::string("Awaiting decision"):server_decision_.mode),
-            std::string("Engine: ")+ctx_.player.backend_name(),
-            std::string("State: ")+(ctx_.player.buffering()?"Buffering":paused?"Paused":"Playing"),
-            "Position: "+util::format_clock(pos())+" / "+util::format_clock(duration()),
-            std::string("Seeking: ")+(ctx_.player.seek_pending()?"Yes":"No")};
-        lines.push_back("Source video: "+item_.video_codec+" "+item_.video_resolution); lines.push_back("Source audio: "+item_.audio_codec+" | "+item_.container); if(item_.bitrate_kbps>0)lines.push_back("Source bitrate: "+std::to_string(item_.bitrate_kbps)+" kbps");
-        if(party_playback_&&ctx_.watch){auto& party=ctx_.watch->party();if(auto target=party.room_position_ms())lines.push_back("Room drift: "+std::to_string(pos()-*target-party.offset_ms())+" ms");}
-        if(!server_decision_.video.empty()||!server_decision_.audio.empty())lines.insert(lines.begin()+2,"Server video: "+server_decision_.video+" | audio: "+server_decision_.audio);
-        if(!server_decision_.output.empty())lines.insert(lines.begin()+2,"Server output: "+server_decision_.output);
-        if(!server_decision_.reason.empty())lines.insert(lines.begin()+2,"Plex reason: "+server_decision_.reason);
-        std::string sub="Off";
-        if(external_sub_id_){for(auto* s:item_.subtitle_streams())if(s->id==external_sub_id_)sub=s->codec+" / "+s->language_code+" / external, "+(external_ass_.loaded()&&ctx_.settings.subtitle_style.respect_ass?"local styled libass":external_styled_?"local plain-text fallback":"local text");}
-        else if(mode_==Mode::Transcode&&sub_id_){for(auto* s:item_.subtitle_streams())if(s->id==sub_id_)sub=s->codec+" / "+s->language_code+" / ServerRender (burn-in requested)";}
-        else for(const auto& t:ctx_.player.tracks())if(t.type=="sub"&&t.selected){sub=t.codec+" / "+t.lang+" / embedded";auto method=ctx_.player.subtitle_rendering_method();if(!method.empty())sub+=" / "+method;}
-        lines.insert(lines.begin()+1,"Subtitle: "+sub);
-        lines.insert(lines.begin()+2,"Subtitle timing: "+(mode_==Mode::Transcode&&!external_sub_id_?std::string("Server-rendered / unavailable"):std::string(subtitle_delay_ms_>0?"+":"")+std::to_string(subtitle_delay_ms_)+" ms"));
-        auto insert_at=lines.begin()+1;
-        for(const auto& line:diagnostic_lines_)if(line.starts_with("Audio path:")||line.starts_with("Audio source:")||line.starts_with("Audio channels reduced")||line.starts_with("Effective audio gain:"))insert_at=lines.insert(insert_at,line)+1;
-        for(const auto& line:diagnostic_lines_)if(!line.starts_with("Audio path:")&&!line.starts_with("Audio source:")&&!line.starts_with("Audio channels reduced")&&!line.starts_with("Effective audio gain:")&&!line.starts_with("Audio volume:"))lines.push_back(line);
+        if(diagnostic_ms_<=0){diagnostic_lines_=stream_started_?ctx_.player.playback_details():std::vector<std::string>{};diagnostic_ms_=1000;}
+        const bool original=mode_==Mode::Direct;
+        const auto method=original?std::string("Direct Play"):(server_decision_.mode=="Transcoding"||server_decision_.mode=="Direct Stream"?server_decision_.mode:"HLS");
+        std::vector<std::string> lines{"Playback: "+method,"Server: Plex"};
+        append_playing_media(lines,diagnostic_lines_,&item_,original,audio_id_);
+        std::string sub=selected_subtitle(ctx_.player.tracks());
+        if(external_sub_id_){for(auto* t:item_.subtitle_streams())if(t->id==external_sub_id_){sub=util::media_codec(t->codec);util::append_media_field(sub,t->language);util::append_media_field(sub,"External");}}
+        else if(!original&&sub_id_){for(auto* t:item_.subtitle_streams())if(t->id==sub_id_){sub=util::media_codec(t->codec);util::append_media_field(sub,t->language);util::append_media_field(sub,"Server-rendered");}}
+        info_field(lines,"Subtitles",sub);
+        if(sub!="Off"&&(original||external_sub_id_)&&subtitle_delay_ms_!=0)info_field(lines,"Subtitle delay",std::to_string(subtitle_delay_ms_)+" ms");
+        if(!original){
+            info_field(lines,"Quality limit",app::quality_options()[quality_].label);
+            info_field(lines,"Video conversion",stream_conversion(server_decision_.video));
+            info_field(lines,"Audio conversion",stream_conversion(server_decision_.audio));
+            info_field(lines,"Reason",util::redact_secrets(server_decision_.reason));
+        }
         draw_playback_info(r,lines);
     }
     if(subtitle_timing_open_){

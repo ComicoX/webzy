@@ -10,6 +10,7 @@
 #include "media/srt.h"
 #include "util/json.h"
 #include "util/log.h"
+#include "util/media_info.h"
 #include <dlfcn.h>
 #include <algorithm>
 #include <atomic>
@@ -95,6 +96,7 @@ struct Session {
     void record_error(std::string message){std::lock_guard lock(error_mutex);if(error.empty())error=std::move(message);failed=true;}
     std::string video_format, audio_format, audio_language, source_audio_codec;
     int source_audio_channels=0;
+    double frame_rate=0,video_bitrate_kbps=0,audio_bitrate_kbps=0;
     bool allow_audio_downmix=true, force_pcm=false, initial_audio_hint=false, prefer_atmos=false;
     std::string dynamic_range;
     bool audio_atmos=false;
@@ -214,7 +216,7 @@ void playback(Session& s,const Api& api){
         s.audio_atmos=info.audio_atmos;
     }
     if(info.width<=0||info.height<=0||info.width>3840||info.height>2160){fail(s,"unsupported video dimensions");return;}
-    { std::lock_guard<std::mutex> lk(s.control);s.video_format=info.video_codec;s.audio_format=info.audio_codec;s.source_audio_codec=info.source_audio_codec;s.source_audio_channels=info.source_audio_channels;s.tracks=demux.audio_tracks();s.subtitle_fonts=demux.subtitle_fonts();
+    { std::lock_guard<std::mutex> lk(s.control);s.video_format=info.video_codec;s.audio_format=info.audio_codec;s.source_audio_codec=info.source_audio_codec;s.source_audio_channels=info.source_audio_channels;s.frame_rate=info.frame_rate;s.video_bitrate_kbps=info.video_bitrate_kbps;s.audio_bitrate_kbps=info.audio_bitrate_kbps;s.tracks=demux.audio_tracks();s.subtitle_fonts=demux.subtitle_fonts();
         if(s.subtitle_id>0&&!std::any_of(s.tracks.begin(),s.tracks.end(),[&](const auto& t){return t.type=="sub"&&t.id==s.subtitle_id&&webzy::native_text_codec(t.codec);})){s.subtitle_id=0;s.subtitles_on=false;}
         for(auto& t:s.tracks)if(t.type=="sub"&&webzy::native_text_codec(t.codec)&&s.subtitles_on&&!s.subtitle_id&&t.lang==s.subtitle_language)s.subtitle_id=t.id;
         for(auto& t:s.tracks)if(t.type=="sub"){t.selected=t.id==s.subtitle_id;WLOG_I("Native subtitle track index=%d codec=%s language=%s",t.id-1,t.codec.c_str(),t.lang.c_str());} }
@@ -488,8 +490,8 @@ bool StarfishEngine::seek_pending()const{return p_->s&&p_->s->seeking&&!p_->s->f
 std::vector<std::string> StarfishEngine::playback_details(){
     if(!p_->s)return {};
     auto& s=*p_->s;
-    std::string video,audio,source,range;int channels=0;bool atmos=false;
-    {std::lock_guard<std::mutex> lk(s.control);video=s.video_format;audio=s.audio_format;source=s.source_audio_codec;channels=s.source_audio_channels;range=s.dynamic_range;atmos=s.audio_atmos;}
+    std::string video,audio,source,range;int channels=0;bool atmos=false;double fps=0,video_kbps=0,audio_kbps=0;
+    {std::lock_guard<std::mutex> lk(s.control);video=s.video_format;audio=s.audio_format;source=s.source_audio_codec;channels=s.source_audio_channels;range=s.dynamic_range;atmos=s.audio_atmos;fps=s.frame_rate;video_kbps=s.video_bitrate_kbps;audio_kbps=s.audio_bitrate_kbps;}
     std::vector<std::string> lines;
     if(!video.empty()){
         if(video=="H265")video="HEVC";
@@ -498,6 +500,8 @@ std::vector<std::string> StarfishEngine::playback_details(){
     }
     if(s.width>0&&s.height>0)lines.push_back("Video dimensions: "+std::to_string(s.width.load())+" x "+std::to_string(s.height.load()));
     if(!range.empty())lines.push_back("Dynamic range: "+range);
+    if(auto value=util::media_fps(fps);!value.empty())lines.push_back("Frame rate: "+value);
+    if(auto value=util::media_bitrate(video_kbps);!value.empty())lines.push_back("Video bitrate: "+value);
     if(!source.empty()){
         if(atmos)source="Dolby Atmos (E-AC3)";
         else if(source=="opus")source="Opus";
@@ -509,6 +513,7 @@ std::vector<std::string> StarfishEngine::playback_details(){
         else if(source=="flac")source="FLAC";
         lines.push_back("Audio source: "+source+(channels>0?" / "+std::to_string(channels)+" ch":""));
     }
+    if(auto value=util::media_bitrate(audio_kbps);!value.empty())lines.push_back("Audio bitrate: "+value);
     if(!audio.empty()){
         lines.push_back(audio=="PCM"?"Audio path: PCM (stereo)":"Audio path: Native compressed audio");
         lines.push_back("Effective audio gain: "+std::to_string(audio=="PCM"?s.audio_boost:100)+"%");

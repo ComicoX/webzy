@@ -106,3 +106,5 @@ The optional webOS dedicated Live TV mode restores the saved channel and authori
 ### Picture and sound preferences
 
 In Settings → Playback, select Picture size and choose Fit, Fill or Stretch with Up/Down and OK; Back cancels. In desktop Settings → Audio, choose Audio delay (50 ms increments) or toggle Night mode. In Settings → Subtitles, toggle Automatic forced subtitles to select matching forced text when normal subtitles are off. These preferences apply on media load and explicit pre-play subtitle choices override automatic selection. On native webOS, Player Info displays the playing video and audio formats, dimensions, dynamic range, audio path and network buffer. Firmware capability checks run silently.
+
+Green/I opens or closes the same playback information layout for Plex, Emby and Live TV. It displays the media being played, selected subtitles and available source/stream properties. For server streaming it also shows the quality limit and available conversion information.

@@ -2,6 +2,8 @@
 #include "ui/widgets.h"
 #include "ui/input.h"
 #include "util/strutil.h"
+#include "provider/media_info.h"
+#include "playback/playback_engine.h"
 #include <algorithm>
 #include <functional>
 namespace ui {
@@ -100,6 +102,38 @@ inline void draw_subtitle_timing(IRenderer& r,int delay,int focus,bool unavailab
         for(int i=0;i<3;++i){Rect rc{510+i*220,240,210,64};draw_button(r,rc,labels[i],focus==i);hit(rc,2110+i);}
     }
     Rect close{1170,240,240,64};draw_button(r,close,"Done",focus==3||unavailable);hit(close,2113);
+}
+inline void info_field(std::vector<std::string>& lines,const std::string& name,const std::string& value){if(!value.empty())lines.push_back(name+": "+value);}
+inline void append_playing_media(std::vector<std::string>& lines,const std::vector<std::string>& details,const provider::MediaItem* source=nullptr,bool original=false,int audio_id=0){
+    // The engine reports the stream actually being decoded, independent of source metadata.
+    bool video=false,range=false;
+    for(const auto& line:details){
+        if(line.starts_with("Audio volume:")||line.starts_with("Audio channels reduced"))continue;
+        video|=line.starts_with("Video:");range|=line.starts_with("Dynamic range:");
+        if(line.starts_with("Audio source:"))lines.push_back("Audio:"+line.substr(13));else lines.push_back(line);
+    }
+    if(!source)return;
+    if(!original||!video){
+        info_field(lines,"Source video",provider::media_video(*source));
+        if(!original)info_field(lines,"Source audio",provider::media_audio(*source,{},audio_id));
+    }
+    // A desktop decoder may expose only the PQ base transfer of a DV source.
+    // Keep source metadata separate from decoded stream data, never assert display output.
+    if(original&&video&&!source->hdr.empty()&&(!range||source->hdr=="Dolby Vision")){
+        const bool same=std::any_of(details.begin(),details.end(),[&](const auto& l){return l.starts_with("Dynamic range: "+source->hdr);});
+        if(!same)info_field(lines,"Source dynamic range",source->hdr);
+    }
+    info_field(lines,"Source bitrate",util::media_bitrate(source->bitrate_kbps));
+    if(!source->container.empty())info_field(lines,"Source container",util::media_codec(source->container));
+}
+inline std::string selected_subtitle(const std::vector<webzy::Track>& tracks){
+    for(const auto& t:tracks)if(t.type=="sub"&&t.selected){auto label=util::media_codec(t.codec);util::append_media_field(label,t.lang);if(t.forced)util::append_media_field(label,"Forced");return label.empty()?"On":label;}
+    return "Off";
+}
+inline std::string stream_conversion(const std::string& value){
+    if(value=="transcode")return "Transcoding";
+    if(value=="copy"||value=="directplay"||value=="directPlay"||value=="directstream"||value=="directStream")return "Original";
+    return {};
 }
 inline void draw_playback_info(IRenderer& r,const std::vector<std::string>& lines){
     std::vector<std::string> rows;

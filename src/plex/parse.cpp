@@ -1,3 +1,4 @@
+#include "util/media_info.h"
 #include "plex/parse.h"
 #include "plex/preview_images.h"
 
@@ -153,7 +154,20 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
             p.indexes=part.get("indexes").as_string();
             p.chapters=parse_chapters(part,p.duration_ms>0?p.duration_ms:version.duration_ms);
             for (const Json& st : part.get("Stream").items()) {
-                if(version.hdr.empty()&&flex_int(st.get("streamType"))==1){auto range=st.get("videoDynamicRange").as_string();if(range.empty())range=st.get("displayTitle").as_string();if(range.find("Dolby Vision")!=std::string::npos||flex_int(st.get("DOVIPresent"))==1||st.get("DOVIPresent").as_bool())version.hdr="Dolby Vision";else if(range.find("HDR10+")!=std::string::npos)version.hdr="HDR10+";else if(range.find("HDR")!=std::string::npos||st.get("colorTrc").as_string()=="smpte2084")version.hdr="HDR";}
+                if(version.hdr.empty()&&flex_int(st.get("streamType"))==1){
+                    auto range=util::lowercase_trimmed(st.get("videoDynamicRange").as_string());if(range.empty())range=util::lowercase_trimmed(st.get("displayTitle").as_string());
+                    const auto transfer=util::lowercase_trimmed(st.get("colorTrc").as_string());
+                    if(range.find("dolby vision")!=std::string::npos||range=="dovi"||flex_int(st.get("DOVIPresent"))==1||st.get("DOVIPresent").as_bool())version.hdr="Dolby Vision";
+                    else if(range.find("hdr10+")!=std::string::npos)version.hdr="HDR10+";
+                    else if(range.find("hdr10")!=std::string::npos)version.hdr="HDR10";
+                    else if(range.find("hlg")!=std::string::npos||transfer=="arib-std-b67")version.hdr="HLG";
+                    else if(range.find("hdr")!=std::string::npos||transfer=="smpte2084")version.hdr="HDR";
+                    else if(range=="sdr")version.hdr="SDR";
+                }
+                if(flex_int(st.get("streamType"))==1&&version.frame_rate<=0){
+                    const auto& rate=st.get("frameRate");const double fps=rate.is_number()?rate.as_double():util::media_number(rate.as_string());
+                    if(fps>0&&fps<=1000)version.frame_rate=fps;
+                }
                 MediaStream ms;
                 ms.id = static_cast<int>(flex_int(st.get("id")));
                 ms.type = static_cast<int>(flex_int(st.get("streamType")));
@@ -177,7 +191,7 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
         }
         if(version.parts.size()==1&&version.parts.front().chapters.empty())
             version.parts.front().chapters=parse_chapters(media,version.duration_ms>0?version.duration_ms:version.parts.front().duration_ms);
-        if(it.versions.empty())it.hdr=version.hdr;
+        if(it.versions.empty()){it.hdr=version.hdr;it.frame_rate=version.frame_rate;}
         it.versions.push_back(std::move(version));
     }
     const auto root_chapters=std::move(it.chapters);

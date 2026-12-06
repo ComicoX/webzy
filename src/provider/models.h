@@ -51,6 +51,7 @@ struct MediaVersion {
     std::string video_resolution, video_codec, audio_codec, container;
     int bitrate_kbps = 0, width = 0, height = 0;
     std::string hdr;
+    double frame_rate=0;
 };
 
 struct Person { std::string id, name, role, thumb, filter; Scope source{}; };
@@ -94,6 +95,7 @@ struct MediaItem {
     std::string video_resolution, video_codec, audio_codec, container;  // from the first Media entry
     int bitrate_kbps = 0, width = 0, height = 0;
 
+    double frame_rate=0;
     std::string rating_image,audience_rating_image,hdr;
     double rating=-1,audience_rating=-1,user_rating=-1;
     std::string alternate_display_title; // only used for presentation; canonical title and identity retained

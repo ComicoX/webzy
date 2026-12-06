@@ -31,6 +31,7 @@ struct StreamInfo {
     int dovi_profile=0,dovi_compatibility=0;
     bool dovi_enhancement=false,dovi_base=false,dovi_rpu=false;
     bool audio_atmos=false;
+    double frame_rate=0,video_bitrate_kbps=0,audio_bitrate_kbps=0;
     std::string hdr_metadata{}; // actual FFmpeg side data, serialized LG SEI fields
 
 };
