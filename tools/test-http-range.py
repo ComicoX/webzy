@@ -2,6 +2,7 @@
 """Local byte-range contract test; no internet or media-server credentials."""
 import http.server, pathlib, re, subprocess, sys, tempfile, threading
 payload=bytes(range(256))*7000
+attempts={}
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_GET(self):
@@ -9,6 +10,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not m: self.send_error(400);return
         first,end=map(int,m.groups());end=min(end,len(payload)-1)
         body=payload[first:end+1]
+        key=(self.path,first)
+        attempts[key]=attempts.get(key,0)+1
+        if self.path=='/retry' and attempts[key]==1:
+            self.send_response(503);self.send_header('Content-Length','0');self.end_headers();return
+        if self.path=='/denied':
+            self.send_response(403);self.send_header('Content-Length','0');self.end_headers();return
+        if self.path=='/unavailable':
+            self.send_response(503);self.send_header('Content-Length','0');self.end_headers();return
         if self.path=='/redirect':
             self.send_response(302);self.send_header('Location','/ok');self.end_headers();return
         self.send_response(200 if self.path=='/ignored' else 206)
@@ -22,8 +31,9 @@ thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 try:
     with tempfile.TemporaryDirectory() as d:
         file=pathlib.Path(d)/'expected.bin';file.write_bytes(payload)
-        for case,ok in [('ok',True),('wrong',False),('ignored',False),('missing',False),('changed',False),('redirect',False)]:
+        for case,ok in [('ok',True),('retry',True),('denied',False),('unavailable',False),('wrong',False),('ignored',False),('missing',False),('changed',False),('redirect',False)]:
             r=subprocess.run([sys.argv[1],f'http://127.0.0.1:{server.server_port}/{case}',str(file)],capture_output=True,text=True,timeout=20)
             if (r.returncode==0)!=ok:raise RuntimeError(f'{case}: {r.stdout} {r.stderr}')
             print(f'PASS {case}: {"range source accepted" if ok else "invalid response rejected"}',flush=True)
+    if attempts.get(('/denied',0))!=1 or attempts.get(('/unavailable',0))!=3:raise RuntimeError('retry policy not bounded or retried authorization failure')
 finally:server.shutdown();server.server_close();thread.join()

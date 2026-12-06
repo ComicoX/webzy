@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/http_range.h"
+#include "media/http_retry.h"
 #include <curl/curl.h>
 #include "net/plex_direct_resolve.h"
 #include <algorithm>
@@ -25,7 +26,7 @@ struct HttpRange::Impl {
     std::string error;
     std::vector<unsigned char> cache;
     int64_t offset=0,total=-1,base=-1,first=-1,last=-1,reported=-1;
-    bool duplicate=false,invalid=false;
+    bool duplicate=false,invalid=false,transient=false;
     ~Impl(){if(curl)curl_easy_cleanup(curl);curl_slist_free_all(resolve_hosts);}
     bool cancelled() const noexcept {try{return cancel&&cancel();}catch(...){return true;}}
     static int progress(void* self,curl_off_t,curl_off_t,curl_off_t,curl_off_t){return static_cast<Impl*>(self)->cancelled()?1:0;}
@@ -61,14 +62,20 @@ struct HttpRange::Impl {
         auto end=start+block-1;if(total>=0)end=std::min(end,total-1);
         if(end<start){error="HTTP range beyond media length";return false;}
         auto range=std::to_string(start)+"-"+std::to_string(end);
-        cache.clear();base=-1;first=last=reported=-1;duplicate=invalid=false;
-        curl_easy_setopt(curl,CURLOPT_RANGE,range.c_str());
-        auto rc=curl_easy_perform(curl);long status=0;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
-        if(rc!=CURLE_OK){error=cancelled()?"HTTP media read cancelled":std::string("HTTP media read: ")+curl_easy_strerror(rc);return false;}
-        if(status!=206||invalid||duplicate||reported<=0||first!=start||last!=std::min(end,reported-1)||last<first||last-first+1!=static_cast<int64_t>(cache.size())||(total>=0&&reported!=total)){
-            error="server did not return the requested stable byte range";return false;
+        transient=false;
+        for(int attempt=0;attempt<http_attempts;++attempt){
+            cache.clear();base=-1;first=last=reported=-1;duplicate=invalid=false;
+            curl_easy_setopt(curl,CURLOPT_RANGE,range.c_str());
+            auto rc=curl_easy_perform(curl);long status=0;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
+            transient=!cancelled()&&transient_http_failure(rc,status);
+            if(transient&&attempt+1<http_attempts&&retry_wait(attempt,[this]{return cancelled();}))continue;
+            if(rc!=CURLE_OK||transient){error=cancelled()?"HTTP media read cancelled":transient?"HTTP media connection interrupted":std::string("HTTP media read: ")+curl_easy_strerror(rc);return false;}
+            if(status!=206||invalid||duplicate||reported<=0||first!=start||last!=std::min(end,reported-1)||last<first||last-first+1!=static_cast<int64_t>(cache.size())||(total>=0&&reported!=total)){
+                error="server did not return the requested stable byte range";return false;
+            }
+            total=reported;base=start;return true;
         }
-        total=reported;base=start;return true;
+        return false;
     }
 };
 HttpRange::HttpRange():p_(std::make_unique<Impl>()){}
@@ -89,9 +96,10 @@ bool HttpRange::open(const std::string& url,std::function<bool()> cancel){
     if(const char* ca=std::getenv("SSL_CERT_FILE");ca&&*ca)curl_easy_setopt(p.curl,CURLOPT_CAINFO,ca);
     curl_easy_setopt(p.curl,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(p.curl,CURLOPT_CONNECTTIMEOUT_MS,5000L);
-    curl_easy_setopt(p.curl,CURLOPT_TIMEOUT_MS,15000L);
+    curl_easy_setopt(p.curl,CURLOPT_TIMEOUT_MS,60000L);
     curl_easy_setopt(p.curl,CURLOPT_HTTP_CONTENT_DECODING,0L);
     curl_easy_setopt(p.curl,CURLOPT_ACCEPT_ENCODING,"identity");
+    curl_easy_setopt(p.curl,CURLOPT_LOW_SPEED_LIMIT,1024L);curl_easy_setopt(p.curl,CURLOPT_LOW_SPEED_TIME,10L);
     curl_easy_setopt(p.curl,CURLOPT_USERAGENT,"Webzy/0.1");
     curl_easy_setopt(p.curl,CURLOPT_WRITEFUNCTION,Impl::body);
     curl_easy_setopt(p.curl,CURLOPT_WRITEDATA,&p);
@@ -110,8 +118,13 @@ int HttpRange::read(unsigned char* dst,int n){
     auto i=static_cast<size_t>(p.offset-p.base);auto count=std::min(static_cast<size_t>(n),p.cache.size()-i);
     std::memcpy(dst,p.cache.data()+i,count);p.offset+=count;return static_cast<int>(count);
 }
-bool HttpRange::seek(int64_t absolute){auto& p=*p_;if(p.total<0||absolute<0||absolute>p.total||p.cancelled()||!p.error.empty())return false;p.offset=absolute;return true;}
+bool HttpRange::seek(int64_t absolute){auto& p=*p_;if(p.total<0||absolute<0||absolute>p.total||p.cancelled())return false;
+    // Only an interrupted read (e.g. superseded seek) may clear its error.
+    if(p.error=="HTTP media read cancelled"){p.error.clear();p.transient=false;}
+    if(!p.error.empty())return false;
+    p.offset=absolute;return true;}
 int64_t HttpRange::size() const{return p_->total;}
 int64_t HttpRange::tell() const{return p_->offset;}
 const std::string& HttpRange::error() const{return p_->error;}
+bool HttpRange::transient_failure() const{return p_->transient&&!p_->cancelled();}
 }

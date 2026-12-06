@@ -14,6 +14,8 @@ std::vector<webzy::Track> PacketDemux::audio_tracks()const{
 const std::vector<webzy::SubtitleFont>& PacketDemux::subtitle_fonts()const{static const std::vector<webzy::SubtitleFont> empty;return empty;}
 const StreamInfo& PacketDemux::info()const{return p_->info;}
 const std::string& PacketDemux::error()const{return p_->error;}
+bool PacketDemux::transient_network_failure() const{return false;}
+size_t PacketDemux::buffered_bytes() const{return 1024;}
 bool PacketDemux::open(const std::string& path,std::function<bool()> c){return open_impl(path,std::move(c),false);}
 bool PacketDemux::open_http(const std::string& path,std::function<bool()> c){return open_impl(path,std::move(c),true);}
 bool PacketDemux::open_hls(const std::string& path,std::function<bool()> c){return open_impl(path,std::move(c),true,true);}

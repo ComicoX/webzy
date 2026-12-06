@@ -64,7 +64,7 @@ void LivePlayerScreen::request_stream(std::optional<int> off) {
             if(r&&ctx_.sleep_timer.due(ctx_.sleep_now())){server_decision_=std::move(*r);expire_sleep_timer();return;}
             if(!r){error_="Could not start the stream: "+r.error;WLOG_E("live player: %s",error_.c_str());release_tuner();return;}
             server_decision_=std::move(*r);
-            webzy::PlaybackSource src{std::move(server_decision_.url),0,0,true};
+            webzy::PlaybackSource src{std::move(server_decision_.url),0,0,true};src.low_latency=true;
             if(!ctx_.player.load(src)){error_=ctx_.player.error_message();if(error_.empty())error_="Playback failed (backend supplied no reason)";release_tuner();return;}
             ctx_.player.play();started_=true;beat_ms_=2000;
         });

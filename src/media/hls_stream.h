@@ -12,6 +12,7 @@ public:
     bool open(const std::string& url,std::function<bool()> cancel={});
     int read(unsigned char* dst,int size); // bytes, 0 EOF, -1 failure
     const std::string& error() const;
+    bool transient_failure() const;
 private:
     struct Impl; std::unique_ptr<Impl> p_;
 };

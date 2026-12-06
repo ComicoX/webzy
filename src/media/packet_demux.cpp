@@ -31,6 +31,9 @@ struct PacketDemux::Impl {
     AVIOContext* io=nullptr;
     std::unique_ptr<HttpRange> http;
     std::unique_ptr<HlsStream> hls;
+    std::unique_ptr<ReadAhead> ahead;
+    int64_t network_size=-1;
+    bool network_read_failed=false,network_transient=false;
     AVBSFContext* bsf=nullptr;
     AVPacket* input=av_packet_alloc();
     AVPacket* output=av_packet_alloc();
@@ -52,21 +55,26 @@ struct PacketDemux::Impl {
     std::vector<webzy::SubtitleFont> fonts;
     std::string error;
     std::function<bool()> cancel;
-    ~Impl(){swr_free(&swr);av_channel_layout_uninit(&layout);av_frame_free(&frame);avcodec_free_context(&decoder);av_packet_free(&input);av_packet_free(&output);av_bsf_free(&bsf);avformat_close_input(&fmt);if(io){av_freep(&io->buffer);avio_context_free(&io);}}
+    ~Impl(){if(ahead)ahead->stop();swr_free(&swr);av_channel_layout_uninit(&layout);av_frame_free(&frame);avcodec_free_context(&decoder);av_packet_free(&input);av_packet_free(&output);av_bsf_free(&bsf);avformat_close_input(&fmt);if(io){av_freep(&io->buffer);avio_context_free(&io);}}
     bool cancelled() const noexcept {try{return cancel&&cancel();}catch(...){return true;}}
     static int interrupt(void* p){return static_cast<Impl*>(p)->cancelled()?1:0;}
     static int http_read(void* opaque,uint8_t* dst,int n) noexcept {
         auto& p=*static_cast<Impl*>(opaque);
-        try {auto got=p.hls?p.hls->read(dst,n):p.http->read(dst,n);if(got>0)return got;return got==0?AVERROR_EOF:p.cancelled()?AVERROR_EXIT:AVERROR(EIO);}
+        try {
+            auto got=p.ahead->read(dst,n);if(got>0)return got;if(got==0)return AVERROR_EOF;
+            if(p.cancelled())return AVERROR_EXIT;
+            auto failure=p.ahead->failure();p.network_read_failed=true;p.network_transient=failure.second;
+            p.error=failure.first.empty()?"Media network read failed":std::move(failure.first);return AVERROR(EIO);
+        }
         catch(...){return AVERROR(EIO);}
     }
     static int64_t http_seek(void* opaque,int64_t offset,int whence) noexcept {
         auto& p=*static_cast<Impl*>(opaque);whence&=~AVSEEK_FORCE;
         try {
-            if(whence==AVSEEK_SIZE)return p.http->size();
-            int64_t base=whence==SEEK_SET?0:whence==SEEK_CUR?p.http->tell():whence==SEEK_END?p.http->size():-1;
-            if(base<0||offset < -base||offset>p.http->size()-base)return AVERROR(EINVAL);
-            auto target=base+offset;return p.http->seek(target)?target:AVERROR(EIO);
+            if(whence==AVSEEK_SIZE)return p.network_size;
+            int64_t base=whence==SEEK_SET?0:whence==SEEK_CUR?p.ahead->tell():whence==SEEK_END?p.network_size:-1;
+            if(base<0||offset < -base||offset>p.network_size-base)return AVERROR(EINVAL);
+            auto target=base+offset;return p.ahead->seek(target)?target:AVERROR(EIO);
         }catch(...){return AVERROR(EIO);}
     }
     static int deny_nested_io(AVFormatContext*,AVIOContext**,const char*,int,AVDictionary**){return AVERROR(EACCES);}
@@ -189,6 +197,8 @@ std::vector<webzy::Track> PacketDemux::audio_tracks() const{return p_->tracks;}
 const std::vector<webzy::SubtitleFont>& PacketDemux::subtitle_fonts() const{return p_->fonts;}
 const StreamInfo& PacketDemux::info() const{return p_->info;}
 const std::string& PacketDemux::error() const{return p_->error;}
+bool PacketDemux::transient_network_failure() const{return p_->network_transient;}
+size_t PacketDemux::buffered_bytes() const{return p_->ahead?p_->ahead->buffered():0;}
 bool PacketDemux::open(const std::string& path,std::function<bool()> cancelled){return open_impl(path,std::move(cancelled),false);}
 bool PacketDemux::open_http(const std::string& url,std::function<bool()> cancelled){return open_impl(url,std::move(cancelled),true);}
 bool PacketDemux::open_hls(const std::string& url,std::function<bool()> cancelled){return open_impl(url,std::move(cancelled),true,true);}
@@ -199,8 +209,14 @@ bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancel
     p.fmt->interrupt_callback={Impl::interrupt,&p};
     AVDictionary* options=nullptr;
     if(network){
-        if(hls){p.hls=std::make_unique<HlsStream>();if(!p.hls->open(path,p.cancel)){p.error=p.hls->error();return false;}}
-        else {p.http=std::make_unique<HttpRange>();if(!p.http->open(path,p.cancel)){p.error=p.http->error();return false;}}
+        p.ahead=std::make_unique<ReadAhead>(read_ahead_limit_);
+        auto transport_cancel=[&p]{return p.cancelled()||p.ahead->interrupted();};
+        if(hls){p.hls=std::make_unique<HlsStream>();if(!p.hls->open(path,transport_cancel)){p.error=p.hls->error();p.network_transient=p.hls->transient_failure();return false;}}
+        else {p.http=std::make_unique<HttpRange>();if(!p.http->open(path,transport_cancel)){p.error=p.http->error();p.network_transient=p.http->transient_failure();return false;}p.network_size=p.http->size();}
+        p.ahead->start([&p](unsigned char* dst,int size){return p.hls?p.hls->read(dst,size):p.http->read(dst,size);},
+            hls?ReadAhead::Seeker{}:ReadAhead::Seeker{[&p](int64_t at){return p.http->seek(at);}},
+            [&p]{return p.hls?std::make_pair(p.hls->error(),p.hls->transient_failure()):std::make_pair(p.http->error(),p.http->transient_failure());},
+            [&p]{return p.cancelled();});
         auto* buffer=static_cast<unsigned char*>(av_malloc(32768));
         if(!buffer){p.error="HTTP IO allocation failed";return false;}
         p.io=avio_alloc_context(buffer,32768,0,&p,Impl::http_read,nullptr,hls?nullptr:Impl::http_seek);
@@ -211,8 +227,8 @@ bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancel
     av_dict_set(&options,"format_whitelist","matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts",0);
     if(hls){av_dict_set(&options,"probesize","1048576",0);av_dict_set(&options,"analyzeduration","2000000",0);}
     int rc=avformat_open_input(&p.fmt,network?nullptr:path.c_str(),hls?av_find_input_format("mpegts"):nullptr,&options);av_dict_free(&options);
-    if(rc<0)return p.fail("open container",rc);
-    if((rc=avformat_find_stream_info(p.fmt,nullptr))<0)return p.fail("stream info",rc);
+    if(rc<0){if(p.network_read_failed)return false;return p.fail("open container",rc);}
+    if((rc=avformat_find_stream_info(p.fmt,nullptr))<0){if(p.network_read_failed)return false;return p.fail("stream info",rc);}
     p.video=av_find_best_stream(p.fmt,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);
     if(p.video<0)return p.fail("video stream",p.video);
     p.audio=av_find_best_stream(p.fmt,AVMEDIA_TYPE_AUDIO,-1,p.video,nullptr,0);
@@ -326,8 +342,8 @@ ReadResult PacketDemux::read(EncodedPacket& dest){
             continue;
         }
         rc=av_read_frame(p.fmt,p.input);
-        if(rc==AVERROR_EOF){if(p.hls&&!p.hls->error().empty()){p.error=p.hls->error();return ReadResult::Error;}p.eof=true;continue;}
-        if(rc<0){if(p.cancelled())return ReadResult::Cancelled;if(p.hls&&!p.hls->error().empty())p.error=p.hls->error();else p.fail("read packet",rc);return ReadResult::Error;}
+        if(rc==AVERROR_EOF){if(p.cancelled())return ReadResult::Cancelled;if(p.network_read_failed)return ReadResult::Error;p.eof=true;continue;}
+        if(rc<0){if(p.cancelled())return ReadResult::Cancelled;if(!p.network_read_failed)p.fail("read packet",rc);return ReadResult::Error;}
         if(p.input->stream_index==p.video){
             rc=av_bsf_send_packet(p.bsf,p.input);av_packet_unref(p.input);
             if(rc<0){p.fail("send Annex B packet",rc);return ReadResult::Error;}
@@ -361,6 +377,6 @@ bool PacketDemux::seek_ms(int64_t position){
     if(rc<0)return p.fail("seek",rc);
     av_packet_unref(p.input);av_packet_unref(p.output);av_bsf_flush(p.bsf);p.eof=p.flushed=false;
     if(p.decoder){avcodec_flush_buffers(p.decoder);av_frame_unref(p.frame);swr_free(&p.swr);av_channel_layout_uninit(&p.layout);p.audio_draining=p.audio_done=p.have_clock=false;p.pcm_pending.clear();}
-    p.error.clear();return true;
+    p.error.clear();p.network_read_failed=p.network_transient=false;return true;
 }
 }

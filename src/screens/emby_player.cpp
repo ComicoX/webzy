@@ -111,7 +111,18 @@ public:
         network_advisor_.update(dt,owns_engine_&&ctx_.player.first_frame_shown()&&!party_playback_&&options_.transcode&&options_.hls&&state!=webzy::PlaybackState::Error&&state!=webzy::PlaybackState::Ended,
             ctx_.player.buffering(),state==webzy::PlaybackState::Paused||ctx_.player.seek_pending()||preview_.target().has_value(),quality_,item_.bitrate_kbps,ctx_.connection_measurements.recent(catalog_));
         if(state!=webzy::PlaybackState::Error&&state!=webzy::PlaybackState::Ended)report_tick(dt);
-        if(state==webzy::PlaybackState::Error){if(!playback_.source.hls&&!fallback_attempted_&&options_.transcode&&options_.hls){fallback_attempted_=true;auto o=reload_options();o.force_hls=true;o.force_encode=true;launch(o,quality_,true,false);return;}fail("Emby playback failed. The stream may not be supported by this device.");return;}
+        if(state==webzy::PlaybackState::Error){
+            if(ctx_.player.transient_network_failure()){
+                if(!party_playback_&&!(ctx_.watch&&ctx_.watch->active())&&!network_recovery_attempted_){
+                    network_recovery_attempted_=true;auto o=reload_options();
+                    o.position_ms=confirmed_.value_or(playback_.offset_ms+playback_.source.start_ms);
+                    o.force_hls=playback_.source.hls;launch(o,quality_,true,false,{},ctx_.player.recovery_paused());return;
+                }
+                fail("Emby connection interrupted. Reopen playback to retry.");return;
+            }
+            if(!playback_.source.hls&&!fallback_attempted_&&options_.transcode&&options_.hls){fallback_attempted_=true;auto o=reload_options();o.force_hls=true;o.force_encode=true;launch(o,quality_,true,false);return;}
+            fail("Emby playback failed. The stream may not be supported by this device.");return;
+        }
         if(state==webzy::PlaybackState::Ended){capture_position();if(ctx_.sleep_timer.at_end()){expire_timer();return;}complete();}
     }
     void focus_hit(int id) override {
@@ -218,6 +229,7 @@ private:
     provider::MediaItem item_;bool starting_=true,owns_engine_=false,closing_=false;
     std::string error_,notice_;PlayerControls controls_;SeekPreview preview_;OptionsMenu menu_;int overlay_ms_=4000,hover_ms_=0,released_ms_=0;std::optional<int64_t> hover_preview_,released_preview_;
     app::NetworkAdvisor network_advisor_;
+    bool network_recovery_attempted_=false;
     SleepStop sleep_stop_;bool sleep_menu_=false,timing_open_=false;int timing_focus_=0,subtitle_delay_=0;SubtitleAppearance appearance_;
     bool reported_=false;std::optional<int64_t> confirmed_;int report_ms_=0;bool report_paused_=false,report_seek_=false;
     std::shared_ptr<std::atomic_bool> retirement_;
@@ -285,10 +297,10 @@ private:
         auto o=options_;o.position_ms=position();o.media_source_id=playback_.media_source_id;o.previous_session=playback_.play_session_id;
         o.audio_index=playback_.audio_index;o.subtitle_index=playback_.subtitle_index;return o;
     }
-    void launch(emby::PlaybackOptions opt,int quality,bool reload,bool preserve=true,std::optional<provider::Ref> target={}){
+    void launch(emby::PlaybackOptions opt,int quality,bool reload,bool preserve=true,std::optional<provider::Ref> target={},std::optional<bool> recovery_paused={}){
         if(starting_&&reload)return;
         network_advisor_.reset();notice_.clear();starting_=true;preview_.cancel();hover_preview_.reset();menu_.close();
-        const bool paused=reload&&ctx_.player.state()==webzy::PlaybackState::Paused;
+        const bool paused=recovery_paused.value_or(reload&&ctx_.player.state()==webzy::PlaybackState::Paused);
         if(reload&&owns_engine_)ctx_.player.pause();
         auto catalog=catalog_;auto ref=target.value_or(ref_);auto resume=target?false:resume_;auto cancel=cancel_;
         using Prepared=util::Result<emby::DirectPlayback>;
@@ -307,12 +319,12 @@ private:
             if(party_playback_&&result&&(result->source.hls||(!publish&&(result->media_source_id!=opt.media_source_id||result->duration_ms!=room_duration_||(room_size_&&result->size_bytes!=room_size_))))){fail("Matched Emby source changed");return;}
             if(publish&&result&&(!ctx_.watch->party().is_host()||!prepared.descriptor)){fail("Could not describe an original Emby file for Watch Together");return;}
             if(!result){if(reload&&preserve&&owns_engine_){starting_=false;notice_=result.error;if(!paused)ctx_.player.play();reveal();return;}fail(result.error);return;}
-            stop();if(ref_!=ref||playback_.media_source_id!=result->media_source_id){bif_.reset();bif_requested_=false;++bif_generation_;}if(ref_!=ref)fallback_attempted_=false;
+            stop();if(ref_!=ref||playback_.media_source_id!=result->media_source_id){bif_.reset();bif_requested_=false;++bif_generation_;}if(ref_!=ref){fallback_attempted_=false;network_recovery_attempted_=false;}
             ref_=ref;playback_=std::move(*result);item_=playback_.item;options_=opt;quality_=quality;reported_=false;confirmed_.reset();report_seek_=false;chapters_open_=false;
             auto& p=ctx_.player;const auto& s=ctx_.settings;
             p.set_allow_audio_downmix(s.allow_audio_downmix);p.set_presentation_preferences(s.subtitle_size,s.audio_boost);
             p.set_subtitle_style(s.subtitle_style,s.subtitle_size);p.set_subtitle_delay_ms(playback_.source.hls?0:subtitle_delay_);p.set_preferences(s.audio_lang,!playback_.source.hls&&playback_.subtitle_index!=-2,s.subtitle_lang);
-            owns_engine_=true;starting_=false;
+            owns_engine_=true;starting_=false;playback_.source.low_latency=party_playback_;
             if(!p.load(playback_.source)||(!party_playback_&&!paused&&!p.try_play())){if(!playback_.source.hls&&!fallback_attempted_&&options_.transcode&&options_.hls){fallback_attempted_=true;auto next=reload_options();next.position_ms=playback_.source.start_ms;next.force_hls=true;next.force_encode=true;launch(next,quality_,true,false);return;}fail("Could not start Emby playback");return;}
             if(party_playback_){
                 auto& party=ctx_.watch->party();

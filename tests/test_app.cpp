@@ -42,7 +42,7 @@ struct FrameEngine : webzy::MockPlaybackEngine {
     bool frames = false;
     bool pending_seek = false;
     bool valid_progress = true, buffering_now = false;
-    bool progress_valid() const override { return valid_progress; }
+    bool progress_valid() const override { return valid_progress&&!interrupted; }
     bool buffering() const override { return buffering_now || MockPlaybackEngine::buffering(); }
     bool software_decode = false;
     bool local_gain=false;int boost=100;
@@ -60,7 +60,12 @@ struct FrameEngine : webzy::MockPlaybackEngine {
     bool seek_pending() const override { return pending_seek; }
     std::string last_url;
     bool reject_next_original=false;
-    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; ++loads; if(reject_next_original&&!src.hls){reject_next_original=false;return false;} return webzy::MockPlaybackEngine::load(src); }
+    bool interrupted=false,interrupted_paused=false,transport_failure=false;
+    webzy::PlaybackState state() const override {return interrupted?webzy::PlaybackState::Error:MockPlaybackEngine::state();}
+    bool transient_network_failure() const override {return interrupted&&transport_failure;}
+    bool recovery_paused() const override {return interrupted_paused;}
+    void stop() override {interrupted=false;MockPlaybackEngine::stop();}
+    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; interrupted=false; ++loads; if(reject_next_original&&!src.hls){reject_next_original=false;return false;} return webzy::MockPlaybackEngine::load(src); }
     std::vector<uint8_t> px = std::vector<uint8_t>(16 * 9 * 4, 0);
     bool video_frame(webzy::VideoFrame& f) override {
         if (!frames) return false;
@@ -962,6 +967,41 @@ void test_stop_notice_layout(){
     CHECK(blank==std::vector<std::string>({"First","","Last"}),"notice preserves blank lines");
 }
 
+void test_network_playback_recovery(){
+    for(int quality:{0,1}){
+        Rig t;t.sign_in();auto& c=t.app->context();c.settings.quality=quality;
+        t.http.on("GET","/transcode/universal/decision",200,"{}");
+        auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"991","type":"movie","title":"Recovery test","duration":120000,"Media":[{"Part":[{"id":991,"key":"/library/parts/991/file.mkv"}]}]})"));
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<5;++i)t.tick();
+        t.tick(3000);t.tick();t.player.pause();t.tick();const auto loads=t.player.loads;const auto at=t.player.position_ms();
+        t.player.transport_failure=true;t.player.interrupted_paused=true;t.player.interrupted=true;
+        for(int i=0;i<10;++i)t.tick();
+        CHECK(t.player.loads==loads+1&&t.player.state()==webzy::PlaybackState::Paused,"explicit transport failure opens one replacement session preserving pause");
+        if(!quality)CHECK(t.player.position_ms()==at,"Direct Play recovery resumes confirmed position");
+        CHECK(t.http.count("state=stopped")==1&&t.http.count("/:/scrobble")==0,"recovery retires old session without marking watched");
+        t.player.interrupted=true;for(int i=0;i<8;++i)t.tick();
+        CHECK(t.player.loads==loads+1&&t.player.state()==webzy::PlaybackState::Idle,"recovery is bounded and repeated failures do not loop");
+    }
+    Rig t;t.sign_in();auto& c=t.app->context();
+    auto item=plex::parse_item(*util::parse_json(R"({"ratingKey":"991","type":"movie","title":"Recovery termination","duration":120000,"Media":[{"Part":[{"id":991,"key":"/library/parts/991/file.mkv"}]}]})"));
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<5;++i)t.tick();
+    auto loads=t.player.loads;t.player.transport_failure=true;t.player.interrupted=true;
+    t.http.on("POST","/:/timeline",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Stop recovery"}})");
+    for(int i=0;i<5;++i)t.tick();
+    CHECK(t.player.loads==loads&&t.shows("Stop recovery"),"administrator stop takes precedence over recovery");
+    Rig retired;retired.sign_in();auto& r=retired.app->context();
+    r.nav.push(std::make_unique<screens::PlayerScreen>(r,item,10000));for(int i=0;i<5;++i)retired.tick();
+    auto old_loads=retired.player.loads;retired.player.transport_failure=true;retired.player.interrupted=true;
+    retired.http.on("POST","state=stopped",200,R"({"MediaContainer":{"terminationCode":2001,"terminationText":"Stop retirement"}})");
+    for(int i=0;i<8;++i)retired.tick();
+    CHECK(retired.player.loads==old_loads&&retired.shows("Stop retirement"),"administrator stop on retirement prevents recovery");
+    Rig decoder;decoder.sign_in();auto& d=decoder.app->context();
+    d.nav.push(std::make_unique<screens::PlayerScreen>(d,item,10000));for(int i=0;i<5;++i)decoder.tick();
+    old_loads=decoder.player.loads;decoder.player.interrupted=true;
+    for(int i=0;i<8;++i)decoder.tick();
+    CHECK(decoder.player.loads==old_loads&&decoder.player.state()==webzy::PlaybackState::Idle,"decoder failure is not misclassified as recoverable network interruption");
+}
+
 void test_plex_server_stop(){
     for(int quality:{0,1}){
         Rig t;t.sign_in();auto& c=t.app->context();c.settings.quality=quality;
@@ -1728,6 +1768,23 @@ void test_emby_standalone_playback_settings(){
     CHECK(t.player.loads==loads&&t.shows("Playback failed"),"failed Emby negotiation does not launch a different provider");
     c.nav.pop();t.tick();verify_em(first);
 }
+void test_emby_network_recovery(){
+    Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
+    const emby::Session session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    c.emby_profiles.put(session,true);c.emby_profiles.standalone_selected=session.scope().key();c.emby_profiles.save(t.storage);
+    t.http.on("POST","/Sessions/Playing",204,"");t.app->start();for(int i=0;i<5;++i)t.tick();
+    if(!c.catalog(provider::Kind::Emby)){CHECK(false,"Emby recovery catalog");return;}
+    const provider::Ref ref{session.scope(),provider::Resource::Item,"101"};
+    c.nav.push(screens::emby_player(c,ref,true));for(int i=0;i<5;++i)t.tick();
+    t.tick(3000);t.player.pause();t.tick();const auto at=t.player.position_ms();const auto loads=t.player.loads;
+    const auto first=t.http.log.size();t.player.transport_failure=true;t.player.interrupted_paused=true;t.player.interrupted=true;
+    for(int i=0;i<8;++i)t.tick();
+    CHECK(t.player.loads==loads+1&&t.player.state()==webzy::PlaybackState::Paused&&t.player.position_ms()==at&&t.player.last_url.find("Static=true")!=std::string::npos,"Emby transport recovery retains original-file route, confirmed position and pause");
+    for(size_t i=first;i<t.http.log.size();++i)CHECK(t.http.log[i].url.starts_with(session.endpoint+"/"),"Emby recovery stays on selected server");
+    t.player.interrupted=true;for(int i=0;i<5;++i)t.tick();
+    CHECK(t.player.loads==loads+1&&t.player.state()==webzy::PlaybackState::Idle,"Emby network recovery is bounded");
+}
+
 void test_emby_lifecycle_chapters(){
     Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
     const emby::Session session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
@@ -3761,6 +3818,7 @@ void run_app_tests() {
     test_emby_stream_controls();
     test_emby_standalone_playback_settings();
     test_emby_lifecycle_chapters();
+    test_emby_network_recovery();
     test_unified_provider_home_search();
     test_emby_setup_and_connection_policy();
     test_emby_profile_matching();
@@ -3792,6 +3850,7 @@ void run_app_tests() {
     test_plex_skip_markers();
     test_stop_notice_layout();
     test_plex_server_stop();
+    test_network_playback_recovery();
     test_plex_session_lifecycle();
     test_settings_contextual_help();
     test_audio_boost_dropdown();

@@ -30,6 +30,16 @@ MpvPlaybackEngine::MpvPlaybackEngine() : buf_(static_cast<size_t>(kW) * kH * 4, 
     mpv_set_option_string(h_, "keep-open", "no");
     mpv_set_option_string(h_, "user-agent", "Webzy/0.1");
     mpv_set_option_string(h_, "tls-verify", "yes");
+    // HTTP reconnect resumes the same seekable resource, not a new player/session.
+    constexpr const char* reconnect="reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx,reconnect_delay_max=5,reconnect_max_retries=2,reconnect_delay_total_max=10";
+    if(mpv_set_option_string(h_,"stream-lavf-o",reconnect)<0)WLOG_W("mpv: HTTP reconnect options unavailable");
+    if(mpv_set_option_string(h_,"demuxer-lavf-o",reconnect)<0)WLOG_W("mpv: nested HTTP reconnect options unavailable");
+    mpv_set_option_string(h_,"network-timeout","15");
+    mpv_set_option_string(h_,"cache","yes");
+    mpv_set_option_string(h_,"cache-on-disk","no");
+    mpv_set_option_string(h_,"cache-pause","yes");
+    mpv_set_option_string(h_,"cache-pause-initial","no");
+    mpv_set_option_string(h_,"cache-pause-wait","3");
     if(const char* ca=std::getenv("SSL_CERT_FILE");ca&&*ca) mpv_set_option_string(h_,"tls-ca-file",ca);
     else if (std::filesystem::exists("/etc/ssl/certs/ca-certificates.crt")) mpv_set_option_string(h_, "tls-ca-file", "/etc/ssl/certs/ca-certificates.crt");
     if (mpv_initialize(h_) < 0) { WLOG_E("mpv: mpv_initialize failed"); mpv_terminate_destroy(h_); h_ = nullptr; return; }
@@ -111,6 +121,15 @@ bool MpvPlaybackEngine::using_software_video_decode() const {
 bool MpvPlaybackEngine::load(const webzy::PlaybackSource& src) {
     error_message_.clear();
     if (!ok() || src.url.empty()) {error_message_="Desktop playback backend or media source unavailable";return false;}
+    // Apply each time so switching between VOD and a live/room stream cannot inherit a large cache.
+    auto cache_option=[this](const char* key,const char* value){
+        const std::string name=std::string("options/")+key;
+        if(mpv_set_property_string(h_,name.c_str(),value)<0)WLOG_W("mpv: cache option %s rejected",key);
+    };
+    cache_option("cache-secs",src.low_latency?"8":"300");
+    cache_option("cache-pause-wait",src.low_latency?"1":"3");
+    cache_option("demuxer-max-bytes",src.low_latency?"32MiB":"512MiB");
+    cache_option("demuxer-max-back-bytes",src.low_latency?"4MiB":"32MiB");
     drain_events();  // discard events still queued from the previous stream before the new one starts
     ended_ = errored_ = have_frame_ = loaded_ = false;
     loading_ = true;
@@ -255,6 +274,7 @@ std::vector<std::string> MpvPlaybackEngine::playback_details() {
     add("Decoded video: ","video-codec");
     auto w=get_prop(h_,"width"),h=get_prop(h_,"height");if(!w.empty()&&!h.empty())out.push_back("Video dimensions: "+w+" x "+h);
     add("Decoded audio: ","audio-codec-name");
+    add("Buffered media (seconds): ","demuxer-cache-duration");
     add("Dropped frames: ","frame-drop-count");
     add("Video bitrate (bits/s): ","video-bitrate");
     add("Audio bitrate (bits/s): ","audio-bitrate");

@@ -2,6 +2,7 @@
 
 ## 1.0.8 (in development)
 
+- Increase on-demand video buffering, continue downloading while paused, and retry temporary network interruptions.
 - Add Plex and Emby server speed tests with longer timed downloads and non-intrusive lower-quality suggestions during playback.
 - Expand 4K quality presets up to 80 Mbps.
 - Simplify release downloads: one binary per platform, automatic GitHub source archives, and a separate linked page for dependency build materials.

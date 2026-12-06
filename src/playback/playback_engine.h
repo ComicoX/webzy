@@ -20,6 +20,7 @@ struct PlaybackSource {
     int64_t duration_hint_ms = 0;  // from server metadata; engines that know better may ignore it
     bool hls = false; // Plex HLS; seek by requesting a fresh server offset
     int preferred_audio_index=-1, preferred_subtitle_index=-1; // -1 auto, -2 subtitles off
+    bool low_latency=false; // live streams and synchronized rooms: smaller read-ahead
 };
 
 // A decoded frame from a software engine (desktop). TV engines render to a hardware video
@@ -59,6 +60,9 @@ public:
     virtual const char* backend_name() const { return "Unknown playback backend"; }
     virtual bool load(const PlaybackSource& src) = 0;
     virtual std::string error_message() const { return {}; }
+    // Only explicit transport failures qualify for a fresh standalone VOD session.
+    virtual bool transient_network_failure() const { return false; }
+    virtual bool recovery_paused() const { return false; }
     virtual void play() = 0;
     virtual void pause() = 0;
     virtual void seek_ms(int64_t position_ms) = 0;

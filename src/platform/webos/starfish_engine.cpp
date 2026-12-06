@@ -92,7 +92,8 @@ struct Session {
     std::string video_format, audio_format, audio_language, source_audio_codec;
     int source_audio_channels=0;
     bool allow_audio_downmix=true, force_pcm=false, initial_audio_hint=false;
-    std::atomic<bool> native_candidate{false}, retry_audio{false};
+    std::atomic<bool> native_candidate{false}, retry_audio{false}, network_failure{false};
+    std::atomic<size_t> buffered_bytes{0};
     int audio_track_id=0, subtitle_id=0, audio_boost=100;
     bool subtitles_on=false;
     std::string subtitle_language;
@@ -169,11 +170,12 @@ bool healthy(const Session& s){return !s.cancel&&!s.failed;}
 void fail(Session& s,const char* message){WLOG_E("Native playback %s",message);s.record_error(message);}
 void playback(Session& s,const Api& api){
     media::PacketDemux demux;
+    demux.set_read_ahead_limit(s.source.low_latency?media::live_read_ahead_bytes:media::vod_read_ahead_bytes);
     demux.set_audio_preference(s.audio_language,s.audio_track_id);demux.set_allow_missing_preferred_audio(s.initial_audio_hint);demux.set_audio_boost(s.audio_boost);demux.set_allow_audio_downmix(s.allow_audio_downmix);demux.set_force_pcm(s.force_pcm);
     const auto cancelled=[&]{return !healthy(s);};
     WLOG_I("Native compat: demux open begin");
     if(s.source.hls)WLOG_I("Native playback opening MPEG-TS HLS (complete segments)");
-    if(!(s.source.hls?demux.open_hls(s.source.url,cancelled):demux.open_http(s.source.url,cancelled))){if(!s.cancel)fail(s,demux.error().c_str());return;}
+    if(!(s.source.hls?demux.open_hls(s.source.url,cancelled):demux.open_http(s.source.url,cancelled))){if(!s.cancel){s.network_failure=demux.transient_network_failure();fail(s,demux.error().c_str());}return;}
     // Credentials are only retained by the active demux transport. Never log the URL.
     std::string{}.swap(s.source.url);
     WLOG_I("Native compat: demux open returned");
@@ -233,7 +235,7 @@ void playback(Session& s,const Api& api){
             active_seek=generation;target=requested;pending=at_end=eos_sent=false;landing=true;seek_video=false;
             s.state=PlaybackState::Loading;s.eos=false;
             {std::lock_guard<std::mutex> lock(s.control);s.cues.clear();s.bitmaps.clear();}
-            if(!demux.seek_ms(target)){fail(s,"demux seek failed");break;}
+            if(!demux.seek_ms(target)){s.network_failure=demux.transient_network_failure();fail(s,"demux seek failed");break;}
             // Public Seek flushes and reanchors; do not call flush() again. Feed original PTS.
             if(!(api.seek(obj,std::to_string(target).c_str())&255)){fail(s,"native Seek refused");break;}
             seek_frames=s.frames.load();seek_deadline=Clock::now()+9s;
@@ -258,6 +260,7 @@ void playback(Session& s,const Api& api){
             playing=should_play;last_progress=now;
         }
         set_muted(!s.want_play&&preroll);
+        s.buffered_bytes=demux.buffered_bytes();
         if(!playing){s.state=PlaybackState::Paused;std::this_thread::sleep_for(20ms);continue;}
         if(preroll||now-last_progress>1500ms)s.state=PlaybackState::Loading;
         else s.state=PlaybackState::Playing;
@@ -270,9 +273,14 @@ void playback(Session& s,const Api& api){
             std::this_thread::sleep_for(20ms);continue;
         }
         if(!pending){
+            const auto read_start=Clock::now();
+            if(!s.buffered_bytes)s.state=PlaybackState::Loading;
             const auto r=demux.read(packet);
+            // A successful network retry is not a decoder stall. Give the sink
+            // time to present the newly available data without changing its clock.
+            if(r==media::ReadResult::Packet&&Clock::now()-read_start>1500ms){last_progress=Clock::now();if(landing)seek_deadline=last_progress+15s;}
             if(r==media::ReadResult::End){at_end=true;continue;}
-            if(r!=media::ReadResult::Packet){if(healthy(s)){fail(s,demux.error().c_str());}break;}
+            if(r!=media::ReadResult::Packet){if(healthy(s)){s.network_failure=demux.transient_network_failure();fail(s,demux.error().c_str());}break;}
             if(packet.es==3||packet.es==5){
                 std::lock_guard<std::mutex> lock(s.control);auto now=s.position_ns.load();
                 if(generation!=s.seek_generation)continue;
@@ -424,6 +432,8 @@ void StarfishEngine::stop(){
     p_->finish();
 }
 std::string StarfishEngine::error_message() const {if(p_->s){std::lock_guard lock(p_->s->error_mutex);return p_->s->error;}return p_->retry_start_failed?"Audio compatibility retry could not start":"Native playback could not initialize";}
+bool StarfishEngine::transient_network_failure() const{return p_->s&&p_->s->network_failure&&!lifecycle_blocked;}
+bool StarfishEngine::recovery_paused() const{return p_->s&&!p_->s->want_play;}
 PlaybackState StarfishEngine::state()const{if(!p_->s)return p_->retry_start_failed?PlaybackState::Error:PlaybackState::Idle;if(p_->s->retry_audio&&!p_->s->cancel&&available())return PlaybackState::Loading;return p_->s->failed&&!p_->s->cancel?PlaybackState::Error:p_->s->state.load();}
 int64_t StarfishEngine::position_ms()const{return p_->s?p_->s->position_ns.load()/1000000:0;}
 int64_t StarfishEngine::duration_ms()const{return p_->s?p_->s->duration_ms.load():0;}
@@ -436,6 +446,7 @@ std::vector<std::string> StarfishEngine::playback_details(){
     auto& s=*p_->s;
     std::string video,audio,source;int channels=0;{std::lock_guard<std::mutex> lk(s.control);video=s.video_format;audio=s.audio_format;source=s.source_audio_codec;channels=s.source_audio_channels;}
     return {"Native video input: "+video, "Native audio input: "+audio+(audio=="PCM"?" (local PCM path)":""), "Audio path: "+(audio.empty()?std::string("Pending / no audio"):audio=="PCM"?std::string("App decoded PCM (stereo output)"):std::string("Native compressed / TV decoder")), "Audio source: "+source+" / "+std::to_string(channels)+" ch", "Effective audio gain: "+std::to_string(audio=="PCM"?s.audio_boost:100)+"%",
+            "Network buffer: "+std::to_string(s.buffered_bytes.load()/1048576)+" / "+std::to_string((s.source.low_latency?media::live_read_ahead_bytes:media::vod_read_ahead_bytes)/1048576)+" MiB",
             "Video dimensions: "+std::to_string(s.width.load())+" x "+std::to_string(s.height.load()),
             "Video packets fed: "+std::to_string(s.fed_video.load()),"Presentation callbacks: "+std::to_string(s.frames.load())};
 }

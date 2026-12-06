@@ -19,6 +19,7 @@ public:
     int64_t size() const;
     int64_t tell() const;
     const std::string& error() const;
+    bool transient_failure() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;

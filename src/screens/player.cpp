@@ -369,7 +369,7 @@ void PlayerScreen::begin_stream(const std::string& url, int64_t engine_start_ms)
     if(ctx_.sleep_timer.due(ctx_.sleep_now())){expire_sleep_timer();return;}
     WLOG_I("player: loading media source");
     const int64_t dur_hint = std::max<int64_t>(0, (part_timeline_?part_timeline_->length(active_part_):item_.duration_ms) - offset_ms_);
-    webzy::PlaybackSource src{url, engine_start_ms, dur_hint, mode_==Mode::Transcode};
+    webzy::PlaybackSource src{url, engine_start_ms, dur_hint, mode_==Mode::Transcode};src.low_latency=party_playback_;
     if(mode_==Mode::Direct){src.preferred_audio_index=preferred_audio_index_;src.preferred_subtitle_index=preferred_subtitle_index_;if(server_bitmap_selected())src.preferred_subtitle_index=-2;}
     ctx_.player.set_subtitle_delay_ms(subtitle_delay_ms_);
     if (!ctx_.player.load(src)) { error_ = playback_error(ctx_.player.error_message()); WLOG_E("player: load failed"); if(!server_decision_.transcode_session.empty())report("stopped"); return; }
@@ -515,6 +515,33 @@ void PlayerScreen::report(const char* state, bool terminal) {
             if(sleep_stop_.active()||!terminal)return;
             if(ctx_.player.state()==webzy::PlaybackState::Error){
                 completion_pending_=false;completion_waiting_for_queue_=false;queue_open_=false;
+                if(!party_playback_&&!(ctx_.watch&&ctx_.watch->active())&&!network_recovery_attempted_&&ctx_.player.transient_network_failure()){
+                    network_recovery_attempted_=true;
+                    const auto at=last_report_pos_.value_or(start_ms_);
+                    resume_paused_=ctx_.player.recovery_paused();
+                    preview_.cancel();hover_preview_.reset();released_preview_.reset();committed_seek_.reset();
+                    WLOG_I("player: recovering interrupted network stream");
+                    // Retire the captured session before requesting a fresh one. An
+                    // administrator can also stop the stream in the retirement reply.
+                    auto srv=server_;auto old_gate=timeline_gate_;auto old_session=session_;auto key=item_.rating_key;
+                    auto transcode=server_decision_.transcode_session;auto dur=duration();auto cleanup=ctx_.sleep_timer.track_cleanup();
+                    starting_=true;stream_started_=false;server_decision_.transcode_session.clear();ctx_.player.stop();
+                    ctx_.exec.async<plex::PlexServer::TimelineReply>([srv,old_gate,old_session,key,transcode,dur,at,cleanup]{
+                        std::lock_guard lock(old_gate->mutex);
+                        if(old_gate->stopped)return plex::PlexServer::TimelineReply{};
+                        old_gate->stopped=true;auto reply=srv->report_timeline(key,at,"stopped",dur,old_session);
+                        if(!transcode.empty())srv->stop_transcode(transcode);
+                        if(reply&&reply->terminated){old_gate->terminated=true;return *reply;}
+                        if(old_gate->terminated)return plex::PlexServer::TimelineReply{true,"Playback stopped by server"};
+                        return plex::PlexServer::TimelineReply{};
+                    },[this,at,cleanup](auto reply){
+                        starting_=false;if(finished_||server_stopped_||sleep_stop_.active())return;
+                        if(reply.terminated){server_stop(std::move(reply.reason));return;}
+                        if(ctx_.watch&&ctx_.watch->active()){error_="Playback interrupted";return;}
+                        if(!ctx_.player.available()){error_=playback_error("Playback backend unavailable after recovery");return;}
+                        new_session();start(at);
+                    },life_);return;
+                }
                 error_=playback_error(ctx_.player.error_message());WLOG_E("player: engine reported an error");
                 detach_party();if(stream_started_){report("stopped");stream_started_=false;}ctx_.player.stop();
             }else if(completion_pending_){completion_pending_=false;begin_up_next(credits_completion_);}
@@ -552,7 +579,7 @@ void PlayerScreen::update(int dt_ms) {
     if (finished_ || server_stopped_) return;
     if(sleep_stop_.active()){if(sleep_stop_.update(ctx_,life_,up_next_cleanup_pending_))finish();return;}
     if(!sleep_timer_allowed(ctx_,party_playback_)&&sleep_menu_&&menu_.is_open())menu_.close();
-    if(!sleep_timer_allowed(ctx_,party_playback_)||!error_.empty()||(stream_started_&&ctx_.player.state()==webzy::PlaybackState::Error))ctx_.sleep_timer.reset();
+    if(!sleep_timer_allowed(ctx_,party_playback_)||!error_.empty()||(stream_started_&&ctx_.player.state()==webzy::PlaybackState::Error&&(!ctx_.player.transient_network_failure()||network_recovery_attempted_||party_playback_)))ctx_.sleep_timer.reset();
     if(ctx_.sleep_timer.due(ctx_.sleep_now())){expire_sleep_timer();return;}
     released_preview_ms_=std::max(0,released_preview_ms_-std::max(0,dt_ms));
     if(!released_preview_ms_)released_preview_.reset();

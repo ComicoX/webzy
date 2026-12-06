@@ -2,6 +2,7 @@
 // A narrow demux contract independent of the LG sink and Plex.
 #pragma once
 #include <cstdint>
+#include "media/read_ahead.h"
 #include "playback/playback_engine.h"
 #include <functional>
 #include <memory>
@@ -48,8 +49,12 @@ public:
     const std::vector<webzy::SubtitleFont>& subtitle_fonts() const;
     const StreamInfo& info() const;
     const std::string& error() const;
+    bool transient_network_failure() const;
+    size_t buffered_bytes() const;
+    void set_read_ahead_limit(size_t bytes){read_ahead_limit_=bytes;}
 private:
     bool open_impl(const std::string& path,std::function<bool()> cancelled,bool network,bool hls=false);
+    size_t read_ahead_limit_=vod_read_ahead_bytes;
     std::string audio_language_;
     int audio_track_id_=0, audio_boost_=100;
     bool allow_audio_downmix_=true, force_pcm_=false, allow_missing_preferred_audio_=false;
