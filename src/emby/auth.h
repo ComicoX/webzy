@@ -32,11 +32,12 @@ struct PlaybackOptions {
     int audio_index=-1, subtitle_index=-1; // -1 automatic, -2 subtitles off
     int64_t position_ms=-1; // -1 uses saved position or zero
     std::string audio_lang, subtitle_lang, media_source_id, previous_session;
+    bool forced_subtitles=false;
 };
 struct PlaybackTrack {
     int index=-1;
     std::string type, label, codec, language;
-    bool external=false;
+    bool external=false, forced=false;
 };
 struct DirectPlayback {
     provider::MediaItem item;

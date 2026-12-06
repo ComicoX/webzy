@@ -907,6 +907,10 @@ private:
     int reset_row() const {return marker_row()+22;}
     int launcher_row() const {return marker_row()+23;}
     int network_row() const {return marker_row()+24;}
+    int picture_mode_row() const {return marker_row()+25;}
+    int audio_delay_row() const {return marker_row()+26;}
+    int night_mode_row() const {return marker_row()+27;}
+    int forced_subtitles_row() const {return marker_row()+28;}
     int shelf_setting_=-1;
     bool group_focus_=false;
     bool editing_relay_=false,editing_pms_=false;

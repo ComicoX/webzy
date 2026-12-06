@@ -322,6 +322,18 @@ void MpvPlaybackEngine::select_track(const std::string& type, int id) {
     mpv_set_property_string(h_, type == "audio" ? "aid" : "sid", v.c_str());
 }
 
+void MpvPlaybackEngine::set_picture_mode(int mode){
+    if(!h_)return;
+    if(mpv_set_property_string(h_,"keepaspect",mode==2?"no":"yes")<0)WLOG_W("mpv: picture aspect preference rejected");
+    if(mpv_set_property_string(h_,"panscan",mode==1?"1":"0")<0)WLOG_W("mpv: picture fill preference rejected");
+}
+void MpvPlaybackEngine::set_audio_processing(int delay_ms,bool night_mode){
+    if(!h_)return;
+    double seconds=std::clamp(delay_ms,-2000,2000)/1000.0;
+    if(mpv_set_property(h_,"audio-delay",MPV_FORMAT_DOUBLE,&seconds)<0)WLOG_W("mpv: audio delay rejected");
+    // PCM-only dynamic-range compression, not loudness normalization or passthrough.
+    if(mpv_set_property_string(h_,"af",night_mode?"lavfi=[acompressor=threshold=0.125:ratio=4:attack=20:release=250:makeup=2]":"")<0)WLOG_W("mpv: night mode filter unavailable");
+}
 void MpvPlaybackEngine::set_subtitle_delay_ms(int ms){if(h_){double seconds=ms/1000.0;mpv_set_property(h_,"sub-delay",MPV_FORMAT_DOUBLE,&seconds);}}
 
 void MpvPlaybackEngine::set_preferences(const std::string& audio_lang, bool subtitles_on, const std::string& subtitle_lang) {

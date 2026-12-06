@@ -33,7 +33,7 @@ public:
         quality_=std::clamp(s.quality,0,int(app::quality_options().size())-1);
         options_.direct_play=s.allow_direct_play;options_.direct_stream=s.allow_direct_stream;options_.transcode=s.allow_server_transcoding;
         options_.hls=ctx_.player.supports_hls();options_.native=ctx_.player.hardware_video_plane();options_.downmix=s.allow_audio_downmix;
-        options_.subtitles_on=s.subtitles_on;options_.audio_lang=s.audio_lang;options_.subtitle_lang=s.subtitle_lang;
+        options_.subtitles_on=s.subtitles_on;options_.forced_subtitles=s.forced_subtitles;options_.audio_lang=s.audio_lang;options_.subtitle_lang=s.subtitle_lang;
         if(party_playback_){
             if(!s.allow_direct_play){fail("Watch Together requires Direct Play");return;}
             ctx_.sleep_timer.reset();
@@ -203,7 +203,7 @@ public:
             if(chapters_open_)draw_chapters(r);
         }
         if(timing_open_){draw_subtitle_timing(r,subtitle_delay_,timing_focus_,playback_.source.hls,[this](Rect rc,int id){add_hit(rc,id);});return;}
-        if(controls_.info){auto lines=ctx_.player.playback_details();lines.insert(lines.begin(),{"Provider: Emby",playback_.source.hls?(playback_.remux_requested?"Playback: HLS (stream copy allowed)":"Playback: HLS transcode requested"):"Playback: Original file"});draw_playback_info(r,lines);}
+        if(controls_.info){auto lines=ctx_.player.playback_details();lines.insert(lines.begin(),{"Provider: Emby",playback_.source.hls?"Playback: HLS":"Playback: Original file"});draw_playback_info(r,lines);}
         if(!party_playback_&&!menu_.is_open()&&!controls_.info&&!queue_open_&&!chapters_open_)draw_network_advice(r,network_advisor_);
         if(!notice_.empty())r.draw_text(notice_,kScreenW/2,670,30,theme::kText,Align::Center,1600);
         if(menu_.is_open())menu_.draw(r,[this](Rect rc,int id){add_hit(rc,id);});
@@ -322,6 +322,7 @@ private:
             stop();if(ref_!=ref||playback_.media_source_id!=result->media_source_id){bif_.reset();bif_requested_=false;++bif_generation_;}if(ref_!=ref){fallback_attempted_=false;network_recovery_attempted_=false;}
             ref_=ref;playback_=std::move(*result);item_=playback_.item;options_=opt;quality_=quality;reported_=false;confirmed_.reset();report_seek_=false;chapters_open_=false;
             auto& p=ctx_.player;const auto& s=ctx_.settings;
+            p.set_picture_mode(s.picture_mode);p.set_audio_processing(s.audio_delay_ms,s.night_mode);
             p.set_allow_audio_downmix(s.allow_audio_downmix);p.set_presentation_preferences(s.subtitle_size,s.audio_boost);
             p.set_subtitle_style(s.subtitle_style,s.subtitle_size);p.set_subtitle_delay_ms(playback_.source.hls?0:subtitle_delay_);p.set_preferences(s.audio_lang,!playback_.source.hls&&playback_.subtitle_index!=-2,s.subtitle_lang);
             owns_engine_=true;starting_=false;playback_.source.low_latency=party_playback_;

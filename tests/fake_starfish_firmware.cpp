@@ -20,7 +20,7 @@ void ctor(void* self,const char*){new(self) Object;++active;}
 void foreground(void*) asm("_ZN17StarfishMediaAPIs16notifyForegroundEv");
 void foreground(void*){}
 int load(void* self,const char*,Callback cb,void* ctx) asm("_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_");
-int load(void* self,const char* json,Callback cb,void* ctx){auto& o=*static_cast<Object*>(self);if(active!=1||!std::strstr(json,"BUFFERSTREAM")||!std::strstr(json,"H264"))return 0;o.cb=cb;o.ctx=ctx;if(std::strstr(json,"AC3 PLUS")||std::strstr(json,"\"DTS\"")){hook(self,18,1,nullptr);return 0;}o.loaded=true;pipeline_loaded=true;hook(self,17,0,"loadCompleted");return 1;}
+int load(void* self,const char* json,Callback cb,void* ctx){auto& o=*static_cast<Object*>(self);if(active!=1||!std::strstr(json,"BUFFERSTREAM")||(!std::strstr(json,"H264")&&!(std::strstr(json,"\"AV1\"")&&std::strstr(json,"\"PCM\"")&&!std::strstr(json,"DolbyHdrInfo"))))return 0;o.cb=cb;o.ctx=ctx;if(std::strstr(json,"AC3 PLUS")||std::strstr(json,"\"DTS\"")){hook(self,18,1,nullptr);return 0;}o.loaded=true;pipeline_loaded=true;hook(self,17,0,"loadCompleted");return 1;}
 int loaded(void* self) asm("_ZN17StarfishMediaAPIs15isLoadCompletedEv");
 int loaded(void* self){return static_cast<Object*>(self)->loaded;}
 int play(void* self) asm("_ZN17StarfishMediaAPIs4PlayEv");

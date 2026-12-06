@@ -39,6 +39,7 @@ public:
     void set_allow_audio_downmix(bool allow) override;
     void set_presentation_preferences(int subtitle_size,int audio_boost) override;
     void set_preferences(const std::string&,bool,const std::string&) override;
+    void set_picture_mode(int mode) override;
     void set_subtitle_delay_ms(int ms) override;
     void set_subtitle_style(const webzy::SubtitleStyle&,int size) override;
     std::string subtitle_text() override;

@@ -41,6 +41,10 @@ struct PlaybackSettings {
     int subtitle_size = 100;
     webzy::SubtitleStyle subtitle_style;
     int audio_boost = 100;
+    int picture_mode=0; // Fit, Fill, Stretch
+    int audio_delay_ms=0; // desktop only
+    bool night_mode=false; // desktop PCM compressor
+    bool forced_subtitles=false;
     bool auto_check_updates = true;
     bool ask_profile_at_launch = false;
     bool plex_local_only = false;

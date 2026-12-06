@@ -4,6 +4,7 @@
 #include "media/http_range.h"
 #include "media/hls_stream.h"
 #include "media/srt.h"
+#include "util/json.h"
 #include <cstdio>
 #include <cstring>
 extern "C" {
@@ -14,9 +15,12 @@ extern "C" {
 #include <libswresample/swresample.h>
 #include <libavutil/error.h>
 #include <libavutil/mathematics.h>
+#include <libavutil/dovi_meta.h>
+#include <libavutil/mastering_display_metadata.h>
 }
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <optional>
@@ -278,10 +282,52 @@ bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancel
     else if(v->codec_id==AV_CODEC_ID_AV1){filter="null";p.info.video_codec="AV1";}
     else {p.error=std::string("Unsupported video codec: ")+avcodec_get_name(v->codec_id);return false;}
     p.info.width=v->width;p.info.height=v->height;
+    const auto sar=av_guess_sample_aspect_ratio(p.fmt,stream,nullptr);
+    if(sar.num>0&&sar.den>0&&av_q2d(sar)>=0.1&&av_q2d(sar)<=10.0){p.info.sar_num=sar.num;p.info.sar_den=sar.den;}
+    p.info.transfer=v->color_trc;p.info.primaries=v->color_primaries;p.info.matrix=v->color_space;p.info.full_range=v->color_range==AVCOL_RANGE_JPEG;
+    struct SideData {const uint8_t* data=nullptr;size_t size=0;explicit operator bool()const{return data!=nullptr;}};
+    auto side=[&](AVPacketSideDataType type)->SideData{
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(60,31,102)
+        const auto* sd=av_packet_side_data_get(v->coded_side_data,v->nb_coded_side_data,type);
+        return sd?SideData{sd->data,sd->size}:SideData{};
+#else
+        size_t size=0;const auto* data=av_stream_get_side_data(stream,type,&size);return {data,size};
+#endif
+    };
+    if(const auto sd=side(AV_PKT_DATA_DOVI_CONF);sd&&sd.size>=sizeof(AVDOVIDecoderConfigurationRecord)){
+        AVDOVIDecoderConfigurationRecord d{};std::memcpy(&d,sd.data,sizeof d);
+        p.info.dovi_profile=d.dv_profile;p.info.dovi_compatibility=d.dv_bl_signal_compatibility_id;
+        p.info.dovi_enhancement=d.el_present_flag;p.info.dovi_base=d.bl_present_flag;p.info.dovi_rpu=d.rpu_present_flag;
+    }
+    // CTA/HEVC static mastering metadata: never invent absent fields. The
+    // Starfish API accepts integer chromaticity and luminance values.
+    if(v->color_trc==AVCOL_TRC_SMPTE2084||v->color_trc==AVCOL_TRC_ARIB_STD_B67){
+        auto hdr=util::Json::object(),vui=util::Json::object(),sei=util::Json::object();
+        hdr.set("hdrType",util::Json::string(v->color_trc==AVCOL_TRC_SMPTE2084?"HDR10":"HLG"));
+        vui.set("transferCharacteristics",util::Json::integer(v->color_trc));vui.set("colorPrimaries",util::Json::integer(v->color_primaries));vui.set("matrixCoeffs",util::Json::integer(v->color_space));vui.set("videoFullRangeFlag",util::Json::boolean(p.info.full_range));hdr.set("vui",std::move(vui));
+        auto put=[&](const std::string& key,AVRational q,double factor,double max){if(q.den<=0)return;const double value=av_q2d(q);if(std::isfinite(value)&&value>=0&&value<=max)sei.set(key,util::Json::integer(std::llround(value*factor)));};
+        if(const auto sd=side(AV_PKT_DATA_MASTERING_DISPLAY_METADATA);sd&&sd.size>=sizeof(AVMasteringDisplayMetadata)){
+            AVMasteringDisplayMetadata m{};std::memcpy(&m,sd.data,sizeof m);
+            if(m.has_primaries){for(int i=0;i<3;++i){put("displayPrimariesX"+std::to_string(i),m.display_primaries[i][0],50000,1);put("displayPrimariesY"+std::to_string(i),m.display_primaries[i][1],50000,1);}put("whitePointX",m.white_point[0],50000,1);put("whitePointY",m.white_point[1],50000,1);}
+            if(m.has_luminance){put("minDisplayMasteringLuminance",m.min_luminance,10000,10000);put("maxDisplayMasteringLuminance",m.max_luminance,10000,10000);}
+        }
+        if(const auto sd=side(AV_PKT_DATA_CONTENT_LIGHT_LEVEL);sd&&sd.size>=sizeof(AVContentLightMetadata)){
+            AVContentLightMetadata l{};std::memcpy(&l,sd.data,sizeof l);if(l.MaxCLL<=65535)sei.set("maxContentLightLevel",util::Json::integer(l.MaxCLL));if(l.MaxFALL<=65535)sei.set("maxPicAverageLightLevel",util::Json::integer(l.MaxFALL));
+        }
+        if(sei.size())hdr.set("sei",std::move(sei));
+        p.info.hdr_metadata=hdr.dump();
+    }
     if(p.audio>=0){auto* ap=p.fmt->streams[p.audio]->codecpar;auto codec=ap->codec_id;
         p.info.source_audio_codec=avcodec_get_name(codec);p.info.source_audio_channels=ap->ch_layout.nb_channels;
         auto pcm=[&](AVCodecParameters* par){if(!allow_audio_downmix_&&par->ch_layout.nb_channels!=2&&par->ch_layout.nb_channels!=1){p.error=std::string("Audio ")+avcodec_get_name(par->codec_id)+" ("+std::to_string(par->ch_layout.nb_channels)+"ch) requires stereo fallback; enable app audio downmix";return false;}return p.open_pcm(par,p.fmt->streams[p.audio]->time_base);};
-        if(allow_audio_downmix_&&force_pcm_){if(!pcm(ap))return false;}
+#if defined(AV_PROFILE_EAC3_DDP_ATMOS)
+        const bool atmosphere=codec==AV_CODEC_ID_EAC3&&ap->profile==AV_PROFILE_EAC3_DDP_ATMOS&&allow_native_atmos_;
+#elif defined(FF_PROFILE_EAC3_DDP_ATMOS)
+        const bool atmosphere=codec==AV_CODEC_ID_EAC3&&ap->profile==FF_PROFILE_EAC3_DDP_ATMOS&&allow_native_atmos_;
+#else
+        const bool atmosphere=false;
+#endif
+        if(allow_audio_downmix_&&force_pcm_&&!atmosphere){if(!pcm(ap))return false;}
         else if(codec==AV_CODEC_ID_AC3)p.info.audio_codec="AC3";
         else if(codec==AV_CODEC_ID_EAC3)p.info.audio_codec="AC3 PLUS";
         else if(codec==AV_CODEC_ID_DTS)p.info.audio_codec="DTS"; // runtime rejection uses PCM fallback
@@ -298,6 +344,7 @@ bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancel
                 if(obj!=2||p.aac_freq>12||p.aac_channels<1||p.aac_channels>7){if(!pcm(a))return false;}
             }else if(!pcm(a))return false;
         }else if(!pcm(ap))return false;
+        p.info.audio_atmos=atmosphere&&p.info.audio_codec=="AC3 PLUS";
     }
     if(!hls&&p.fmt->duration!=AV_NOPTS_VALUE)p.info.duration_ms=p.fmt->duration/1000;
     if(p.fmt->start_time!=AV_NOPTS_VALUE)p.origin_ns=av_rescale_q(p.fmt->start_time,AV_TIME_BASE_Q,ns);

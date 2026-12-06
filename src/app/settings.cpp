@@ -46,6 +46,10 @@ static PlaybackSettings decode_settings(const util::Json* j) {
             s.ask_profile_at_launch = j->get("askProfileAtLaunch").as_bool(false);
             s.audio_lang = j->get("audioLang").as_string();
             s.subtitles_on = j->get("subtitlesOn").as_bool(false);
+            s.picture_mode=int(std::clamp<int64_t>(j->get("pictureMode").as_int(),0,2));
+            s.audio_delay_ms=int(std::clamp<int64_t>(j->get("audioDelayMs").as_int(),-2000,2000));
+            s.night_mode=j->get("nightMode").as_bool(false);
+            s.forced_subtitles=j->get("forcedSubtitles").as_bool(false);
             if (!j->get("subtitleLang").as_string().empty()) s.subtitle_lang = j->get("subtitleLang").as_string();
             s.relay_configured = j->get("relayConfigured").as_bool(false);
             s.relay_url = j->get("relayUrl").as_string();
@@ -107,6 +111,10 @@ static util::Json encode_settings(const PlaybackSettings& s) {
     j.set("askProfileAtLaunch", util::Json::boolean(s.ask_profile_at_launch));
     j.set("audioLang", util::Json::string(s.audio_lang));
     j.set("subtitlesOn", util::Json::boolean(s.subtitles_on));
+    j.set("pictureMode",util::Json::integer(s.picture_mode));
+    j.set("audioDelayMs",util::Json::integer(s.audio_delay_ms));
+    j.set("nightMode",util::Json::boolean(s.night_mode));
+    j.set("forcedSubtitles",util::Json::boolean(s.forced_subtitles));
     j.set("subtitleLang", util::Json::string(s.subtitle_lang));
     j.set("relayConfigured", util::Json::boolean(s.relay_configured));
     j.set("relayUrl", util::Json::string(s.relay_url));
@@ -164,7 +172,7 @@ namespace {
 // This allowlist is also the boundary for profile overrides: technical and account
 // settings in a profile file cannot override device policy.
 constexpr const char* personal_keys[] = {
-    "audioLang", "subtitlesOn", "subtitleLang", "desktopOnscreenKeyboard",
+    "audioLang", "subtitlesOn", "subtitleLang", "desktopOnscreenKeyboard", "pictureMode", "audioDelayMs", "nightMode", "forcedSubtitles",
     "hiddenHomeHubs", "homeRows", "showHomeServer", "showCollections", "showPlaylists",
     "subtitleSize", "subtitleStyleFont", "subtitleStyleColor", "subtitleStyleBackground",
     "subtitleStyleOpacity", "subtitleStyleOutline", "subtitleStyleShadow", "subtitleStylePosition",

@@ -2,6 +2,7 @@
 
 ## 1.0.8 (in development)
 
+- Add firmware-gated HDR and Dolby Vision metadata.
 - Increase on-demand video buffering, continue downloading while paused, and retry temporary network interruptions.
 - Add Plex and Emby server speed tests with longer timed downloads and non-intrusive lower-quality suggestions during playback.
 - Expand 4K quality presets up to 80 Mbps.

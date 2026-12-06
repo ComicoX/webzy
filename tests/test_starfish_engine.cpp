@@ -1,6 +1,7 @@
 #include "platform/webos/starfish_engine.h"
 #include "platform/webos/native_diagnostics.h"
 #include "platform/webos/starfish_abi.h"
+#include "platform/webos/media_capabilities.h"
 #include <dlfcn.h>
 #include "watch_together/player_adapter.h"
 #include "owp/party.h"
@@ -63,6 +64,9 @@ void party_native(platform::webos::StarfishEngine& engine){
 }
 }
 int main(){
+    using Caps=platform::webos::MediaCapabilities;
+    const auto caps=Caps::parse(R"({"returnValue":true,"configs":{"tv.model.supportHDR":true,"tv.config.supportDolbyHDRContents":false,"tv.config.supportDolbyTVATMOS":"true"}})");
+    check(caps.hdr==Caps::Support::Yes&&caps.vision==Caps::Support::No&&caps.atmos==Caps::Support::Unknown,"only explicit boolean firmware capabilities enable features");
     auto* lib=platform::webos::open_starfish_library();
     check(lib!=nullptr,"fake firmware library");
     fake_pipeline_loaded=reinterpret_cast<bool(*)()>(dlsym(lib,"webzy_fake_pipeline_loaded"));
@@ -77,7 +81,7 @@ int main(){
     check(p.load({"http://test.invalid/fixture",0,12000}),"initial load");
     check(until(p,[&]{return p.state()==PlaybackState::Paused&&p.first_frame_shown();}),"paused preroll");
     check(p.hardware_video_plane(),"owner thread placement");
-    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"default TV reference gain");check(std::find(info.begin(),info.end(),"Audio path: App decoded PCM (stereo output)")!=info.end(),"default TV session uses PCM");}
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"default TV reference gain");check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end(),"default TV session uses PCM");}
     check(p.set_video_viewport(1392,24,448,252)&&last_viewport==std::array<int,4>{1392,24,448,252}&&windows==1,"native guide scales the existing exported window");
     check(!p.set_video_viewport(1900,0,448,252),"offscreen native viewport rejected");
     check(p.set_video_viewport(0,0,1920,1080)&&last_viewport==std::array<int,4>{0,0,1920,1080}&&windows==1,"native guide restores fullscreen without creating a second window");
@@ -96,14 +100,18 @@ int main(){
     check(p.tracks().size()==2&&p.tracks()[1].selected,"explicit native audio track selected");
     check(std::llabs(p.position_ms()-before)<1000,"audio track reload preserves position");
     p.stop();check(windows==0&&p.state()==PlaybackState::Idle,"unload and plane release");
+    check(p.load({"http://test.invalid/av1-dovi-opus",0,12000}),"AV1 DV / Opus fixture starts");
+    check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Paused;}),"AV1 with Dolby Vision metadata keeps native feed and PCM rather than HEVC rejection");
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Dynamic range: Dolby Vision (Profile 10)")!=info.end()&&std::find(info.begin(),info.end(),"Video: AV1")!=info.end()&&std::find(info.begin(),info.end(),"Audio source: Opus / 6 ch")!=info.end()&&std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end()&&std::none_of(info.begin(),info.end(),[](const auto& line){return line.starts_with("TV capability:")||line.find("unverified")!=std::string::npos||line.starts_with("Presentation callbacks:");}),"Info describes the playing AV1/DV/Opus stream without internal diagnostics");}
+    p.stop();check(windows==0,"AV1 plane released");
     check(p.load({"http://test.invalid/reject-native",2500,12000}),"native rejection fixture starts");
     check(until(p,[&]{return p.first_frame_shown()&&!p.seek_pending()&&p.state()==PlaybackState::Paused;}),"default PCM bypasses native refusal and resumes");
-    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Native audio input: PCM (local PCM path)")!=info.end(),"default uses compatibility PCM");check(std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"direct PCM uses reference gain");}
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end(),"default uses compatibility PCM");check(std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"direct PCM uses reference gain");}
     check(p.position_ms()>=2500,"fallback preserves resume offset");
     p.stop();check(windows==0,"retry plane released");
     check(p.load({"http://test.invalid/reject-dts",1500,12000,false,2,-2}),"DTS native rejection fixture starts with preferred track");
     check(until(p,[&]{return p.first_frame_shown()&&!p.seek_pending()&&p.state()==PlaybackState::Paused;}),"default PCM bypasses DTS rejection");
-    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Native audio input: PCM (local PCM path)")!=info.end(),"DTS uses PCM");}
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end(),"DTS uses PCM");}
     check(p.tracks().size()==2&&p.tracks()[1].selected&&p.position_ms()>=1500,"DTS retry retains saved track and resume position");
     p.stop();check(windows==0,"DTS retry plane released");
     p.set_allow_audio_downmix(false);
@@ -125,23 +133,23 @@ int main(){
     check(p.load({"http://test.invalid/reject-native/start.m3u8",0,12000,true}),"HLS native rejection fixture starts");
     check(p.try_play(),"HLS fallback play");
     check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Playing;}),"HLS uses PCM without native refusal");
-    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Native audio input: PCM (local PCM path)")!=info.end()&&std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"HLS PCM matches direct PCM reference gain");}
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end()&&std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"HLS PCM matches direct PCM reference gain");}
     p.stop();
     check(p.load({"http://test.invalid/start.m3u8",0,0,true}),"default HLS load");
     check(p.try_play()&&until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Playing;}),"default HLS presentation");
-    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Native audio input: PCM (local PCM path)")!=info.end()&&std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"ordinary HLS uses same PCM and gain as original file");}
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end()&&std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"ordinary HLS uses same PCM and gain as original file");}
     p.stop();
     p.set_presentation_preferences(100,350);
     check(p.load({"http://test.invalid/start.m3u8",0,0,true}),"HLS load");
     check(p.try_play(),"HLS play");
     check(until(p,[&]{return p.state()==PlaybackState::Playing&&p.first_frame_shown();}),"HLS presentation");
     check(!p.try_seek_ms(5000),"HLS native seek rejected; restart at server offset");
-    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Effective audio gain: 700%")!=info.end(),"HLS session receives doubled selected audio boost");check(std::find(info.begin(),info.end(),"Native audio input: PCM (local PCM path)")!=info.end(),"boosted mock demux advertises PCM");}
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Effective audio gain: 700%")!=info.end(),"HLS session receives doubled selected audio boost");check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end(),"boosted mock demux advertises PCM");}
     p.stop();check(windows==0,"HLS plane release");
     p.set_allow_audio_downmix(false);
     check(p.load({"http://test.invalid/fixture",0,12000}),"native preference load with boost selected");
     check(until(p,[&]{return p.state()==PlaybackState::Paused&&p.first_frame_shown();}),"native preference preroll");
-    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: Native compressed / TV decoder")!=info.end(),"downmix off retains native compressed audio");check(std::find(info.begin(),info.end(),"Effective audio gain: 100%")!=info.end(),"downmix off skips PCM boost");}
+    {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: Native compressed audio")!=info.end(),"downmix off retains native compressed audio");check(std::find(info.begin(),info.end(),"Effective audio gain: 100%")!=info.end(),"downmix off skips PCM boost");}
     p.stop();p.set_allow_audio_downmix(true);p.set_presentation_preferences(100,100);
     check(p.load({"http://test.invalid/subtitles",0,12000}),"subtitle fixture load");
     check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Paused;}),"subtitle fixture preroll");

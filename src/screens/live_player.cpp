@@ -22,6 +22,8 @@ LivePlayerScreen::~LivePlayerScreen(){close_guide();if(!finished_){release_tuner
 
 void LivePlayerScreen::on_enter() {
     quality_ = std::clamp(app::live_quality_index(ctx_.settings), 0, static_cast<int>(app::quality_options().size()) - 1);
+    ctx_.player.set_picture_mode(ctx_.settings.picture_mode);
+    ctx_.player.set_audio_processing(ctx_.settings.audio_delay_ms,ctx_.settings.night_mode);
     ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
     ctx_.player.set_presentation_preferences(ctx_.settings.subtitle_size,ctx_.player.handles_transcoded_audio_gain()?ctx_.settings.audio_boost:100);
     ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);
@@ -446,7 +448,6 @@ void LivePlayerScreen::draw(IRenderer& r) {
             std::string("Seeking: ")+(ctx_.player.seek_pending()?"Yes":"No")};
         lines.push_back("Channel: "+chan_.title); lines.push_back("Quality: "+std::string(app::quality_options()[quality_].label));
         if(!server_decision_.reason.empty())lines.insert(lines.begin()+1,"Plex reason: "+server_decision_.reason);
-        else lines.insert(lines.begin()+1,"Plex reason: not supplied by server");
         if(!server_decision_.output.empty())lines.insert(lines.begin()+1,"Server output: "+server_decision_.output);
         if(!server_decision_.video.empty()||!server_decision_.audio.empty())lines.insert(lines.begin()+1,"Server video: "+server_decision_.video+" | audio: "+server_decision_.audio);
         auto insert_at=lines.begin()+1;

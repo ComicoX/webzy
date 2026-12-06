@@ -636,7 +636,7 @@ void test_cinema_experience(){
         Rig t;setup(t);auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));
         for(int i=0;i<30;++i)t.key(Key::Down);
         CHECK(t.shows("Cinema mode")&&t.shows("Post-play recommendations")&&!t.shows("Number of trailers")&&!t.shows("Cinema pre-rolls"),"disabled cinema hides dependent rows, leaves post-play visible");
-        t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Down); // skip the network test and post-play rows
+        t.key(Key::Up);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Down); // skip network test, picture size and post-play rows
         CHECK(c.settings.cinema_trailers&&t.shows("Number of trailers")&&t.shows("Cinema pre-rolls"),"enabling cinema reveals grouped options");
         t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
         CHECK(!c.settings.cinema_trailers&&c.settings.cinema_prerolls&&!t.shows("Cinema pre-rolls"),"disabling cinema hides but preserves pre-roll option");

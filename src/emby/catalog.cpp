@@ -260,7 +260,7 @@ public:
                 auto type=text(stream,"Type");if(type!="Audio"&&type!="Subtitle")continue;
                 const auto& idx=stream.get("Index");if(!idx.is_integer()||idx.as_int()<0||idx.as_int()>=65536||!indexes.insert(int(idx.as_int())).second){invalid=true;break;}
                 if(out.tracks.size()>=98){invalid=true;break;}
-                PlaybackTrack t;t.index=int(idx.as_int());t.type=type=="Audio"?"audio":"sub";t.codec=util::lowercase_trimmed(text(stream,"Codec"));t.language=util::lowercase_trimmed(text(stream,"Language"));t.external=stream.get("IsExternal").as_bool();
+                PlaybackTrack t;t.index=int(idx.as_int());t.type=type=="Audio"?"audio":"sub";t.codec=util::lowercase_trimmed(text(stream,"Codec"));t.language=util::lowercase_trimmed(text(stream,"Language"));t.external=stream.get("IsExternal").as_bool();t.forced=stream.get("IsForced").as_bool();
                 t.label=text(stream,"DisplayTitle");if(t.label.empty()||util::looks_like_media_filename(t.label))t.label=text(stream,"Title");if(t.label.empty()||util::looks_like_media_filename(t.label))t.label=(t.language.empty()?type:t.language)+(t.codec.empty()?"":" · "+t.codec)+" #"+std::to_string(t.index);
                 out.tracks.push_back(std::move(t));
             }
@@ -274,6 +274,9 @@ public:
             };
             out.audio_index=opt.audio_index>=0?opt.audio_index:automatic("audio",opt.audio_lang,"DefaultAudioStreamIndex");
             out.subtitle_index=opt.subtitle_index>=0?opt.subtitle_index:(opt.subtitle_index==-2||!opt.subtitles_on)?-2:automatic("sub",opt.subtitle_lang,"DefaultSubtitleStreamIndex");
+            if(opt.subtitle_index==-1&&!opt.subtitles_on&&opt.forced_subtitles&&!opt.room&&!opt.subtitle_lang.empty()){
+                for(const auto& t:out.tracks)if(t.type=="sub"&&t.forced&&!t.external&&t.language==opt.subtitle_lang&&webzy::native_text_codec(t.codec)){out.subtitle_index=t.index;break;}
+            }
             // A room cannot use server-rendered subtitles. Ignore an incompatible
             // automatic preference, but reject an explicit unsupported selection.
             if(opt.room&&opt.subtitle_index<0){const auto* selected=find_track(out.subtitle_index,"sub");if(selected&&(selected->external||(opt.native&&!webzy::native_text_codec(selected->codec))))out.subtitle_index=-2;}

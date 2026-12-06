@@ -88,6 +88,9 @@ public:
     // Track selection inside the playing file. Engines that cannot do this return no tracks, and the
     // app falls back to asking the server for a different stream.
     virtual std::vector<std::string> playback_details() { return {}; }
+    // Fit=0, Fill=1 (center crop), Stretch=2. Applies to the next load.
+    virtual void set_picture_mode(int) {}
+    virtual void set_audio_processing(int /*delay_ms*/,bool /*night_mode*/) {}
     virtual void set_subtitle_delay_ms(int) {}
     virtual void set_subtitle_style(const SubtitleStyle&, int /*size*/) {}
     virtual std::string subtitle_text() { return {}; }

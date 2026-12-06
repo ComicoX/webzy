@@ -25,6 +25,14 @@ struct StreamInfo {
     int64_t duration_ms=0;
     std::string source_audio_codec{};
     int source_audio_channels=0;
+    int sar_num=1,sar_den=1;
+    int transfer=0,primaries=0,matrix=0;
+    bool full_range=false;
+    int dovi_profile=0,dovi_compatibility=0;
+    bool dovi_enhancement=false,dovi_base=false,dovi_rpu=false;
+    bool audio_atmos=false;
+    std::string hdr_metadata{}; // actual FFmpeg side data, serialized LG SEI fields
+
 };
 enum class ReadResult { Packet, End, Error, Cancelled };
 class PacketDemux {
@@ -41,6 +49,7 @@ public:
     ReadResult read(EncodedPacket& packet);
     bool seek_ms(int64_t position);
     void set_audio_boost(int percent){audio_boost_=percent;}
+    void set_allow_native_atmos(bool allow){allow_native_atmos_=allow;}
     void set_force_pcm(bool force){force_pcm_=force;}
     void set_allow_audio_downmix(bool allow){allow_audio_downmix_=allow;}
     void set_allow_missing_preferred_audio(bool allow){allow_missing_preferred_audio_=allow;}
@@ -57,6 +66,7 @@ private:
     size_t read_ahead_limit_=vod_read_ahead_bytes;
     std::string audio_language_;
     int audio_track_id_=0, audio_boost_=100;
+    bool allow_native_atmos_=false;
     bool allow_audio_downmix_=true, force_pcm_=false, allow_missing_preferred_audio_=false;
     struct Impl;
     std::unique_ptr<Impl> p_;
