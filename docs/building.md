@@ -103,7 +103,7 @@ Local development staging includes `webzy-updater.exe` and a portable-bundle mar
 
 ## LG webOS (ARMv7)
 
-You need a compatible rooted TV with SSH access and a Linux build host. The scripts do not root the TV. Use the same ARMv7 IPK on compatible 32-bit userspace TVs, including models with 64-bit kernels. Native playback selects supported firmware symbols at runtime; compatibility outside the verified webOS 25 baseline requires device acceptance.
+The existing automated deployment workflow needs a compatible rooted TV with SSH access and a Linux build host. The scripts do not root the TV. Offline IPK packaging requires no TV or root access. For stock TVs, see [Developer Mode installation and root requirements](webos-installation.md); native Webzy compatibility there still needs device acceptance. Use the same ARMv7 IPK on compatible 32-bit userspace TVs, including models with 64-bit kernels. Native playback selects supported firmware symbols at runtime; compatibility outside the confirmed webOS 25/26 playback baselines requires device acceptance.
 
 ```sh
 ./scripts/setup-ndk.sh

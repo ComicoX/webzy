@@ -1,119 +1,164 @@
-<p align="center"><img src="pkg/webzy.png" width="96" alt="Webzy icon"></p>
+<p align="center"><img src="pkg/webzy.png" width="110" alt="Webzy icon"></p>
 <h1 align="center">Webzy</h1>
-<p align="center">A native Plex and Emby client for LG webOS and desktop, with Open Watch Party.</p>
+<p align="center"><strong>Your media. One beautiful, native experience.</strong></p>
+<p align="center">An open-source Plex and Emby client for LG webOS, Linux and Windows, built for the big screen.</p>
+<p align="center">
+  <a href="https://github.com/ComicoX/webzy/releases/latest"><img src="https://img.shields.io/github/v/release/ComicoX/webzy?label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/LG-webOS-9e2341" alt="LG webOS">
+  <img src="https://img.shields.io/badge/Linux-x86__64-444" alt="Linux">
+  <img src="https://img.shields.io/badge/Windows-x86__64-0078d4" alt="Windows">
+</p>
+<p align="center"><a href="https://github.com/ComicoX/webzy/releases/latest"><strong>Download Webzy</strong></a> · <a href="#installation">Installation</a> · <a href="#screenshots">Screenshots</a> · <a href="https://github.com/ComicoX/webzy/issues">Report an issue</a></p>
 
-Webzy brings a remote-friendly Plex experience to LG televisions without a browser-based player. The Linux desktop build and experimental Windows desktop target use libmpv and share the browsing, playback and room interface.
+![Webzy cinematic Home screen](docs/screenshots/home.png)
 
-**Official updates:** All three platforms can check [GitHub Releases](https://github.com/ComicoX/webzy/releases) at startup (enabled by default) or manually. Confirm an update to download, verify, install and relaunch on supported installations.
+Webzy brings your personal movie, TV and live television libraries together in a remote-first interface. Browse your collection, pick up where you left off, watch with friends, or settle into a movie without leaving the native application. Connect Plex, Emby or both — no browser-based player on LG webOS.
 
-Webzy targets compatible rooted LG webOS televisions (single ARMv7 package; webOS 25 is the confirmed playback baseline), Linux x86-64 and Windows 10/11.  Webzy is an independent project and is not endorsed by Plex or LG or MS. Binary publication is conditional on the [release gates](docs/releases.md); the presence of a version number does not guarantee a published binary or compatibility with every device.
+## Why Webzy?
+
+- **Native playback.** C++20 and SDL on LG webOS, with Starfish hardware video; libmpv on desktop with hardware decoding and software fallback.
+- **Plex and Emby in one place.** Independent sign-in, combined libraries, local-first connectivity and profile management.
+- **Made for the couch.** Cinematic artwork, D-pad and pointer navigation, episode previews and intuitive player controls.
+- **Watch together.** Synchronized rooms through Open Watch Party, including compatible Plezy clients and mixed Plex/Emby rooms.
+- **Flexible playback.** Original quality, supported Direct Stream/transcoding, 4K quality presets up to 80 Mbps, network speed testing, larger buffers and connection recovery.
+- **Live television.** Plex DVR guide, favorites, channel groups, Now/Next, time-shifting and recording management.
+
+## Screenshots
+
+<!-- Maintainer: replace the PNG placeholders in docs/screenshots/ with genuine 16:9 captures. Keep the filenames; see docs/screenshots/README.md for the shot list. Remove this comment and the placeholder note below before public promotion. -->
+
+> Screenshot slots are ready for real application captures. Replace the included placeholder files to publish the gallery.
+
+<table>
+  <tr><th width="50%">Browse your library</th><th width="50%">Movie details</th></tr>
+  <tr><td><img src="docs/screenshots/library.png" alt="Movies library with posters and filters" width="100%"></td><td><img src="docs/screenshots/movie-details.png" alt="Movie details with cinematic artwork" width="100%"></td></tr>
+  <tr><th>TV shows and episodes</th><th>Player and media information</th></tr>
+  <tr><td><img src="docs/screenshots/episodes.png" alt="Season and episode browser" width="100%"></td><td><img src="docs/screenshots/playback.png" alt="Player with playback information" width="100%"></td></tr>
+  <tr><th>Live TV and DVR</th><th>Watch Together</th></tr>
+  <tr><td><img src="docs/screenshots/live-tv.png" alt="Live TV programme guide" width="100%"></td><td><img src="docs/screenshots/watch-together.png" alt="Watch Together room" width="100%"></td></tr>
+  <tr><th>Network and playback settings</th><th>Optional Webzy Launcher (LG webOS)</th></tr>
+  <tr><td><img src="docs/screenshots/network-settings.png" alt="Server connection speed test" width="100%"></td><td><img src="docs/screenshots/launcher.png" alt="Optional Webzy Launcher overlay" width="100%"></td></tr>
+</table>
 
 ## Features
 
-- Plex-generated seek preview thumbnails for the selected media file with bounded BIF fallback; timeline chapter markers and a remote-friendly horizontal chapter shelf below playback controls for titles with more than two usable chapters.
+### Discover and organize
 
-- Plex-synchronized personal star ratings beneath provider ratings, compact More actions for local Watchlist and Continue Watching management, and continuously scrolling profile-scoped watch history in Account settings.
-- Plex sign-in, managed profiles, library browsing with combined advanced filters, A–Z title browsing, saved sort/filter preferences and poster grid/list layouts, search and playback progress.
-- Pre-play audio and subtitle selection, including online subtitle search, from the local details More menu.
-- Movie and TV episode version selection on local details (resolution, HDR, codecs and bitrate where available), with independent Plex edition labels, persistent local version preferences and exact-file playback.
-- Multipart movie and episode playback with a unified timeline, automatic file transitions, cross-file seek and resume when all file durations are known.
-- Library Collections and profile-specific Plex video Playlists, with ordered movie/episode playlist playback, Play all, queue navigation and the same configurable Up Next countdown. Both can be hidden independently in Interface settings.
-- Cinematic home screen with Plex Discover recommendations and paginated genre browsing and deduplicated Recently Added shelves, a navigation drawer, movie and episode details with cast, extras and related titles, and remote-friendly playback controls.
-- TV show overview with a Seasons shelf and a dedicated episode browser with top season tabs, focus-driven episode previews, direct OK/Enter playback, watched checkmarks and season-wide watched actions on the overview only and episode watched actions in the browser. Continue Watching opens the same episode browser directly, reserving its season bar and episode row from the first frame. There is no whole-series watched action. Previous/Next controls, a selectable episode play queue and Up Next with configurable autoplay countdown during standalone episode playback.
-- Plex-powered Skip Intro and Skip Credits with independent Off, Manual and Automatic modes, compact translucent five-second skip/cancel prompts, and an optional season-premiere intro exception. Explicit mark-as-watched actions require confirmation; media and track names prefer Plex display metadata.
-- Native hardware video playback on compatible LG firmware; desktop playback via libmpv with hardware decoding enabled by default. Both graphical builds require their real playback backend.
-- Direct Play and HLS playback, with server-reported playback decisions where available.
-- Plex tuner Live TV, guide filters, reorderable favorites and time-shifting when the connected server reports a configured DVR; DVR recording options, rule editing, priorities, conflict actions, history and calendar agenda are available for server-reported data.
-- Open Watch Party rooms with compatible clients, including Android Plezy.
-- Configurable audio downmix, stereo PCM fallback for unsupported native audio formats and audio boost, subject to platform capabilities.
+- Plex Home and managed profiles, independent Emby sessions and unified profile management.
+- Continue Watching, Recently Added, Plex Discover and Watchlist, search and personal star ratings.
+- Poster and list views, A–Z navigation, saved sort/filter preferences, advanced Plex library filters, collections and video playlists.
+- Detailed movie and show pages with cast, extras, related titles, edition labels and media-version selection where supported.
+- Dedicated season/episode browser, watched indicators, next/previous episode, play queues and configurable Up Next.
 
-Common text subtitles render locally; desktop libmpv also renders embedded bitmap subtitles such as PGS. On webOS, bitmap subtitles use Plex server rendering, subject to the server transcoding setting. Advanced audio output and hardware stability still need validation. Firmware support and playback capabilities vary. Picture size, desktop audio delay/night mode, optional forced subtitles and firmware-gated HDR/Dolby requests are available since 1.0.8. See [supported features and limitations](docs/features.md).
+### Enjoy your media
 
-The 1.0.6 development build supports signing in to Plex, Emby or both, with unified profile management, optional profile matching, Emby-only profiles and Emby LAN discovery. Home, search, Movies and TV Shows combine connected libraries, using Plex metadata for matching titles. Emby-only profiles use the same browsing UI. Emby supports movie and episode Direct Play, HLS transcoding, track selection, progress reporting, episode queues, autoplay, chapters and seek previews. Watch Together supports Emby-only and mixed Plex/Emby rooms using the existing Open Watch Party relay.
+- Direct Play, supported HLS streaming and server transcoding, with clear source and playback information.
+- Native H.264, HEVC, VP9 and AV1 playback on compatible LG hardware; HDR10/HLG, supported Dolby Vision profiles and E-AC3 Dolby Atmos where firmware permits.
+- Audio and subtitle track selection, forced-subtitle preference, online Plex subtitle search, local text subtitle styling and subtitle timing.
+- Audio downmix, PCM fallback and boost; Fit, Fill and Stretch picture controls; desktop audio delay and night mode.
+- Network speed tests to your Plex/Emby server, slow-connection suggestions, quality presets up to 4K 80 Mbps and larger VOD read-ahead buffers. Pause-to-buffer and bounded network retry behavior depend on the playback path.
+- Seek previews, chapters, resume, multipart playback (where supported), Plex intro/credits skipping, cinema trailers and sleep timer.
 
-## Getting started
+### Watch live and together
 
-### Install a published release
+- Plex Live TV: programme guide, Now/Next, last-channel switching, numeric tuning, saved channel groups, reminders and DVR source selection where available.
+- Schedule and manage recordings, browse recording history and the calendar, and watch from the start or seek within the available server capture buffer.
+- Open Watch Party rooms with Plex, Emby and compatible mixed-provider clients. Compatible original files are required.
+- Optional [Webzy Launcher](docs/webzy-launcher.md) on rooted LG TVs: a transparent Home overlay and separately enabled system-wide Live TV replacement.
 
-Open [GitHub Releases](https://github.com/ComicoX/webzy/releases) and select a stable release with the assets for your platform. A source ZIP alone is not installable by the updater.
+Availability depends on the platform, media, server and firmware. Plex and Emby do not yet have identical feature sets. See [supported features and limitations](docs/features.md) for precise format, server and platform details.
 
-- **Linux x86-64:** download `webzy-linux-x86_64` and `webzy-VERSION-SHA256SUMS.txt`, verify the checksum, and follow the [binary installation instructions](docs/building.md#installing-a-published-linux-binary). The release build uses Ubuntu 24.04 system libraries; it is not a standalone AppImage.
-- **Windows x86-64:** download `webzy-VERSION-windows-x86_64.zip`, verify its SHA-256 using the release checksum list, and extract every file into a dedicated writable folder. Run `webzy.exe` from that folder; keep the adjacent DLLs, updater and certificate bundle.
-- **LG webOS:** download `webzy-VERSION-webos-arm.ipk`, verify the checksum and install it using your compatible TV’s trusted IPK installer. Installation and self-update require appropriate developer installer permissions. See [building and deployment](docs/building.md#lg-webos-25-armv7).
+## Installation
 
-The current build version is shown at the bottom of Settings. Local builds include a Git commit and dirty-state suffix (or `-local` for a source archive); the matching official release can replace them.
+Download the appropriate binary from [GitHub Releases](https://github.com/ComicoX/webzy/releases). Verify its SHA-256 using the release checksum list. Source archives are for development, not installation.
 
-In Settings → App information, **Check for updates at startup** defaults to On. Check for updates can check manually even when it is Off. Installation always requires confirmation. Confirmed updates automatically install and attempt to relaunch; failures are reported in the update screen. See [release and update behavior](docs/releases.md#update-behavior).
+| Platform | Release asset | Installation |
+| --- | --- | --- |
+| LG webOS (ARMv7) | `webzy-VERSION-webos-arm.ipk` | Install with a compatible trusted IPK installer; see below. |
+| Linux x86-64 | `webzy-linux-x86_64` | Make executable and run on a compatible system. [Runtime dependencies](docs/building.md#installing-a-published-linux-binary). |
+| Windows 10/11 x86-64 | `webzy-VERSION-windows-x86_64.zip` | Extract all files into a dedicated writable folder, then run `webzy.exe`. Keep the bundled DLLs, updater and CA bundle. |
 
-### Build from source — Windows (experimental)
+### LG webOS
 
-Install MSYS2, open its UCRT64 shell, fully update it with `pacman -Syu`, then run:
+Webzy uses one ARMv7 package for compatible TVs with 32-bit userspace. Playback has been confirmed on LG C2/webOS 25 and C3/webOS 26; other hardware/firmware combinations may differ.
+
+**Rooted TVs (established installation path):** install the IPK with a trusted compatible installer. Root is required for our SSH deployment tools and the optional system-wide Webzy Launcher, not explicitly by the standalone player's source code.
+
+**Unrooted TVs:** the same IPK is a candidate for installation with [LG Developer Mode](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app) and [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop). No root-only launcher is needed to try the standalone app. See [Developer Mode installation and compatibility](docs/webos-installation.md) for instructions, known permission boundaries and how to report compatibility. Keep Developer Mode renewed; LG may remove sideloaded apps when it expires. Do not install LG Developer Mode over an existing rooted/Homebrew setup.
+
+Webzy is not distributed through the LG Content Store.
+
+### Updates
+
+Webzy can check GitHub Releases automatically at startup or manually in Settings → App information. Installation requires confirmation. Eligible installations download, verify and install the matching release, then attempt to relaunch. TV installer permissions may require a manual IPK update. See [release and update behavior](docs/releases.md#update-behavior).
+
+## Build from source
+
+See [building and deployment](docs/building.md) for complete prerequisites and diagnostics.
+
+<details>
+<summary><strong>Linux (Ubuntu / Pop!_OS)</strong></summary>
+
+```sh
+sudo apt install build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev \
+  libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk fontconfig
+./scripts/dev-desktop.sh
+```
+
+The published Linux binary uses Ubuntu 24.04 system libraries; it is not an AppImage. Settings → Interface → Desktop display switches windowed/fullscreen mode. Optionally install a desktop launcher with `./scripts/install-desktop-launcher.sh`.
+
+</details>
+<details>
+<summary><strong>Windows (MSYS2 UCRT64)</strong></summary>
+
+Install MSYS2, open the UCRT64 shell and fully update it with `pacman -Syu`. Then run:
 
 ```sh
 ./scripts/dev-windows.sh deps
 ./scripts/dev-windows.sh
 ```
 
-A PowerShell wrapper (`scripts/dev-windows.ps1`) is also provided. On Linux, use the separate `scripts/build-windows-cross.sh` with an installed UCRT64 cross SDK. See [Windows builds and Wine](docs/building.md#windows-source-build-experimental) for setup and local executable paths. Windows portable builds now include the native update helper and shared in-app update checks. The tagged release workflow now builds Windows alongside Linux and webOS, including the portable ZIP and updater manifest. Complete native update acceptance and dependency redistribution review before tagging.
+A PowerShell wrapper and Linux cross-build script are available; see the [Windows build guide](docs/building.md#windows-source-build-experimental).
 
-### Build from source — Linux (Ubuntu / Pop!_OS)
+</details>
+<details>
+<summary><strong>LG webOS (ARMv7 IPK)</strong></summary>
 
-```sh
-sudo apt install build-essential cmake pkg-config libsdl2-dev libsdl2-ttf-dev \
-  libsdl2-image-dev libcurl4-openssl-dev libmpv-dev libssl-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk fontconfig
-./scripts/dev-desktop.sh       # same as all: build, test, launch
-```
-
-Open Settings → Interface → Desktop display to switch between windowed and fullscreen mode. The preference is saved. Optionally install a desktop launcher with `./scripts/install-desktop-launcher.sh` after building.
-
-### Build from source — LG webOS
-
-For the rooted-TV development workflow, install the cross-toolchain with `./scripts/setup-ndk.sh`, then:
+Build an IPK on Linux without connecting to a TV:
 
 ```sh
-TV=192.0.2.10 ./scripts/deploy-tv.sh  # same as all: build, install, test
+./scripts/setup-ndk.sh
+./scripts/deploy-tv.sh package
 ```
 
-Replace the example address with your TV's LAN address. This builds and installs the native player, then runs standby-safe headless tests. It does not launch the app. Use `./scripts/deploy-tv.sh run` to launch explicitly. See [building and deployment](docs/building.md) for prerequisites, offline packaging, diagnostics and known limitations. No LG Content Store distribution is provided.
+For an already rooted development TV with trusted SSH:
+
+```sh
+TV=192.0.2.10 ./scripts/deploy-tv.sh
+```
+
+Replace the example address with the TV's LAN IP. This builds, installs and runs headless device checks; use `./scripts/deploy-tv.sh run` to launch explicitly. The scripts do not root your TV. For a stock Developer Mode TV, package offline and use Dev Manager rather than the root SSH deployment script.
+
+</details>
 
 ## Documentation
 
-- [Building and deployment](docs/building.md)
-- [Controls](docs/controls.md)
-- [Watch Together](docs/watch-together.md)
-- [Features and limitations](docs/features.md)
-- [Architecture](docs/architecture.md)
-- [Testing](docs/testing.md)
-- [Release process](docs/releases.md)
-- [Dependency licensing](docs/dependency-licensing.md)
-- [Optional Webzy Launcher](docs/webzy-launcher.md)
-- [Changelog](CHANGELOG.md)
-- [Security policy](SECURITY.md)
-
-## Playback and catalog notes
-
-### Desktop playback
-
-Hardware decoding is enabled by default through libmpv's `auto-copy` mode, which falls back to software decoding when unavailable. Change it in Settings → Playback → Hardware decoding. The playback information panel reports the decoder actually in use. This is not a zero-copy GPU renderer.
-
-### Local Plex connectivity
-
-Webzy prefers local Plex connections and can start without internet after online authorization. Settings → Account provides the connection status, a manual server address, local-only mode and reconnect. See [Plex connections](docs/features.md#plex-connections) for requirements and offline limits.
-
-### Account catalog
-
-Discover and Watchlist use the active Plex profile's cloud token, independently of the selected Plex Media Server. Search combines titles in the connected library with the Plex cloud catalog. Cloud titles are matched automatically by Plex and external identifiers, with local metadata verification; matches open local playback details. Focused catalog entries load additional metadata, and the Watchlist button reflects the available account state. Discover does not stream external providers. On desktop, type or paste in Search. Settings → Interface → On-screen keyboard hides the virtual keyboard.
-
-VOD settings include Direct Play, Direct Stream, subtitle size and audio boost. Desktop applies subtitle scale and audio gain locally for Direct Play; transcoded VOD sends these settings to the Plex server. On webOS, audio boost uses stereo PCM with a soft limiter when downmix is allowed; 100% corresponds to 200% gain for original and transcoded PCM playback; eligible E-AC3 Atmos original files may instead use native compressed audio if firmware reports support. Turning off downmix disables native boost and refuses multichannel PCM fallback. Desktop downmix Off prefers the original layout, but the audio device or libmpv can still negotiate fewer channels. Native Direct Play composites supported subtitle formats locally; Plex transcoded VOD can request server-burned subtitles. Watch Together requires Direct Play and ignores the server-transcoding preference.
-
-Home recommendation shelves can be hidden using their `...` menu (Yellow on the remote); restore all shelves from the same menu.
+| Getting started | Development |
+| --- | --- |
+| [Installation and root requirements](docs/webos-installation.md) | [Architecture](docs/architecture.md) |
+| [Supported features](docs/features.md) | [Building and deployment](docs/building.md) |
+| [Remote and keyboard controls](docs/controls.md) | [Testing](docs/testing.md) |
+| [Watch Together](docs/watch-together.md) | [Release process](docs/releases.md) |
+| [Optional Webzy Launcher](docs/webzy-launcher.md) | [Dependency licensing](docs/dependency-licensing.md) |
+| [Changelog](CHANGELOG.md) | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) |
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Please keep Plex credentials, personal media identifiers, private relay URLs and device addresses out of public issues and patches.
+Feedback, bug reports and contributions are welcome. When reporting playback issues, include the Webzy version, platform, TV model/firmware if applicable, media codecs and playback mode. Do not publish tokens, account credentials, private server addresses or private Watch Together relay details. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Webzy is GPL-3.0-or-later; see [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md). Plex, LG and other marks belong to their respective owners.
+Webzy is licensed under [GPL-3.0-or-later](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the open-source components and attribution that make Webzy possible.
 
-Subtitle appearance is configurable in Settings → Subtitles and from the player subtitle menu, with a live preview and persistent local text styling. Original ASS/SSA styling is preserved by default. Bitmap and burned-in subtitles cannot be restyled locally.
+Webzy is an independent project. It is not affiliated with or endorsed by Plex, Emby, LG or Microsoft. It connects to your own or authorized media servers; it does not supply movies, TV channels or subscriptions.
