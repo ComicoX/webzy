@@ -154,11 +154,15 @@ void LivePlayerScreen::update(int dt_ms) {
     if(!sleep_timer_allowed(ctx_)||!error_.empty()||(started_&&ctx_.player.state()==webzy::PlaybackState::Error))ctx_.sleep_timer.reset();
     if(ctx_.sleep_timer.due(ctx_.sleep_now())){expire_sleep_timer();return;}
     if (switching_ || !error_.empty()) return;
+    if(channel_notice_ms_>0)channel_notice_ms_=std::max(0,channel_notice_ms_-dt_ms);
+    
     if(started_){ctx_.player.update(dt_ms);if(ctx_.player.progress_valid())last_live_pos_=ctx_.player.position_ms();}
     if(started_&&(ctx_.player.state()==webzy::PlaybackState::Error||ctx_.player.state()==webzy::PlaybackState::Ended)){
         if(!tuner_gate_->pending)heartbeat("playing",true);
         return;
     }
+    if(channel_digits_ms_>0&&!terminal_pending_){channel_digits_ms_-=dt_ms;if(channel_digits_ms_<=0)submit_channel_number();if(switching_)return;}
+    if(started_&&ctx_.player.progress_valid()&&!prog_.airing_at(watching_epoch()))if(const auto* p=scheduled_program(chan_,watching_epoch()))prog_=*p;
     network_advisor_.update(dt_ms,started_&&ctx_.player.first_frame_shown()&&!guide_&&ctx_.settings.allow_server_transcoding&&ctx_.player.supports_hls(),
         ctx_.player.buffering(),ctx_.player.state()==webzy::PlaybackState::Paused||ctx_.player.seek_pending()||committed_seek_.has_value()||preview_.target().has_value(),quality_,0,ctx_.connection_measurements.recent(ctx_.server));
 #ifdef WEBZY_TV_LAUNCHER
@@ -228,7 +232,7 @@ void LivePlayerScreen::on_key_down(Key k, bool repeat) {
     if(server_stopped_){if(!repeat)on_key(k);return;}
     if(subtitle_appearance_.is_open()){if(!repeat||Screen::accepts_repeat(k))on_key(k);return;}
     if(guide_){if(!repeat||guide_->accepts_repeat(k))on_key(k);return;}
-    if(!menu_.is_open()&&ui::SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)) {
+    if(channel_digits_.empty()&&!menu_.is_open()&&ui::SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)) {
         if(!started_||finished_||!error_.empty()||(!tune_.buffer&&!ctx_.player.supports_hls_seek()))return;
         const auto lower=tune_.buffer?tune_.buffer->seekable_start_epoch()*1000:static_cast<int64_t>(stream_start_epoch_*1000);
         if(repeat&&!preview_.target())return;
@@ -240,7 +244,39 @@ void LivePlayerScreen::on_key_down(Key k, bool repeat) {
     Screen::on_key_down(k,repeat);
 }
 void LivePlayerScreen::on_key_up(Key k) { if(sleep_stop_.active())return;if(auto target=preview_.release(k)) { if(started_)seek_relative(*target-watching_epoch()*1000); } }
+const plex::Program* LivePlayerScreen::scheduled_program(const plex::Channel& channel,int64_t time,bool next) const {
+    const plex::Program* found=nullptr;
+    for(const auto& p:schedule_){
+        if(p.channel_id.empty()||(p.channel_id!=channel.key&&p.channel_id!=channel.identifier))continue;
+        if(next){if(p.begins_at>=time&&(!found||p.begins_at<found->begins_at))found=&p;}
+        else if(p.airing_at(time)&&(!found||p.begins_at>found->begins_at))found=&p;
+    }
+    return found;
+}
+void LivePlayerScreen::refresh_channel_programs(){
+    const auto now=ctx_.now_epoch();
+    for(auto& c:channels_)if(!c.second.airing_at(now))if(const auto* p=scheduled_program(c.first,now))c.second=*p;
+}
+void LivePlayerScreen::channel_notice(std::string text){channel_notice_=std::move(text);channel_notice_ms_=4000;}
+void LivePlayerScreen::submit_channel_number(){
+    auto number=std::exchange(channel_digits_,std::string{});channel_digits_ms_=0;
+    if(number.empty())return;
+    refresh_channel_programs();
+    auto match=channels_.end();
+    for(auto it=channels_.begin();it!=channels_.end();++it)if(it->first.number==number){
+        if(match!=channels_.end()){channel_notice("More than one channel uses "+number);return;}match=it;
+    }
+    if(match==channels_.end()){channel_notice("Channel "+number+" not found");return;}
+    if(match->first.key!=chan_.key)switch_to(*match);
+}
+void LivePlayerScreen::last_channel(){
+    if(!previous_channel_){channel_notice("No previous channel");return;}
+    refresh_channel_programs();
+    auto it=std::find_if(channels_.begin(),channels_.end(),[this](const auto& c){return c.first.key==previous_channel_->first.key;});
+    if(it!=channels_.end())switch_to(*it);else channel_notice("Previous channel is no longer available");
+}
 void LivePlayerScreen::switch_channel(int direction){
+    refresh_channel_programs();
     if(sleep_stop_.active()||switching_||!started_||dvr_.empty()||channels_.size()<2)return;
     auto it=std::find_if(channels_.begin(),channels_.end(),[this](const auto& c){return c.first.key==chan_.key;});
     if(it==channels_.end())return;
@@ -248,8 +284,9 @@ void LivePlayerScreen::switch_channel(int direction){
     switch_to(channels_[next]);
 }
 void LivePlayerScreen::switch_to(std::pair<plex::Channel,plex::Program> target){
-    if(sleep_stop_.active()||switching_||!started_||!error_.empty()||dvr_.empty()||target.first.key==chan_.key)return;
+    if(sleep_stop_.active()||server_stopped_||terminal_pending_||switching_||!started_||!error_.empty()||dvr_.empty()||target.first.key==chan_.key)return;
     auto srv=ctx_.server;auto dvr=dvr_;auto old=tune_;auto pos=ctx_.player.progress_valid()?ctx_.player.position_ms():last_live_pos_;
+    channel_digits_.clear();channel_digits_ms_=0;channel_notice_ms_=0;controls_.info=false;
     switching_title_=target.first.title;switching_=true;started_=false;tuner_released_=true;preview_.cancel();committed_seek_.reset();ctx_.player.stop();
     auto token=life_.token();auto* exec=&ctx_.exec;auto gate=tuner_gate_;auto ticket=ctx_.sleep_timer.track_cleanup();server_decision_={};
     exec->submit([this,exec,token,srv,dvr,old,pos,target,gate,ticket]{
@@ -258,7 +295,7 @@ void LivePlayerScreen::switch_to(std::pair<plex::Channel,plex::Program> target){
         exec->post_main([this,exec,token,srv,target,ticket,result=std::move(result)]() mutable {
             if(!*token||finished_||server_stopped_||sleep_stop_.active()){if(result){auto t=*result;exec->submit([srv,t,ticket]{srv->live_timeline(t,"stopped",0,0);});}return;}
             switching_=false;remembered_channel_=false;if(!result){error_="Could not switch channel: "+result.error;return;}
-            tune_=std::move(*result);chan_=target.first;prog_=target.second;tuner_released_=false;tuner_gate_=std::make_shared<TunerGate>();overlay_ms_=5000;
+            previous_channel_=std::make_pair(chan_,prog_);tune_=std::move(*result);chan_=target.first;prog_=target.second;tuner_released_=false;tuner_gate_=std::make_shared<TunerGate>();overlay_ms_=5000;
             if(ctx_.sleep_timer.due(ctx_.sleep_now()))expire_sleep_timer();else request_stream(std::nullopt);
         });
     });
@@ -267,6 +304,7 @@ void LivePlayerScreen::open_guide(bool record){
     if(!started_||finished_||switching_||!error_.empty()||guide_)return;
     preview_.cancel();menu_.close();controls_.info=false;
     guide_=std::make_unique<LiveTvScreen>(ctx_);
+    guide_->use_dvr(dvr_);channel_digits_.clear();channel_digits_ms_=0;
     guide_->set_preview(chan_.key,chan_.number+"  "+chan_.title,[this](const plex::Channel& c,const plex::Program& p){guide_selection_=std::make_pair(c,p);});
     const auto v=LiveTvScreen::preview_rect;
     guide_plane_attempted_=ctx_.player.hardware_video_plane();
@@ -276,7 +314,7 @@ void LivePlayerScreen::open_guide(bool record){
 }
 void LivePlayerScreen::close_guide(){
     if(!guide_)return;
-    auto roster=guide_->current_channels();if(!roster.empty())channels_=std::move(roster);
+    auto roster=guide_->current_channels();if(!roster.empty()){channels_=std::move(roster);schedule_=guide_->channel_schedule();}
     guide_.reset();
     if(guide_plane_&&!ctx_.player.set_video_viewport(0,0,kScreenW,kScreenH)){
         error_="Could not restore full-screen playback. Press Back to return.";
@@ -293,13 +331,24 @@ void LivePlayerScreen::on_key(Key k) {
     if(server_stopped_){if(k==Key::Ok||k==Key::Back)finish();return;}
     if(terminal_pending_||(started_&&(ctx_.player.state()==webzy::PlaybackState::Ended||ctx_.player.state()==webzy::PlaybackState::Error)))return;
     if(subtitle_appearance_.is_open()){if(subtitle_appearance_.key(k,ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}overlay_ms_=5000;return;}
-    if(k==Key::ChannelUp||k==Key::ChannelDown){if(!menu_.is_open()&&(!guide_||!guide_->has_sheet()))launcher_channel(k==Key::ChannelUp?1:-1);return;}
+    if(k==Key::LastChannel&&!guide_&&!menu_.is_open()&&started_&&!switching_&&error_.empty()){channel_digits_.clear();channel_digits_ms_=0;last_channel();return;}
+    if(k==Key::ChannelUp||k==Key::ChannelDown){channel_digits_.clear();channel_digits_ms_=0;if(!menu_.is_open()&&(!guide_||!guide_->has_sheet()))launcher_channel(k==Key::ChannelUp?1:-1);return;}
     if(guide_){if((k==Key::Back||k==Key::Guide)&&!guide_->has_sheet()){close_guide();return;}guide_->on_key(k);apply_guide_selection();return;}
     if(k==Key::Guide){open_guide();return;}
     if (menu_.is_open()) {
         int col = 0, value = 0;
         if (menu_.on_key(k, &col, &value)) menu_select(col, value);
         return;
+    }
+    if(started_&&!switching_&&error_.empty()){
+        const int digit=digit_value(k);
+        if(digit>=0){if(channel_digits_.size()>=8)channel_digits_.clear();channel_digits_+=static_cast<char>('0'+digit);channel_digits_ms_=1800;return;}
+        if(!channel_digits_.empty()){
+            if(k==Key::Ok){submit_channel_number();return;}
+            if(k==Key::Back){channel_digits_.clear();channel_digits_ms_=0;return;}
+            if(k==Key::Forward&&channel_digits_.find('.')==std::string::npos){channel_digits_+='.';channel_digits_ms_=1800;return;}
+            channel_digits_.clear();channel_digits_ms_=0;
+        }
     }
     if (k == Key::Back) {
         if(!error_.empty()){finish();return;}
@@ -342,6 +391,7 @@ void LivePlayerScreen::activate_control() {
         case PlayerControls::Quality: open_menu(0);break;
         case PlayerControls::Guide: open_guide();break;
         case PlayerControls::Record: open_guide(true);break;
+        case PlayerControls::LastChannel: last_channel();break;
         case PlayerControls::Timer: if(sleep_timer_allowed(ctx_)){sleep_menu_=true;controls_.info=false;open_sleep_timer(menu_,ctx_,false);}break;
         case PlayerControls::Info: controls_.info=!controls_.info;diagnostic_ms_=0;break;
         default:break;
@@ -417,7 +467,9 @@ void LivePlayerScreen::draw(IRenderer& r) {
         r.draw_text(chan_.number + "  " + chan_.title, kMargin, kScreenH - 360, 30, theme::kAccent);
         r.draw_text(prog_.display_title(), kMargin, kScreenH - 310, 50, theme::kText, Align::Left, 1300);
         const std::string sub = prog_.display_subtitle();
-        if (!sub.empty()) r.draw_text(sub, kMargin, kScreenH - 250, 30, theme::kTextDim, Align::Left, 1300);
+        if (!sub.empty()) r.draw_text(sub, kMargin, kScreenH - 250, 28, theme::kTextDim, Align::Left, 1250);
+        if(prog_.ends_at>0)if(const auto* next=scheduled_program(chan_,prog_.ends_at,true))
+            r.draw_text("Next · "+util::format_hhmm(next->begins_at)+"  "+next->display_title(),kMargin,kScreenH-211,25,theme::kTextDim,Align::Left,1250);
 
         const int64_t now = ctx_.now_epoch(), watching = preview_.target().value_or(committed_seek_.value_or(watching_epoch()*1000))/1000, lag = std::max<int64_t>(0, now - watching);
         const bool live = lag < 15;
@@ -451,6 +503,10 @@ void LivePlayerScreen::draw(IRenderer& r) {
         draw_playback_info(r,lines);
     }
     if(!menu_.is_open()&&!controls_.info)draw_network_advice(r,network_advisor_);
+    if(!channel_digits_.empty()||channel_notice_ms_>0){
+        r.fill_round_rect({kScreenW-kMargin-500,68,500,104},16,Color{13,15,19,235});
+        r.draw_text(channel_digits_.empty()?channel_notice_:"Channel "+channel_digits_,kScreenW-kMargin-250,101,32,theme::kText,Align::Center,460);
+    }
     menu_.draw(r, [this](Rect rc, int id) { add_hit(rc, id); });
 }
 

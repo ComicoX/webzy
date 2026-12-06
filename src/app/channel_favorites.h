@@ -7,9 +7,9 @@ namespace app {
 // Local favorites scoped by stable server and Plex Home profile IDs. No credentials stored.
 class ChannelFavorites {
 public:
-    void load(Storage& storage, const std::string& server, const std::string& profile) {
-        auto key=util::Json::array(); key.push(util::Json::string(server)); key.push(util::Json::string(profile)); scope_=key.dump();
-        enabled_=!server.empty(); ids_.clear();
+    void load(Storage& storage, const std::string& server, const std::string& profile,const std::string& dvr={},int group=0) {
+        auto key=util::Json::array(); key.push(util::Json::string(server)); key.push(util::Json::string(profile)); if(group>0){key.push(util::Json::string(dvr));key.push(util::Json::integer(group));} scope_=key.dump();
+        enabled_=!server.empty()&&(group==0||!dvr.empty()); ids_.clear();
         if(!enabled_)return;
         if(auto data=storage.read("channel-favorites.json")) if(auto root=util::parse_json(*data)) {
             const auto& values=root->get(scope_); if(values.is_array()) for(const auto& v:values.items()) if(v.is_string()&&!v.as_string().empty()) if(!contains(v.as_string())) ids_.push_back(v.as_string());

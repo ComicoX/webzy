@@ -26,6 +26,9 @@ void run_livetv_tests() {
     auto dvrs = srv.dvrs();
     CHECK(dvrs && dvrs->size() == 1 && (*dvrs)[0].key == "1" && (*dvrs)[0].has_mappings, "DVR parsed");
     CHECK(dvrs && (*dvrs)[0].enabled_channels.size() == 2, "only enabled channel mappings are kept");
+    auto multi=util::parse_json(R"({"MediaContainer":{"Dvr":[{"key":"1","ChannelMapping":[{"channelKey":"10"}]},{"key":"2","ChannelMapping":[{"channelKey":"2.1"}]},{"key":"3"}],"ChannelMapping":[{"channelKey":"99"}]}})");
+    auto lineups=plex::parse_dvrs(*multi);
+    CHECK(lineups.size()==3&&lineups[0].enabled_channels==std::vector<std::string>{"10"}&&lineups[1].enabled_channels==std::vector<std::string>{"2.1"}&&!lineups[2].has_mappings,"multiple DVRs retain only their own channel mappings");
     http.on("GET", "/livetv/dvrs", 200, R"({"MediaContainer":{"size":0}})");
     CHECK(srv.dvrs() && srv.dvrs()->empty(), "no DVR configured is an empty list, not an error");
 

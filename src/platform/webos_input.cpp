@@ -52,6 +52,12 @@ RemoteKey decode_remote_key(const void* bytes,size_t size,KeyLayout layout) {
         case sc(60): out.key=Key::Yellow; break;
         case sc(61): out.key=Key::Blue; break;
         case 'g': out.key=Key::Guide; break;
+        case 'l': out.key=Key::LastChannel; break;
+        case '0': case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+            out.key=static_cast<Key>(static_cast<int>(Key::Digit0)+static_cast<int>(out.sym-'0')); break;
+        case sc(98): out.key=Key::Digit0; break;
+        case sc(89): case sc(90): case sc(91): case sc(92): case sc(93): case sc(94): case sc(95): case sc(96): case sc(97):
+            out.key=static_cast<Key>(static_cast<int>(Key::Digit1)+static_cast<int>(out.sym-sc(89))); break;
         default: break;
     }
     if(out.released) out.exit=false;

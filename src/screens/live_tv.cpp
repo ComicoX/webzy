@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <unordered_map>
 
 #include "screens/screens.h"
 #ifdef WEBZY_TV_LAUNCHER
@@ -23,6 +24,7 @@ struct LiveLoad {
     bool ok = false;
     std::string error, dvr_key;
     std::vector<plex::EpgProvider> providers;
+    std::vector<plex::Dvr> dvrs;
     std::vector<plex::Channel> channels;
     std::vector<plex::Program> programs;
 };
@@ -37,14 +39,20 @@ void LiveTvScreen::load() {
     favorites_.load(ctx_.storage, ctx_.auth.server_id, ctx_.auth.profile_uuid);
     auto srv = ctx_.server;
     const int64_t now = ctx_.now_epoch();
+    const auto requested=dvr_key_;const auto generation=++guide_generation_;
     ctx_.exec.async<LiveLoad>(
-        [srv, now] {
+        [srv, now, requested] {
             LiveLoad r;
             auto dvrs = srv->dvrs();
             if (!dvrs) { r.error = dvrs.error; return r; }
             if (dvrs->empty()) { r.error = "No DVR is set up on this Plex server"; return r; }
-            const plex::Dvr dvr = dvrs->front();
+            r.dvrs=*dvrs;
+            auto selected=std::find_if(dvrs->begin(),dvrs->end(),[&](const auto& d){return d.key==requested;});
+            if(requested.empty())selected=dvrs->size()==1?dvrs->begin():std::find_if(dvrs->begin(),dvrs->end(),[](const auto& d){return d.has_mappings;});
+            if(selected==dvrs->end()){r.error=requested.empty()?"No DVR has a separate channel mapping":"The selected DVR is no longer available";return r;}
+            const plex::Dvr& dvr=*selected;
             r.dvr_key = dvr.key;
+            if(dvrs->size()>1&&!dvr.has_mappings){r.error="This DVR has no separate channel mapping";return r;}
             auto provs = srv->epg_providers();
             if (!provs) { r.error = provs.error; return r; }
             if (provs->empty()) { r.error = "The server has no live TV guide provider"; return r; }
@@ -62,18 +70,21 @@ void LiveTvScreen::load() {
             r.ok = true;
             return r;
         },
-        [this](LiveLoad r) {
-            loaded_ = true;
+        [this,generation](LiveLoad r) {
+            if(generation!=guide_generation_)return;
+            loaded_ = true;dvrs_=std::move(r.dvrs);
             if (!r.ok) { auto_live_=false;error_ = r.error; WLOG_W("live tv: %s", r.error.c_str()); return; }
             error_.clear();
-            dvr_key_ = r.dvr_key;
+            dvr_key_ = r.dvr_key;load_groups();
             providers_ = r.providers;
             wo_rows_.clear();
             rows_.clear();
+            std::unordered_map<std::string,std::vector<const plex::Program*>> by_channel;
+            for(const auto& p:r.programs)if(!p.channel_id.empty())by_channel[p.channel_id].push_back(&p);
             for (const auto& c : r.channels) {
                 Row row{c, {}};
-                for (const auto& p : r.programs)
-                    if (p.channel_id == c.identifier || p.channel_id == c.key) row.progs.push_back(p);
+                auto append=[&](const std::string& id){auto it=by_channel.find(id);if(it!=by_channel.end())for(const auto* p:it->second)row.progs.push_back(*p);};
+                append(c.key);if(c.identifier!=c.key)append(c.identifier);
                 if (row.progs.empty()) continue;
                 std::sort(row.progs.begin(), row.progs.end(), [](const plex::Program& a, const plex::Program& b) { return a.begins_at < b.begins_at; });
                 rows_.push_back(std::move(row));
@@ -120,10 +131,23 @@ const plex::Program* LiveTvScreen::current_program(const Row& r) const {
 }
 
 const char* LiveTvScreen::guide_filter_label(GuideFilter f) {
-    switch(f){case GuideFilter::All:return "All channels";case GuideFilter::Favorites:return "Favorites";case GuideFilter::HD:return "HD channels";case GuideFilter::Movies:return "Movies";case GuideFilter::Series:return "TV shows";case GuideFilter::Sports:return "Sports";case GuideFilter::News:return "News";case GuideFilter::Kids:return "Kids";case GuideFilter::Live:return "Live programs";case GuideFilter::Scheduled:return "Scheduled recordings";}return "All channels";
+    switch(f){case GuideFilter::All:return "All channels";case GuideFilter::Favorites:return "Favorites";case GuideFilter::HD:return "HD channels";case GuideFilter::Movies:return "Movies";case GuideFilter::Series:return "TV shows";case GuideFilter::Sports:return "Sports";case GuideFilter::News:return "News";case GuideFilter::Kids:return "Kids";case GuideFilter::Live:return "Live programs";case GuideFilter::Scheduled:return "Scheduled recordings";case GuideFilter::Group1:return "Group 1";case GuideFilter::Group2:return "Group 2";case GuideFilter::Group3:return "Group 3";case GuideFilter::Group4:return "Group 4";}return "All channels";
 }
 std::vector<std::string> LiveTvScreen::available_favorites() const {
     std::vector<std::string> ids;for(const auto& row:rows_)if(favorites_.contains(row.ch.key)&&std::find(ids.begin(),ids.end(),row.ch.key)==ids.end())ids.push_back(row.ch.key);return ids;
+}
+void LiveTvScreen::load_groups(){for(int i=0;i<4;++i)groups_[i].load(ctx_.storage,ctx_.auth.server_id,ctx_.auth.profile_uuid,dvr_key_,i+1);}
+bool LiveTvScreen::reminder_set() const {
+    return std::any_of(ctx_.live_reminders.begin(),ctx_.live_reminders.end(),[this](const auto& r){return ctx_.same_live_reminder(r,dvr_key_,sheet_chan_.key,sheet_prog_.begins_at);});
+}
+void LiveTvScreen::toggle_reminder(){
+    auto& reminders=ctx_.live_reminders;
+    auto it=std::find_if(reminders.begin(),reminders.end(),[this](const auto& r){return ctx_.same_live_reminder(r,dvr_key_,sheet_chan_.key,sheet_prog_.begins_at);});
+    if(it!=reminders.end()){reminders.erase(it);status_="Reminder removed";}
+    else if(sheet_prog_.begins_at<=ctx_.now_epoch()||sheet_prog_.ends_at<=sheet_prog_.begins_at||sheet_chan_.key.empty()||dvr_key_.empty())return;
+    else if(reminders.size()>=64)status_="Reminder list is full";
+    else {reminders.push_back({ctx_.auth.account_scope,ctx_.auth.server_id,ctx_.auth.profile_uuid,dvr_key_,sheet_chan_.key,sheet_prog_.display_title()+" · "+sheet_chan_.title,sheet_prog_.begins_at,sheet_prog_.ends_at});status_="Reminder set";}
+    sheet_=Sheet::None;status_ms_=5000;
 }
 void LiveTvScreen::rebuild_guide(){
     const int wo=whats_on_.index();
@@ -134,6 +158,8 @@ void LiveTvScreen::rebuild_guide(){
     for(const auto& row:rows_){
         if(guide_filter_==GuideFilter::Favorites&&!favorites_.contains(row.ch.key))continue;
         if(guide_filter_==GuideFilter::HD&&!row.ch.hd)continue;
+        const int group=int(guide_filter_)-int(GuideFilter::Group1);
+        if(group>=0&&group<4&&!groups_[group].contains(row.ch.key))continue;
         Row filtered{row.ch,{}};
         for(const auto& p:row.progs){
             const auto genre=[&](const std::string& tag){return std::any_of(p.genres.begin(),p.genres.end(),[&](const auto& g){std::string value=g;std::transform(value.begin(),value.end(),value.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});return value==tag;});};
@@ -158,7 +184,13 @@ void LiveTvScreen::rebuild_guide(){
     for(size_t i=0;i<wo_rows_.size();++i)if(rows_[wo_rows_[i]].ch.key==wo_selected){whats_on_.set_index(int(i));break;}
     wo_first_row_=std::clamp(wo_first_row_,std::max(0,whats_on_.row()-kWoRows+1),whats_on_.row());
 }
-void LiveTvScreen::open_guide_filters(){if(!loaded_||!error_.empty())return;sheet_=Sheet::GuideFilters;sheet_btn_=int(guide_filter_);tab_focus_=false;guide_filter_focus_=true;}
+void LiveTvScreen::open_guide_filters(){
+    if(!loaded_||(!error_.empty()&&(preview_select_||dvrs_.size()<2)))return;
+    if(!error_.empty()){sheet_=Sheet::DvrList;sheet_btn_=0;return;}
+    sheet_=Sheet::GuideFilters;tab_focus_=false;guide_filter_focus_=true;
+    auto btns=sheet_buttons();const int filter=int(guide_filter_);const int action=filter<=int(GuideFilter::Scheduled)?60+filter:80+filter-int(GuideFilter::Group1);
+    auto it=std::find_if(btns.begin(),btns.end(),[&](const auto& b){return b.second==action;});sheet_btn_=it==btns.end()?0:int(it-btns.begin());
+}
 
 const plex::Program* LiveTvScreen::guide_selection() const {
     if (g_row_ < 0 || g_row_ >= static_cast<int>(guide_rows_.size())) return nullptr;
@@ -217,9 +249,18 @@ std::vector<std::pair<std::string, int>> LiveTvScreen::sheet_buttons() const {
         if (sheet_prog_.subscription_id.empty()) b.push_back({"Record", 2});
         else b.push_back({"Remove recording", 3});
         if(favorites_.enabled() && !sheet_chan_.key.empty()) b.push_back({favorites_.contains(sheet_chan_.key)?"Unfavorite":"Favorite", 4});
+        if(groups_[0].enabled()&&!sheet_chan_.key.empty())b.push_back({"Channel groups",5});
+        if(sheet_prog_.begins_at>ctx_.now_epoch())b.push_back({reminder_set()?"Remove reminder":"Remind me",6});
     } else if(sheet_==Sheet::GuideFilters){
         for(int i=0;i<=int(GuideFilter::Scheduled);++i)b.push_back({std::string(i==int(guide_filter_)?"Selected: ":"")+guide_filter_label(static_cast<GuideFilter>(i)),60+i});
         if(favorites_.enabled())b.push_back({"Reorder favorites",70});
+        if(groups_[0].enabled())for(int i=0;i<4;++i)b.push_back({std::string(int(guide_filter_)==int(GuideFilter::Group1)+i?"Selected: ":"")+guide_filter_label(static_cast<GuideFilter>(int(GuideFilter::Group1)+i)),80+i});
+        if(!preview_select_&&dvrs_.size()>1)b.push_back({"DVR source",84});
+    } else if(sheet_==Sheet::GroupList){
+        for(int i=0;i<4;++i)b.push_back({std::string(groups_[i].contains(sheet_chan_.key)?"Remove from ":"Add to ")+guide_filter_label(static_cast<GuideFilter>(int(GuideFilter::Group1)+i)),90+i});
+        b.push_back({"Done",94});
+    } else if(sheet_==Sheet::DvrList){
+        for(const auto& d:dvrs_)b.push_back({std::string(d.key==dvr_key_?"Selected: ":"")+(d.lineup_title.empty()?d.lineup.empty()?"DVR "+d.key:d.lineup:d.lineup_title)+(d.has_mappings?"":" (unavailable)"),95});
     } else if(sheet_==Sheet::FavoriteList){
         for(const auto& id:available_favorites()){auto it=std::find_if(rows_.begin(),rows_.end(),[&](const Row& row){return row.ch.key==id;});b.push_back({it->ch.number+"  "+it->ch.title,71});}b.push_back({"Done",72});
     } else if(sheet_==Sheet::FavoriteMove){
@@ -262,12 +303,17 @@ std::vector<std::pair<plex::Channel,plex::Program>> LiveTvScreen::current_channe
     for(const auto& row:rows_)if(auto p=current_program(row))channels.emplace_back(row.ch,*p);
     return channels;
 }
+std::vector<plex::Program> LiveTvScreen::channel_schedule() const {
+    std::vector<plex::Program> schedule;
+    for(const auto& row:rows_)schedule.insert(schedule.end(),row.progs.begin(),row.progs.end());
+    return schedule;
+}
 void LiveTvScreen::open_player(std::optional<int> offset) {
     if (!tune_) return;
     plex::TuneResult t = *tune_;
     tune_.reset();  // the player owns the session from here on
     sheet_ = Sheet::None;
-    ctx_.nav.push(std::make_unique<LivePlayerScreen>(ctx_, std::move(t), sheet_prog_, sheet_chan_, offset,dvr_key_,current_channels(),service_mode_));
+    ctx_.nav.push(std::make_unique<LivePlayerScreen>(ctx_, std::move(t), sheet_prog_, sheet_chan_, offset,dvr_key_,current_channels(),service_mode_,channel_schedule()));
 }
 
 #ifdef WEBZY_TV_LAUNCHER
@@ -392,8 +438,10 @@ void LiveTvScreen::sheet_key(Key k) {
     }
     const auto btns = sheet_buttons();
     if (k == Key::Back) {
+        if(sheet_==Sheet::GroupList){sheet_=Sheet::Details;sheet_btn_=0;return;}
+        if(sheet_==Sheet::DvrList){if(error_.empty())open_guide_filters();else sheet_=Sheet::None;return;}
         if(sheet_==Sheet::FavoriteMove){sheet_=Sheet::FavoriteList;sheet_btn_=0;return;}
-        if(sheet_==Sheet::FavoriteList){sheet_=Sheet::GuideFilters;sheet_btn_=int(guide_filter_);return;}
+        if(sheet_==Sheet::FavoriteList){open_guide_filters();return;}
         if (sheet_ == Sheet::StartChoice) release_tune();
         if(sheet_==Sheet::Destination){sheet_=Sheet::Record;sheet_btn_=record_template_;return;}
         sheet_ = (sheet_ == Sheet::Record || sheet_ == Sheet::StartChoice) ? Sheet::Details : Sheet::None;
@@ -405,8 +453,9 @@ void LiveTvScreen::sheet_key(Key k) {
         if(sheet_btn_>=0&&sheet_btn_<int(draft_record_.options.size())&&(k==Key::Left||k==Key::Right||k==Key::Ok)){auto& p=draft_record_.options[sheet_btn_];auto it=std::find_if(p.choices.begin(),p.choices.end(),[&](const auto& c){return c.first==p.value;});int i=it==p.choices.end()?0:int(it-p.choices.begin());int n=int(p.choices.size());p.value=p.choices[(i+n+(k==Key::Left?-1:1))%n].first;return;}
         if(k==Key::Left||k==Key::Right)return;
     }
-    if((sheet_==Sheet::Destination||sheet_==Sheet::RuleActions||sheet_==Sheet::Conflict||sheet_==Sheet::GuideFilters||sheet_==Sheet::FavoriteList||sheet_==Sheet::FavoriteMove) && (k==Key::Up||k==Key::Down))k=k==Key::Up?Key::Left:Key::Right;
+    if((sheet_==Sheet::Destination||sheet_==Sheet::RuleActions||sheet_==Sheet::Conflict||sheet_==Sheet::GuideFilters||sheet_==Sheet::FavoriteList||sheet_==Sheet::FavoriteMove||sheet_==Sheet::GroupList||sheet_==Sheet::DvrList) && (k==Key::Up||k==Key::Down))k=k==Key::Up?Key::Left:Key::Right;
     if(btns.empty())return;
+    if(sheet_==Sheet::Details&&(k==Key::Up||k==Key::Down)){sheet_btn_=std::clamp(sheet_btn_+(k==Key::Up?-3:3),0,int(btns.size())-1);return;}
     if (k == Key::Left) sheet_btn_ = std::max(0, sheet_btn_ - 1);
     else if (k == Key::Right) sheet_btn_ = std::min(static_cast<int>(btns.size()) - 1, sheet_btn_ + 1);
     else if (k == Key::Ok && sheet_btn_ < static_cast<int>(btns.size())) {
@@ -419,6 +468,13 @@ void LiveTvScreen::sheet_key(Key k) {
                 status_=!ok?"Could not save favorite":favorites_.contains(sheet_chan_.key)?"Channel added to favorites":"Channel removed from favorites";
                 status_ms_=5000; if(ok)rebuild_guide();break;
             }
+            case 5: sheet_=Sheet::GroupList;sheet_btn_=0;break;
+            case 6: toggle_reminder();break;
+            case 80:case 81:case 82:case 83:guide_filter_=static_cast<GuideFilter>(int(GuideFilter::Group1)+btns[sheet_btn_].second-80);sheet_=Sheet::None;guide_filter_focus_=false;rebuild_guide();break;
+            case 84:sheet_=Sheet::DvrList;sheet_btn_=0;break;
+            case 90:case 91:case 92:case 93:{const int group=btns[sheet_btn_].second-90;if(groups_[group].toggle(ctx_.storage,sheet_chan_.key))rebuild_guide();else{status_="Could not save group";status_ms_=5000;}break;}
+            case 94:sheet_=Sheet::Details;sheet_btn_=0;break;
+            case 95:{if(sheet_btn_<0||sheet_btn_>=int(dvrs_.size()))break;const auto& d=dvrs_[sheet_btn_];if(d.key==dvr_key_&&error_.empty()){sheet_=Sheet::None;break;}if(!d.has_mappings){status_="This DVR has no separate channel mapping";status_ms_=5000;break;}dvr_key_=d.key;sheet_=Sheet::None;loaded_=false;rows_.clear();guide_rows_.clear();wo_rows_.clear();guide_filter_=GuideFilter::All;guide_filter_focus_=false;load();break;}
             case 10: open_player(start_.offset_seconds); break;
             case 11: open_player(std::nullopt); break;
             case 30: { auto f = confirm_yes_; sheet_ = Sheet::None; if (f) f(); break; }
@@ -438,7 +494,7 @@ void LiveTvScreen::sheet_key(Key k) {
             case 50:ask_cancel_grab(action_grab_);break;
             case 70:sheet_=Sheet::FavoriteList;sheet_btn_=0;break;
             case 71:{auto ids=available_favorites();if(sheet_btn_>=0&&sheet_btn_<int(ids.size())){favorite_edit_=ids[sheet_btn_];sheet_=Sheet::FavoriteMove;sheet_btn_=0;}break;}
-            case 72:if(sheet_==Sheet::FavoriteMove){sheet_=Sheet::FavoriteList;auto ids=available_favorites();sheet_btn_=int(std::find(ids.begin(),ids.end(),favorite_edit_)-ids.begin());}else{sheet_=Sheet::GuideFilters;sheet_btn_=int(guide_filter_);}break;
+            case 72:if(sheet_==Sheet::FavoriteMove){sheet_=Sheet::FavoriteList;auto ids=available_favorites();sheet_btn_=int(std::find(ids.begin(),ids.end(),favorite_edit_)-ids.begin());}else{open_guide_filters();}break;
             case 73:case 74:{
                 const int action=btns[sheet_btn_].second;auto ids=available_favorites();auto it=std::find(ids.begin(),ids.end(),favorite_edit_);int i=int(it-ids.begin()),j=i+(action==73?-1:1);
                 if(i<int(ids.size())&&j>=0&&j<int(ids.size())){if(favorites_.swap_order(ctx_.storage,ids[i],ids[j]))rebuild_guide();else{status_="Could not save favorite order";status_ms_=5000;}}
@@ -513,6 +569,7 @@ void LiveTvScreen::on_key(Key k) {
         return;
     }
     if(tab_==Tab::Guide&&k==Key::Green){open_guide_filters();return;}
+    if(tab_==Tab::Guide&&!error_.empty()&&dvrs_.size()>1&&k==Key::Ok&&!tab_focus_){sheet_=Sheet::DvrList;sheet_btn_=0;return;}
     if(tab_==Tab::Guide&&guide_filter_focus_){if(k==Key::Ok){open_guide_filters();return;}if(k==Key::Down){guide_filter_focus_=false;tab_focus_=false;return;}if(k==Key::Left||k==Key::Up){guide_filter_focus_=false;tab_focus_=!preview_select_;return;}}
     if (tab_focus_) {
         if(k==Key::Up&&tab_==Tab::Guide){guide_filter_focus_=true;tab_focus_=false;return;}
@@ -624,7 +681,10 @@ void LiveTvScreen::draw(IRenderer& r) {
         add_hit(rc, 9000 + i);
     }
     if (!loaded_) r.draw_text("Loading the guide...", kScreenW / 2, 500, 38, theme::kTextDim, Align::Center);
-    else if (!error_.empty() && tab_ != Tab::Recordings) r.draw_text(error_, kScreenW / 2, 480, 36, theme::kTextDim, Align::Center, 1500);
+    else if (!error_.empty() && tab_ != Tab::Recordings) {
+        r.draw_text(error_, kScreenW / 2, 480, 36, theme::kTextDim, Align::Center, 1500);
+        if(tab_==Tab::Guide&&dvrs_.size()>1){Rect rc{700,560,520,70};draw_button(r,rc,"DVR source",guide_filter_focus_);add_hit(rc,9101);}
+    }
     else if (tab_ == Tab::WhatsOn) draw_whats_on(r);
     else if (tab_ == Tab::Guide) draw_guide(r);
     else draw_recordings(r);
@@ -867,6 +927,11 @@ void LiveTvScreen::draw_sheet(IRenderer& r) {
         r.draw_text("Please wait...", kScreenW / 2, kSheetY + kSheetH / 2 - 24, 44, theme::kText, Align::Center);
         return;
     }
+    if(sheet_==Sheet::GroupList||sheet_==Sheet::DvrList){
+        r.draw_text(sheet_==Sheet::GroupList?"Channel groups":"DVR source",x,kSheetY+28,40,theme::kText);
+        r.draw_text(sheet_==Sheet::GroupList?sheet_chan_.number+"  "+sheet_chan_.title:"Choose a DVR lineup",x,kSheetY+84,26,theme::kTextDim,Align::Left,w);
+        auto btns=sheet_buttons();int first=std::max(0,sheet_btn_-4);for(int i=first;i<std::min(first+5,int(btns.size()));++i){Rect rc{x,kSheetY+140+(i-first)*74,w,64};draw_button(r,rc,btns[i].first,i==sheet_btn_);add_hit(rc,5000+i);}return;
+    }
     if(sheet_==Sheet::GuideFilters||sheet_==Sheet::FavoriteList||sheet_==Sheet::FavoriteMove){
         r.draw_text(sheet_==Sheet::GuideFilters?"Guide filters":sheet_==Sheet::FavoriteList?"Reorder favorites":"Move favorite",x,kSheetY+28,40,theme::kText);
         r.draw_text(sheet_==Sheet::GuideFilters?"Choose a filter · Green opens filters":sheet_==Sheet::FavoriteList?(available_favorites().empty()?"No favorites in this guide. Add channels from program options.":"Choose a channel to move"):channel_label(favorite_edit_,""),x,kSheetY+84,26,theme::kTextDim,Align::Left,w);
@@ -899,6 +964,10 @@ void LiveTvScreen::draw_sheet(IRenderer& r) {
         r.draw_text("Choose the Plex library to save this recording into",x,kSheetY+92,28,theme::kTextDim);
         const int first=std::max(0,sheet_btn_-4);
         for(int i=first;i<std::min<int>(first+5,btns.size());++i){Rect rc{x,kSheetY+145+(i-first)*74,w,64};draw_button(r,rc,btns[i].first,i==sheet_btn_);add_hit(rc,5000+i);}return;
+    }
+    if(sheet_==Sheet::Details){
+        const int bw=(w-32)/3;
+        for(size_t i=0;i<btns.size();++i){Rect rc{x+int(i%3)*(bw+16),kSheetY+kSheetH-160+int(i/3)*68,bw,60};draw_button(r,rc,btns[i].first,int(i)==sheet_btn_);add_hit(rc,5000+int(i));}return;
     }
     int bx = x;
     for (size_t i = 0; i < btns.size(); ++i) {

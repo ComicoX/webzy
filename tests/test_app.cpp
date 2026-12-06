@@ -2745,14 +2745,17 @@ void test_live_tv_flow() {
     auto saved_q = util::parse_json(*t.storage.read("settings.json"));
     CHECK(saved_q && saved_q->get("liveQuality").as_int() == 4 && saved_q->get("quality").as_int()==0, "live quality choice saved independently of movie quality");
     const int switch_stopped=t.http.count("state=stopped"), transcoder_stopped=t.http.count("/video/:/transcode/universal/stop");
-    t.app->on_key(Key::Blue);
+    t.app->on_key(Key::Digit1);t.app->on_key(Key::Digit0);
+    CHECK(t.shows("Channel 10"),"numeric entry shows exact requested channel without tuning early");
+    t.app->on_key(Key::Ok);
     CHECK(t.shows("Starting Ten...")&&!t.shows("Starting TWO..."),"loading label shows destination channel before tune completes");
     t.tick();t.tick();
     CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.shows("10  Ten"),"next channel starts within live player");
     CHECK(t.http.count("state=stopped")==switch_stopped+1,"channel switch releases previous tuner");
     CHECK(t.http.count("/video/:/transcode/universal/stop")==transcoder_stopped,"channel switch does not explicitly stop Plex tuner transcoder");
-    t.key(Key::Red);t.tick();t.tick();
-    CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.shows("2.1  TWO"),"previous channel starts within live player");
+    CHECK(t.shows_part("Next ·")&&t.shows_part("Late Film"),"mini guide uses the next airing on the playing channel");
+    t.key(Key::LastChannel);t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.shows("2.1  TWO"),"last channel returns to the previous tuned channel");
     t.player.frames=true;const int guide_tunes=t.http.count("/tune"),guide_stopped=t.http.count("state=stopped");
     t.key(Key::Guide);t.tick();t.tick();
     CHECK(t.shows("Guide")&&t.shows("Now playing")&&t.shows("2.1  TWO")&&t.shows("Show X"),"in-player EPG opens with active channel");
@@ -2887,6 +2890,17 @@ void test_guide_filters_and_favorite_order(){
     choose(0,1);CHECK(t.shows("Filters: Favorites")&&t.shows("Late Film")&&t.shows("Show X"),"favorites filter includes saved channels");
     t.key(Key::Back);c.nav.push(std::make_unique<screens::LiveTvScreen>(c,false,true));for(int i=0;i<5;++i)t.tick();t.frame();
     CHECK(t.r.text_y("* 10")>=0&&t.r.text_y("* 10")<t.r.text_y("* 2.1"),"order survives reopening guide");
+    // First row is Ten after reordering. Open its options and assign it to a custom group.
+    t.key(Key::Yellow);for(int i=0;i<3;++i)t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("Add to Group 1"),"program options open editable channel groups");
+    t.key(Key::Ok);CHECK(t.shows("Remove from Group 1"),"channel group membership changes immediately");
+    t.key(Key::Back);t.key(Key::Back);choose(0,11);
+    CHECK(t.shows("Filters: Group 1")&&t.shows("Late Film")&&!t.shows("Show X"),"group filter uses saved channel identities");
+    // The following airing of Ten begins at 1700005000, not the current airing.
+    t.key(Key::Right);t.key(Key::Yellow);for(int i=0;i<3;++i)t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows("Reminder set"),"future program reminder is scheduled");
+    c.now_epoch=[] {return int64_t(1700005000);};t.tick();
+    CHECK(t.shows("Program reminder")&&t.shows_part("Late Film"),"reminder appears when the airing begins");
 }
 
 void open_alpha_player(Rig& t) {

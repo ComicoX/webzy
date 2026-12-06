@@ -99,7 +99,9 @@ Set **Settings → Playback → Live TV quality** to Use default or a separate q
 
 Live TV appears when Plex reports an accessible DVR. It supports the guide, channel favorites and ordering, time-shift, watch from start where available, recording rules, priorities, conflict actions, history and calendar.
 
-Guide filters and recording choices depend on server metadata. History only contains events reported by Plex. Direct playback of unfinished recording files and multiple-DVR source selection are not supported.
+Guide filters and recording choices depend on server metadata. History only contains events reported by Plex. Direct playback of unfinished recording files is not supported.
+
+The Live TV playback overlay shows Now/Next from the loaded guide. Return to the previous successfully tuned channel with Last channel, or enter a unique channel number. Four numbered groups support custom channel membership saved per server, profile and DVR. Future program reminders appear in the running app and are not persisted across restarts. Multiple DVR lineups can be selected in the full guide when Plex provides separate channel mappings in the DVR list; Webzy does not guess mappings from a combined response. The active playback guide remains scoped to its current DVR. Guide indexing and reuse reduce local processing; actual tuning latency depends on the tuner and Plex server. No speculative tuner allocation.
 
 ## Software updates
 

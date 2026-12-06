@@ -2,6 +2,7 @@
 
 ## 1.0.8 (in development)
 
+- Add Live TV Now/Next, last-channel switching, numeric channel entry, saved channel groups, program reminders and DVR source selection; streamline guide loading.
 - Show consistent resolution, codec, dynamic range, frame rate, bitrate and audio information in Plex and Emby details and playback Info, with clear source and conversion labels.
 - Add firmware-gated HDR and Dolby Vision metadata.
 - Increase on-demand video buffering, continue downloading while paused, and retry temporary network interruptions.

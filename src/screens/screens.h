@@ -451,8 +451,10 @@ public:
     bool has_sheet() const {return sheet_!=Sheet::None;}
     void set_preview_visible(bool visible,bool native){preview_visible_=visible;preview_native_=native;}
     void on_enter() override { load(); if(!preview_select_)load_recordings(); }
-    void on_resume() override { favorites_.load(ctx_.storage,ctx_.auth.server_id,ctx_.auth.profile_uuid);rebuild_guide();load_recordings(); }
+    void on_resume() override { favorites_.load(ctx_.storage,ctx_.auth.server_id,ctx_.auth.profile_uuid);load_groups();rebuild_guide();load_recordings(); }
     std::vector<std::pair<plex::Channel,plex::Program>> current_channels() const;
+    std::vector<plex::Program> channel_schedule() const;
+    void use_dvr(std::string key){dvr_key_=std::move(key);}
     void on_key(Key k) override;
     void update(int dt_ms) override;
     void draw(ui::IRenderer& r) override;
@@ -460,7 +462,7 @@ public:
     bool on_pointer_click(int x, int y) override;
 private:
     enum class Tab { WhatsOn, Guide, Recordings };
-    enum class Sheet { None, Details, Busy, StartChoice, Record, Destination, Options, RuleActions, Conflict, Confirm, GuideFilters, FavoriteList, FavoriteMove };
+    enum class Sheet { None, Details, Busy, StartChoice, Record, Destination, Options, RuleActions, Conflict, Confirm, GuideFilters, FavoriteList, FavoriteMove, GroupList, DvrList };
     struct Row { plex::Channel ch; std::vector<plex::Program> progs; };
     static constexpr int kWoCols = 4;
 
@@ -470,7 +472,7 @@ private:
     const plex::Program* guide_selection() const;
     void guide_move(int dx, int dy);
     void guide_scroll_into_view();
-    enum class GuideFilter { All, Favorites, HD, Movies, Series, Sports, News, Kids, Live, Scheduled };
+    enum class GuideFilter { All, Favorites, HD, Movies, Series, Sports, News, Kids, Live, Scheduled, Group1, Group2, Group3, Group4 };
     GuideFilter guide_filter_=GuideFilter::All;
     bool guide_filter_focus_=false;
     std::vector<Row> guide_rows_;
@@ -485,7 +487,7 @@ private:
     bool record_current_=false, recording_mutation_=false;
     unsigned record_generation_=0;
     bool preview_visible_=false,preview_native_=false;
-    unsigned tune_generation_=0;
+    unsigned tune_generation_=0,guide_generation_=0;
     void open_sheet(const plex::Program& p, const plex::Channel& c, bool details=false);
     void sheet_key(Key k);
     void draw_sheet(ui::IRenderer& r);
@@ -516,6 +518,11 @@ private:
     std::vector<std::pair<std::string, int>> sheet_buttons() const;
 
     app::ChannelFavorites favorites_;
+    app::ChannelFavorites groups_[4];
+    std::vector<plex::Dvr> dvrs_;
+    void load_groups();
+    bool reminder_set() const;
+    void toggle_reminder();
     std::string dvr_key_, error_, status_;
     std::vector<plex::EpgProvider> providers_;
     std::vector<Row> rows_;
@@ -554,8 +561,8 @@ private:
 // Live playback of a tuned channel. Keeps the tuner session alive and releases it on exit.
 class LivePlayerScreen final : public ui::Screen {
 public:
-    LivePlayerScreen(AppContext& c, plex::TuneResult tune, plex::Program program, plex::Channel channel, std::optional<int> offset_seconds, std::string dvr = {}, std::vector<std::pair<plex::Channel,plex::Program>> channels = {}, bool service=false)
-        : Screen(c), tune_(std::move(tune)), prog_(std::move(program)), chan_(std::move(channel)), offset_(offset_seconds), dvr_(std::move(dvr)), channels_(std::move(channels)), service_mode_(service) {}
+    LivePlayerScreen(AppContext& c, plex::TuneResult tune, plex::Program program, plex::Channel channel, std::optional<int> offset_seconds, std::string dvr = {}, std::vector<std::pair<plex::Channel,plex::Program>> channels = {}, bool service=false, std::vector<plex::Program> schedule = {})
+        : Screen(c), tune_(std::move(tune)), prog_(std::move(program)), chan_(std::move(channel)), offset_(offset_seconds), dvr_(std::move(dvr)), channels_(std::move(channels)), schedule_(std::move(schedule)), service_mode_(service) {}
     ~LivePlayerScreen() override;
     bool service_mode() const {return service_mode_;}
     bool launcher_active() const {return started_&&!finished_&&!switching_&&error_.empty()&&ctx_.player.first_frame_shown();}
@@ -565,7 +572,7 @@ public:
     void on_key(Key k) override;
     void on_key_down(Key k, bool repeat) override;
     void on_key_up(Key k) override;
-    void cancel_input() override { preview_.cancel(); }
+    void cancel_input() override { preview_.cancel();channel_digits_.clear();channel_digits_ms_=0; }
     bool accepts_repeat(Key k) const override { return (menu_.is_open() || controls_.focus>=0) && Screen::accepts_repeat(k); }
     void update(int dt_ms) override;
     void draw(ui::IRenderer& r) override;
@@ -607,6 +614,15 @@ private:
     bool remembered_channel_=false;
     std::string dvr_;
     std::vector<std::pair<plex::Channel,plex::Program>> channels_;
+    std::vector<plex::Program> schedule_;
+    std::optional<std::pair<plex::Channel,plex::Program>> previous_channel_;
+    std::string channel_digits_,channel_notice_;
+    int channel_digits_ms_=0,channel_notice_ms_=0;
+    void submit_channel_number();
+    void last_channel();
+    void channel_notice(std::string text);
+    const plex::Program* scheduled_program(const plex::Channel& channel,int64_t time,bool next=false) const;
+    void refresh_channel_programs();
     bool service_mode_=false;
     struct TunerGate { std::mutex mutex; bool stopped=false, terminated=false; bool pending=false; };
     std::shared_ptr<TunerGate> tuner_gate_=std::make_shared<TunerGate>();

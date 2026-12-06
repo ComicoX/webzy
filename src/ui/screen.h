@@ -62,6 +62,25 @@ struct AppContext {
     app::AuthState auth;
     app::PlaybackSettings settings;
     app::ConnectionMeasurements connection_measurements;
+    struct LiveReminder {std::string account,server,profile,dvr,channel,title;int64_t begins=0,ends=0;};
+    std::vector<LiveReminder> live_reminders;
+    std::string live_reminder_notice;
+    int live_reminder_notice_ms=0;
+    bool active_reminder_scope(const LiveReminder& r) const {
+        return server&&!auth.token.empty()&&!standalone_emby()&&r.account==auth.account_scope&&r.server==auth.server_id&&r.profile==auth.profile_uuid;
+    }
+    bool same_live_reminder(const LiveReminder& r,const std::string& dvr,const std::string& channel,int64_t begins) const {
+        return active_reminder_scope(r)&&r.dvr==dvr&&r.channel==channel&&r.begins==begins;
+    }
+    void update_live_reminders(int dt_ms){
+        live_reminder_notice_ms=std::max(0,live_reminder_notice_ms-dt_ms);
+        const auto now=now_epoch();
+        for(auto it=live_reminders.begin();it!=live_reminders.end();){
+            if(it->ends<=now||(!active_reminder_scope(*it)&&it->begins<=now)){it=live_reminders.erase(it);continue;}
+            if(live_reminder_notice_ms==0&&active_reminder_scope(*it)&&it->begins<=now){live_reminder_notice=it->title+" is starting";live_reminder_notice_ms=12000;it=live_reminders.erase(it);continue;}
+            ++it;
+        }
+    }
     std::string settings_profile;
     std::string plex_settings_profile(const std::string& uuid) const {
         if(auth.token.empty()||auth.account_scope.empty())return {};
@@ -86,7 +105,7 @@ struct AppContext {
     void activate_profile_settings() {
         auto key=selected_settings_profile();if(key==settings_profile)return;
         settings_profile=std::move(key);settings=app::load_profile_settings(storage,settings_profile);
-        home_shelves.clear();sleep_timer.reset();connection_measurements.clear();
+        home_shelves.clear();sleep_timer.reset();connection_measurements.clear();live_reminders.clear();live_reminder_notice_ms=0;
     }
     app::PlaybackSettings stored_settings() const {return app::load_profile_settings(storage,settings_profile);}
 

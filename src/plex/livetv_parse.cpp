@@ -97,12 +97,15 @@ std::vector<EpgProvider> parse_epg_providers(const Json& root) {
 std::vector<Dvr> parse_dvrs(const Json& root) {
     std::vector<Dvr> out;
     const Json& root_mappings = root.get("MediaContainer").get("ChannelMapping");
-    for (const Json* d : list_of(root.get("MediaContainer").get("Dvr"))) {
+    const auto dvrs=list_of(root.get("MediaContainer").get("Dvr"));
+    for (const Json* d : dvrs) {
         Dvr v;
         v.key = str_any(d->get("key"));
         v.lineup = d->get("lineup").as_string();
         v.lineup_title = d->get("lineupTitle").as_string();
-        for (const Json* m : list_of(has_key(d->get("ChannelMapping")) ? d->get("ChannelMapping") : root_mappings)) {
+        const auto& mappings=has_key(d->get("ChannelMapping"))?d->get("ChannelMapping"):dvrs.size()==1?root_mappings:util::Json::null();
+        v.has_mappings=mappings.is_array()||mappings.is_object();
+        for (const Json* m : list_of(mappings)) {
             v.has_mappings = true;
             const std::string ck = str_any(m->get("channelKey"));
             if (!ck.empty() && (!has_key(m->get("enabled")) || flex_bool(m->get("enabled")))) v.enabled_channels.push_back(ck);

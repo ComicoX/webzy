@@ -25,6 +25,7 @@ void run_webos_input_tests(){
     CHECK(key(KeyLayout::Lg,480,0).key==Key::ChannelUp,"LG channel up");
     CHECK(key(KeyLayout::Lg,481,0).key==Key::ChannelDown,"LG channel down");
     CHECK(key(KeyLayout::Lg,495,0).key==Key::Guide,"LG guide");
+    CHECK(key(KeyLayout::Lg,30,'1').key==Key::Digit1&&key(KeyLayout::Lg,39,'0').key==Key::Digit0&&key(KeyLayout::Lg,30,'1',true).key==Key::None,"numeric remote keys are delivered once");
     CHECK(key(KeyLayout::Lg,480,0,true).key==Key::None,"held channel key does not start multiple tunes");
     CHECK(key(KeyLayout::Lg,482,0).key==Key::Back,"LG back");
     CHECK(key(KeyLayout::Lg,486,0).key==Key::Red,"LG red");

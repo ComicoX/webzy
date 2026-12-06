@@ -87,7 +87,7 @@ void App::begin_reset(){
     resetting_=true;reset_failed_=false;
     // Destroy the screens first, invalidating their lifetime tokens. Pending player
     // cleanup is allowed to finish, but no old account may reattach or navigate.
-    stack_.clear();ctx_.nav.queue().clear();
+    stack_.clear();ctx_.nav.queue().clear();ctx_.live_reminders.clear();ctx_.live_reminder_notice_ms=0;
     ctx_.watch.reset();ctx_.sleep_timer.reset();
     ++ctx_.emby_generation;ctx_.emby_busy=false;
     ctx_.disconnect_plex();ctx_.providers.disconnect(provider::Kind::Emby);
@@ -299,6 +299,7 @@ void App::tick(int dt_ms) {
         if(ctx_.settings_admin()&&ctx_.settings.auto_check_updates&&ctx_.update_release&&ctx_.update_release->available&&!ctx_.update_install_submitted){ctx_.nav.push(std::make_unique<screens::UpdateScreen>(ctx_,true));apply_nav();}
     }
     if (ui::Screen* s = top()) s->update(dt_ms);
+    ctx_.update_live_reminders(dt_ms);
     apply_nav();
 #ifdef WEBZY_TV_LAUNCHER
     // Only the normal authenticated Home route may start television mode.
@@ -326,6 +327,12 @@ void App::draw() {
         r.present();return;
     }
     if (ui::Screen* s = top()) { s->begin_frame(); s->draw(ctx_.renderer); }
+    if(!exit_confirm_&&ctx_.live_reminder_notice_ms>0&&ctx_.server&&!ctx_.auth.token.empty()&&!ctx_.standalone_emby()){
+        auto& r=ctx_.renderer;using namespace ui;
+        r.fill_round_rect({kMargin,70,900,110},16,{13,15,19,238});
+        r.draw_text("Program reminder",kMargin+24,84,24,theme::kAccent);
+        r.draw_text(ctx_.live_reminder_notice,kMargin+24,120,32,theme::kText,Align::Left,852);
+    }
     if(exit_confirm_){auto& r=ctx_.renderer;using namespace ui;
         r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);r.fill_round_rect({560,365,800,350},24,theme::kPanel);
         r.draw_text("Exit Webzy?",960,410,42,theme::kText,Align::Center);
