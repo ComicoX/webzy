@@ -104,7 +104,7 @@ Result<TuneResult> PlexServer::tune(const std::string& dvr_key, const std::strin
 }
 
 Result<PlexServer::PlaybackDecision> PlexServer::live_stream_decision(const TuneResult& tune, std::optional<int> offset_seconds, bool allow_hevc,
-                                                int max_kbps, const std::string& resolution, bool native_ts, int audio_boost) {
+                                                int max_kbps, const std::string& resolution, bool native_ts, int audio_boost, const std::string& transcode_session) {
     // HEVC is only listed when the player can decode it; broadcast MPEG-2 is always copyable.
     const std::string video_target =
         std::string("add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264") +
@@ -118,7 +118,7 @@ Result<PlexServer::PlaybackDecision> PlexServer::live_stream_decision(const Tune
         {"directStream", "1"}, // remux, no re-encode
         {"subtitleSize", "100"}, {"audioBoost", std::to_string(std::clamp(audio_boost,100,400))}, {"location", "lan"}, {"addDebugOverlay", "0"},
         {"autoAdjustQuality", "0"}, {"directStreamAudio", audio_boost>100?"0":"1"}, {"mediaBufferSize", "157286"},
-        {"session", random_hex(20)},  // reuse the same value across seeks within one viewing
+        {"session", transcode_session.empty()?random_hex(20):transcode_session},  // keep the playback transcode identity across time-shift seeks
         {"subtitles", "none"}, {"copyts", "0"}, {"Accept-Language", "en"},
         {"X-Plex-Session-Identifier", tune.session_id},
         {"X-Plex-Client-Profile-Extra", profile_extra},
@@ -170,7 +170,19 @@ Result<PlexServer::TimelineReply> PlexServer::live_timeline(const TuneResult& tu
     auto r = http_.send(rq);
     if(r.error.empty()){auto reply=parse_timeline_reply(r.body);if(reply.terminated)return Result<TimelineReply>::ok(std::move(reply));}
     if (!r.ok()) return fail_of<TimelineReply>(r);
-    return Result<TimelineReply>::ok({});
+    TimelineReply reply;
+    if(auto json=util::parse_json(r.body)){
+        const auto& mc=json->get("MediaContainer");
+        const auto& container=mc.is_object()?mc:*json;
+        auto first=[](const Json& j)->const Json&{return j.is_array()&&!j.items().empty()?j.items().front():j;};
+        const auto& wrapper=first(container.get("CaptureBuffer"));
+        auto top=parse_capture_buffer(first(container.get("TranscodeSession")));
+        if(wrapper.is_object()){
+            reply.capture_buffer=parse_capture_buffer(first(wrapper.get("TranscodeSession")));
+            reply.playback_stream=top;
+        }else reply.capture_buffer=top;
+    }
+    return Result<TimelineReply>::ok(std::move(reply));
 }
 
 Result<std::vector<RuleTemplate>> PlexServer::recording_templates(const std::string& guid) {

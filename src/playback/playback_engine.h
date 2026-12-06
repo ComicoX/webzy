@@ -21,6 +21,7 @@ struct PlaybackSource {
     bool hls = false; // Plex HLS; seek by requesting a fresh server offset
     int preferred_audio_index=-1, preferred_subtitle_index=-1; // -1 auto, -2 subtitles off
     bool low_latency=false; // live streams and synchronized rooms: smaller read-ahead
+    bool live_offset=false; // server-positioned live HLS starts at the first available segment
 };
 
 // A decoded frame from a software engine (desktop). TV engines render to a hardware video

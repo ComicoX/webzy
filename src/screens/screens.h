@@ -596,8 +596,10 @@ private:
     std::optional<int64_t> committed_seek_;
     int committed_seek_ms_=0;
     void seek_relative(int64_t delta_ms);
+    void seek_to_epoch(int64_t target);
     void release_tuner(bool sleep=false);
-    void request_stream(std::optional<int> offset);   // (re)start the HLS stream with the current quality
+    void request_stream(std::optional<int> offset, bool paused=false, bool seek_reload=false);
+    void update_live_clock();
     void open_menu(int column = -1);
     void activate_control();
     ui::PlayerControls controls_;
@@ -615,6 +617,11 @@ private:
     plex::Channel chan_;
     std::optional<int> offset_;
     double stream_start_epoch_ = 0;
+    std::optional<int64_t> stream_clock_base_ms_;
+    int64_t last_watching_epoch_=0;
+    uint64_t stream_generation_=0;
+    bool pause_intent_=false, stream_origin_confirmed_=false, seek_request_pending_=false;
+    int seek_heartbeat_grace_ms_=0;
     std::string error_;
     bool started_ = false, finished_ = false, tuner_released_ = false;
     bool remembered_channel_=false;

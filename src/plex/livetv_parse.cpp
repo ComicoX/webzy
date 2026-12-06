@@ -194,6 +194,23 @@ std::vector<Program> parse_programs(const Json& root) {
     return out;
 }
 
+std::optional<CaptureBuffer> parse_capture_buffer(const Json& session) {
+    auto number=[](const Json& j)->std::optional<double>{
+        double v=0;
+        if(j.is_number())v=j.as_double();
+        else if(j.is_string()){
+            auto text=j.as_string();char* end=nullptr;
+            v=std::strtod(text.c_str(),&end);
+            if(end==text.c_str()||end!=text.c_str()+text.size())return {};
+        }else return {};
+        if(!std::isfinite(v))return {};
+        return v;
+    };
+    const auto origin=number(session.get("timeStamp")),lo=number(session.get("minOffsetAvailable")),hi=number(session.get("maxOffsetAvailable"));
+    if(!origin||!lo||!hi||*origin<=0||*origin>1e11||*lo<0||*hi<*lo||*hi>2147483647.0)return {};
+    return CaptureBuffer{*origin,*lo,*hi};
+}
+
 std::optional<TuneResult> parse_tune(const Json& root, std::string* error) {
     const Json& mc = root.get("MediaContainer");
     const int64_t status = flex_int(mc.get("status"), 0);
@@ -217,10 +234,7 @@ std::optional<TuneResult> parse_tune(const Json& root, std::string* error) {
     t.title = meta->get("title").as_string();
     t.duration_ms = flex_int(meta->get("duration"));
     const Json* ts = first_of(has_key(mc.get("TranscodeSession")) ? mc.get("TranscodeSession") : meta->get("TranscodeSession"));
-    if (ts && has_key(ts->get("timeStamp")) && has_key(ts->get("minOffsetAvailable")) && has_key(ts->get("maxOffsetAvailable"))) {
-        auto num = [](const Json& j) { return j.is_string() ? std::strtod(j.as_string().c_str(), nullptr) : j.as_double(); };
-        t.buffer = CaptureBuffer{num(ts->get("timeStamp")), num(ts->get("minOffsetAvailable")), num(ts->get("maxOffsetAvailable"))};
-    }
+    if (ts) t.buffer = parse_capture_buffer(*ts);
     if (const Json* md = first_of(meta->get("Media"))) {
         if (t.begins_at == 0) t.begins_at = flex_int(md->get("beginsAt"));
         if (t.duration_ms == 0) t.duration_ms = flex_int(md->get("duration"));
@@ -235,12 +249,13 @@ StartChoice decide_start(const TuneResult& tune, int64_t program_begins_at, int6
     const int64_t offset_program_start = program_begins_at - static_cast<int64_t>(b.started_at + 0.5);
     // The buffer started before the program did (positive offset) and the program began over a minute ago.
     const bool use_program_start = offset_program_start > 0 && now_epoch - program_begins_at > 60;
-    const int64_t effective_start = use_program_start ? program_begins_at : b.seekable_start_epoch();
+    const int64_t effective_start = std::clamp(use_program_start ? program_begins_at : b.seekable_start_epoch(), b.seekable_start_epoch(), b.seekable_end_epoch());
     const int64_t elapsed = now_epoch - effective_start;
-    if (elapsed > 60) {
+    const auto lo=static_cast<int64_t>(std::ceil(b.seek_start_s)),hi=static_cast<int64_t>(std::floor(b.seek_end_s));
+    if (elapsed > 60 && b.seekable_end_epoch()>effective_start && hi>=lo) {
         c.offer_from_start = true;
         c.minutes_ago = elapsed / 60;
-        c.offset_seconds = static_cast<int>(use_program_start ? offset_program_start : static_cast<int64_t>(b.seek_start_s + 0.5));
+        c.offset_seconds = static_cast<int>(std::clamp(effective_start - static_cast<int64_t>(b.started_at + 0.5), lo,hi));
     }
     return c;
 }

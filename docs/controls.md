@@ -80,7 +80,8 @@ Enable Allow sleep timer in Playback settings to show the clock button before In
 
 - Red/Blue switches channels (F1/F4 on desktop). Last channel in the player (L on desktop) returns to the previous successfully tuned channel.
 - Enter the channel number during playback using a supported remote or keyboard. OK tunes immediately, or wait briefly; Back cancels entry. For a decimal channel number, use the period key. The channel must be in the loaded lineup and match uniquely.
-- The playback overlay includes the current program and upcoming program from the loaded guide.
+- The playback overlay includes the current program and upcoming program from the loaded guide. The timeline spans the available capture buffer. On the timeline use Left/Right (or rewind/fast-forward), hold to move farther, release to seek; Back cancels the preview. Click anywhere on the timeline to seek directly, including to the latest available point. Seeking works while paused and does not resume playback until requested.
+- Remove recording asks for confirmation, with No selected. Back or No cancels without changing the recording.
 - Guide in the player (G on desktop) opens the guide with the active channel in a preview. Back restores fullscreen; select another channel to tune it.
 - Green/F2 opens guide Filters. Select Reorder favorites to change channel order; changes save immediately for the active server/profile.
 - Guide Filters includes four saved channel groups. Add or remove a channel from groups using the program options. When more than one DVR is listed, use DVR source from the full guide to select a separately mapped lineup.

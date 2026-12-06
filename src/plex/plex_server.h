@@ -82,7 +82,7 @@ public:
     bool queue_stream_selection(int part_id,bool audio,int stream_id,const std::string& playback_session = {});
     void flush_stream_selections();
     // state: "playing" | "paused" | "stopped" | "buffering"
-    struct TimelineReply { bool terminated = false; std::string reason; };
+    struct TimelineReply { bool terminated = false; std::string reason; std::optional<CaptureBuffer> capture_buffer{}, playback_stream{}; };
     static TimelineReply parse_timeline_reply(const std::string& body);
     util::Result<TimelineReply> report_timeline(const std::string& rating_key, int64_t time_ms, const std::string& state,
                                        int64_t duration_ms, const std::string& session = {},
@@ -108,7 +108,7 @@ public:
     util::Result<PlaybackDecision> active_playback(const std::string& rating_key, const std::string& session, int part_id=0);
     static PlaybackDecision parse_playback_decision(const std::string& body, int part_id=0);
     util::Result<PlaybackDecision> live_stream_decision(const TuneResult& tune, std::optional<int> offset_seconds, bool allow_hevc = true,
-                                              int max_kbps = 0, const std::string& resolution = {}, bool native_ts = false, int audio_boost = 100);
+                                              int max_kbps = 0, const std::string& resolution = {}, bool native_ts = false, int audio_boost = 100, const std::string& transcode_session = {});
     // HLS URL for a tuned session. offset_seconds time-shifts into the capture buffer.
     // max_kbps > 0 caps the video bitrate (the transcoder re-encodes if the broadcast is higher).
     util::Result<std::string> live_stream_url(const TuneResult& tune, std::optional<int> offset_seconds, bool allow_hevc = true,

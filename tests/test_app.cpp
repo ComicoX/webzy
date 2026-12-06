@@ -2711,6 +2711,13 @@ void test_live_tv_flow() {
     // --- watch from start
     t.key(Key::Ok);
     CHECK(t.shows("Watch live") && t.shows("Remove recording"), "sheet for an airing program already scheduled to record");
+    const int deletes=t.http.count("/media/subscriptions/55");
+    t.key(Key::Right);t.key(Key::Ok);
+    CHECK(t.shows_part("Remove the recording of Show X?")&&t.shows("Yes")&&t.shows("No"),"program removal asks for confirmation");
+    t.key(Key::Ok);CHECK(t.http.count("/media/subscriptions/55")==deletes,"default No leaves recording untouched");
+    t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.key(Key::Back);
+    CHECK(t.http.count("/media/subscriptions/55")==deletes,"Back cancels recording removal");
+    t.key(Key::Ok);
     t.key(Key::Right); t.key(Key::Right); t.key(Key::Ok);
     CHECK(t.shows("Unfavorite") && t.storage.read("channel-favorites.json").has_value(), "favorite saved from program options");
     t.key(Key::Ok);
@@ -2744,6 +2751,23 @@ void test_live_tv_flow() {
     CHECK(t.player.last_url.find("offset=1010") != std::string::npos, "restart keeps the time-shifted position (10 s further on)");
     auto saved_q = util::parse_json(*t.storage.read("settings.json"));
     CHECK(saved_q && saved_q->get("liveQuality").as_int() == 4 && saved_q->get("quality").as_int()==0, "live quality choice saved independently of movie quality");
+    const auto session_start=t.player.last_url.find("&session=");
+    const auto session_end=t.player.last_url.find('&',session_start+1);
+    const auto live_session=session_start==std::string::npos?std::string{}:t.player.last_url.substr(session_start,session_end-session_start);
+    const int tunes_before_seek=t.http.count("/tune"),stops_before_seek=t.http.count("state=stopped"),seeks_before=t.player.seek_calls;
+    t.key(Key::PlayPause);t.app->on_key(Key::Forward);
+    CHECK(t.player.state()==webzy::PlaybackState::Paused&&t.player.last_url.find(live_session)!=std::string::npos&&t.shows("BUFFERING")&&!t.shows("Seeking..."),"DVR seek keeps the old stream and regular controls while negotiating");
+    t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Paused&&t.player.last_url.find("offset=1040")!=std::string::npos&&!live_session.empty()&&t.player.last_url.find(live_session)!=std::string::npos,"paused DVR forward seek reopens at exact offset in the same transcode session");
+    t.key(Key::Rewind);t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Paused&&t.player.last_url.find("offset=1030")!=std::string::npos,"paused DVR backward seek lands at the earlier offset");
+    t.http.on("GET","/:/timeline",200,R"({"MediaContainer":{"CaptureBuffer":{"TranscodeSession":{"timeStamp":1699998000,"minOffsetAvailable":20,"maxOffsetAvailable":1990}}}})");
+    t.tick(3000);t.tick();t.frame();
+    t.app->on_pointer_click(1839,915);t.tick();t.tick();
+    CHECK(t.player.state()==webzy::PlaybackState::Paused&&t.player.last_url.find("offset=1989")!=std::string::npos,"timeline can seek to updated available live edge while paused");
+    t.key(Key::PlayPause);
+    CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.player.seek_calls==seeks_before&&t.http.count("/tune")==tunes_before_seek&&t.http.count("state=stopped")==stops_before_seek,"DVR seeking never relies on local HLS seek or releases the tuner; resume plays");
+    t.http.on("GET","/:/timeline",200,"");
     const int switch_stopped=t.http.count("state=stopped"), transcoder_stopped=t.http.count("/video/:/transcode/universal/stop");
     t.app->on_key(Key::Digit1);t.app->on_key(Key::Digit0);
     CHECK(t.shows("Channel 10"),"numeric entry shows exact requested channel without tuning early");

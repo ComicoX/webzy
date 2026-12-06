@@ -59,6 +59,9 @@ struct CaptureBuffer {
     int64_t seekable_end_epoch() const { return static_cast<int64_t>(started_at + seek_end_s + 0.5); }
 };
 
+// Parse a server-reported TranscodeSession capture window.
+std::optional<CaptureBuffer> parse_capture_buffer(const util::Json& session);
+
 struct TuneResult {
     std::string rating_key, title, session_path, session_id;
     int64_t duration_ms = 0, begins_at = 0;

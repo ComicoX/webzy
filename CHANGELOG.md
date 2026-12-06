@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.9
+
+- Confirm removal of a scheduled recording before deleting its rule.
+- Fix Live TV time-shifting in active recordings
+
 ## 1.0.8
 
 - Show a branded loading screen on all platforms and disable the LG system launch spinner.

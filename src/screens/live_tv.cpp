@@ -417,18 +417,23 @@ void LiveTvScreen::submit_record(plex::RuleTemplate t) {
 }
 
 void LiveTvScreen::remove_recording() {
-    recording_mutation_=true;sheet_ = Sheet::Busy;
-    auto srv = ctx_.server;
     const std::string key = sheet_prog_.subscription_id;
-    ctx_.exec.async<util::Result<bool>>(
-        [srv, key] { return srv->delete_recording_rule(key); },
-        [this](util::Result<bool> r) {
-            recording_mutation_=false;sheet_ = Sheet::None;
-            status_ = r ? "Recording removed" : "Could not remove: " + r.error;
-            status_ms_ = 5000;
-            if (r) { load(); if(!preview_select_)load_recordings(); }
-        },
-        life_);
+    if(key.empty())return;
+    auto srv = ctx_.server;
+    confirm_text_ = "Remove the recording of " + sheet_prog_.display_title() + "?";
+    confirm_yes_ = [this,srv,key] {
+        recording_mutation_=true;sheet_ = Sheet::Busy;
+        ctx_.exec.async<util::Result<bool>>(
+            [srv, key] { return srv->delete_recording_rule(key); },
+            [this](util::Result<bool> r) {
+                recording_mutation_=false;sheet_ = Sheet::None;
+                status_ = r ? "Recording removed" : "Could not remove: " + r.error;
+                status_ms_ = 5000;
+                if (r) { load(); if(!preview_select_)load_recordings(); }
+            },
+            life_);
+    };
+    sheet_=Sheet::Confirm;sheet_btn_=1;
 }
 
 void LiveTvScreen::sheet_key(Key k) {
@@ -438,6 +443,7 @@ void LiveTvScreen::sheet_key(Key k) {
     }
     const auto btns = sheet_buttons();
     if (k == Key::Back) {
+        if(sheet_==Sheet::Confirm)confirm_yes_={};
         if(sheet_==Sheet::GroupList){sheet_=Sheet::Details;sheet_btn_=0;return;}
         if(sheet_==Sheet::DvrList){if(error_.empty())open_guide_filters();else sheet_=Sheet::None;return;}
         if(sheet_==Sheet::FavoriteMove){sheet_=Sheet::FavoriteList;sheet_btn_=0;return;}
@@ -477,8 +483,8 @@ void LiveTvScreen::sheet_key(Key k) {
             case 95:{if(sheet_btn_<0||sheet_btn_>=int(dvrs_.size()))break;const auto& d=dvrs_[sheet_btn_];if(d.key==dvr_key_&&error_.empty()){sheet_=Sheet::None;break;}if(!d.has_mappings){status_="This DVR has no separate channel mapping";status_ms_=5000;break;}dvr_key_=d.key;sheet_=Sheet::None;loaded_=false;rows_.clear();guide_rows_.clear();wo_rows_.clear();guide_filter_=GuideFilter::All;guide_filter_focus_=false;load();break;}
             case 10: open_player(start_.offset_seconds); break;
             case 11: open_player(std::nullopt); break;
-            case 30: { auto f = confirm_yes_; sheet_ = Sheet::None; if (f) f(); break; }
-            case 31: sheet_ = Sheet::None; break;
+            case 30: { auto f = std::move(confirm_yes_); sheet_ = Sheet::None; if (f) f(); break; }
+            case 31: confirm_yes_={}; sheet_ = Sheet::None; break;
             case 41: {
                 if(edit_rule_key_.empty()){for(const auto& p:draft_record_.options)for(auto& pref:draft_record_.prefs)if(pref.first==p.id)pref.second=p.value;submit_record(draft_record_);}
                 else {std::vector<std::pair<std::string,std::string>> prefs;for(const auto& p:draft_record_.options){auto old=std::find_if(action_rule_.options.begin(),action_rule_.options.end(),[&](const auto& o){return o.id==p.id;});if(old!=action_rule_.options.end()&&old->value!=p.value)prefs.emplace_back(p.id,p.value);}if(prefs.empty()){sheet_=Sheet::None;break;}auto srv=ctx_.server;auto key=edit_rule_key_;recording_mutation_=true;sheet_=Sheet::Busy;ctx_.exec.async<util::Result<bool>>([srv,key,prefs]{return srv->edit_recording(key,prefs);},[this](auto r){recording_mutation_=false;sheet_=Sheet::None;status_=r?"Recording updated":"Could not update: "+r.error;status_ms_=5000;load_recordings();load();},life_);}break;

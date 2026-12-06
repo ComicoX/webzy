@@ -13,6 +13,9 @@
 #include "util/media_info.h"
 
 namespace platform {
+namespace {
+constexpr const char* kReconnect="reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx,reconnect_delay_max=5,reconnect_max_retries=2,reconnect_delay_total_max=10";
+}
 
 MpvPlaybackEngine::MpvPlaybackEngine() : buf_(static_cast<size_t>(kW) * kH * 4, 0) {
     std::setlocale(LC_NUMERIC, "C");  // libmpv refuses to start under another numeric locale
@@ -32,9 +35,8 @@ MpvPlaybackEngine::MpvPlaybackEngine() : buf_(static_cast<size_t>(kW) * kH * 4, 
     mpv_set_option_string(h_, "user-agent", "Webzy/0.1");
     mpv_set_option_string(h_, "tls-verify", "yes");
     // HTTP reconnect resumes the same seekable resource, not a new player/session.
-    constexpr const char* reconnect="reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx,reconnect_delay_max=5,reconnect_max_retries=2,reconnect_delay_total_max=10";
-    if(mpv_set_option_string(h_,"stream-lavf-o",reconnect)<0)WLOG_W("mpv: HTTP reconnect options unavailable");
-    if(mpv_set_option_string(h_,"demuxer-lavf-o",reconnect)<0)WLOG_W("mpv: nested HTTP reconnect options unavailable");
+    if(mpv_set_option_string(h_,"stream-lavf-o",kReconnect)<0)WLOG_W("mpv: HTTP reconnect options unavailable");
+    if(mpv_set_option_string(h_,"demuxer-lavf-o",kReconnect)<0)WLOG_W("mpv: nested HTTP reconnect options unavailable");
     mpv_set_option_string(h_,"network-timeout","15");
     mpv_set_option_string(h_,"cache","yes");
     mpv_set_option_string(h_,"cache-on-disk","no");
@@ -127,6 +129,11 @@ bool MpvPlaybackEngine::load(const webzy::PlaybackSource& src) {
         const std::string name=std::string("options/")+key;
         if(mpv_set_property_string(h_,name.c_str(),value)<0)WLOG_W("mpv: cache option %s rejected",key);
     };
+    // Explicit Plex DVR offsets already position the playlist. Do not let FFmpeg
+    // jump to its usual live start near the end. Restore defaults for every other load.
+    const auto demux_options=std::string(kReconnect)+(src.live_offset?",live_start_index=0":"");
+    if(mpv_set_property_string(h_,"options/demuxer-lavf-o",demux_options.c_str())<0)
+        WLOG_W("mpv: HLS start option unavailable");
     cache_option("cache-secs",src.low_latency?"8":"300");
     cache_option("cache-pause-wait",src.low_latency?"1":"3");
     cache_option("demuxer-max-bytes",src.low_latency?"32MiB":"512MiB");
