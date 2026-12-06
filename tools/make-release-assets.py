@@ -7,7 +7,7 @@ import sys
 import zipfile
 import tarfile
 from windows_release import validate_zip
-from webos_ipk import verify as verify_ipk, APP, LEGACY_APP
+from webos_ipk import verify as verify_ipk, APP
 from pathlib import Path
 
 MAX_PACKAGE = 128 * 1024 * 1024
@@ -57,22 +57,6 @@ def generate(directory, version, *, require_windows=False):
         raise ValueError("Missing required Windows ZIP")
     elif (directory / f'{APP}-{version}.windows-x86_64.manifest.json').exists():
         raise ValueError('Windows manifest present without its ZIP')
-    # Older desktop releases validate their original manifest identity.
-    for name, manifest in list(manifests.items()):
-        if manifest.get('platform'):
-            manifests[name.replace(APP, LEGACY_APP, 1)] = dict(manifest, id=LEGACY_APP)
-    # Old TV updaters can only replace their own application. Give them a real
-    # old-ID bridge, never an old-ID manifest pointing at the new-ID IPK.
-    bridge = directory / f'webzy-{version}-webos-migration.ipk'
-    if bridge.exists() or bridge.is_symlink():
-        if bridge.is_symlink() or not bridge.is_file() or not 0 < bridge.stat().st_size <= MAX_PACKAGE:
-            raise ValueError('Invalid migration IPK')
-        verify_ipk(bridge, LEGACY_APP, version)
-        legacy = dict(id=LEGACY_APP, version=version, ipkUrl=bridge.name, ipkHash={'sha256': digest(bridge)})
-        manifests[f'{LEGACY_APP}-{version}.manifest.json'] = legacy
-        manifests[f'{LEGACY_APP}.manifest.json'] = legacy
-    elif require_windows:
-        raise ValueError('Missing required webOS migration IPK')
     for name, manifest in manifests.items():
         (directory / name).write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     assets = sorted(p for p in directory.iterdir() if p.is_file() and not p.is_symlink() and p.name != f'webzy-{version}-SHA256SUMS.txt')

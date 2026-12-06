@@ -368,9 +368,6 @@ void test_update_screen(){
     tv_yes.sign_in();CHECK(tv_yes.shows("Yes")&&tv_installs==0,"TV startup prompts before installation");
     tv_yes.key(Key::Right);tv_yes.key(Key::Ok);CHECK(tv_installs==1&&tc.update_install_submitted&&!tv_yes.app->wants_quit(),"TV startup confirmation hands off installation and relaunch to helper");
 
-    Rig legacy;auto& lc=legacy.app->context();lc.identity.version="1.0.9";lc.update_platform="webos-migration";lc.settings.auto_check_updates=false;lc.save_settings();
-    legacy.sign_in();CHECK(legacy.shows_part("Continue Watching")||legacy.shows_part("Recently Added")||legacy.shows_part("Home"),"legacy app can still reach normal media UI instead of a forced migration screen");
-
     Rig yes;auto& yc=yes.app->context();int desktop_installs=0;yc.identity.version="1.0.2";yc.build_id="1.0.2-g123456789abc-dirty";yc.update_repository="ComicoX/webzy";yc.update_platform="linux-x86_64";
     yc.install_update=[&](const app::UpdatePackage& p){++desktop_installs;CHECK(p.url.ends_with("/webzy-linux-x86_64")&&p.version=="1.0.2","startup Yes uses correct desktop asset");return util::Result<bool>::ok(true);};
     yes.http.on("GET","/releases/latest",200,R"({"tag_name":"v1.0.2","body":"New release"})");

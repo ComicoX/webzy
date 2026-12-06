@@ -11,22 +11,15 @@ int run_starfish_preflight() {
     if(!lib) return 20;
     struct Symbol { const char* label; const char* abi; };
     const Symbol required[] = {
-        {"constructor", "_ZN17StarfishMediaAPIsC1EPKc"},
-        {"load with context", "_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_"},
-        {"play", "_ZN17StarfishMediaAPIs4PlayEv"},
-        {"pause", "_ZN17StarfishMediaAPIs5PauseEv"},
         {"seek", "_ZN17StarfishMediaAPIs4SeekEPKc"},
-        {"unload", "_ZN17StarfishMediaAPIs6UnloadEv"},
-        {"load complete", "_ZN17StarfishMediaAPIs15isLoadCompletedEv"},
-        {"foreground", "_ZN17StarfishMediaAPIs16notifyForegroundEv"},
         {"callback hook", "_ZN17StarfishMediaAPIs20callbackFunctionHookEixPKc"},
         {"EOS", "_ZN17StarfishMediaAPIs7pushEOSEv"},
         {"destructor", "_ZN17StarfishMediaAPIsD1Ev"},
     };
     unsigned missing=0;
     for(const auto& s:required){ bool present=dlsym(lib,s.abi)!=nullptr; WLOG_I("Starfish %s: %s",s.label,present?"present":"missing"); if(!present)++missing; }
-    StarfishFeedAbi feed;
-    if(!feed.resolve(lib))++missing;
+    StarfishControlAbi controls;
+    if(!controls.resolve_controls(lib))++missing;
     for(const char* name:{"SDL_webOSCreateExportedWindow","SDL_webOSSetExportedWindow","SDL_webOSDestroyExportedWindow"}){
         const bool present=dlsym(RTLD_DEFAULT,name)!=nullptr;
         WLOG_I("Native compat: %s present=%d",name,present);

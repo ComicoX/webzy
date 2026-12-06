@@ -79,10 +79,6 @@ case "${1:-all}" in
   compatibility)
     # Read-only: never launch/close Webzy, modify the sandbox or collect account data.
     timeout 25s ssh "${SSH_OPTS[@]}" "root@$(tv_host)" 'echo "=== Firmware ==="; uname -m; nyx-cmd OSInfo query webos_release webos_build_id webos_name 2>/dev/null || true; if test -r /usr/lib/os-release; then grep -E "^(NAME|VERSION|VERSION_ID)=" /usr/lib/os-release; elif test -r /etc/os-release; then grep -E "^(NAME|VERSION|VERSION_ID)=" /etc/os-release; fi; echo "=== Native libraries ==="; for f in /usr/lib/libplayerAPIs.so* /usr/lib/libAcbAPI.so* /usr/lib/libSDL2* /usr/lib/libNDL_media.so*; do test ! -e "$f" || ls -ld "$f"; done; echo "=== Playback milestones (latest / previous app log) ==="; for f in /tmp/io.github.comicox.webzy/webzy.log /tmp/io.github.comicox.webzy/webzy.log.1; do if test -r "$f" && test ! -L "$f"; then echo "$f"; grep -E "Native compat:|Native playback source |Native playback pipeline error=|Native lifecycle (destroyed|unload=)" "$f" | tail -n 100; fi; done; echo "=== Kernel crash messages (if available) ==="; dmesg 2>/dev/null | grep -Ei "webzy.*(segfault|fault|trap|killed process)|(segfault|fault|trap|killed process).*webzy" | tail -n 15; true' ;;
-  migrate-settings)
-    # Explicit recovery only; no automatic root migration or permission changes.
-    echo 'Copy the old private settings into the initialized new app; back up the new settings first.'
-    timeout 90s ssh "${SSH_OPTS[@]}" "root@$(tv_host)" 'sh -s' < "$ROOT/scripts/migrate-webos-settings.sh" ;;
   package) build; ipk ;;
   build) build ;;
   conformance) "$ROOT/scripts/test-webos-tooling.sh" ;;
@@ -190,5 +186,5 @@ case "${1:-all}" in
   native|m7) "$0" install; "$0" run ;;
   all) "$0" install ;;
   uninstall) tv_ssh "script -qc \"luna-send -i -a com.webos.appInstallService luna://com.webos.appInstallService/dev/remove '{\\\"id\\\":\\\"$APP_ID\\\",\\\"subscribe\\\":true}'\" /dev/null | head -20" ;;
-  *) echo "usage: $0 {all|build|test|install|run|conformance|info|compatibility|migrate-settings|package|deploy|launcher|launcher-package|launcher-bootstrap|launcher-run|launcher-home|launcher-home-restore|launcher-enable|launcher-disable|launcher-live-disable|launcher-service-status|launcher-artwork-status|launcher-install|launcher-status|launcher-remove|input-register|input-remove|install-tests|check|logs|starfish|feed|av|demux|matrix|pcm-matrix|native|m7|native-suite|uninstall}"; exit 1 ;;
+  *) echo "usage: $0 {all|build|test|install|run|conformance|info|compatibility|package|deploy|launcher|launcher-package|launcher-bootstrap|launcher-run|launcher-home|launcher-home-restore|launcher-enable|launcher-disable|launcher-live-disable|launcher-service-status|launcher-artwork-status|launcher-install|launcher-status|launcher-remove|input-register|input-remove|install-tests|check|logs|starfish|feed|av|demux|matrix|pcm-matrix|native|m7|native-suite|uninstall}"; exit 1 ;;
 esac

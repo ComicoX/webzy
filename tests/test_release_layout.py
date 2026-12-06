@@ -7,7 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from ipk_fixture import make_ipks
+from ipk_fixture import make_ipk
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / 'VERSION').read_text().strip()
@@ -49,11 +49,9 @@ with tempfile.TemporaryDirectory() as tmp:
     elf[:6] = b'\x7fELF\x02\x01'
     elf[18:20] = b'\x3e\x00'
     (dist / 'webzy-linux-x86_64').write_bytes(elf)
-    # Exercise the actual packager and both independent package identities.
-    main, bridge = make_ipks(root, VERSION)
+    # Exercise the actual packager and the canonical package identity.
+    main = make_ipk(root, VERSION)
     run('webos_ipk.py', main, 'io.github.comicox.webzy', VERSION)
-    run('webos_ipk.py', bridge, 'dev.webzy.app', VERSION)
-    assert run('webos_ipk.py', bridge, 'io.github.comicox.webzy', VERSION, check=False).returncode
     assert run('webos_ipk.py', main, 'dev.webzy.app', VERSION, check=False).returncode
     appinfo = root / 'pkg' / 'appinfo.json'
     original_appinfo = appinfo.read_text()
@@ -61,7 +59,6 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run('mkipk.py', root / 'webzy', root / 'pkg', root / 'ipks', root / 'stage', check=False).returncode
     appinfo.write_text(original_appinfo)
     (dist / f'{PREFIX}-webos-arm.ipk').write_bytes(main.read_bytes())
-    (dist / f'{PREFIX}-webos-migration.ipk').write_bytes(bridge.read_bytes())
     sources = {f'{PREFIX}-windows-build-materials.tar', f'{PREFIX}-webos-build-materials.tar.gz'}
     reports = {f'{PREFIX}-{suffix}' for suffix in (
         'linux-runtime-dependencies.txt', 'webos-libraries.txt', 'webos-ipk-contents.txt',
@@ -86,9 +83,6 @@ with tempfile.TemporaryDirectory() as tmp:
         f'{PREFIX}-webos-launcher.ipk', f'{PREFIX}-webos-launcher-helper.json', f'{LAUNCHER}.manifest.json',
         f'{APP}.manifest.json', f'{APP}.linux-x86_64.manifest.json', f'{APP}.windows-x86_64.manifest.json',
         'io.github.comicox.webzy.manifest.json', 'io.github.comicox.webzy.linux-x86_64.manifest.json', f'{PREFIX}-SHA256SUMS.txt',
-        f'{PREFIX}-webos-migration.ipk', f'dev.webzy.app-{VERSION}.manifest.json', 'dev.webzy.app.manifest.json',
-        f'dev.webzy.app-{VERSION}.linux-x86_64.manifest.json', 'dev.webzy.app.linux-x86_64.manifest.json',
-        f'dev.webzy.app-{VERSION}.windows-x86_64.manifest.json',
     }
     assert {p.name for p in materials.iterdir()} == sources | {f'{PREFIX}-source-SHA256SUMS.txt'}
     for directory, checksum in ((assets, f'{PREFIX}-SHA256SUMS.txt'),
@@ -103,14 +97,11 @@ with tempfile.TemporaryDirectory() as tmp:
         data = json.loads((assets / name).read_text())
         assert data['file'] == 'webzy-linux-x86_64'
         assert data['sha256'] == hashlib.sha256(elf).hexdigest()
-    legacy = json.loads((assets / f'dev.webzy.app-{VERSION}.manifest.json').read_text())
-    assert legacy['id'] == 'dev.webzy.app' and legacy['ipkUrl'] == f'{PREFIX}-webos-migration.ipk'
     current = json.loads((assets / f'{APP}.manifest.json').read_text())
     assert current['id'] == 'io.github.comicox.webzy' and current['ipkUrl'] == f'{PREFIX}-webos-arm.ipk'
     assert current['ipkHash']['sha256'] == hashlib.sha256(main.read_bytes()).hexdigest()
-    assert legacy['ipkHash']['sha256'] == hashlib.sha256(bridge.read_bytes()).hexdigest()
-    # A renamed legacy package cannot be published as the new-ID package.
-    (assets / f'{PREFIX}-webos-arm.ipk').write_bytes(bridge.read_bytes())
+    # An invalid package cannot be published.
+    (assets / f'{PREFIX}-webos-arm.ipk').write_bytes(b"invalid IPK")
     assert run('make-release-assets.py', assets, VERSION, '--require-windows', check=False).returncode
     notes = (out / 'release-notes.md').read_text()
     assert f'https://github.com/Example/webzy/releases/tag/sources-v{VERSION}' in notes

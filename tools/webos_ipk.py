@@ -7,7 +7,6 @@ import sys
 import tarfile
 
 APP = 'io.github.comicox.webzy'
-LEGACY_APP = 'dev.webzy.app'
 
 
 def ar_members(path):
@@ -32,7 +31,7 @@ def ar_members(path):
 
 
 def verify(path, app_id, version):
-    if app_id not in (APP, LEGACY_APP):
+    if app_id != APP:
         raise ValueError('Unknown Webzy app identity')
     members = ar_members(path)
     with tarfile.open(fileobj=io.BytesIO(members['control.tar.gz']), mode='r:gz') as tf:
@@ -68,8 +67,7 @@ def verify(path, app_id, version):
             raise ValueError('IPK appinfo identity or native launch mismatch')
         if pkg.get('id') != app_id or pkg.get('app') != app_id or pkg.get('version') != version or pkg.get('loc_name') != info.get('title') or pkg.get('package_format_version') != 2:
             raise ValueError('IPK packageinfo identity/version mismatch')
-        expected_title = 'Webzy (migration)' if app_id == LEGACY_APP else 'Webzy'
-        if info.get('title') != expected_title:
+        if info.get('title') != 'Webzy':
             raise ValueError('IPK role/title mismatch')
         for name in ('webzy', 'appfont.ttf', 'ca-bundle.crt', 'icon.png', 'largeIcon.png', 'webzy.png', 'lib/libass-plx.so.0', 'lib/libcurl.so.4', 'lib/libssl.so.3', 'lib/libcrypto.so.3'):
             m = files.get(app + '/' + name)

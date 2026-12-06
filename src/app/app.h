@@ -58,8 +58,6 @@ private:
     void intercept_quit();
     bool exit_key(ui::Key k);
     bool exit_confirm_=false,exit_yes_=false;
-    bool migration_notice_=false;
-    void acknowledge_migration();
 #ifdef WEBZY_TV_LAUNCHER
     void poll_launcher();
     void publish_launcher_status();

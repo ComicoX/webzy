@@ -132,7 +132,6 @@ struct AppContext {
     static constexpr bool launcher_bridge=false;
 #endif
     bool update_check_started=false,update_install_submitted=false;
-    bool webos_legacy_app_present=false; // detected at the installed app directory
     bool startup_update_prompt=false, update_prompt_handled=false, restart_after_update=false;
     // Plex-specific operations retain their typed handle. Common catalog callers
     // use the independent provider registry, never the last connected server.

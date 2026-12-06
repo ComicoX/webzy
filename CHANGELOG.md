@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.10
+
+- Harden LG native playback startup and firmware callback handling, including compatibility with both observed Starfish string ABIs.
+- Remove completed app-ID migration handling; retain the current app identity, existing settings and normal updates.
+
 ## 1.0.9
 
 - Fix new-ID LG webOS startup with independent private settings storage and safe migration from the old installation.

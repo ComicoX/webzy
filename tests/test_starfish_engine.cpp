@@ -75,6 +75,9 @@ int main(){
     check(feed.resolve(lib),"matching Feed and destructor");
     check(feed.legacy==(std::getenv("WEBZY_TEST_LEGACY_FEED")!=nullptr),"expected Feed ABI selected");
     check(!feed.resolve(nullptr)&&!feed.feed&&!feed.string_dtor,"missing library clears Feed binding");
+    platform::webos::StarfishControlAbi controls;
+    check(controls.resolve_controls(lib),"core ABI admitted without optional status query");
+    check((controls.loaded==nullptr)==(std::getenv("WEBZY_TEST_LEGACY_FEED")!=nullptr),"optional Load status query differs by fixture");
     check(platform::webos::run_starfish_preflight()==0,"preflight matches playback requirements");
     platform::webos::StarfishEngine p;
     check(p.available(),"fake firmware ABI");check(p.supports_hls(),"HLS capability");

@@ -44,9 +44,6 @@ App::~App(){
 }
 
 void App::start() {
-    migration_notice_=ctx_.update_platform=="webos"&&
-        (ctx_.webos_legacy_app_present||ctx_.storage.read("package-migration-pending")==std::optional<std::string>("1"))&&
-        ctx_.storage.read("package-migration-notice-seen")!=std::optional<std::string>("1");
 #ifdef WEBZY_TV_LAUNCHER
     if(ctx_.launcher_bridge)ctx_.live_service_enabled=launcher_mode(ctx_.storage,ctx_.live_service_enabled);
     live_service_pending_=ctx_.launcher_bridge&&ctx_.live_service_enabled;
@@ -169,12 +166,7 @@ bool App::exit_key(ui::Key k){if(!exit_confirm_)return false;
     else if(k==ui::Key::Ok){exit_confirm_=false;ctx_.quit=exit_yes_;}
     return true;
 }
-void App::acknowledge_migration(){
-    migration_notice_=false;
-    if(ctx_.storage.write("package-migration-notice-seen", "1"))ctx_.storage.remove("package-migration-pending");
-}
 void App::on_key(ui::Key k, bool repeat) {
-    if(migration_notice_){if(!repeat&&(k==ui::Key::Ok||k==ui::Key::Back))acknowledge_migration();return;}
     if(resetting_){if(!repeat&&reset_failed_&&k==ui::Key::Ok)reset_failed_=false;return;}
     if(exit_confirm_){if(!repeat)exit_key(k);return;}
     if(emby_message_ms_<0){if(!repeat&&(k==ui::Key::Ok||k==ui::Key::Back))emby_message_ms_=0;return;}
@@ -182,21 +174,20 @@ void App::on_key(ui::Key k, bool repeat) {
     apply_nav();intercept_quit();
 }
 
-void App::on_key_down(ui::Key k, bool repeat) { if(migration_notice_||resetting_||emby_message_ms_<0){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
+void App::on_key_down(ui::Key k, bool repeat) { if(resetting_||emby_message_ms_<0){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
 void App::on_text_enter(bool repeat) {
     auto* s=top();
     on_key_down(s&&s->wants_text_input()?s->text_enter_key():ui::Key::Ok,repeat);
 }
-void App::on_key_up(ui::Key k) { if(migration_notice_||exit_confirm_||emby_message_ms_<0)return;if(auto* s=top()) s->on_key_up(k); apply_nav(); }
+void App::on_key_up(ui::Key k) { if(exit_confirm_||emby_message_ms_<0)return;if(auto* s=top()) s->on_key_up(k); apply_nav(); }
 void App::cancel_input() { if(auto* s=top()) s->cancel_input(); }
 
 void App::on_pointer_move(int x, int y) {
-    if(migration_notice_||emby_message_ms_<0)return;
+    if(emby_message_ms_<0)return;
     if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270)exit_yes_=x>=970;return;}
     if (ui::Screen* s = top()) s->on_pointer_move(x, y);
 }
 void App::on_pointer_click(int x, int y) {
-    if(migration_notice_){if(x>=760&&x<1160&&y>=706&&y<786)acknowledge_migration();return;}
     if(resetting_){if(reset_failed_&&x>=720&&x<1200&&y>=635&&y<715)reset_failed_=false;return;}
     if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270){exit_yes_=x>=970;exit_key(ui::Key::Ok);}return;}
     if(emby_message_ms_<0){if(x>=810&&x<1110&&y>=745&&y<825)emby_message_ms_=0;return;}
@@ -204,7 +195,7 @@ void App::on_pointer_click(int x, int y) {
     apply_nav();
 }
 void App::on_scroll(int dy) {
-    if(migration_notice_||exit_confirm_||emby_message_ms_<0)return;
+    if(exit_confirm_||emby_message_ms_<0)return;
     if (ui::Screen* s = top()) s->on_scroll(dy);
     apply_nav();
 }
@@ -366,7 +357,6 @@ void App::update_emby_remote(int dt_ms){
 }
 void App::tick(int dt_ms) {
     ctx_.exec.drain_main();
-    if(migration_notice_)return;
     if(resetting_){retire_emby_remote();finish_reset();return;}
     if(ctx_.watch&&ctx_.watch->emby_catalog()&&!ctx_.providers.current(ctx_.watch->emby_catalog()))ctx_.watch.reset();
     if (ctx_.watch) ctx_.watch->tick(dt_ms);
@@ -415,18 +405,6 @@ void App::draw() {
     if(!exit_confirm_&&emby_message_ms_!=0){auto& r=ctx_.renderer;using namespace ui;
         if(emby_message_ms_<0){r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);r.fill_round_rect({410,245,1100,610},20,theme::kPanel);r.draw_text(emby_message_header_,960,285,38,theme::kText,Align::Center,1000);int y=360;for(const auto& line:wrap_text(r,emby_message_,30,1000,8)){r.draw_text(line,960,y,30,theme::kText,Align::Center);y+=43;}r.fill_round_rect({810,745,300,80},14,theme::kAccent);r.draw_text("OK",960,765,32,theme::kAccentText,Align::Center);}
         else{auto lines=wrap_text(r,emby_message_,26,810,5);r.fill_round_rect({kScreenW-kMargin-860,70,860,74+36*int(lines.size())},16,{13,15,19,238});r.draw_text(emby_message_header_,kScreenW-kMargin-835,84,25,theme::kAccent,Align::Left,810);int y=128;for(const auto& line:lines){r.draw_text(line,kScreenW-kMargin-835,y,26,theme::kText);y+=36;}}
-    }
-    if(migration_notice_){auto& r=ctx_.renderer;using namespace ui;
-        r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
-        r.fill_round_rect({360,270,1200,560},24,theme::kPanel);
-        r.draw_text("Welcome to the new Webzy",960,312,44,theme::kText,Align::Center);
-        r.draw_text("Webzy's application ID has changed.",960,400,32,theme::kText,Align::Center);
-        r.draw_text("io.github.comicox.webzy",960,452,28,theme::kTextDim,Align::Center);
-        r.draw_text("After checking your settings and playback in this app,",960,536,30,theme::kText,Align::Center);
-        r.draw_text("you may remove the old Webzy (migration) app from your TV.",960,582,30,theme::kText,Align::Center,1120);
-        r.draw_text("If settings did not transfer, keep the old app and restore or sign in again.",960,628,28,theme::kTextDim,Align::Center,1120);
-        r.fill_round_rect({760,706,400,80},14,theme::kAccent);
-        r.draw_text("OK",960,726,32,theme::kAccentText,Align::Center);
     }
     if(exit_confirm_){auto& r=ctx_.renderer;using namespace ui;
         r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);r.fill_round_rect({560,365,800,350},24,theme::kPanel);

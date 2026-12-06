@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from ipk_fixture import make_ipks
+from ipk_fixture import make_ipk
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -57,9 +57,8 @@ class ReleaseTest(unittest.TestCase):
         manifest = json.loads((self.out / f'io.github.comicox.webzy-{self.version}.windows-x86_64.manifest.json').read_text())
         self.assertEqual(manifest, dict(id='io.github.comicox.webzy', version=self.version, platform='windows-x86_64', file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
         # Optional Windows asset never replaces mandatory TV/Linux artifacts.
-        main, bridge = make_ipks(self.root, self.version)
+        main = make_ipk(self.root, self.version)
         (self.out / f'webzy-{self.version}-webos-arm.ipk').write_bytes(main.read_bytes())
-        (self.out / f'webzy-{self.version}-webos-migration.ipk').write_bytes(bridge.read_bytes())
         elf = bytearray(20); elf[:6] = b'\x7fELF\x02\x01'; elf[18:20] = b'\x3e\x00'
         (self.out / 'webzy-linux-x86_64').write_bytes(elf)
         subprocess.run([sys.executable, str(ROOT / 'tools/make-release-assets.py'), str(self.out), self.version], check=True)
@@ -71,9 +70,8 @@ class ReleaseTest(unittest.TestCase):
 
     def test_required_windows_release_gate(self):
         self.out.mkdir()
-        main, bridge = make_ipks(self.root, self.version)
+        main = make_ipk(self.root, self.version)
         (self.out / f'webzy-{self.version}-webos-arm.ipk').write_bytes(main.read_bytes())
-        (self.out / f'webzy-{self.version}-webos-migration.ipk').write_bytes(bridge.read_bytes())
         elf = bytearray(20); elf[:6] = b'\x7fELF\x02\x01'; elf[18:20] = b'\x3e\x00'
         (self.out / 'webzy-linux-x86_64').write_bytes(elf)
         cmd = [sys.executable, str(ROOT / 'tools/make-release-assets.py'), str(self.out), self.version, '--require-windows']

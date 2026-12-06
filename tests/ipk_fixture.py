@@ -6,7 +6,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def make_ipks(root, version):
+def make_ipk(root, version):
     pkg = root / 'pkg'
     stage = root / 'stage'
     ipks = root / 'ipks'
@@ -23,4 +23,4 @@ def make_ipks(root, version):
     def package(*args):
         return Path(subprocess.check_output([sys.executable, str(ROOT / 'tools/mkipk.py'),
                     str(binary), str(pkg), str(ipks), str(stage), *args], text=True).strip())
-    return package(), package('--migration-bridge')
+    return package()

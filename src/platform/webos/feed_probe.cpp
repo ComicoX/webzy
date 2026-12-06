@@ -38,30 +38,17 @@ struct Probe {
     std::atomic<long long> position{0};
     int result=1;
 };
-void callback(int type,long long number,const char* text,void* context) {
+void callback(int type,long long number,const char*,void* context) {
     auto* p=static_cast<Probe*>(context);
     if(p->done) return;
-    if(text&&(std::strstr(text,"loadCompleted")||std::strstr(text,"\"loaded\""))) p->load_event=true;
-    if(type==0){ ++p->presentations; p->position=number; }
-    if(type==23) p->unloaded=true;
-    if(type==18) p->error=true;
+    if(type==load_completed) p->load_event=true;
+    if(type==frame_ready){ ++p->presentations; p->position=number; }
+    if(type==unload_completed) p->unloaded=true;
+    if(type==decoder_error) p->error=true;
     if(type!=0&&type!=49&&type!=48&&type!=47) WLOG_I("Native feed callback type=%d value=%lld",type,number);
 }
-using Callback=void(*)(int,long long,const char*,void*);
-struct Api : StarfishFeedAbi {
-    void* lib=nullptr;
-    void(*ctor)(void*,const char*)=nullptr;
-    void(*foreground)(void*)=nullptr;
-    int(*load)(void*,const char*,Callback,void*)=nullptr;
-    int(*loaded)(void*)=nullptr;
-    int(*play)(void*)=nullptr;
-    int(*pause)(void*)=nullptr;
-    int(*unload)(void*)=nullptr;
-    template<class T> bool get(T& f,const char* n){ f=reinterpret_cast<T>(dlsym(lib,n)); if(!f) WLOG_E("Native feed missing %s",n);return f!=nullptr; }
-    bool open(){
-        lib=open_starfish_library(); if(!lib)return false;
-        return resolve(lib)&&get(ctor,"_ZN17StarfishMediaAPIsC1EPKc")&&get(foreground,"_ZN17StarfishMediaAPIs16notifyForegroundEv")&&get(load,"_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_")&&get(loaded,"_ZN17StarfishMediaAPIs15isLoadCompletedEv")&&get(play,"_ZN17StarfishMediaAPIs4PlayEv")&&get(pause,"_ZN17StarfishMediaAPIs5PauseEv")&&get(unload,"_ZN17StarfishMediaAPIs6UnloadEv");
-    }
+struct Api : StarfishControlAbi {
+    bool open(){return resolve_controls(open_starfish_library());}
 };
 bool read_fixture(const std::string& path,Probe& p){
 #ifdef WEBZY_HAVE_DEMUX
@@ -120,23 +107,23 @@ bool read_fixture(const std::string& path,Probe& p){
 void worker(Probe* p,Api api,std::string payload){
     auto* obj=p->object;
     WLOG_I("Native feed constructing player uid=NULL");api.ctor(obj,nullptr);api.foreground(obj);
-    WLOG_I("Native feed calling BUFFERSTREAM Load");int ok=api.load(obj,payload.c_str(),callback,p)&255;
+    WLOG_I("Native feed calling BUFFERSTREAM Load");int ok=api.load(obj,payload.c_str(),callback,p);
     WLOG_I("Native feed Load returned=%d",ok);
     auto end=Clock::now()+std::chrono::seconds(15);
-    while(ok&&!p->cancel&&!p->error&&Clock::now()<end&&!(p->load_event||(api.loaded(obj)&255)))std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    if(ok&&!p->cancel&&!p->error&&(p->load_event||(api.loaded(obj)&255))){
+    while(ok&&!p->cancel&&!p->error&&Clock::now()<end&&!api.load_ready(obj,p->load_event))std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if(ok&&!p->cancel&&!p->error&&api.load_ready(obj,p->load_event)){
         WLOG_I("Native feed load complete, requesting display placement");p->place_requested=true;
         auto placement_end=Clock::now()+std::chrono::seconds(2);
         while(!p->placed&&!p->cancel&&Clock::now()<placement_end)std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        int playing=p->placed&&!p->cancel?(api.play(obj)&255):0;
+        int playing=p->placed&&!p->cancel?api.play(obj):0;
         WLOG_I("Native feed Play returned=%d",playing);
         auto start=Clock::now();unsigned i=0; bool paused_once=false, pause_ok=!p->audio; long long resume_position=-1;
         while(playing&&i<p->packets.size()&&!p->cancel&&!p->error&&Clock::now()-start<std::chrono::seconds(18)){
             if(p->audio&&!paused_once&&Clock::now()-start>=std::chrono::seconds(4)){
-                paused_once=true;int stopped=api.pause(obj)&255;auto begin=Clock::now();
+                paused_once=true;int stopped=api.pause(obj);auto begin=Clock::now();
                 std::this_thread::sleep_for(std::chrono::milliseconds(400));auto before=p->position.load();
                 while(!p->cancel&&!p->error&&Clock::now()-begin<std::chrono::seconds(2))std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                auto after=p->position.load();int resumed=p->cancel?0:(api.play(obj)&255);
+                auto after=p->position.load();int resumed=p->cancel?0:api.play(obj);
                 pause_ok=stopped&&resumed&&before>0&&std::llabs(after-before)<=200000000LL;
                 resume_position=after;
                 WLOG_I("AV diagnostic pause=%d resume=%d before=%lld after=%lld stable=%d",stopped,resumed,before,after,pause_ok);
@@ -174,7 +161,7 @@ int run_feed_probe(const std::string& path,void* renderer){
     if(!create||!place||!destroy){delete p;return 24;}
     const char* id=create(0);if(!id||!*id){delete p;return 24;}std::string window(id);
     Rect src{0,0,1280,720},dst{0,0,1920,1080};
-    std::string payload=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":)"+util::Json::string(std::string(installed_app_id())).dump()+R"(,"windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":"H264"},"esInfo":{"pauseAtDecodeTime":false,"ptsToDecode":0,"seperatedPTS":true},"format":"RAW","provider":"plxnative"},"streamQualityInfo":true,"streamQualityInfoNonFlushable":true,"audioSync":true,"restartStreaming":false,"bufferingCtrInfo":{"bufferMaxLevel":0,"bufferMinLevel":0,"preBufferByte":0,"qBufferLevelAudio":0,"qBufferLevelVideo":0,"srcBufferLevelAudio":{"minimum":1,"maximum":32768},"srcBufferLevelVideo":{"minimum":1,"maximum":8388608}}},"needAudio":false,"queryPosition":false,"lowDelayMode":true,"transmission":{"contentsType":"LIVE"},"adaptiveStreaming":{"audioOnly":false,"maxWidth":1920,"maxHeight":1080,"maxFrameRate":30}}}]})";
+    std::string payload=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":)"+util::Json::string(std::string(current_app_id)).dump()+R"(,"windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":"H264"},"esInfo":{"pauseAtDecodeTime":false,"ptsToDecode":0,"seperatedPTS":true},"format":"RAW","provider":"plxnative"},"streamQualityInfo":true,"streamQualityInfoNonFlushable":true,"audioSync":true,"restartStreaming":false,"bufferingCtrInfo":{"bufferMaxLevel":0,"bufferMinLevel":0,"preBufferByte":0,"qBufferLevelAudio":0,"qBufferLevelVideo":0,"srcBufferLevelAudio":{"minimum":1,"maximum":32768},"srcBufferLevelVideo":{"minimum":1,"maximum":8388608}}},"needAudio":false,"queryPosition":false,"lowDelayMode":true,"transmission":{"contentsType":"LIVE"},"adaptiveStreaming":{"audioOnly":false,"maxWidth":1920,"maxHeight":1080,"maxFrameRate":30}}}]})";
     if(p->audio){
         auto replace=[&](const std::string& from,const std::string& to){auto at=payload.find(from);if(at!=std::string::npos)payload.replace(at,from.size(),to);};
         replace("\"video\":\"H264\"", "\"video\":\""+p->video_codec+"\",\"audio\":\""+p->audio_codec+"\"");
