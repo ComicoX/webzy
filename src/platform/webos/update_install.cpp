@@ -88,7 +88,7 @@ R request_install(Stage& stage,const std::string& version){
     // No shell interpolation of release values: each is a separate positional argument.
     // Compact Luna JSON is emitted one response per line (no -f). Bound the logs and wait.
     constexpr char helper[]=R"SH(
-        dir=$1; request=$2; exe=$3; version=$4; oldpid=$5; luna=$6; close_request=$7
+        dir=$1; request=$2; exe=$3; version=$4; oldpid=$5; luna=$6; close_request=$7; migration=$8
         umask 077
         exec >>"$dir/helper.log" 2>&1
         ulimit -f 256 || exit 1
@@ -120,10 +120,29 @@ R request_install(Stage& stage,const std::string& version){
             if [ "$state" = installed ]; then
                 # Older official binaries predate the build ID. Accept their numeric
                 # marker only when no build-ID marker exists at all.
+                verified=0
                 if [ -x "$exe" ] && { grep -aqF "WEBZY_BUILD_ID=$version;" "$exe" ||
                    { ! grep -aqF 'WEBZY_BUILD_ID=' "$exe" && grep -aqF "WEBZY_BUILD_VERSION=$version" "$exe"; }; } &&
-                   [ "$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${exe%/*}/appinfo.json")" = "$version" ]; then
+                   [ "$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${exe%/*}/appinfo.json")" = "$version" ] &&
+                   [ "$(sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${exe%/*}/appinfo.json")" = io.github.comicox.webzy ]; then
+                    verified=1
+                fi
+                if [ "$migration" = 1 ] && { [ ! -r "$exe" ] || [ ! -r "${exe%/*}/appinfo.json" ]; }; then
+                    echo 'Cross-ID installed files are not visible; requesting launch after verified download and terminal installer success only'
+                    verified=1
+                fi
+                if [ "$verified" = 1 ]; then
                     kill "$installer" 2>/dev/null || true
+                    if [ "$migration" = 1 ]; then
+                        # Cross-ID install must not close the working legacy app first.
+                        # SAM acknowledgement is NOT evidence that the new app started.
+                        "$luna" -n 1 -w 10000 luna://com.webos.applicationManager/launch '{"id":"io.github.comicox.webzy"}' >"$dir/launch.log" 2>&1
+                        rm -f "$dir/webzy.ipk"
+                        if grep -Eq '"returnValue"[[:space:]]*:[[:space:]]*true' "$dir/launch.log"; then
+                            echo 'New application launch requested; verify its UI and playback before removing the legacy app'; exit 0
+                        fi
+                        echo 'New application launch was not acknowledged; legacy application retained'; exit 1
+                    fi
                     if kill -0 "$oldpid" 2>/dev/null; then
                         "$luna" -n 1 -w 10000 luna://com.webos.applicationManager/closeByAppId "$close_request" || exit 1
                     fi
@@ -143,7 +162,7 @@ R request_install(Stage& stage,const std::string& version){
     )SH";
     // Fork only to establish a detached session; immediately exec in the child.
     // All argument storage is prepared before fork in this multithreaded app.
-    const char* argv[]={"sh","-c",helper,"webzy-update",stage.dir.c_str(),json.c_str(),app_path.c_str(),version.c_str(),parent.c_str(),command,close_json.c_str(),nullptr};
+    const char* argv[]={"sh","-c",helper,"webzy-update",stage.dir.c_str(),json.c_str(),app_path.c_str(),version.c_str(),parent.c_str(),command,close_json.c_str(),migration?"1":"0",nullptr};
     pid_t pid=fork();if(pid<0)return R::fail("Cannot start TV update helper");
     if(pid==0){if(setsid()<0)_exit(125);pid_t child=fork();if(child<0)_exit(125);if(child>0)_exit(0);execv("/bin/sh",const_cast<char* const*>(argv));_exit(127);}
     int status=0;pid_t reaped;do{reaped=waitpid(pid,&status,0);}while(reaped<0&&errno==EINTR);

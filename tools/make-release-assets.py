@@ -5,12 +5,12 @@ import json
 import re
 import sys
 import zipfile
+import tarfile
 from windows_release import validate_zip
+from webos_ipk import verify as verify_ipk, APP, LEGACY_APP
 from pathlib import Path
 
 MAX_PACKAGE = 128 * 1024 * 1024
-APP = 'io.github.comicox.webzy'
-LEGACY_APP = 'dev.webzy.app'
 
 
 def digest(path):
@@ -30,9 +30,7 @@ def generate(directory, version, *, require_windows=False):
     for path in (tv, linux):
         if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= MAX_PACKAGE:
             raise ValueError(f'Missing, invalid or oversized update asset: {path}')
-    with tv.open('rb') as stream:
-        if stream.read(8) != b'!<arch>\n':
-            raise ValueError('TV asset is not an IPK archive')
+    verify_ipk(tv, APP, version)
     with linux.open('rb') as stream:
         header = stream.read(20)
         if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00':
@@ -69,9 +67,7 @@ def generate(directory, version, *, require_windows=False):
     if bridge.exists() or bridge.is_symlink():
         if bridge.is_symlink() or not bridge.is_file() or not 0 < bridge.stat().st_size <= MAX_PACKAGE:
             raise ValueError('Invalid migration IPK')
-        with bridge.open('rb') as stream:
-            if stream.read(8) != b'!<arch>\n':
-                raise ValueError('Migration asset is not an IPK archive')
+        verify_ipk(bridge, LEGACY_APP, version)
         legacy = dict(id=LEGACY_APP, version=version, ipkUrl=bridge.name, ipkHash={'sha256': digest(bridge)})
         manifests[f'{LEGACY_APP}-{version}.manifest.json'] = legacy
         manifests[f'{LEGACY_APP}.manifest.json'] = legacy
@@ -88,5 +84,5 @@ if __name__ == '__main__':
         sys.exit('Usage: make-release-assets.py DIST VERSION [--require-windows]')
     try:
         generate(Path(sys.argv[1]), sys.argv[2], require_windows=len(sys.argv) == 4)
-    except (ValueError, OSError, zipfile.BadZipFile) as e:
+    except (ValueError, OSError, zipfile.BadZipFile, tarfile.TarError, KeyError) as e:
         sys.exit(str(e))

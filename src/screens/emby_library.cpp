@@ -26,7 +26,7 @@ void DetailScreen::load_emby(){
     if(emby_loading_)return;
     auto catalog=ctx_.providers.find(item_.source);if(!catalog)return;
     emby_detail_catalog_=catalog;auto preview=item_;emby_loading_=true;error_.clear();
-    struct Data{ItemResult item;ItemResult show;ChildrenResult children;};
+    struct Data{ItemResult item;ItemResult show;ChildrenResult children,related;};
     ctx_.exec.async<Data>([catalog,preview]{
         auto item=catalog->item(preview.ref());auto show=ItemResult::fail("");auto children=ChildrenResult::ok({});
         if(item&&item->type==preview.type){
@@ -44,14 +44,15 @@ void DetailScreen::load_emby(){
                 if(item->type=="season"&&(!show||!children)){children=ChildrenResult::ok({*item});}
             }
         }
-        return Data{std::move(item),std::move(show),std::move(children)};
+        auto related=item&&(item->type=="movie"||item->type=="show")?emby::similar(*catalog,item->ref()):ChildrenResult::ok({});
+        return Data{std::move(item),std::move(show),std::move(children),std::move(related)};
     },[this,catalog,preview](Data data){
         if(!ctx_.providers.current(catalog))return;
         emby_loading_=false;
         if(!data.item||data.item->type!=preview.type||data.item->ref()!=preview.ref()){error_=data.item?"Unexpected Emby metadata":data.item.error;return;}
-        item_=std::move(*data.item);restore_emby_choice();loaded_=true;kids_loaded_=true;
+        item_=std::move(*data.item);related_=data.related?std::move(*data.related):std::vector<provider::MediaItem>{};restore_emby_choice();loaded_=true;kids_loaded_=true;
         if(!data.children){error_=data.children.error;return;}
-        if(item_.type=="movie")return;
+        if(item_.type=="movie"||item_.type=="clip")return;
         if(data.show&&data.show->type=="show")series_=std::move(*data.show);
         else {series_={};series_.source=item_.source;series_.type="show";series_.rating_key=item_.grandparent_rating_key;series_.title=item_.grandparent_title;series_.thumb=item_.grandparent_thumb;series_.art=item_.art;}
         seasons_.clear();std::vector<provider::MediaItem> direct;

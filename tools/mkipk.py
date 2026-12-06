@@ -11,9 +11,9 @@ app = json.loads((pkgdir / "appinfo.json").read_text())
 legacy_bridge = len(sys.argv) == 6 and sys.argv[5] == '--migration-bridge'
 if len(sys.argv) not in (4, 5) and not legacy_bridge:
     raise SystemExit('Usage: mkipk.py BINARY PKG OUT [STAGE [--migration-bridge]]')
+if app.get('id') != 'io.github.comicox.webzy' or app.get('type') != 'native' or app.get('main') != 'webzy':
+    raise ValueError('Packager requires the canonical new-ID native Webzy appinfo; rebuild stale metadata')
 if legacy_bridge:
-    if app['id'] != 'io.github.comicox.webzy':
-        raise ValueError('Migration bridge requires the new Webzy package')
     app.update(id='dev.webzy.app', title='Webzy (migration)')
 aid = app["id"]
 

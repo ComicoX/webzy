@@ -2,6 +2,9 @@
 // keys and time, and asks it to draw. No SDL or network types appear here.
 #pragma once
 #include <memory>
+#include <atomic>
+#include <deque>
+#include <mutex>
 #include <vector>
 
 #include "ui/screen.h"
@@ -33,6 +36,21 @@ public:
     ui::AppContext& context() { return ctx_; }
 
 private:
+    struct RemoteInbox {
+        std::mutex mutex;
+        std::deque<std::string> messages;
+        std::atomic_bool opened{false},closed{false};
+    };
+    std::shared_ptr<RemoteInbox> emby_inbox_;
+    std::shared_ptr<net::WebSocketClient> emby_socket_;
+    std::shared_ptr<provider::Catalog> emby_remote_catalog_;
+    int emby_remote_retry_=0;
+    bool emby_remote_registered_=false,emby_remote_registering_=false;
+    std::string emby_message_header_,emby_message_;
+    int emby_message_ms_=0;
+    void update_emby_remote(int dt_ms);
+    void retire_emby_remote();
+    void handle_emby_remote(const util::Json& message);
     void apply_nav();
     void begin_reset();
     void finish_reset();
@@ -40,6 +58,8 @@ private:
     void intercept_quit();
     bool exit_key(ui::Key k);
     bool exit_confirm_=false,exit_yes_=false;
+    bool migration_notice_=false;
+    void acknowledge_migration();
 #ifdef WEBZY_TV_LAUNCHER
     void poll_launcher();
     void publish_launcher_status();

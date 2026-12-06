@@ -41,6 +41,7 @@ public:
     bool can_set_rate() const override { return ok(); }
     void set_rate(double rate) override;
     bool seek_pending() const override { return seeking_; }
+    std::optional<std::pair<int64_t,int64_t>> cached_seek_window_ms() const override;
     bool try_seek_ms(int64_t ms) override;
     bool try_play() override;
     bool video_frame(webzy::VideoFrame& out) override;

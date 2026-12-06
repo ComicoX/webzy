@@ -1,8 +1,10 @@
+#include "app/server_quality.h"
 #include "app/quality_display.h"
 #include "platform/portable.h"
 #include <algorithm>
 #include <ctime>
 #include <cctype>
+#include <set>
 
 #include "screens/screens.h"
 #ifdef WEBZY_TV_LAUNCHER
@@ -55,7 +57,7 @@ namespace screens {
 using namespace ui;
 
 namespace {
-constexpr const char* source_options[]={"Ask","Plex","Emby"};
+constexpr const char* source_options[]={"Ask","Plex","Emby","Best available"};
 constexpr const char* skip_options[]={"Off","Manual","Automatic","Auto except season premieres"};
 constexpr int countdown_options[]={0,5,10,15,30};
 constexpr const char* countdown_labels[]={"Instant","5 seconds","10 seconds","15 seconds","30 seconds"};
@@ -128,6 +130,100 @@ void NetworkTestScreen::draw(IRenderer& r){
     r.draw_text("Back: "+std::string(running_>=0?"cancel test and return":"return to Settings"),kMargin,947,26,theme::kTextDim);
 }
 
+void ServerManagementScreen::on_enter(){
+    if(!ctx_.settings_admin()){ctx_.nav.pop();return;}
+    plex_servers_.clear();quality_target_.reset();error_.clear();first_=focus_=0;
+    if(ctx_.auth.token.empty()||ctx_.standalone_emby())return;
+    auto* http=&ctx_.http;auto id=ctx_.identity;auto auth=ctx_.auth;loading_=true;
+    ctx_.exec.async<util::Result<std::vector<plex::ServerInfo>>>([http,id,auth]{return plex::PlexTv(*http,id).servers(auth.token);},[this,auth](auto result){
+        loading_=false;if(ctx_.auth.token!=auth.token||ctx_.auth.profile_uuid!=auth.profile_uuid||!ctx_.settings_admin())return;
+        if(result){std::set<std::string> seen;for(auto& server:*result){if(server.client_identifier.empty()||!seen.insert(server.client_identifier).second)continue;plex_servers_.push_back(std::move(server));if(plex_servers_.size()>=24)break;}}
+        else error_="Could not load Plex servers.";
+        if(auth.known_server&&std::none_of(plex_servers_.begin(),plex_servers_.end(),[&](const auto& server){return server.client_identifier==auth.server_id;}))plex_servers_.insert(plex_servers_.begin(),*auth.known_server);
+        for(int i=0;i<int(plex_servers_.size());++i)if(plex_servers_[i].client_identifier==auth.server_id){focus_=i;break;}
+        first_=std::max(0,focus_-6);
+    },life_);
+}
+void ServerManagementScreen::switch_plex(){
+    if(switching_||loading_||focus_<0||focus_>=int(plex_servers_.size())||!ctx_.settings_admin()||ctx_.standalone_emby()||ctx_.auth.token.empty())return;
+    if(ctx_.watch&&ctx_.watch->active()){error_="Leave Watch Together before changing servers.";return;}
+    auto target=plex_servers_[focus_];auto old=ctx_.server;auto auth=ctx_.auth;auto* http=&ctx_.http;auto id=ctx_.identity;auto discover=ctx_.lan_discovery;bool local=ctx_.settings.plex_local_only;
+    auto manual=target.client_identifier==auth.server_id?auth.manual_endpoint:std::string{};
+    switching_=true;error_.clear();
+    ctx_.exec.async<util::Result<plex::ConnectedPms>>([http,id,auth,target,discover,local,manual]{return plex::connect_pms(*http,id,auth.token,target.client_identifier,target,manual,local,discover,nullptr,true);},[this,old,auth,target](auto result){
+        switching_=false;
+        if(ctx_.server!=old||ctx_.auth.token!=auth.token||ctx_.auth.profile_uuid!=auth.profile_uuid||ctx_.auth.account_scope!=auth.account_scope||!ctx_.settings_admin()||(ctx_.watch&&ctx_.watch->active()))return;
+        if(!result||result->server.client_identifier!=target.client_identifier){error_="Could not connect to the selected Plex server.";return;}
+        const auto& connected=*result;auto next=ctx_.auth;
+        if(next.server_id!=connected.server.client_identifier)next.forget_server();
+        next.server_id=connected.server.client_identifier;next.server_pinned=true;next.known_server=connected.server;
+        auto server=std::make_shared<plex::PlexServer>(ctx_.http,ctx_.identity,connected.route.uri,connected.server.access_token,connected.server.name,next.scope());
+        auto previous=ctx_.auth;ctx_.auth=std::move(next);
+        if(!ctx_.bind_plex(server)){ctx_.auth=std::move(previous);error_="Could not connect to the selected Plex server.";return;}
+        ctx_.plex_route=connected.route.relay?"Relay":connected.route.local?"Local":"Remote direct";
+        ctx_.watch.reset();ctx_.images.prefetch_disk({});ctx_.storage.remove("glasshouse-home.json");ctx_.connection_measurements.clear();ctx_.home_shelves.clear();ctx_.save_auth();
+        ctx_.nav.reset(std::make_unique<HomeScreen>(ctx_));
+    },life_);
+}
+std::shared_ptr<provider::Catalog> ServerManagementScreen::quality_catalog(int row) const {
+    int index=row-int(plex_servers_.size())-1;
+    if(index<0)return {};
+    if(ctx_.server){if(index==0)return ctx_.server;--index;}
+    return index==0?ctx_.catalog(provider::Kind::Emby):nullptr;
+}
+void ServerManagementScreen::focus_hit(int id){
+    if(loading_||switching_)return;
+    if(quality_target_){if(id>=100&&id<100+int(app::quality_options().size())+1)quality_focus_=id-100;return;}
+    if(id>=0&&id<count())focus_=id;
+}
+void ServerManagementScreen::on_key(Key k){
+    if(quality_target_){
+        if(k==Key::Back||!ctx_.providers.current(quality_target_)){quality_target_.reset();return;}
+        if(k==Key::Up)quality_focus_=std::max(0,quality_focus_-1);
+        if(k==Key::Down)quality_focus_=std::min(int(app::quality_options().size()),quality_focus_+1);
+        if(k==Key::Ok){if(!app::save_server_quality(ctx_.storage,quality_target_->scope(),quality_focus_?app::quality_display_order()[quality_focus_-1]:-1))error_="Could not save quality preference";quality_target_.reset();}
+        return;
+    }
+    if(switching_)return;
+    if(k==Key::Back){ctx_.nav.pop();return;}
+    if(loading_)return;
+    if(k==Key::Up)focus_=std::max(0,focus_-1);
+    if(k==Key::Down)focus_=std::min(count()-1,focus_+1);
+    first_=std::clamp(first_,std::max(0,focus_-6),focus_);
+    if(k!=Key::Ok)return;
+    if(ctx_.watch&&ctx_.watch->active()){error_="Leave Watch Together before changing servers.";return;}
+    if(focus_<int(plex_servers_.size())){switch_plex();return;}
+    if(auto target=quality_catalog(focus_)){quality_target_=target;const int q=app::server_quality(ctx_.storage,target->scope());quality_focus_=q<0?0:app::quality_display_position(q)+1;return;}
+    if(ctx_.auth.token.empty()||ctx_.standalone_emby())ctx_.nav.push(std::make_unique<ProfileMatchScreen>(ctx_,false));
+    else if(ctx_.emby_profiles.entries.empty())ctx_.nav.push(std::make_unique<EmbyAccountScreen>(ctx_,false,false,true,false,false,true));
+    else ctx_.nav.push(std::make_unique<ProfileMatchScreen>(ctx_,false));
+}
+void ServerManagementScreen::draw(IRenderer& r){
+    draw_background(r);draw_header(r,"Media servers");
+    if(quality_target_){
+        r.draw_text(quality_target_->name()+" · Video quality",270,150,34,theme::kText,Align::Left,1380);
+        const int start=std::max(0,quality_focus_-6);
+        for(int i=start;i<std::min(start+7,int(app::quality_options().size())+1);++i){
+            Rect rc{270,224+(i-start)*92,1380,80};r.fill_round_rect(rc,12,i==quality_focus_?theme::kAccent:theme::kPanelLight);
+            r.draw_text(i?app::quality_options()[app::quality_display_order()[i-1]].label:"Use default",rc.x+26,rc.y+22,30,i==quality_focus_?theme::kAccentText:theme::kText,Align::Left,1300);add_hit(rc,100+i);
+        }return;
+    }
+    const std::string current_emby=ctx_.emby_auth.valid()?ctx_.emby_auth.server_name+" · "+ctx_.emby_auth.user_name:"Not signed in";
+    r.draw_text("Choose your active Plex server and manage your Emby connections.",kMargin,145,30,theme::kTextDim,Align::Left,1760);
+    if(loading_||switching_){r.draw_text(loading_?"Loading servers...":"Connecting...",960,475,42,theme::kText,Align::Center);return;}
+    for(int i=first_;i<std::min(first_+7,count());++i){
+        const Rect rc{270,224+(i-first_)*92,1380,80};const bool active=i<int(plex_servers_.size())&&ctx_.server&&plex_servers_[i].client_identifier==ctx_.auth.server_id;
+        const auto target=quality_catalog(i);
+        const auto text=target?target->name()+" · Video quality":i<int(plex_servers_.size())?"Plex · "+plex_servers_[i].name:std::string("Manage Emby servers and users");
+        r.fill_round_rect(rc,12,focus_==i?theme::kAccent:theme::kPanelLight);
+        r.draw_text(text,rc.x+26,rc.y+22,30,focus_==i?theme::kAccentText:theme::kText,Align::Left,880);if(active)r.draw_text("Connected",rc.x+rc.w-30,rc.y+25,24,focus_==i?theme::kAccentText:theme::kGreen,Align::Right);
+        if(target){const int q=app::server_quality(ctx_.storage,target->scope());r.draw_text(q<0?"Use default":app::quality_options()[q].label,rc.x+rc.w-30,rc.y+25,24,focus_==i?theme::kAccentText:theme::kTextDim,Align::Right,410);}
+        if(i==int(plex_servers_.size()))r.draw_text(current_emby,rc.x+rc.w-30,rc.y+25,24,focus_==i?theme::kAccentText:theme::kTextDim,Align::Right,410);
+        add_hit(rc,i);
+    }
+    if(!error_.empty())r.draw_text(error_,960,935,28,theme::kAccent,Align::Center,1700);
+}
+
 void SettingsScreen::reconnect(){
     if(ctx_.watch&&ctx_.watch->active())return;
     ctx_.watch.reset();ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));
@@ -138,6 +234,8 @@ void SettingsScreen::change(int dir) {
     if(row_==picture_mode_row()){language_choice_=st.picture_mode;return;}
     if(row_==audio_delay_row()){language_choice_=(st.audio_delay_ms+2000)/50;return;}
     if(row_==night_mode_row()){st.night_mode=!st.night_mode;ctx_.save_settings();return;}
+    if(row_==media_servers_row()){ctx_.nav.push(std::make_unique<ServerManagementScreen>(ctx_));return;}
+    if(row_==emby_preferences_row()){st.emby_account_preferences=!st.emby_account_preferences;ctx_.save_settings();return;}
     if(row_==forced_subtitles_row()){st.forced_subtitles=!st.forced_subtitles;ctx_.save_settings();return;}
     if(row_==network_row()){ctx_.nav.push(std::make_unique<NetworkTestScreen>(ctx_));return;}
 #ifdef WEBZY_TV_LAUNCHER
@@ -162,7 +260,7 @@ void SettingsScreen::change(int dir) {
     if(row_==marker_row+10){st.cinema_prerolls=!st.cinema_prerolls;ctx_.save_settings();return;}
     if(row_==marker_row+12){st.allow_sleep_timer=!st.allow_sleep_timer;if(!st.allow_sleep_timer)ctx_.sleep_timer.reset();ctx_.save_settings();return;}
     if(row_==marker_row+11){st.post_play_recommendations=!st.post_play_recommendations;ctx_.save_settings();return;}
-    if(row_==marker_row+7){if(ctx_.server)ctx_.nav.push(std::make_unique<WatchHistoryScreen>(ctx_));return;}
+    if(row_==marker_row+7){if(ctx_.server||ctx_.catalog(provider::Kind::Emby))ctx_.nav.push(std::make_unique<WatchHistoryScreen>(ctx_));return;}
     if(row_==marker_row+6){language_choice_=st.skip_commercials;return;}
     if(row_==marker_row+4){st.show_collections=!st.show_collections;ctx_.save_settings();return;}
     if(row_==marker_row+5){st.show_playlists=!st.show_playlists;ctx_.save_settings();return;}
@@ -246,7 +344,7 @@ bool SettingsScreen::personal_row(int row) const {
     const int rr=relay_row(), m=marker_row();
     if(row==1||row==2||row==3||row==rr+5+bool(ctx_.set_desktop_fullscreen)||row==rr+9+bool(ctx_.set_desktop_fullscreen)||row==rr+10+bool(ctx_.set_desktop_fullscreen))return true;
     if(ctx_.set_desktop_fullscreen&&row==rr+5)return true;
-    return (row>=m&&row<=m+13)||row==m+19||row==network_row()||row==picture_mode_row()||row==audio_delay_row()||row==night_mode_row()||row==forced_subtitles_row();
+    return (row>=m&&row<=m+13)||row==m+19||row==network_row()||row==picture_mode_row()||row==audio_delay_row()||row==night_mode_row()||row==forced_subtitles_row()||row==emby_preferences_row();
 }
 std::vector<int> SettingsScreen::group_rows(int group) const {
     const auto raw=[&]() -> std::vector<int> {
@@ -258,15 +356,16 @@ std::vector<int> SettingsScreen::group_rows(int group) const {
         case 2:return {2,3,marker_row()+13};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);return rows;}
         case 4:return {rr};
-        case 5:{if(!ctx_.server&&(ctx_.standalone_emby()||ctx_.auth.token.empty())){std::vector<int> rows={marker_row()+17,marker_row()+18,rr+11+bool(ctx_.set_desktop_fullscreen)};rows.push_back(ask_profile_row());return rows;}std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};rows.push_back(marker_row()+7);rows.push_back(marker_row()+14);rows.push_back(marker_row()+15);rows.push_back(marker_row()+16);rows.push_back(marker_row()+17);rows.push_back(marker_row()+18);rows.push_back(ask_profile_row());return rows;}
+        case 5:{if(!ctx_.server&&(ctx_.standalone_emby()||ctx_.auth.token.empty())){std::vector<int> rows={marker_row()+17,marker_row()+18,rr+11+bool(ctx_.set_desktop_fullscreen)};if(ctx_.catalog(provider::Kind::Emby))rows.push_back(marker_row()+7);rows.push_back(ask_profile_row());return rows;}std::vector<int> rows={rr+6+bool(ctx_.set_desktop_fullscreen),rr+11+bool(ctx_.set_desktop_fullscreen)};rows.push_back(marker_row()+7);rows.push_back(marker_row()+14);rows.push_back(marker_row()+15);rows.push_back(marker_row()+16);rows.push_back(marker_row()+17);rows.push_back(marker_row()+18);rows.push_back(ask_profile_row());return rows;}
         case 6:{std::vector<int> rows;if(ctx_.has_updater()){rows.push_back(rr+12+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+15+bool(ctx_.set_desktop_fullscreen));}if(ctx_.launcher_bridge)rows.push_back(launcher_row());rows.push_back(reset_row());return rows;}
         default:return {};
     }
     };
     auto rows=raw();
+    if(group==5&&ctx_.settings_admin())rows.insert(std::find(rows.begin(),rows.end(),ask_profile_row()),media_servers_row());
     if(!connection_only_&&group==0){rows.push_back(picture_mode_row());if(ctx_.catalog()||ctx_.catalog(provider::Kind::Emby))rows.push_back(network_row());}
     if(!connection_only_&&group==1&&ctx_.set_desktop_hwdec){rows.push_back(audio_delay_row());rows.push_back(night_mode_row());}
-    if(!connection_only_&&group==2)rows.push_back(forced_subtitles_row());
+    if(!connection_only_&&group==2){rows.push_back(forced_subtitles_row());if(ctx_.catalog(provider::Kind::Emby))rows.push_back(emby_preferences_row());}
     if(!ctx_.settings_admin()){
         if(connection_only_)return {};
         std::erase_if(rows,[&](int row){return !personal_row(row);});
@@ -295,7 +394,7 @@ int SettingsScreen::choice_count() const {
     if(row_==picture_mode_row())return 3;
     if(row_==audio_delay_row())return 81;
     if(row_==live_quality_row())return int(app::quality_options().size())+1;
-    return int(row_==marker_row()+19?3:row_==marker_row()+9?6:row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():app::language_options().size());
+    return int(row_==marker_row()+19?4:row_==marker_row()+9?6:row_==marker_row()+3?5:marker_setting()?(row_==marker_row()?4:3):row_==relay_row()+4?boost_count:row_==0?app::quality_options().size():app::language_options().size());
 }
 void SettingsScreen::select_group(int group){if(connection_only_)return;group=std::clamp(group,0,6);if(group==group_||group_rows(group).empty())return;group_=group;setting_first_=0;auto rows=group_rows();row_=rows.empty()?-1:rows.front();}
 void SettingsScreen::focus_hit(int id){
@@ -467,15 +566,15 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Allow app audio downmix",st.allow_audio_downmix?"On":"Off",ctx_.identity.platform=="webOS"?"On uses stereo PCM with audio boost. Off prefers native audio and disables boost.":"On uses mpv safe channel layouts. Off prefers the original layout; your audio device may still downmix."});
     rows.push_back({"Allow server side transcoding",st.allow_server_transcoding?"On":"Off","Permit server conversion and server-rendered subtitles. Off uses direct playback only (Live TV requires server streaming)."});
     if(ctx_.has_updater())rows.push_back({"Check for updates at startup",st.auto_check_updates?"On":"Off","Check GitHub when Webzy starts. Installation always requires your approval."});
-    rows.push_back({"Skip intro",skip_options[st.skip_intro],"Off, manual button, or automatically skip Plex-detected intros."});
-    rows.push_back({"Skip credits",skip_options[st.skip_credits],"Off, manual button, or automatically skip Plex-detected credits."});
+    rows.push_back({"Skip intro",skip_options[st.skip_intro],"Off, manual button, or automatically skip server-detected intros."});
+    rows.push_back({"Skip credits",skip_options[st.skip_credits],"Off, manual button, or automatically skip server-detected credits."});
     rows.push_back({"Autoplay next episode",st.autoplay_next?"On":"Off","Automatically advance to the next episode or playlist item after completion."});
     rows.push_back({"Autoplay countdown",countdown_labels[countdown_index(st.autoplay_countdown)],"Time to choose Play now or Cancel before the next episode or playlist item starts."});
     rows.push_back({"Show Collections",st.show_collections?"On":"Off","Show the Collections button in movie and TV libraries."});
     rows.push_back({"Show Playlists",st.show_playlists?"On":"Off","Show Playlists in the navigation drawer."});
-    rows.push_back({"Skip commercials",skip_options[st.skip_commercials],"Off, manual button, or automatically skip Plex-detected commercials."});
-    rows.push_back({"Watch history","Browse","View your recent plays on the active Plex server."});
-    rows.push_back({"Cinema mode",st.cinema_trailers?"On":"Off","Play extras before a movie started from the beginning. Trailer sources follow Plex server settings."});
+    rows.push_back({"Skip commercials",skip_options[st.skip_commercials],"Off, manual button, or automatically skip server-detected commercials."});
+    rows.push_back({"Watch history","Browse","View your recent plays on connected media servers."});
+    rows.push_back({"Cinema mode",st.cinema_trailers?"On":"Off","Play extras before a movie started from the beginning. Trailer sources follow server settings and available media."});
     rows.push_back({"Number of trailers",st.cinema_trailer_count?std::to_string(st.cinema_trailer_count):"None","Number of trailers before the movie. None allows pre-roll only."});
     rows.push_back({"Cinema pre-rolls",st.cinema_prerolls?"On":"Off","Play server-configured pre-rolls before a new movie."});
     rows.push_back({"Post-play recommendations",st.post_play_recommendations?"On":"Off","Show related titles after a movie or the final episode of a series."});
@@ -487,7 +586,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Reconnect to Plex",room?"Leave room first":ctx_.connection_label(),"Reconnect using local discovery and saved endpoints. No active room may be interrupted."});
     rows.push_back({"Emby account",ctx_.emby_status(),"Manage Emby users and profile matching."});
     rows.push_back({"Allow insecure connections",st.emby_allow_insecure?"On":"Off","Allow unencrypted HTTP for Emby. HTTPS certificates are always verified."});
-    rows.push_back({"Shared content preference",source_options[std::clamp(st.shared_content_preference,0,2)],"When a title is available on both servers, choose which provider to play."});
+    rows.push_back({"Shared content preference",source_options[std::clamp(st.shared_content_preference,0,3)],"Choose a provider or the best available version based on source quality."});
     rows.push_back({"Live TV quality",st.live_quality<0?"Use default":app::quality_options()[st.live_quality].label,"Preferred quality for Live TV only. Use default follows Video quality."});
     rows.push_back({"Ask profile at launch",st.ask_profile_at_launch?"On":"Off","Show the profile picker whenever Webzy starts."});
     rows.push_back({"Reset app","",""});
@@ -502,6 +601,8 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Audio delay",std::to_string(st.audio_delay_ms)+" ms","Positive delays audio. Negative advances it. Select in 50 ms steps."});
     rows.push_back({"Night mode",st.night_mode?"On":"Off","Reduce loud peaks and lift quieter audio using desktop PCM compression."});
     rows.push_back({"Automatic forced subtitles",st.forced_subtitles?"On":"Off","When normal subtitles are off, select a forced track in your subtitle language if available. Explicit pre-play choices override."});
+    rows.push_back({"Use Emby playback preferences",st.emby_account_preferences?"On":"Off","Use Emby audio/subtitle defaults, resume rewind and episode autoplay. Saved and explicit track choices take priority."});
+    rows.push_back({"Media servers","Manage","Choose the active Plex server or manage saved Emby server connections."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account","App information"};
     const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profiles, connections and watch history","Version, updates, storage and reset"};
     const auto visible_groups=available_groups();
@@ -642,28 +743,44 @@ void SettingsScreen::draw(IRenderer& r) {
     if(signout_choice_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({520,330,880,360},22,theme::kPanel);r.draw_text("Sign out of Plex?",960,380,44,theme::kText,Align::Center);r.draw_text("You will need to sign in again.",960,455,30,theme::kTextDim,Align::Center);for(int i=0;i<2;++i){Rect rc{570+i*400,560,380,80};draw_button(r,rc,i?"Sign out":"Cancel",i==signout_choice_);add_hit(rc,400+i);}}
 }
 
-void WatchHistoryScreen::on_enter(){load(0);}
+void WatchHistoryScreen::on_enter(){history_plex_=ctx_.catalog();history_emby_=ctx_.catalog(provider::Kind::Emby);load(0);}
 void WatchHistoryScreen::load(int start){
-    if(busy_||!ctx_.server)return;
+    if(busy_||!history_current())return;
+    if(history_emby_&&!emby_history_loaded_){
+        busy_=true;error_.clear();auto cat=history_emby_;
+        ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([cat]{return emby::browse(*cat,emby::Browse::RecentlyWatched);},[this,start](auto result){
+            if(!history_current())return;
+            busy_=false;emby_history_loaded_=true;
+            if(result){for(auto& item:*result)items_.push_back(std::move(item));std::stable_sort(items_.begin(),items_.end(),[](const auto& a,const auto& b){return a.last_viewed_at>b.last_viewed_at;});rebuild_rows();}
+            else emby_history_error_="Emby watch history unavailable";
+            if(history_plex_)load(start);else error_=emby_history_error_;
+        },life_);return;
+    }
+    if(!history_plex_){if(!emby_history_error_.empty()){emby_history_loaded_=false;emby_history_error_.clear();load(0);}return;}
     busy_=true;error_.clear();
     if(account_>0){fetch(start,account_);return;}
     auto tv=ctx_.tv;auto token=ctx_.auth.token;auto server=ctx_.auth.server_id;auto profile=ctx_.auth.profile_uuid;
     ctx_.exec.async<util::Result<int64_t>>([tv,token,server,profile]()mutable{return tv.history_account(token,server,profile);},[this,start](auto result){
+        if(!history_current())return;
         if(!result){const bool unavailable=result.error.starts_with("network:")||result.http_status>=500;
-            if(unavailable){auto cached=ctx_.auth.history_account;if(!cached&&ctx_.auth.known_server&&ctx_.auth.known_server->owned&&ctx_.auth.profile_uuid.empty())cached=1;if(cached>0){account_=cached;fetch(start,account_);return;}}busy_=false;error_="Watch history unavailable: "+result.error;return;}account_=*result;ctx_.auth.history_account=account_;ctx_.save_auth();fetch(start,account_);
+            if(unavailable){auto cached=ctx_.auth.history_account;if(!cached&&ctx_.auth.known_server&&ctx_.auth.known_server->owned&&ctx_.auth.profile_uuid.empty())cached=1;if(cached>0){account_=cached;fetch(start,account_);return;}}busy_=false;error_=std::string(history_emby_?"Plex watch history unavailable: ":"Watch history unavailable: ")+result.error;return;}account_=*result;ctx_.auth.history_account=account_;ctx_.save_auth();fetch(start,account_);
     },life_);
 }
 void WatchHistoryScreen::fetch(int start,int64_t account){
     auto srv=ctx_.server;
     ctx_.exec.async<util::Result<plex::PlexServer::HistoryPage>>([srv,start,account]{return srv->watch_history(account,start,40);},[this,start](auto result){
-        busy_=false;if(!result){error_="Watch history unavailable: "+result.error;return;}
+        if(!history_current())return;
+        busy_=false;if(!result){error_=std::string(history_emby_?"Plex watch history unavailable: ":"Watch history unavailable: ")+result.error;return;}
         std::vector<std::pair<std::string,int64_t>> signature;
         for(const auto& item:result->items)signature.emplace_back(item.rating_key,item.last_viewed_at);
         if(start>0&&!signature.empty()&&signature==last_page_){more_=false;error_="Server returned repeated history";return;}
         last_page_=std::move(signature);
         next_=result->next;more_=result->more&&next_>start;
+        std::optional<plex::MediaItem> selected;if(focus_>=3&&focus_-3<int(rows_.size()))selected=items_[rows_[focus_-3].item];
         for(auto& item:result->items)items_.push_back(std::move(item));
+        if(history_emby_)std::stable_sort(items_.begin(),items_.end(),[](const auto& a,const auto& b){return a.last_viewed_at>b.last_viewed_at;});
         rebuild_rows();
+        if(selected&&history_emby_)for(size_t i=0;i<rows_.size();++i){const auto& item=items_[rows_[i].item];if(item.ref()==selected->ref()&&item.last_viewed_at==selected->last_viewed_at){focus_=int(i)+3;reveal_focus();break;}}
         const int count=int(rows_.size());if(focus_>=count+3)focus_=count?count+2:filter_;
     },life_);
 }
@@ -715,6 +832,7 @@ void WatchHistoryScreen::update(int){
 }
 void WatchHistoryScreen::on_key(Key k){
     if(k==Key::Back){ctx_.nav.pop();return;}
+    if(!history_current())return;
     const int n=int(rows_.size());
     if(k==Key::Left&&focus_<3)focus_=std::max(0,focus_-1);
     if(k==Key::Right&&focus_<3)focus_=std::min(2,focus_+1);
@@ -730,7 +848,9 @@ void WatchHistoryScreen::on_key(Key k){
 void WatchHistoryScreen::focus_hit(int id){if(id>=0&&id<3+int(rows_.size())+int(!error_.empty()))focus_=id;}
 void WatchHistoryScreen::draw(IRenderer& r){
     draw_background(r);draw_header(r,"Watch history",ctx_.auth.profile_name);
-    r.draw_text(ctx_.server?ctx_.server->name():"",kMargin,120,26,theme::kTextDim);
+    if(!history_current()){r.draw_text("Connection changed. Reopen watch history.",kMargin,270,32,theme::kTextDim);return;}
+    r.draw_text(history_plex_&&history_emby_?"Plex & Emby":history_plex_?history_plex_->name():history_emby_?history_emby_->name():"",kMargin,120,26,theme::kTextDim);
+    if(history_plex_&&!emby_history_error_.empty())r.draw_text(emby_history_error_,kScreenW-kMargin,120,24,theme::kTextDim,Align::Right);
     const char* labels[]={"All","Movies","Episodes"};
     for(int i=0;i<3;++i){Rect rc{kMargin+i*250,165,230,60};draw_chip(r,rc,labels[i],focus_==i,filter_==i);add_hit(rc,i);}
     if(busy_&&items_.empty()){r.draw_text("Loading watch history…",kMargin,270,32,theme::kTextDim);return;}
@@ -753,6 +873,7 @@ void WatchHistoryScreen::draw(IRenderer& r){
         auto tex=ctx_.artwork(item,item.card_image(),96,144);if(tex)r.draw_texture_cover(tex,{rc.x+20,rc.y+6,48,72});
         r.draw_text(item_title(item),rc.x+98,rc.y+6,30,theme::kText,Align::Left,1100);
         auto subtitle=item_subtitle(item);if(item.type=="movie")subtitle=subtitle.empty()?"Movie":"Movie · "+subtitle;
+        if(history_plex_&&history_emby_)subtitle+=(subtitle.empty()?"":" · ")+std::string(item.source.kind==provider::Kind::Emby?"Emby":"Plex");
         r.draw_text(subtitle,rc.x+98,rc.y+45,24,theme::kTextDim,Align::Left,1100);
         r.draw_text(row.clock,rc.x+rc.w-30,rc.y+27,26,theme::kTextDim,Align::Right,400);
         const int hit_top=std::max(y,history_top),hit_bottom=std::min(y+history_row_h,history_bottom);

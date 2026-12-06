@@ -2,14 +2,15 @@
 #include "app/auth_state.h"
 #include "plex/models.h"
 #include "plex/catalog_identity.h"
+#include "provider/merged.h"
 #include <algorithm>
 #include <functional>
 #include <set>
 namespace app {
 // Versioned, private device-local IPC; private Webzy launcher mailbox.
 inline constexpr int kLauncherVersion=1;
-inline std::string launcher_scope(const AuthState& auth){
-    auto a=util::Json::array();a.push(util::Json::string(auth.server_id));a.push(util::Json::string(auth.profile_uuid));return a.dump();
+inline std::string launcher_scope(const AuthState& auth,const provider::Scope& emby={}){
+    auto a=util::Json::array();a.push(util::Json::string(auth.server_id));a.push(util::Json::string(auth.profile_uuid));if(emby.valid())a.push(util::Json::string(emby.key()));return a.dump();
 }
 inline bool launcher_live_configured(Storage& st,const AuthState& auth){
     if(auth.token.empty()||auth.server_id.empty())return false;
@@ -33,7 +34,11 @@ inline void remember_live_channel(Storage& st,const AuthState& auth,const std::s
     if(j.get(launcher_scope(auth)).as_string()==id)return;
     j.set(launcher_scope(auth),util::Json::string(id));st.write("last-live-channel.json",j.dump());
 }
-inline bool launcher_media_id(const std::string& id){return !id.empty()&&id.size()<=64&&std::all_of(id.begin(),id.end(),[](char ch){return ch>='0'&&ch<='9';});}
+inline bool launcher_media_id(const std::string& id){
+    const bool emby=id.starts_with("e-");const auto value=emby?id.substr(2):id;
+    return !value.empty()&&value.size()<=64&&std::all_of(value.begin(),value.end(),[emby](char ch){return (ch>='0'&&ch<='9')||(emby&&((ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')||ch=='-'||ch=='_'));});
+}
+inline std::string launcher_item_id(const plex::MediaItem& item){return item.source.kind==provider::Kind::Emby?"e-"+item.rating_key:item.rating_key;}
 struct LauncherCommand {std::string action,id,request_id,scope;int64_t expires=0;};
 inline std::optional<LauncherCommand> parse_launcher_command(const std::string& raw,int64_t now){
     if(raw.size()>4096)return {};
@@ -45,20 +50,22 @@ inline std::optional<LauncherCommand> parse_launcher_command(const std::string& 
     else if(c.action!="liveService"&&c.action!="browse"&&c.action!="suspendLive")return {};
     return c;
 }
-inline void publish_launcher_home(Storage& st,const AuthState& auth,const std::vector<plex::MediaItem>& cw,std::vector<plex::MediaItem> recent,int64_t now,const std::function<std::string(const plex::MediaItem&)>& artwork={},bool cw_ready=true,bool recent_ready=true){
-    if(auth.server_id.empty()||auth.token.empty())return;
-    auto root=util::Json::object();root.set("version",util::Json::integer(kLauncherVersion));root.set("updated",util::Json::integer(now));root.set("scope",util::Json::string(launcher_scope(auth)));
+inline void publish_launcher_home(Storage& st,const AuthState& auth,const std::vector<plex::MediaItem>& cw,std::vector<plex::MediaItem> recent,int64_t now,const std::function<std::string(const plex::MediaItem&)>& artwork={},bool cw_ready=true,bool recent_ready=true,const provider::Scope& emby={}){
+    if((auth.server_id.empty()||auth.token.empty())&&!emby.valid())return;
+    const auto scope=launcher_scope(auth,emby);if(scope.size()>512)return;
+    auto root=util::Json::object();root.set("version",util::Json::integer(kLauncherVersion));root.set("updated",util::Json::integer(now));root.set("scope",util::Json::string(scope));
     std::stable_sort(recent.begin(),recent.end(),[](const auto& a,const auto& b){return a.added_at>b.added_at;});
     auto row=[&](const std::vector<plex::MediaItem>& items,bool recent_row){auto list=util::Json::array();std::set<std::string> seen;std::vector<const plex::MediaItem*> included;
-        for(const auto& i:items){if(list.size()>=50)break;if((!i.source.legacy_plex()&&i.source!=auth.scope())||!launcher_media_id(i.rating_key)||(i.type!="movie"&&i.type!="show"&&i.type!="episode"&&i.type!="season"))continue;
+        for(const auto& i:items){if(list.size()>=50)break;if((i.source.kind==provider::Kind::Emby?(!emby.valid()||i.source!=emby):(auth.token.empty()||(!i.source.legacy_plex()&&i.source!=auth.scope())))||!launcher_media_id(launcher_item_id(i))||(i.type!="movie"&&i.type!="show"&&i.type!="episode"&&i.type!="season"))continue;
             const auto key=recent_row&&i.type=="episode"&&!i.grandparent_rating_key.empty()?i.grandparent_rating_key:recent_row&&i.type=="season"&&!i.parent_rating_key.empty()?i.parent_rating_key:i.rating_key;
-            if(seen.contains(key))continue;
-            if(recent_row&&std::any_of(included.begin(),included.end(),[&](auto prior){return plex::same_catalog_identity(i,*prior);}))continue;
-            seen.insert(key);included.push_back(&i);
-            auto x=util::Json::object();x.set("id",util::Json::string(i.rating_key));x.set("type",util::Json::string(i.type));x.set("title",util::Json::string(i.title));x.set("showTitle",util::Json::string(i.grandparent_title.empty()?i.parent_title:i.grandparent_title));x.set("year",util::Json::integer(i.year));x.set("duration",util::Json::integer(i.duration_ms));x.set("offset",util::Json::integer(i.view_offset_ms));x.set("addedAt",util::Json::integer(i.added_at));if(artwork)x.set("artwork",util::Json::string(artwork(i)));list.push(std::move(x));}
+            const auto scoped_key=i.source.key()+":"+key;
+            if(seen.contains(scoped_key))continue;
+            if(recent_row&&std::any_of(included.begin(),included.end(),[&](auto prior){return i.edition_title==prior->edition_title&&((i.year<=0||prior->year<=0)||i.year==prior->year)&&plex::same_catalog_identity(i,*prior);}))continue;
+            seen.insert(scoped_key);included.push_back(&i);
+            auto x=util::Json::object();x.set("id",util::Json::string(launcher_item_id(i)));x.set("type",util::Json::string(i.type));x.set("title",util::Json::string(i.title));x.set("showTitle",util::Json::string(i.grandparent_title.empty()?i.parent_title:i.grandparent_title));x.set("year",util::Json::integer(i.year));x.set("duration",util::Json::integer(i.duration_ms));x.set("offset",util::Json::integer(i.view_offset_ms));x.set("addedAt",util::Json::integer(i.added_at));if(artwork)x.set("artwork",util::Json::string(artwork(i)));list.push(std::move(x));}
         return list;};
     auto previous=util::Json::object();
-    if(auto raw=st.read("glasshouse-home.json"))if(auto j=util::parse_json(*raw);j&&j->get("version").as_int()==kLauncherVersion&&j->get("scope").as_string()==launcher_scope(auth))previous=std::move(*j);
+    if(auto raw=st.read("glasshouse-home.json"))if(auto j=util::parse_json(*raw);j&&j->get("version").as_int()==kLauncherVersion&&j->get("scope").as_string()==scope)previous=std::move(*j);
     auto save_row=[&](const char* key,const char* ready_key,bool ready,util::Json fresh){
         auto old=previous.get(key);const bool keep=!ready&&old.is_array();
         root.set(key,keep?std::move(old):std::move(fresh));

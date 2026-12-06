@@ -30,6 +30,7 @@
 #endif
 #ifdef WEBZY_WEBOS
 #include "platform/webos/native_diagnostics.h"
+#include "platform/webos/config_migration.h"
 #include "platform/webos/update_install.h"
 #include "platform/webos/tv_power.h"
 #if !defined(WEBZY_HAVE_DEMUX)
@@ -141,29 +142,39 @@ int main(int argc,char** argv) {
     auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
     if(ec) { char* base=SDL_GetBasePath(); assets=base?base:"."; SDL_free(base); }
     else assets=exe.parent_path().string();
-    if (const char* path = std::getenv("WEBZY_CONFIG_DIR"); path && *path) config_dir = path;
-    else config_dir = "/media/developer/temp/dev.webzy.app-config";
-    log_path = "/tmp/io.github.comicox.webzy/webzy.log";
+    const auto tv_app_id=platform::webos::app_id_for_directory(std::filesystem::path(assets));
+    const bool migration=tv_app_id==platform::webos::legacy_app_id;
+    const std::filesystem::path config_base="/media/developer/temp";
+    const char* override_config=std::getenv("WEBZY_CONFIG_DIR");
+    const bool custom_config=override_config&&*override_config;
+    config_dir=custom_config?override_config:platform::webos::config_path(config_base,tv_app_id).string();
+    const auto run_dir="/tmp/"+std::string(tv_app_id);
+    log_path = run_dir+"/webzy.log";
     if (const char* path = std::getenv("WEBZY_LOG"); path && *path) log_path = path;
     platform::env_set("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true", 1);
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
     // Both HTTPS and WSS use this packaged public CA bundle; never disable verification.
     const auto ca = assets + "/ca-bundle.crt";
     if (std::filesystem::exists(ca)) platform::env_set("SSL_CERT_FILE", ca.c_str(), 1);
-    std::filesystem::create_directories(config_dir, ec);
-    if(ec || access(config_dir.c_str(), W_OK | X_OK) != 0) {
-        util::log_init(log_path);
-        WLOG_E("TV configuration directory not writable: %s", config_dir.c_str());
-        return 2;
+    const auto prepared=platform::webos::prepare_config(config_dir,
+        migration||custom_config?std::filesystem::path{}:platform::webos::config_path(config_base,platform::webos::legacy_app_id));
+    if(prepared==platform::webos::ConfigPreparation::Failed){
+        util::log_init(log_path);WLOG_E("TV configuration directory unavailable or not private: %s",config_dir.c_str());return 2;
     }
-    std::filesystem::permissions(config_dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
-    if(ec) { util::log_init(log_path); WLOG_E("Cannot protect TV configuration directory"); return 2; }
+    if(prepared==platform::webos::ConfigPreparation::LegacyUnavailable){
+        std::fprintf(stderr,"Webzy: legacy settings inaccessible; starting with private new-ID storage\n");
+    }
 #endif
     {
         util::log_init(log_path);
         const char* lvl = std::getenv("WEBZY_LOG_LEVEL");
         if (lvl && std::string(lvl) == "debug") util::log_set_level(util::LogLevel::Debug);
         WLOG_I("Webzy starting; log file %s", log_path.c_str());
+#ifdef WEBZY_WEBOS
+        WLOG_I("TV app identity: %s; private configuration: %s",std::string(tv_app_id).c_str(),config_dir.c_str());
+        if(prepared==platform::webos::ConfigPreparation::LegacyUnavailable)WLOG_W("Legacy configuration could not be imported; original retained, sign-in may be required");
+        if(prepared==platform::webos::ConfigPreparation::Imported)WLOG_I("Imported legacy private configuration");
+#endif
     }
     std::string font = platform::SdlRenderer::find_font();
 #ifdef WEBZY_WEBOS
@@ -223,13 +234,13 @@ int main(int argc,char** argv) {
 
     int rc = 0;
 #ifdef WEBZY_WEBOS
-    std::ifstream probe_file("/tmp/io.github.comicox.webzy/probe-request");
+    std::ifstream probe_file(run_dir+"/probe-request");
     std::string probe_name;
     if (std::getline(probe_file, probe_name) && !probe_name.empty()) {
         probe_file.close();
         // The root-owned request lives in a sticky directory. Consume it by
         // truncating rather than unlinking, which an app UID may not do.
-        std::ofstream consumed("/tmp/io.github.comicox.webzy/probe-request", std::ios::trunc);
+        std::ofstream consumed(run_dir+"/probe-request", std::ios::trunc);
         consumed.close();
         if (consumed) {
             const bool matrix = probe_name=="matrix-h264-ac3"||probe_name=="matrix-hevc-eac3"||probe_name=="matrix-h264-aac"||probe_name=="matrix-hevc-dts"||probe_name=="matrix-vp9-ac3"||probe_name=="matrix-av1-ac3"||probe_name=="matrix-h264-opus"||probe_name=="matrix-h264-pcm";
@@ -284,8 +295,10 @@ int main(int argc,char** argv) {
             application.context().images.configure_disk(config_dir+"/artwork-cache",4);
             application.context().update_repository=std::string(app::kUpdateRepository);
 #ifdef WEBZY_WEBOS
-            const bool migration=std::filesystem::path(assets).filename()=="dev.webzy.app";
             if(migration)application.context().update_platform="webos-migration";
+            std::error_code legacy_error;
+            if(!migration)
+                application.context().webos_legacy_app_present=std::filesystem::is_regular_file(std::filesystem::path(assets).parent_path()/"dev.webzy.app"/"appinfo.json",legacy_error);
             application.context().launcher_bridge=!migration;
             std::error_code marker_error;
             application.context().live_service_enabled=std::filesystem::is_regular_file(assets+"/live-service.enabled",marker_error);
@@ -308,6 +321,7 @@ int main(int argc,char** argv) {
 #endif
 #ifdef WEBZY_HAVE_OWP_SOCKET
             application.context().party_transport=[] { return std::make_unique<net::SocketTransport>(); };
+            application.context().emby_remote_transport=[] { return std::make_unique<net::SocketTransport>(); };
             auto& ctx=application.context();
             if(const char* url=std::getenv("WEBZY_PARTY_RELAY"))ctx.default_party_relay=url;
 #ifdef WEBZY_WEBOS

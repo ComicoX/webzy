@@ -46,7 +46,7 @@ public:
     bool open(const std::string& path,std::function<bool()> cancelled={});
     // Progressive HTTP(S) with byte ranges. Caller initializes libcurl and supplies a trusted URL.
     bool open_http(const std::string& url,std::function<bool()> cancelled={});
-    bool open_hls(const std::string& url,std::function<bool()> cancelled={});
+    bool open_hls(const std::string& url,std::function<bool()> cancelled={},int64_t sequence=-1);
     ReadResult read(EncodedPacket& packet);
     bool seek_ms(int64_t position);
     void set_audio_boost(int percent){audio_boost_=percent;}
@@ -63,7 +63,7 @@ public:
     size_t buffered_bytes() const;
     void set_read_ahead_limit(size_t bytes){read_ahead_limit_=bytes;}
 private:
-    bool open_impl(const std::string& path,std::function<bool()> cancelled,bool network,bool hls=false);
+    bool open_impl(const std::string& path,std::function<bool()> cancelled,bool network,bool hls=false,int64_t sequence=-1);
     size_t read_ahead_limit_=vod_read_ahead_bytes;
     std::string audio_language_;
     int audio_track_id_=0, audio_boost_=100;

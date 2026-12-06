@@ -162,6 +162,10 @@ void run_plex_tests() {
         CHECK(migration&&migration->available,"old package may migrate to same-version new app");
         const std::string sha(64,'a');
         auto manifest=[&](std::string id,std::string version,std::string file,std::string hash){http.on("GET",".manifest.json",200,"{\"id\":\""+id+"\",\"version\":\""+version+"\",\"ipkUrl\":\""+file+"\",\"ipkHash\":{\"sha256\":\""+hash+"\"}}");};
+        manifest("io.github.comicox.webzy","1.0.9","webzy-1.0.9-webos-migration.ipk",sha);
+        CHECK(!app::update_package(http,"owner/webzy","1.0.9","webos-migration"),"migration refuses legacy IPK even with new manifest ID");
+        manifest("io.github.comicox.webzy","1.0.9","webzy-1.0.9-webos-arm.ipk",sha);
+        CHECK(app::update_package(http,"owner/webzy","1.0.9","webos-migration"),"migration accepts only the new native IPK");
         manifest("io.github.comicox.webzy","0.0.40","webzy.ipk",sha);
         auto pkg=app::update_package(http,"owner/webzy","0.0.40");
         CHECK(pkg&&pkg->url=="https://github.com/owner/webzy/releases/download/v0.0.40/webzy.ipk"&&pkg->sha256==sha,"manifest constructs only configured repository package URL");

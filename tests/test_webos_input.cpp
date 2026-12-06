@@ -1,11 +1,45 @@
 #include "check.h"
 #include "platform/webos_input.h"
+#include "platform/webos/config_migration.h"
+#include <fstream>
 #include "playback/unavailable_engine.h"
 #include <array>
 #include <cstring>
 
 void run_webos_input_tests(){
     using platform::KeyLayout; using ui::Key;
+    {
+        namespace fs=std::filesystem;
+        using namespace platform::webos;
+        CHECK(app_id_for_directory("/media/developer/apps/usr/palm/applications/dev.webzy.app")==legacy_app_id,"legacy native identity is not spoofed");
+        CHECK(app_id_for_directory("/media/developer/apps/usr/palm/applications/io.github.comicox.webzy")==current_app_id,"new native identity");
+        char tmp[]="/tmp/webzy-config-migration-XXXXXX";
+        if(mkdtemp(tmp)){
+            auto base=fs::path(tmp), old=config_path(base,legacy_app_id), current=config_path(base,current_app_id);
+            auto write_private=[](const fs::path& path,const char* data){std::ofstream f(path);f<<data;f.close();chmod(path.c_str(),0600);};
+            CHECK(prepare_config(current,old)==ConfigPreparation::Ready&&private_config_directory(current),"fresh new-ID installation creates its own private directory");
+            CHECK(!fs::exists(current/"package-migration-pending"),"fresh installation has no migration popup");
+            fs::remove_all(current);
+            CHECK(prepare_config(old)==ConfigPreparation::Ready,"legacy config initialization");
+            write_private(old/"auth.json","legacy token fixture");write_private(old/"settings.json","settings fixture");
+            write_private(old/"launcher-manager-request.json","do not import privileged requests");
+            CHECK(prepare_config(current,old)==ConfigPreparation::Imported,"readable private legacy settings imported");
+            CHECK(fs::exists(current/"auth.json")&&fs::exists(current/"settings.json")&&fs::exists(old/"auth.json")&&fs::exists(current/"package-migration-pending"),"private settings copied without deleting the old app data");
+            CHECK(!fs::exists(current/"launcher-manager-request.json"),"legacy launcher requests are not migrated");
+            write_private(current/"auth.json","new token fixture");
+            CHECK(prepare_config(current,old)==ConfigPreparation::Ready,"existing new configuration never reimports");
+            std::ifstream read(current/"auth.json");std::string value;std::getline(read,value);CHECK(value=="new token fixture","new login is not overwritten");
+            fs::remove_all(current);chmod(old.c_str(),0000);
+            CHECK(prepare_config(current,old)==ConfigPreparation::LegacyUnavailable&&private_config_directory(current),"inaccessible old data cannot block fresh app launch");
+            CHECK(!fs::exists(current/"auth.json")&&fs::exists(current/"package-migration-pending"),"unavailable legacy data falls back without claiming migration");
+            chmod(old.c_str(),0700);fs::remove_all(current);
+            fs::remove(old/"auth.json");fs::create_symlink(old/"settings.json",old/"auth.json");
+            CHECK(prepare_config(current,old)==ConfigPreparation::LegacyUnavailable&&!fs::exists(current/"auth.json"),"symlinked legacy credentials not imported");
+            fs::remove_all(current);fs::create_directory_symlink(old,current);
+            CHECK(prepare_config(current,old)==ConfigPreparation::Failed,"foreign symlink is not accepted as new app storage");
+            fs::remove_all(base);
+        }else CHECK(false,"temporary migration test directory");
+    }
     std::array<unsigned char,56> ev{};
     auto set=[&](size_t off,uint32_t n){std::memcpy(ev.data()+off,&n,4);};
     auto key=[&](KeyLayout layout,uint32_t scan,uint32_t sym,bool repeat=false){

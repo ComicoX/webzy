@@ -27,7 +27,7 @@ void BootScreen::connect() {
     ctx_.disconnect_plex();ctx_.cloud_status=AppContext::CloudStatus::Unknown;
     struct Attempt {util::Result<plex::ConnectedPms> result;std::optional<plex::ServerInfo> learned;};
     ctx_.exec.async<Attempt>(
-        [http,id,auth,discover,local_only]{Attempt a;a.result=plex::connect_pms(*http,id,auth.token,auth.server_id,auth.known_server,auth.manual_endpoint,local_only,discover,&a.learned);return a;},
+        [http,id,auth,discover,local_only]{Attempt a;a.result=plex::connect_pms(*http,id,auth.token,auth.server_id,auth.known_server,auth.manual_endpoint,local_only,discover,&a.learned,auth.server_pinned);return a;},
         [this](Attempt attempt){auto& result=attempt.result;
             busy_=false;
             if(result){

@@ -64,6 +64,7 @@ jobs:
           for ipk in build/ipk/*.ipk; do
             ar t "$ipk"
             ar p "$ipk" data.tar.gz | tar tzf - > "$RUNNER_TEMP/ipk-contents.txt"
+            python3 tools/webos_ipk.py "$ipk" io.github.comicox.webzy "$(cat build/webos/webzy-version.txt)"
             ar p "$ipk" data.tar.gz | tar xOzf - usr/palm/applications/io.github.comicox.webzy/appinfo.json > "$RUNNER_TEMP/appinfo.json"
             python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="io.github.comicox.webzy" and j["supportGIP"] is True' "$RUNNER_TEMP/appinfo.json"
             grep -Fx 'usr/palm/applications/io.github.comicox.webzy/webzy' "$RUNNER_TEMP/ipk-contents.txt"

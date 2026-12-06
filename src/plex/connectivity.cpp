@@ -85,7 +85,7 @@ std::vector<LanHint> discover_lan(){
     if(sendto(fd,msg,sizeof(msg)-1,0,reinterpret_cast<sockaddr*>(&dest),sizeof(dest))>=0){auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(750);while(hints.size()<32){int left=int(std::chrono::duration_cast<std::chrono::milliseconds>(until-std::chrono::steady_clock::now()).count());if(left<=0)break;net::native::Poll p{fd,POLLIN,0};if(net::native::poll(&p,left)<=0||!(p.revents&POLLIN))break;char buf[8193],ip[INET_ADDRSTRLEN];sockaddr_in from{};net::native::Length n=sizeof(from);auto len=net::native::receive_from(fd,buf,sizeof(buf),reinterpret_cast<sockaddr*>(&from),&n);if(len<=0||!inet_ntop(AF_INET,&from.sin_addr,ip,sizeof(ip)))continue;if(auto hint=parse_lan_reply(std::string(buf,size_t(len)),ip))hints.push_back(*hint);}}
     net::native::close(fd);return hints;
 }
-R connect_pms(net::IHttpClient& http,const ClientIdentity& id,const std::string& token,const std::string& preferred,const std::optional<ServerInfo>& known,const std::string& manual,bool local_only,const LanDiscovery& discover,std::optional<ServerInfo>* learned){
+R connect_pms(net::IHttpClient& http,const ClientIdentity& id,const std::string& token,const std::string& preferred,const std::optional<ServerInfo>& known,const std::string& manual,bool local_only,const LanDiscovery& discover,std::optional<ServerInfo>* learned,bool strict_preferred){
     std::set<std::tuple<std::string,std::string,std::string>> tried;std::vector<LanHint> hints;bool scanned=false;
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(25);
     const auto manual_origin=normalize_pms_origin(manual,true);
@@ -106,7 +106,7 @@ R connect_pms(net::IHttpClient& http,const ClientIdentity& id,const std::string&
     auto cloud=PlexTv(http,id).servers(token);
     if(!cloud&&cloud.unauthorized())return R::fail("Plex account authorization rejected",cloud.http_status);
     std::vector<ServerInfo> list;if(cloud)list=std::move(*cloud);else if(known&&known->client_identifier==preferred)list.push_back(*known);
-    std::erase_if(list,[](const auto& s){return !id_valid(s.client_identifier);});
+    std::erase_if(list,[&](const auto& s){return !id_valid(s.client_identifier)||(strict_preferred&&s.client_identifier!=preferred);});
     std::stable_partition(list.begin(),list.end(),[&](auto& s){return s.client_identifier==preferred;});if(list.size()>24)list.resize(24);
     if(cloud&&learned&&!list.empty())*learned=sanitize(list.front(),token);
     for(int rank=0;rank<(local_only?1:3);++rank)for(auto& s:list)if(auto r=try_routes(s,rank))return r;

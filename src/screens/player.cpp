@@ -1,3 +1,5 @@
+#include "app/progress_sync.h"
+#include "app/server_quality.h"
 #include "app/quality_display.h"
 #include <algorithm>
 #include <random>
@@ -58,7 +60,7 @@ bool PlayerScreen::select_server_bitmap(int id,int64_t at){
 }
 void PlayerScreen::apply_initial_choices() {
     const auto& st = ctx_.settings;
-    quality_ = std::clamp(st.quality, 0, static_cast<int>(app::quality_options().size()) - 1);
+    quality_ = std::clamp(app::effective_quality(ctx_.storage,item_.source.legacy_plex()?ctx_.auth.scope():item_.source,st), 0, static_cast<int>(app::quality_options().size()) - 1);
     if(!ctx_.player.supports_hls()||!st.allow_server_transcoding)quality_=0;
     mode_ = (ctx_.player.supports_hls() && st.allow_server_transcoding && (quality_>0||!st.allow_direct_play)) ? Mode::Transcode : Mode::Direct;
     // Embedded native formats are chosen by the demuxer. External text/ASS is loaded
@@ -213,6 +215,9 @@ void PlayerScreen::start_initial_playback(){
     if(!apply_preplay_track_preferences())return;
     if(ctx_.watch && ctx_.watch->active()&&!cinema_remaining_.empty()){finish();return;}
     if(ctx_.watch && ctx_.watch->active()) { episode_queue_.clear();playlist_position_=-1;if(server_bitmap_selected()){sub_id_=0;preferred_subtitle_index_=-2;} start_party(); return; }
+    if(!part_timeline_&&cinema_remaining_.empty()&&!item_.trailer())if(auto other=ctx_.providers.get(provider::Kind::Emby))if(auto target=app::sync_target(ctx_.storage,item_.ref(),other->scope())){
+        auto source=server_;auto ref=item_.ref();ctx_.exec.async<std::shared_ptr<app::SyncPlan>>([source,other,ref,target=*target]{return app::prepare_sync(source,other,ref,target);},[this,ref,other](auto plan){if(!finished_&&item_.ref()==ref&&ctx_.providers.current(other))progress_sync_=std::move(plan);},life_);
+    }
     load_adjacent_episodes();
     if(server_bitmap_selected())mode_=Mode::Transcode;
     start(start_ms_);
@@ -825,7 +830,8 @@ void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_cr
         WLOG_I("player: stopping at %lldms of %lldms", (long long)p, (long long)dur);
         auto gate=timeline_gate_;auto ticket=ctx_.sleep_timer.track_cleanup();
         const bool mark_allowed=cinema_remaining_.empty()&&!item_.trailer()&&(!part_timeline_||active_part_+1==movie_parts_.size());
-        auto retire=[srv, key, sess, p, dur, completed_credits,gate,valid,transcode,mark_allowed,ticket]() -> plex::PlexServer::TimelineReply {
+        auto sync=mark_allowed&&valid&&!party_playback_&&!server_stopped_&&error_.empty()&&!part_timeline_&&progress_sync_&&ctx_.providers.current(progress_sync_->target)&&ctx_.providers.current(progress_sync_->source)?progress_sync_:nullptr;
+        auto retire=[srv, key, sess, p, dur, completed_credits,gate,valid,transcode,mark_allowed,ticket,sync]() -> plex::PlexServer::TimelineReply {
             std::lock_guard<std::mutex> lock(gate->mutex);
             if(gate->stopped)return {};
             gate->stopped=true;
@@ -833,6 +839,7 @@ void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_cr
             if(!transcode.empty())srv->stop_transcode(transcode);
             if (mark_allowed&&valid&&!gate->terminated&&!(reply&&reply->terminated)&&(completed_credits || (dur > 0 && p >= dur * 9 / 10))) srv->mark_watched(key);  // watched to the end
             if(reply&&reply->terminated){gate->terminated=true;return *reply;}
+            if(reply&&!gate->terminated&&sync)app::apply_sync(*sync,p,dur,completed_credits);
             return {};
         };
         if(retain){
@@ -1042,7 +1049,7 @@ void PlayerScreen::menu_select(int col, int value) {
         if (value == quality_) return;
         quality_ = value;
         mode_ = (ctx_.settings.allow_direct_play && quality_ == 0 && !server_track_override_ && !server_bitmap_selected()) ? Mode::Direct : Mode::Transcode;
-        if(ctx_.settings_admin()){ctx_.settings.quality=quality_;ctx_.save_settings();}
+        if(ctx_.settings_admin()){auto scope=server_->scope();if(app::server_quality(ctx_.storage,scope)>=0)app::save_server_quality(ctx_.storage,scope,quality_);else{ctx_.settings.quality=quality_;ctx_.save_settings();}}
         WLOG_I("player: quality -> %s (restart at %lldms)", app::quality_options()[quality_].label, (long long)at);
         new_session();
         ctx_.player.stop();

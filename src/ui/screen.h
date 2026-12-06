@@ -62,15 +62,16 @@ struct AppContext {
     app::AuthState auth;
     app::PlaybackSettings settings;
     app::ConnectionMeasurements connection_measurements;
-    struct LiveReminder {std::string account,server,profile,dvr,channel,title;int64_t begins=0,ends=0;};
+    struct LiveReminder {std::string account,server,profile,dvr,channel,title;int64_t begins=0,ends=0;provider::Kind kind=provider::Kind::Plex;};
     std::vector<LiveReminder> live_reminders;
     std::string live_reminder_notice;
     int live_reminder_notice_ms=0;
     bool active_reminder_scope(const LiveReminder& r) const {
+        if(r.kind==provider::Kind::Emby){auto c=catalog(provider::Kind::Emby);return c&&r.account==c->scope().key()&&r.server==c->scope().server&&r.profile==c->scope().user;}
         return server&&!auth.token.empty()&&!standalone_emby()&&r.account==auth.account_scope&&r.server==auth.server_id&&r.profile==auth.profile_uuid;
     }
-    bool same_live_reminder(const LiveReminder& r,const std::string& dvr,const std::string& channel,int64_t begins) const {
-        return active_reminder_scope(r)&&r.dvr==dvr&&r.channel==channel&&r.begins==begins;
+    bool same_live_reminder(const LiveReminder& r,const std::string& dvr,const std::string& channel,int64_t begins,provider::Kind kind=provider::Kind::Plex) const {
+        return r.kind==kind&&active_reminder_scope(r)&&r.dvr==dvr&&r.channel==channel&&r.begins==begins;
     }
     void update_live_reminders(int dt_ms){
         live_reminder_notice_ms=std::max(0,live_reminder_notice_ms-dt_ms);
@@ -131,6 +132,7 @@ struct AppContext {
     static constexpr bool launcher_bridge=false;
 #endif
     bool update_check_started=false,update_install_submitted=false;
+    bool webos_legacy_app_present=false; // detected at the installed app directory
     bool startup_update_prompt=false, update_prompt_handled=false, restart_after_update=false;
     // Plex-specific operations retain their typed handle. Common catalog callers
     // use the independent provider registry, never the last connected server.
@@ -158,6 +160,15 @@ struct AppContext {
         if(!selected||selected->session.scope()!=session.scope()||selected->session.endpoint!=session.endpoint||selected->session.token!=session.token||!session.valid()||!emby::address_allowed(session.endpoint,settings.emby_allow_insecure)||!providers.connect(emby::connection(http,identity,session)))return false;
         emby_auth=session;return true;
     }
+    // A verified Connect exchange may change the endpoint and local token.
+    // Accept it only for the exact saved selection that initiated the request.
+    bool bind_restored_emby(const emby::Session& expected,const emby::Session& restored) {
+        const auto* selected=emby_profiles.selected(auth);
+        if(!selected||selected->session!=expected||emby_auth!=expected||restored.scope()!=expected.scope()||!restored.valid()||!emby::address_allowed(restored.endpoint,settings.emby_allow_insecure))return false;
+        auto updated=emby_profiles;
+        if(!updated.put(restored)||!updated.save(storage))return false;
+        emby_profiles=std::move(updated);return bind_emby(restored);
+    }
     void forget_emby() {
         ++emby_generation;emby_busy=false;providers.disconnect(provider::Kind::Emby);
         emby_profiles.remove(emby_auth.scope().key());emby_auth={};
@@ -175,7 +186,7 @@ struct AppContext {
         exec.async<util::Result<emby::Session>>([transport,id,next,allow]{return emby::restore(*transport,id,next,allow);},[this,generation,next](auto result){
             if(generation!=emby_generation||emby_auth!=next)return;
             emby_busy=false;
-            if(result&&bind_emby(*result)){emby_profiles.put(*result);emby_profiles.save(storage);}
+            if(result){if(!bind_restored_emby(next,*result))emby_error="Could not save the verified Emby session.";}
             else if(!result){emby_error=result.error;if(result.http_status==401)forget_emby();}
         },emby_life);
     }
@@ -208,6 +219,7 @@ struct AppContext {
     CloudStatus cloud_status=CloudStatus::Unknown;
     std::string connection_label() const { return server?plex_route:"Disconnected"; }
     net::WebSocketClient::TransportFactory party_transport;
+    net::WebSocketClient::TransportFactory emby_remote_transport;
     std::string party_relay;
     std::unique_ptr<watch_together::Controller> watch;
     Navigator nav;
@@ -231,6 +243,7 @@ struct AppContext {
         storage.remove("glasshouse-home.json");
         storage.remove("last-live-channel.json");
         storage.remove("preferred-versions.json");
+        storage.remove("preferred-providers.json");
         app::clear_legacy_default_library_preferences(storage);
         auth.token.clear(); auth.account_token.clear(); auth.server_id.clear();
         auth.profile_uuid.clear(); auth.profile_name.clear(); auth.profile_admin.reset(); auth.account_scope.clear(); auth.forget_server();
@@ -257,6 +270,7 @@ public:
     virtual void cancel_input() {}
     virtual bool accepts_repeat(Key k) const { return k == Key::Left || k == Key::Right || k == Key::Up || k == Key::Down || k == Key::Forward || k == Key::Rewind; }
     virtual void update(int /*dt_ms*/) {}
+    virtual bool emby_remote(const util::Json&) {return false;}
     virtual void draw(IRenderer& r) = 0;
 
     // Pointer (TV Magic Remote / mouse). Screens record clickable regions while drawing

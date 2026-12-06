@@ -22,7 +22,7 @@ Webzy brings your personal movie, TV and live television libraries together in a
 - **Made for the couch.** Cinematic artwork, D-pad and pointer navigation, episode previews and intuitive player controls.
 - **Watch together.** Synchronized rooms through Open Watch Party, including compatible Plezy clients and mixed Plex/Emby rooms.
 - **Flexible playback.** Original quality, supported Direct Stream/transcoding, 4K quality presets up to 80 Mbps, network speed testing, larger buffers and connection recovery.
-- **Live television.** Plex DVR guide, favorites, channel groups, Now/Next, time-shifting and recording management.
+- **Live television.** Shared Plex/Emby programme guide, favorites, channel groups, Now/Next, recording management and time-shifting within available streams.
 
 ## Screenshots
 
@@ -45,9 +45,9 @@ Webzy brings your personal movie, TV and live television libraries together in a
 
 ### Discover and organize
 
-- Plex Home and managed profiles, independent Emby sessions and unified profile management.
+- Plex Home and managed profiles, independent Emby sessions, Emby Connect and unified profile management. Select the active Plex server and manage saved Emby connections from Settings, with separate server quality preferences. One active server of each provider is supported.
 - Continue Watching, Recently Added, Plex Discover and Watchlist, search and personal star ratings.
-- Poster and list views, A–Z navigation, saved sort/filter preferences, advanced Plex library filters, collections and video playlists.
+- Poster and list views, A–Z navigation, saved sort/filter preferences, advanced provider-specific library filters, Plex and Emby collections and video playlists.
 - Detailed movie and show pages with cast, extras, related titles, edition labels and media-version selection where supported.
 - Dedicated season/episode browser, watched indicators, next/previous episode, play queues and configurable Up Next.
 
@@ -58,11 +58,11 @@ Webzy brings your personal movie, TV and live television libraries together in a
 - Audio and subtitle track selection before and during Plex/Emby playback, saved media versions, forced-subtitle preference, online Plex and Emby subtitle search, local text subtitle styling and subtitle timing.
 - Audio downmix, PCM fallback and boost; Fit, Fill and Stretch picture controls; desktop audio delay and night mode.
 - Network speed tests to your Plex/Emby server, slow-connection suggestions, quality presets up to 4K 80 Mbps and larger VOD read-ahead buffers. Pause-to-buffer and bounded network retry behavior depend on the playback path.
-- Seek previews, chapters, resume, multipart playback (where supported), Plex and Emby intro/credits and available commercial skipping, Plex cinema trailers and sleep timer.
+- Seek previews, chapters, resume, multipart playback (where supported), Plex and Emby intro/credits and available commercial skipping, Plex cinema trailers, Emby local trailers and extras, and sleep timer.
 
 ### Watch live and together
 
-- Plex Live TV: programme guide, Now/Next, last-channel switching, numeric tuning, saved channel groups, reminders and DVR source selection where available.
+- Plex and Emby Live TV: one conditional destination with programme guide, Now/Next, last-channel switching, numeric tuning, saved channel groups, reminders and TV source selection when both providers have accessible channels. See [Live TV controls](docs/controls.md#live-tv) for time-shifting and recording limits.
 - Schedule and manage recordings, browse recording history and the calendar, and watch from the start or seek within the available server capture buffer.
 - Open Watch Party rooms with Plex, Emby and compatible mixed-provider clients. Compatible original files are required.
 - Optional [Webzy Launcher](docs/webzy-launcher.md) on rooted LG TVs: a transparent Home overlay and separately enabled system-wide Live TV replacement.

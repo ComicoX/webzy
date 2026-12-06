@@ -15,7 +15,7 @@ using util::format_hhmm;
 
 namespace {
 constexpr int kTabY = 120, kBodyY = 230;
-constexpr int kGuideHitBase=20000;
+constexpr int kGuideHitBase=20000, kChannelHitBase=15000000;
 constexpr int kGuideX0 = 360, kGuideRowH = 90, kPxPerMin = 8, kGuideMinutes = 180, kGuideHeaderY = 184;
 constexpr int kWoW = 400, kWoH = 225, kWoGapX = 40, kWoRowH = 260, kWoRows = 2;
 constexpr int kSheetX = 330, kSheetY = 260, kSheetW = 1260, kSheetH = 560;
@@ -34,15 +34,43 @@ std::string clock_range(const plex::Program& p) { return format_hhmm(p.begins_at
 std::string clock_range_g(const plex::Grab& g) { return format_hhmm(g.begins_at) + " - " + format_hhmm(g.ends_at); }
 }  // namespace
 
+void LiveTvScreen::load_favorites(){
+    const auto& scope=live_->catalog()->scope();
+    favorites_.load(ctx_.storage,live_->is_emby()?"emby:"+scope.server:ctx_.auth.server_id,live_->is_emby()?scope.user:ctx_.auth.profile_uuid);
+}
+int LiveTvScreen::live_artwork(const std::string& path,int width,int height,int max_side){
+    if(!live_->is_emby())return ctx_.plex_artwork(path,width,height,max_side);
+    if(!path.starts_with("/Items/"))return 0;
+    auto end=path.find('/',7);if(end==std::string::npos)return 0;
+    auto c=live_->catalog();provider::Ref ref{c->scope(),provider::Resource::Item,path.substr(7,end-7)};
+    return ctx_.images.get_scoped(c->scope(),c->artwork_url(ref,path,width,height),max_side,c->artwork_headers());
+}
+void LiveTvScreen::play_recording(const plex::MediaItem& item){
+    if(live_->is_emby())ctx_.nav.push(emby_player(ctx_,item.ref(),true));
+    else ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,item,item.view_offset_ms));
+}
+void LiveTvScreen::switch_source(bool emby){
+    if(!other_available_||preview_select_||service_mode_||emby==live_->is_emby()) {sheet_=Sheet::None;return;}
+    auto c=ctx_.catalog(provider::Kind::Emby);if((emby&&!c)||(!emby&&!ctx_.server))return;
+    live_=emby?std::make_shared<provider::LiveTv>(c):std::make_shared<provider::LiveTv>(ctx_.server);
+    ++record_generation_;++tune_generation_;dvr_key_.clear();providers_.clear();rows_.clear();guide_rows_.clear();wo_rows_.clear();whats_on_.set_count(0);grabs_.clear();rules_.clear();completed_.clear();history_.clear();calendar_.clear();dvrs_.clear();error_.clear();loaded_=false;sheet_=Sheet::None;g_row_=g_first_row_=rec_idx_=0;guide_filter_=GuideFilter::All;
+    load();load_recordings();
+}
 // ------------------------------------------------------------------ loading
 void LiveTvScreen::load() {
-    favorites_.load(ctx_.storage, ctx_.auth.server_id, ctx_.auth.profile_uuid);
-    auto srv = ctx_.server;
+    load_favorites();
+    auto srv = live_;
     const int64_t now = ctx_.now_epoch();
     const auto requested=dvr_key_;const auto generation=++guide_generation_;
     ctx_.exec.async<LiveLoad>(
         [srv, now, requested] {
             LiveLoad r;
+            if(srv->is_emby()){
+                auto chans=srv->channels({});if(!chans||chans->empty()){r.error=chans?"No Live TV channels available":chans.error;return r;}
+                r.channels=std::move(*chans);r.dvr_key="emby";
+                auto guide=srv->guide({},now-3600,now+12*3600);if(guide)r.programs=std::move(*guide);
+                r.ok=true;return r;
+            }
             auto dvrs = srv->dvrs();
             if (!dvrs) { r.error = dvrs.error; return r; }
             if (dvrs->empty()) { r.error = "No DVR is set up on this Plex server"; return r; }
@@ -85,13 +113,14 @@ void LiveTvScreen::load() {
                 Row row{c, {}};
                 auto append=[&](const std::string& id){auto it=by_channel.find(id);if(it!=by_channel.end())for(const auto* p:it->second)row.progs.push_back(*p);};
                 append(c.key);if(c.identifier!=c.key)append(c.identifier);
-                if (row.progs.empty()) continue;
+                if (row.progs.empty()&&!live_->is_emby()) continue;
                 std::sort(row.progs.begin(), row.progs.end(), [](const plex::Program& a, const plex::Program& b) { return a.begins_at < b.begins_at; });
                 rows_.push_back(std::move(row));
             }
             const int64_t now = ctx_.now_epoch();
             if (view_start_ == 0) { view_start_ = floor30(now); g_focus_time_ = now; }
             rebuild_guide();
+            if(live_->is_emby()&&wo_rows_.empty()&&!rows_.empty()&&tab_==Tab::WhatsOn){tab_=Tab::Guide;tab_cursor_=1;}
             g_row_ = std::clamp(g_row_, 0, std::max(0, static_cast<int>(guide_rows_.size()) - 1));
             g_first_row_ = std::clamp(g_first_row_, 0, g_row_);
             if(preview_select_){auto it=std::find_if(guide_rows_.begin(),guide_rows_.end(),[this](const Row& row){return row.ch.key==preview_channel_;});if(it!=guide_rows_.end()){g_row_=int(it-guide_rows_.begin());g_first_row_=std::max(0,g_row_-1);}}
@@ -105,7 +134,7 @@ void LiveTvScreen::load() {
 }
 
 void LiveTvScreen::load_recordings() {
-    auto srv = ctx_.server;
+    auto srv = live_;
     struct Rec { std::vector<plex::Grab> grabs; std::vector<plex::RecordingRule> rules; std::vector<plex::MediaItem> completed; plex::RecordingSchedule schedule; };
     ctx_.exec.async<Rec>(
         [srv] {
@@ -113,9 +142,11 @@ void LiveTvScreen::load_recordings() {
             if (auto g = srv->scheduled_recordings()) r.grabs = *g;
             if (auto u = srv->recording_rules()) r.rules = *u;
             if(auto c=srv->completed_recordings(r.rules,r.grabs))r.completed=std::move(*c);
+            if(srv->is_emby())for(auto& u:r.rules)for(const auto& g:r.grabs)if(g.subscription_id==u.key)u.upcoming.push_back(g);
             r.schedule=plex::organize_recordings(r.rules,r.grabs);return r;
         },
-        [this](Rec r) {
+        [this,srv](Rec r) {
+            if(srv!=live_)return;
             completed_=std::move(r.completed);
             grabs_ = std::move(r.schedule.upcoming);history_=std::move(r.schedule.history);calendar_=grabs_;calendar_.insert(calendar_.end(),history_.begin(),history_.end());std::stable_sort(calendar_.begin(),calendar_.end(),[](const auto& a,const auto& b){return a.begins_at<b.begins_at;});
             rules_ = std::move(r.rules);
@@ -136,17 +167,17 @@ const char* LiveTvScreen::guide_filter_label(GuideFilter f) {
 std::vector<std::string> LiveTvScreen::available_favorites() const {
     std::vector<std::string> ids;for(const auto& row:rows_)if(favorites_.contains(row.ch.key)&&std::find(ids.begin(),ids.end(),row.ch.key)==ids.end())ids.push_back(row.ch.key);return ids;
 }
-void LiveTvScreen::load_groups(){for(int i=0;i<4;++i)groups_[i].load(ctx_.storage,ctx_.auth.server_id,ctx_.auth.profile_uuid,dvr_key_,i+1);}
+void LiveTvScreen::load_groups(){const auto& scope=live_->catalog()->scope();for(int i=0;i<4;++i)groups_[i].load(ctx_.storage,live_->is_emby()?"emby:"+scope.server:ctx_.auth.server_id,live_->is_emby()?scope.user:ctx_.auth.profile_uuid,dvr_key_,i+1);}
 bool LiveTvScreen::reminder_set() const {
-    return std::any_of(ctx_.live_reminders.begin(),ctx_.live_reminders.end(),[this](const auto& r){return ctx_.same_live_reminder(r,dvr_key_,sheet_chan_.key,sheet_prog_.begins_at);});
+    return std::any_of(ctx_.live_reminders.begin(),ctx_.live_reminders.end(),[this](const auto& r){return ctx_.same_live_reminder(r,dvr_key_,sheet_chan_.key,sheet_prog_.begins_at,live_->catalog()->scope().kind);});
 }
 void LiveTvScreen::toggle_reminder(){
     auto& reminders=ctx_.live_reminders;
-    auto it=std::find_if(reminders.begin(),reminders.end(),[this](const auto& r){return ctx_.same_live_reminder(r,dvr_key_,sheet_chan_.key,sheet_prog_.begins_at);});
+    auto it=std::find_if(reminders.begin(),reminders.end(),[this](const auto& r){return ctx_.same_live_reminder(r,dvr_key_,sheet_chan_.key,sheet_prog_.begins_at,live_->catalog()->scope().kind);});
     if(it!=reminders.end()){reminders.erase(it);status_="Reminder removed";}
     else if(sheet_prog_.begins_at<=ctx_.now_epoch()||sheet_prog_.ends_at<=sheet_prog_.begins_at||sheet_chan_.key.empty()||dvr_key_.empty())return;
     else if(reminders.size()>=64)status_="Reminder list is full";
-    else {reminders.push_back({ctx_.auth.account_scope,ctx_.auth.server_id,ctx_.auth.profile_uuid,dvr_key_,sheet_chan_.key,sheet_prog_.display_title()+" · "+sheet_chan_.title,sheet_prog_.begins_at,sheet_prog_.ends_at});status_="Reminder set";}
+    else {const auto& scope=live_->catalog()->scope();reminders.push_back({live_->is_emby()?scope.key():ctx_.auth.account_scope,live_->is_emby()?scope.server:ctx_.auth.server_id,live_->is_emby()?scope.user:ctx_.auth.profile_uuid,dvr_key_,sheet_chan_.key,sheet_prog_.display_title()+" · "+sheet_chan_.title,sheet_prog_.begins_at,sheet_prog_.ends_at,scope.kind});status_="Reminder set";}
     sheet_=Sheet::None;status_ms_=5000;
 }
 void LiveTvScreen::rebuild_guide(){
@@ -176,7 +207,7 @@ void LiveTvScreen::rebuild_guide(){
             }
             if(match)filtered.progs.push_back(p);
         }
-        if(!filtered.progs.empty())guide_rows_.push_back(std::move(filtered));
+        if(!filtered.progs.empty()||(live_->is_emby()&&(guide_filter_==GuideFilter::All||guide_filter_==GuideFilter::Favorites||guide_filter_==GuideFilter::HD||group>=0)))guide_rows_.push_back(std::move(filtered));
     }
     auto it=std::find_if(guide_rows_.begin(),guide_rows_.end(),[&](const Row& row){return row.ch.key==selected;});
     g_row_=it==guide_rows_.end()?0:int(it-guide_rows_.begin());g_first_row_=std::max(0,std::min(g_first_row_,g_row_));guide_scroll_into_view();
@@ -185,8 +216,8 @@ void LiveTvScreen::rebuild_guide(){
     wo_first_row_=std::clamp(wo_first_row_,std::max(0,whats_on_.row()-kWoRows+1),whats_on_.row());
 }
 void LiveTvScreen::open_guide_filters(){
-    if(!loaded_||(!error_.empty()&&(preview_select_||dvrs_.size()<2)))return;
-    if(!error_.empty()){sheet_=Sheet::DvrList;sheet_btn_=0;return;}
+    if(!loaded_||(!error_.empty()&&!other_available_&&(preview_select_||dvrs_.size()<2)))return;
+    if(!error_.empty()){sheet_=other_available_?Sheet::SourceList:Sheet::DvrList;sheet_btn_=0;return;}
     sheet_=Sheet::GuideFilters;tab_focus_=false;guide_filter_focus_=true;
     auto btns=sheet_buttons();const int filter=int(guide_filter_);const int action=filter<=int(GuideFilter::Scheduled)?60+filter:80+filter-int(GuideFilter::Group1);
     auto it=std::find_if(btns.begin(),btns.end(),[&](const auto& b){return b.second==action;});sheet_btn_=it==btns.end()?0:int(it-btns.begin());
@@ -234,7 +265,7 @@ void LiveTvScreen::update(int dt_ms) {
 
 // ------------------------------------------------------------------ sheet
 void LiveTvScreen::open_sheet(const plex::Program& p, const plex::Channel& c,bool details) {
-    if(preview_select_&&!details&&p.airing_at(ctx_.now_epoch())){preview_select_(c,p);return;}
+    if(preview_select_&&!details&&(p.airing_at(ctx_.now_epoch())||(live_->is_emby()&&p.key.empty()))){preview_select_(c,p);return;}
     sheet_prog_ = p;
     sheet_chan_ = c;
     sheet_ = Sheet::Details;
@@ -245,9 +276,8 @@ void LiveTvScreen::open_sheet(const plex::Program& p, const plex::Channel& c,boo
 std::vector<std::pair<std::string, int>> LiveTvScreen::sheet_buttons() const {
     std::vector<std::pair<std::string, int>> b;
     if (sheet_ == Sheet::Details) {
-        if (sheet_prog_.airing_at(ctx_.now_epoch())) b.push_back({"Watch live", 1});
-        if (sheet_prog_.subscription_id.empty()) b.push_back({"Record", 2});
-        else b.push_back({"Remove recording", 3});
+        if ((live_->is_emby()&&sheet_prog_.key.empty())||sheet_prog_.airing_at(ctx_.now_epoch())) b.push_back({"Watch live", 1});
+        if(!live_->is_emby()||!sheet_prog_.key.empty()){if (sheet_prog_.subscription_id.empty()) b.push_back({"Record", 2});else b.push_back({"Remove recording", 3});}
         if(favorites_.enabled() && !sheet_chan_.key.empty()) b.push_back({favorites_.contains(sheet_chan_.key)?"Unfavorite":"Favorite", 4});
         if(groups_[0].enabled()&&!sheet_chan_.key.empty())b.push_back({"Channel groups",5});
         if(sheet_prog_.begins_at>ctx_.now_epoch())b.push_back({reminder_set()?"Remove reminder":"Remind me",6});
@@ -256,6 +286,9 @@ std::vector<std::pair<std::string, int>> LiveTvScreen::sheet_buttons() const {
         if(favorites_.enabled())b.push_back({"Reorder favorites",70});
         if(groups_[0].enabled())for(int i=0;i<4;++i)b.push_back({std::string(int(guide_filter_)==int(GuideFilter::Group1)+i?"Selected: ":"")+guide_filter_label(static_cast<GuideFilter>(int(GuideFilter::Group1)+i)),80+i});
         if(!preview_select_&&dvrs_.size()>1)b.push_back({"DVR source",84});
+        if(other_available_&&!preview_select_&&!service_mode_)b.push_back({"TV source",85});
+    } else if(sheet_==Sheet::SourceList){
+        b.push_back({live_->is_emby()?"Plex":"Selected: Plex",86});b.push_back({live_->is_emby()?"Selected: Emby":"Emby",87});
     } else if(sheet_==Sheet::GroupList){
         for(int i=0;i<4;++i)b.push_back({std::string(groups_[i].contains(sheet_chan_.key)?"Remove from ":"Add to ")+guide_filter_label(static_cast<GuideFilter>(int(GuideFilter::Group1)+i)),90+i});
         b.push_back({"Done",94});
@@ -279,10 +312,11 @@ std::vector<std::pair<std::string, int>> LiveTvScreen::sheet_buttons() const {
     } else if(sheet_==Sheet::RuleActions){
         b.push_back({"Edit recording options",43});
         auto it=std::find_if(rules_.begin(),rules_.end(),[&](const auto& u){return u.key==action_rule_.key;});
-        if(it!=rules_.end()){if(it!=rules_.begin()){b.push_back({"Move to highest priority",44});b.push_back({"Move up",45});}if(it+1!=rules_.end())b.push_back({"Move down",46});}b.push_back({"Delete rule",47});
+        if(!live_->is_emby()&&it!=rules_.end()){if(it!=rules_.begin()){b.push_back({"Move to highest priority",44});b.push_back({"Move up",45});}if(it+1!=rules_.end())b.push_back({"Move down",46});}b.push_back({"Delete rule",47});
     } else if(sheet_==Sheet::Conflict){
-        if(!plex::subscription_id(action_grab_.subscription_id).empty()&&std::any_of(rules_.begin(),rules_.end(),[&](const auto& u){return plex::subscription_id(u.key)==plex::subscription_id(action_grab_.subscription_id);}))b.push_back({"Prefer this recording",48});
-        b.push_back({"Manage priorities",49});if(action_grab_.can_cancel())b.push_back({"Cancel recording",50});
+        if(!live_->is_emby()&&!plex::subscription_id(action_grab_.subscription_id).empty()&&std::any_of(rules_.begin(),rules_.end(),[&](const auto& u){return plex::subscription_id(u.key)==plex::subscription_id(action_grab_.subscription_id);}))b.push_back({"Prefer this recording",48});
+        if(!live_->is_emby())b.push_back({"Manage priorities",49});
+        if(action_grab_.can_cancel())b.push_back({"Cancel recording",50});
     } else if (sheet_ == Sheet::Confirm) {
         b.push_back({"Yes", 30});
         b.push_back({"No", 31});
@@ -292,7 +326,7 @@ std::vector<std::pair<std::string, int>> LiveTvScreen::sheet_buttons() const {
 
 void LiveTvScreen::release_tune() {
     if (!tune_) return;  // a tuned session left unused must be released, or the tuner stays busy
-    auto srv = ctx_.server;
+    auto srv = live_;
     const plex::TuneResult t = *tune_;
     ctx_.exec.submit([srv, t] { srv->live_timeline(t, "stopped", 0, 0); });
     tune_.reset();
@@ -300,7 +334,7 @@ void LiveTvScreen::release_tune() {
 
 std::vector<std::pair<plex::Channel,plex::Program>> LiveTvScreen::current_channels() const {
     std::vector<std::pair<plex::Channel,plex::Program>> channels;
-    for(const auto& row:rows_)if(auto p=current_program(row))channels.emplace_back(row.ch,*p);
+    for(const auto& row:rows_){if(auto p=current_program(row))channels.emplace_back(row.ch,*p);else if(live_->is_emby()){plex::Program p;p.title=row.ch.title;p.channel_id=row.ch.key;channels.emplace_back(row.ch,std::move(p));}}
     return channels;
 }
 std::vector<plex::Program> LiveTvScreen::channel_schedule() const {
@@ -313,7 +347,7 @@ void LiveTvScreen::open_player(std::optional<int> offset) {
     plex::TuneResult t = *tune_;
     tune_.reset();  // the player owns the session from here on
     sheet_ = Sheet::None;
-    ctx_.nav.push(std::make_unique<LivePlayerScreen>(ctx_, std::move(t), sheet_prog_, sheet_chan_, offset,dvr_key_,current_channels(),service_mode_,channel_schedule()));
+    ctx_.nav.push(std::make_unique<LivePlayerScreen>(ctx_, std::move(t), sheet_prog_, sheet_chan_, offset,dvr_key_,current_channels(),service_mode_,channel_schedule(),live_));
 }
 
 #ifdef WEBZY_TV_LAUNCHER
@@ -334,7 +368,7 @@ void LiveTvScreen::tune_and_watch() {
     if(!ctx_.player.supports_hls()){status_="Live TV/HLS is not supported by this native playback build";status_ms_=6000;return;}
     sheet_ = Sheet::Busy;
     status_.clear();
-    auto srv = ctx_.server;
+    auto srv = live_;
     const std::string dvr = dvr_key_, chan = sheet_chan_.identifier.empty() ? sheet_prog_.channel_id : sheet_chan_.identifier;
     WLOG_I("live tv: tuning %s on dvr %s", chan.c_str(), dvr.c_str());
     auto token=life_.token();auto* exec=&ctx_.exec;const auto generation=++tune_generation_;
@@ -357,8 +391,8 @@ void LiveTvScreen::tune_and_watch() {
 
 void LiveTvScreen::begin_record() {
     sheet_ = Sheet::Busy;
-    auto srv = ctx_.server;
-    const std::string guid = sheet_prog_.guid;const auto generation=++record_generation_;
+    auto srv = live_;
+    const std::string guid = live_->is_emby()?sheet_prog_.key:sheet_prog_.guid;const auto generation=++record_generation_;
     using Options=std::pair<util::Result<std::vector<plex::RuleTemplate>>,util::Result<std::vector<plex::Library>>>;
     ctx_.exec.async<Options>(
         [srv, guid] { auto t=srv->recording_templates(guid); auto l=srv->libraries(); return Options{std::move(t),std::move(l)}; },
@@ -400,11 +434,11 @@ void LiveTvScreen::change_rule_priority(int dir){
     auto it=std::find_if(rules_.begin(),rules_.end(),[&](const auto& r){return r.key==action_rule_.key;});if(it==rules_.end())return;
     int n=int(it-rules_.begin());std::string after;
     if(dir==1){if(n+1>=int(rules_.size()))return;after=rules_[n+1].key;}else if(dir==-1){if(n==0)return;if(n>1)after=rules_[n-2].key;}else if(n==0)return;
-    recording_mutation_=true;sheet_=Sheet::Busy;auto srv=ctx_.server;auto key=action_rule_.key;ctx_.exec.async<util::Result<bool>>([srv,key,after]{return srv->move_recording(key,after);},[this](auto r){recording_mutation_=false;sheet_=Sheet::None;status_=r?"Recording priority updated":"Could not update priority: "+r.error;status_ms_=5000;load_recordings();},life_);
+    recording_mutation_=true;sheet_=Sheet::Busy;auto srv=live_;auto key=action_rule_.key;ctx_.exec.async<util::Result<bool>>([srv,key,after]{return srv->move_recording(key,after);},[this](auto r){recording_mutation_=false;sheet_=Sheet::None;status_=r?"Recording priority updated":"Could not update priority: "+r.error;status_ms_=5000;load_recordings();},life_);
 }
 void LiveTvScreen::submit_record(plex::RuleTemplate t) {
     recording_mutation_=true;sheet_ = Sheet::Busy;
-    auto srv = ctx_.server;
+    auto srv = live_;
     ctx_.exec.async<util::Result<bool>>(
         [srv, t] { return srv->create_recording(t); },
         [this](util::Result<bool> r) {
@@ -419,12 +453,12 @@ void LiveTvScreen::submit_record(plex::RuleTemplate t) {
 void LiveTvScreen::remove_recording() {
     const std::string key = sheet_prog_.subscription_id;
     if(key.empty())return;
-    auto srv = ctx_.server;
+    auto srv = live_;
     confirm_text_ = "Remove the recording of " + sheet_prog_.display_title() + "?";
     confirm_yes_ = [this,srv,key] {
         recording_mutation_=true;sheet_ = Sheet::Busy;
         ctx_.exec.async<util::Result<bool>>(
-            [srv, key] { return srv->delete_recording_rule(key); },
+            [srv, key] { return srv->is_emby()?srv->cancel_grab(key):srv->delete_recording_rule(key); },
             [this](util::Result<bool> r) {
                 recording_mutation_=false;sheet_ = Sheet::None;
                 status_ = r ? "Recording removed" : "Could not remove: " + r.error;
@@ -445,7 +479,7 @@ void LiveTvScreen::sheet_key(Key k) {
     if (k == Key::Back) {
         if(sheet_==Sheet::Confirm)confirm_yes_={};
         if(sheet_==Sheet::GroupList){sheet_=Sheet::Details;sheet_btn_=0;return;}
-        if(sheet_==Sheet::DvrList){if(error_.empty())open_guide_filters();else sheet_=Sheet::None;return;}
+        if(sheet_==Sheet::DvrList||sheet_==Sheet::SourceList){if(error_.empty())open_guide_filters();else sheet_=Sheet::None;return;}
         if(sheet_==Sheet::FavoriteMove){sheet_=Sheet::FavoriteList;sheet_btn_=0;return;}
         if(sheet_==Sheet::FavoriteList){open_guide_filters();return;}
         if (sheet_ == Sheet::StartChoice) release_tune();
@@ -459,7 +493,7 @@ void LiveTvScreen::sheet_key(Key k) {
         if(sheet_btn_>=0&&sheet_btn_<int(draft_record_.options.size())&&(k==Key::Left||k==Key::Right||k==Key::Ok)){auto& p=draft_record_.options[sheet_btn_];auto it=std::find_if(p.choices.begin(),p.choices.end(),[&](const auto& c){return c.first==p.value;});int i=it==p.choices.end()?0:int(it-p.choices.begin());int n=int(p.choices.size());p.value=p.choices[(i+n+(k==Key::Left?-1:1))%n].first;return;}
         if(k==Key::Left||k==Key::Right)return;
     }
-    if((sheet_==Sheet::Destination||sheet_==Sheet::RuleActions||sheet_==Sheet::Conflict||sheet_==Sheet::GuideFilters||sheet_==Sheet::FavoriteList||sheet_==Sheet::FavoriteMove||sheet_==Sheet::GroupList||sheet_==Sheet::DvrList) && (k==Key::Up||k==Key::Down))k=k==Key::Up?Key::Left:Key::Right;
+    if((sheet_==Sheet::Destination||sheet_==Sheet::RuleActions||sheet_==Sheet::Conflict||sheet_==Sheet::GuideFilters||sheet_==Sheet::FavoriteList||sheet_==Sheet::FavoriteMove||sheet_==Sheet::GroupList||sheet_==Sheet::DvrList||sheet_==Sheet::SourceList) && (k==Key::Up||k==Key::Down))k=k==Key::Up?Key::Left:Key::Right;
     if(btns.empty())return;
     if(sheet_==Sheet::Details&&(k==Key::Up||k==Key::Down)){sheet_btn_=std::clamp(sheet_btn_+(k==Key::Up?-3:3),0,int(btns.size())-1);return;}
     if (k == Key::Left) sheet_btn_ = std::max(0, sheet_btn_ - 1);
@@ -479,6 +513,9 @@ void LiveTvScreen::sheet_key(Key k) {
             case 80:case 81:case 82:case 83:guide_filter_=static_cast<GuideFilter>(int(GuideFilter::Group1)+btns[sheet_btn_].second-80);sheet_=Sheet::None;guide_filter_focus_=false;rebuild_guide();break;
             case 84:sheet_=Sheet::DvrList;sheet_btn_=0;break;
             case 90:case 91:case 92:case 93:{const int group=btns[sheet_btn_].second-90;if(groups_[group].toggle(ctx_.storage,sheet_chan_.key))rebuild_guide();else{status_="Could not save group";status_ms_=5000;}break;}
+            case 85:sheet_=Sheet::SourceList;sheet_btn_=live_->is_emby()?1:0;break;
+            case 86:switch_source(false);break;
+            case 87:switch_source(true);break;
             case 94:sheet_=Sheet::Details;sheet_btn_=0;break;
             case 95:{if(sheet_btn_<0||sheet_btn_>=int(dvrs_.size()))break;const auto& d=dvrs_[sheet_btn_];if(d.key==dvr_key_&&error_.empty()){sheet_=Sheet::None;break;}if(!d.has_mappings){status_="This DVR has no separate channel mapping";status_ms_=5000;break;}dvr_key_=d.key;sheet_=Sheet::None;loaded_=false;rows_.clear();guide_rows_.clear();wo_rows_.clear();guide_filter_=GuideFilter::All;guide_filter_focus_=false;load();break;}
             case 10: open_player(start_.offset_seconds); break;
@@ -487,10 +524,10 @@ void LiveTvScreen::sheet_key(Key k) {
             case 31: confirm_yes_={}; sheet_ = Sheet::None; break;
             case 41: {
                 if(edit_rule_key_.empty()){for(const auto& p:draft_record_.options)for(auto& pref:draft_record_.prefs)if(pref.first==p.id)pref.second=p.value;submit_record(draft_record_);}
-                else {std::vector<std::pair<std::string,std::string>> prefs;for(const auto& p:draft_record_.options){auto old=std::find_if(action_rule_.options.begin(),action_rule_.options.end(),[&](const auto& o){return o.id==p.id;});if(old!=action_rule_.options.end()&&old->value!=p.value)prefs.emplace_back(p.id,p.value);}if(prefs.empty()){sheet_=Sheet::None;break;}auto srv=ctx_.server;auto key=edit_rule_key_;recording_mutation_=true;sheet_=Sheet::Busy;ctx_.exec.async<util::Result<bool>>([srv,key,prefs]{return srv->edit_recording(key,prefs);},[this](auto r){recording_mutation_=false;sheet_=Sheet::None;status_=r?"Recording updated":"Could not update: "+r.error;status_ms_=5000;load_recordings();load();},life_);}break;
+                else {std::vector<std::pair<std::string,std::string>> prefs;for(const auto& p:draft_record_.options){auto old=std::find_if(action_rule_.options.begin(),action_rule_.options.end(),[&](const auto& o){return o.id==p.id;});if(old!=action_rule_.options.end()&&old->value!=p.value)prefs.emplace_back(p.id,p.value);}if(prefs.empty()){sheet_=Sheet::None;break;}auto srv=live_;auto key=edit_rule_key_;recording_mutation_=true;sheet_=Sheet::Busy;ctx_.exec.async<util::Result<bool>>([srv,key,prefs]{return srv->edit_recording(key,prefs);},[this](auto r){recording_mutation_=false;sheet_=Sheet::None;status_=r?"Recording updated":"Could not update: "+r.error;status_ms_=5000;load_recordings();load();},life_);}break;
             }
             case 42: sheet_=Sheet::None;break;
-            case 43:{auto srv=ctx_.server;auto key=action_rule_.key;auto gen=++record_generation_;sheet_=Sheet::Busy;ctx_.exec.async<util::Result<plex::RecordingRule>>([srv,key]{return srv->recording_rule(key);},[this,gen](auto result){if(sheet_!=Sheet::Busy||gen!=record_generation_)return;if(!result||result->options.empty()){sheet_=Sheet::RuleActions;sheet_btn_=0;status_=result?"Plex did not return editable preferences":"Could not load recording rule: "+result.error;status_ms_=5000;return;}action_rule_=std::move(*result);plex::RuleTemplate t;t.options=action_rule_.options;recording_options(std::move(t),action_rule_.key);},life_);break;}
+            case 43:{auto srv=live_;auto key=action_rule_.key;auto gen=++record_generation_;sheet_=Sheet::Busy;ctx_.exec.async<util::Result<plex::RecordingRule>>([srv,key]{return srv->recording_rule(key);},[this,gen](auto result){if(sheet_!=Sheet::Busy||gen!=record_generation_)return;if(!result||result->options.empty()){sheet_=Sheet::RuleActions;sheet_btn_=0;status_=result?"Server did not return editable preferences":"Could not load recording rule: "+result.error;status_ms_=5000;return;}action_rule_=std::move(*result);plex::RuleTemplate t;t.options=action_rule_.options;recording_options(std::move(t),action_rule_.key);},life_);break;}
             case 44:change_rule_priority(0);break;
             case 45:change_rule_priority(-1);break;
             case 46:change_rule_priority(1);break;
@@ -513,7 +550,7 @@ void LiveTvScreen::sheet_key(Key k) {
 
 // ------------------------------------------------------------------ input
 void LiveTvScreen::ask_cancel_grab(const plex::Grab& g) {
-    auto srv = ctx_.server;
+    auto srv = live_;
     confirm_text_ = (g.recording_now() ? "Stop and delete the recording of " : "Cancel the recording of ") + g.title + "?";
     confirm_yes_ = [this, srv, g] {
         ctx_.exec.async<util::Result<bool>>([srv, g] { return srv->cancel_grab(g.id); },
@@ -524,7 +561,7 @@ void LiveTvScreen::ask_cancel_grab(const plex::Grab& g) {
 }
 
 void LiveTvScreen::ask_delete_rule(const plex::RecordingRule& u) {
-    auto srv = ctx_.server;
+    auto srv = live_;
     confirm_text_ = "Delete the recording rule for " + u.title + "? Its scheduled recordings will be removed too.";
     confirm_yes_ = [this, srv, u] {
         ctx_.exec.async<util::Result<bool>>([srv, u] { return srv->delete_recording_rule(u.key); },
@@ -548,14 +585,14 @@ void LiveTvScreen::recordings_key(Key k) {
     if(done){
         if(k==Key::Up){if(rec_idx_==0)rec_area_=RecArea::Chips;else --rec_idx_;}
         else if(k==Key::Down)rec_idx_=std::min(rec_idx_+1,std::max(0,n-1));
-        else if(k==Key::Ok&&rec_idx_>=0&&rec_idx_<n){if(service_mode_){status_="Open Webzy from the launcher to watch recordings";status_ms_=5000;}else ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,completed_[rec_idx_],completed_[rec_idx_].view_offset_ms));}
+        else if(k==Key::Ok&&rec_idx_>=0&&rec_idx_<n){if(service_mode_){status_="Open Webzy from the launcher to watch recordings";status_ms_=5000;}else play_recording(completed_[rec_idx_]);}
         else if(k==Key::Left)rec_area_=RecArea::Chips;
         return;
     }
     if (rec_area_ == RecArea::Panel) {
         if (k == Key::Left || k == Key::Back) { rec_area_ = RecArea::List; return; }
         if (k == Key::Ok && n > 0 && rec_idx_ >= 0 && rec_idx_ < n) {
-            if (up) {const auto& g=recording_rows()[rec_idx_];if(g.conflicting()){action_grab_=g;sheet_=Sheet::Conflict;sheet_btn_=0;}else if(g.can_cancel())ask_cancel_grab(g);else if(g.completed()){auto it=std::find_if(completed_.begin(),completed_.end(),[&](const auto& m){return m.rating_key==g.rating_key;});if(it!=completed_.end()){if(service_mode_){status_="Open Webzy from the launcher to watch recordings";status_ms_=5000;}else ctx_.nav.push(std::make_unique<PlayerScreen>(ctx_,*it,it->view_offset_ms));}}} else {action_rule_=rules_[rec_idx_];sheet_=Sheet::RuleActions;sheet_btn_=0;}
+            if (up) {const auto& g=recording_rows()[rec_idx_];if(g.conflicting()){action_grab_=g;sheet_=Sheet::Conflict;sheet_btn_=0;}else if(g.can_cancel())ask_cancel_grab(g);else if(g.completed()){auto it=std::find_if(completed_.begin(),completed_.end(),[&](const auto& m){return m.rating_key==g.rating_key;});if(it!=completed_.end()){if(service_mode_){status_="Open Webzy from the launcher to watch recordings";status_ms_=5000;}else play_recording(*it);}}} else {action_rule_=rules_[rec_idx_];sheet_=Sheet::RuleActions;sheet_btn_=0;}
         }
         return;
     }
@@ -611,7 +648,7 @@ void LiveTvScreen::on_key(Key k) {
             else if (k == Key::Right) guide_move(1, 0);
             else if (k == Key::Forward) { view_start_ += 5400; g_focus_time_ += 5400; }   // page by 90 minutes
             else if (k == Key::Rewind) { view_start_ -= 5400; g_focus_time_ -= 5400; }
-            else if (k == Key::Ok||k==Key::Yellow) { if (const plex::Program* p = guide_selection()) open_sheet(*p, guide_rows_[g_row_].ch,k==Key::Yellow); }
+            else if (k == Key::Ok||k==Key::Yellow) { if (const plex::Program* p = guide_selection()) open_sheet(*p, guide_rows_[g_row_].ch,k==Key::Yellow);else if(live_->is_emby()&&g_row_>=0&&g_row_<int(guide_rows_.size())){const auto& c=guide_rows_[g_row_].ch;plex::Program p;p.title=c.title;p.channel_id=c.key;open_sheet(p,c,k==Key::Yellow);} }
             break;
         case Tab::Recordings: recordings_key(k); break;
     }
@@ -632,6 +669,7 @@ void LiveTvScreen::focus_hit(int id) {
     }
     if (tab_ == Tab::WhatsOn) { if (id < static_cast<int>(wo_rows_.size())) whats_on_.set_index(id); }
     else if (tab_ == Tab::Guide) {
+        if(id>=kChannelHitBase&&id-kChannelHitBase<int(guide_rows_.size())){g_row_=id-kChannelHitBase;g_focus_time_=ctx_.now_epoch();return;}
         if(id<kGuideHitBase)return;
         const int row = (id-kGuideHitBase) / 1000, idx = (id-kGuideHitBase) % 1000;
         if (row < static_cast<int>(guide_rows_.size()) && idx < static_cast<int>(guide_rows_[row].progs.size())) {
@@ -676,7 +714,7 @@ void LiveTvScreen::draw(IRenderer& r) {
         return;
     }
     draw_background(r);
-    draw_header(r, "Live TV", ctx_.server ? ctx_.server->name() : std::string());
+    draw_header(r, "Live TV", live_->name());
     static const char* names[] = {"What's On", "Guide", "Recordings"};
     for (int i = 0; i < 3; ++i) {
         const Rect rc{kMargin + i * 280, kTabY, 260, 60};
@@ -689,7 +727,7 @@ void LiveTvScreen::draw(IRenderer& r) {
     if (!loaded_) r.draw_text("Loading the guide...", kScreenW / 2, 500, 38, theme::kTextDim, Align::Center);
     else if (!error_.empty() && tab_ != Tab::Recordings) {
         r.draw_text(error_, kScreenW / 2, 480, 36, theme::kTextDim, Align::Center, 1500);
-        if(tab_==Tab::Guide&&dvrs_.size()>1){Rect rc{700,560,520,70};draw_button(r,rc,"DVR source",guide_filter_focus_);add_hit(rc,9101);}
+        if(tab_==Tab::Guide&&(dvrs_.size()>1||other_available_)){Rect rc{700,560,520,70};draw_button(r,rc,"Filters / source",guide_filter_focus_);add_hit(rc,9101);}
     }
     else if (tab_ == Tab::WhatsOn) draw_whats_on(r);
     else if (tab_ == Tab::Guide) draw_guide(r);
@@ -711,7 +749,7 @@ void LiveTvScreen::draw_whats_on(IRenderer& r) {
         const plex::Program* p = current_program(row);
         if (!p) continue;
         const Rect rc{left + (i % kWoCols) * (kWoW + kWoGapX), kBodyY + 20 + (i / kWoCols - wo_first_row_) * kWoRowH, kWoW, kWoH};
-        const int tex = ctx_.plex_artwork(p->art.empty()?p->thumb:p->art,kWoW*2,kWoH*2);
+        const int tex = live_artwork(p->art.empty()?p->thumb:p->art,kWoW*2,kWoH*2);
         const int mins_left = static_cast<int>((p->ends_at - now + 59) / 60);
         const std::string sub = (p->display_subtitle().empty() ? clock_range(*p) : p->display_subtitle()) + "  |  " + std::to_string(mins_left) + " min left";
         draw_wide_card(r, rc, tex, p->display_title(), sub, !tab_focus_ && i == whats_on_.index(), p->progress_at(now));
@@ -730,7 +768,7 @@ void LiveTvScreen::draw_whats_on(IRenderer& r) {
         if(const auto* p=current_program(row)){
             const Rect panel{kMargin,785,kScreenW-2*kMargin,250};
             r.fill_round_rect(panel,20,theme::kPanel);r.fill_round_rect({panel.x+8,panel.y+28,5,panel.h-56},2,theme::kAccent);
-            const int logo=ctx_.plex_artwork(row.ch.thumb,120,120,120);
+            const int logo=live_artwork(row.ch.thumb,120,120,120);
             if(logo)r.draw_texture_cover(logo,{panel.x+28,panel.y+28,92,92});
             const int tx=panel.x+(logo?144:28);
             r.draw_text(row.ch.number+"  "+row.ch.title,tx,panel.y+18,25,theme::kTextDim,Align::Left,1200);
@@ -761,11 +799,12 @@ void LiveTvScreen::draw_guide(IRenderer& r) {
         const Row& rw = guide_rows_[row];
         const bool row_focus = !tab_focus_ && !guide_filter_focus_ && row == g_row_;
         r.fill_round_rect({kMargin, y, kGuideX0 - kMargin - 8, kGuideRowH - 8}, 12, row_focus ? theme::kPanelLight : theme::kPanel);
-        const int logo = rw.ch.thumb.empty() ? 0 : ctx_.plex_artwork(rw.ch.thumb,64,64);
+        const int logo = rw.ch.thumb.empty() ? 0 : live_artwork(rw.ch.thumb,64,64);
         if (logo) r.draw_texture(logo, {kMargin + 10, y + 8, 56, 56});
         const int tx = kMargin + (logo ? 76 : 16);
         r.draw_text((favorites_.contains(rw.ch.key)?"* ":"")+rw.ch.number, tx, y + 6, 28, theme::kAccent, Align::Left, 110);
         r.draw_text(rw.ch.title, tx, y + 42, 22, theme::kTextDim, Align::Left, kGuideX0 - tx - 20);
+        if(live_->is_emby()&&rw.progs.empty()){add_hit({kMargin,y,kScreenW-2*kMargin,kGuideRowH-8},kChannelHitBase+row);r.draw_text("No program information",kGuideX0+16,y+25,24,theme::kTextDim);}
         for (size_t i = 0; i < rw.progs.size(); ++i) {
             const plex::Program& p = rw.progs[i];
             if (p.ends_at <= view_start_ || p.begins_at >= view_end) continue;
@@ -797,7 +836,7 @@ void LiveTvScreen::draw_guide(IRenderer& r) {
     if (sel) {
         const std::string rec = sel->subscription_id.empty() ? "" : "   |   Recording scheduled";
         const auto art=sel->art.empty()?sel->thumb:sel->art;
-        const int preview=ctx_.plex_artwork(art,360,202,360);
+        const int preview=live_artwork(art,360,202,360);
         if(preview)r.draw_texture_cover(preview,{kScreenW-kMargin-350,py+15,320,180});
         r.draw_text(sel->display_title(), kMargin + 28, py + 14, 38, theme::kText, Align::Left, 1250);
         std::string meta = (g_row_ < static_cast<int>(guide_rows_.size()) ? guide_rows_[g_row_].ch.number + " " + guide_rows_[g_row_].ch.title + "   |   " : std::string()) +
@@ -835,7 +874,7 @@ void LiveTvScreen::draw_recordings(IRenderer& r) {
         add_hit(rc, 8500 + i);
     }
     if(rec_tab_==RecTab::Completed){
-        if(completed_.empty())r.draw_text("No completed recordings reported by Plex",kScreenW/2,470,34,theme::kTextDim,Align::Center);
+        if(completed_.empty())r.draw_text("No completed recordings",kScreenW/2,470,34,theme::kTextDim,Align::Center);
         const int first=std::max(0,rec_idx_-5);
         for(int i=first;i<static_cast<int>(completed_.size())&&i<first+7;++i){
             Rect rc{kMargin,kBodyY+64+(i-first)*94, kScreenW-2*kMargin,84};
@@ -845,8 +884,8 @@ void LiveTvScreen::draw_recordings(IRenderer& r) {
     const auto& entries=recording_rows();
     const int n = recording_count();
     if (n == 0) {
-        r.draw_text(up ? (rec_tab_==RecTab::Upcoming?"Nothing is scheduled to record":"No recording events reported by Plex") : "No recording rules yet", kScreenW / 2, 470, 36, theme::kTextDim, Align::Center);
-        r.draw_text(rec_tab_==RecTab::History||rec_tab_==RecTab::Calendar?"Only events still reported by Plex are available.":"Choose a program in the Guide and press OK, then Record.", kScreenW / 2, 530, 28, theme::kTextDim, Align::Center);
+        r.draw_text(up ? (rec_tab_==RecTab::Upcoming?"Nothing is scheduled to record":"No recording events") : "No recording rules yet", kScreenW / 2, 470, 36, theme::kTextDim, Align::Center);
+        r.draw_text(rec_tab_==RecTab::History||rec_tab_==RecTab::Calendar?"Only events still reported by the server are available.":"Choose a program in the Guide and press OK, then Record.", kScreenW / 2, 530, 28, theme::kTextDim, Align::Center);
         return;
     }
     const int listW = 1060, listX = kMargin, top = kBodyY + 64;
@@ -933,9 +972,9 @@ void LiveTvScreen::draw_sheet(IRenderer& r) {
         r.draw_text("Please wait...", kScreenW / 2, kSheetY + kSheetH / 2 - 24, 44, theme::kText, Align::Center);
         return;
     }
-    if(sheet_==Sheet::GroupList||sheet_==Sheet::DvrList){
-        r.draw_text(sheet_==Sheet::GroupList?"Channel groups":"DVR source",x,kSheetY+28,40,theme::kText);
-        r.draw_text(sheet_==Sheet::GroupList?sheet_chan_.number+"  "+sheet_chan_.title:"Choose a DVR lineup",x,kSheetY+84,26,theme::kTextDim,Align::Left,w);
+    if(sheet_==Sheet::GroupList||sheet_==Sheet::DvrList||sheet_==Sheet::SourceList){
+        r.draw_text(sheet_==Sheet::GroupList?"Channel groups":sheet_==Sheet::SourceList?"TV source":"DVR source",x,kSheetY+28,40,theme::kText);
+        r.draw_text(sheet_==Sheet::GroupList?sheet_chan_.number+"  "+sheet_chan_.title:sheet_==Sheet::SourceList?"Choose a media server":"Choose a DVR lineup",x,kSheetY+84,26,theme::kTextDim,Align::Left,w);
         auto btns=sheet_buttons();int first=std::max(0,sheet_btn_-4);for(int i=first;i<std::min(first+5,int(btns.size()));++i){Rect rc{x,kSheetY+140+(i-first)*74,w,64};draw_button(r,rc,btns[i].first,i==sheet_btn_);add_hit(rc,5000+i);}return;
     }
     if(sheet_==Sheet::GuideFilters||sheet_==Sheet::FavoriteList||sheet_==Sheet::FavoriteMove){
@@ -957,7 +996,7 @@ void LiveTvScreen::draw_sheet(IRenderer& r) {
     } else {
         r.draw_text(sheet_prog_.display_title(), x, kSheetY + 36, 46, theme::kText, Align::Left, w);
         const std::string sub = sheet_prog_.display_subtitle();
-        r.draw_text(sheet_chan_.number + " " + sheet_chan_.title + "   " + clock_range(sheet_prog_) + (sub.empty() ? "" : "   " + sub), x, kSheetY + 100, 28, theme::kTextDim, Align::Left, w);
+        r.draw_text(sheet_chan_.number + " " + sheet_chan_.title + (sheet_prog_.ends_at>sheet_prog_.begins_at?"   "+clock_range(sheet_prog_):"") + (sub.empty() ? "" : "   " + sub), x, kSheetY + 100, 28, theme::kTextDim, Align::Left, w);
         int y = kSheetY + 156;
         for (const auto& l : wrap_text(r, sheet_prog_.summary, 28, w, 4)) { r.draw_text(l, x, y, 28, theme::kText); y += 38; }
         if (sheet_ == Sheet::StartChoice) r.draw_text("This channel has been buffering. Start from the beginning?", x, kSheetY + 330, 30, theme::kAccent, Align::Left, w);

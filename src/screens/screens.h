@@ -2,6 +2,8 @@
 // only `this` in the *done* lambda (guarded by the screen's Lifetime), never in the work lambda.
 #pragma once
 #include "media/srt.h"
+#include "emby/auth.h"
+#include "provider/live_tv.h"
 #include "media/ass_overlay.h"
 #include "ui/seek_preview.h"
 #include "ui/player_controls.h"
@@ -27,13 +29,14 @@
 #include "ui/screen.h"
 #include "watch_together/player_adapter.h"
 
+namespace app { struct SyncPlan; }
 namespace screens {
 
 using ui::AppContext;
 using ui::Key;
 
 // Emby original-file playback uses the same native/desktop engine and controls.
-std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume,std::string room_ref={},int64_t room_start_ms=0,std::string media_source_id={},int audio_index=-1,int subtitle_index=-1);
+std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume,std::string room_ref={},int64_t room_start_ms=0,std::string media_source_id={},int audio_index=-1,int subtitle_index=-1,std::vector<provider::MediaItem> playlist={},int playlist_index=-1,std::string playlist_title={},int64_t start_ms=-1);
 struct RoomAction { std::string label; std::function<void()> run; };
 inline constexpr int room_action_hit=2000;
 std::vector<RoomAction> room_actions(AppContext&,std::function<void()> close,std::function<void()> leave);
@@ -59,15 +62,19 @@ public:
     void on_text(const std::string&) override;
 protected:
     void submit();void retry();void signout();void leave();void open_edit(int index);
+    void finish_login(util::Result<emby::Session>);void select_connect_server();void toggle_connect_mode();
     void discover(bool select);
     void draw_account(ui::IRenderer&,ui::Rect);
     void draw_overlays(ui::IRenderer&);
-    bool modal()const{return editing_>=0||confirm_||selecting_server_;}
+    bool modal()const{return editing_>=0||confirm_||selecting_server_||selecting_connect_;}
     bool has_session() const {return !add_&&ctx_.emby_auth.valid();}
-    int last_option()const{return has_session()?(setup_?2:root_&&ctx_.auth.token.empty()?4:3):(setup_?5:6);}
+    int last_option()const{return has_session()?(setup_?2:root_&&ctx_.auth.token.empty()?4:3):(setup_?6:7);}
     bool keyboard() const {return root_||setup_||force_keyboard_||!ctx_.set_desktop_fullscreen||ctx_.settings.desktop_onscreen_keyboard;}
     std::vector<std::string> fields_{"","",""};std::string draft_,error_,discovered_id_;
     std::vector<emby::LanServer> servers_;
+    std::vector<emby::ConnectServer> connect_servers_;
+    bool connect_mode_=false,selecting_connect_=false;
+    int connect_first_=0;
     int focus_=0,editing_=-1,key_=0,server_focus_=0;
     bool root_,setup_,add_,force_keyboard_,return_to_library_,manage_after_add_,added_during_setup_=false,replace_=false,shift_=false,symbols_=false,confirm_=false,scanning_=false,selecting_server_=false;
 };
@@ -171,7 +178,7 @@ public:
     std::optional<plex::MediaItem> launcher_item(const std::string& id) const;
     bool launcher_dvr_checked() const { return launcher_dvr_checked_; }
     bool launcher_has_dvr() const { return launcher_dvr_checked_&&has_dvr_; }
-    bool launcher_loaded() const {return launcher_cw_ready_&&launcher_recent_ready_;}
+    bool launcher_loaded() const {return (!plex_home_catalog_||(launcher_cw_ready_&&launcher_recent_ready_))&&(!emby_home_catalog_||(launcher_emby_cw_ready_&&launcher_emby_recent_ready_));}
 #endif
     void refresh_home_media(){load_continue();load_discovery();}
     size_t continue_watching_count() const {return cw_.size();}
@@ -214,14 +221,14 @@ private:
     std::vector<plex::MediaItem> cw_,plex_cw_,emby_cw_;
     std::vector<plex::Hub> plex_home_,emby_home_;
     std::map<std::string,provider::Ref> cw_alternatives_,home_alternatives_;
-    bool libs_loaded_ = false, libs_loading_=false, cw_loaded_ = false, has_dvr_ = false;
+    bool libs_loaded_ = false, libs_loading_=false, cw_loaded_ = false, has_dvr_ = false, has_emby_dvr_ = false;
     std::chrono::steady_clock::time_point libs_fetched_{};
     std::optional<util::Result<std::vector<plex::Hub>>> pending_plex_hubs_;
     unsigned dvr_generation_ = 0, cw_generation_ = 0, home_generation_ = 0;
     void reconcile_continue_focus();
 #ifdef WEBZY_TV_LAUNCHER
     bool launcher_dvr_checked_=false;
-    bool launcher_cw_ready_=false,launcher_recent_ready_=false;
+    bool launcher_cw_ready_=false,launcher_recent_ready_=false,launcher_emby_cw_ready_=false,launcher_emby_recent_ready_=false;
     std::vector<plex::MediaItem> launcher_recent_;
 #endif
     std::string error_;
@@ -278,9 +285,12 @@ public:
     LibraryScreen(AppContext& c, plex::Library lib) : Screen(c), lib_(std::move(lib)), grid_(kCols, 0) {}
     LibraryScreen(AppContext& c,plex::Library lib,bool merged):Screen(c),lib_(std::move(lib)),grid_(kCols,0),merged_(merged),merged_plex_(c.catalog()),merged_emby_(c.catalog(provider::Kind::Emby)){}
     LibraryScreen(AppContext& c,plex::Library lib,plex::PlexServer::Group group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(group){}
+    enum class SharedGroup { Watchlist, Collections, Playlists };
+    LibraryScreen(AppContext& c,plex::Library lib,SharedGroup group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(plex::PlexServer::Group::Collections),shared_group_(group),merged_plex_(c.catalog()),merged_emby_(c.catalog(provider::Kind::Emby)),shared_token_(c.auth.token){}
+    LibraryScreen(AppContext& c,plex::Library lib,emby::Browse group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(group==emby::Browse::PlaylistItems?plex::PlexServer::Group::PlaylistItems:plex::PlexServer::Group::Collections),emby_group_(group){}
     ~LibraryScreen() override { *group_cancel_=true;if(merged_cancel_)merged_cancel_->store(true); }
     void on_enter() override;
-    void on_resume() override { if(merged_||lib_.source.kind==provider::Kind::Plex)refresh(); }  // watched state may have changed
+    void on_resume() override { refresh(); }  // watched state may have changed
     void on_key(Key k) override;
     void update(int dt_ms) override;
     void draw(ui::IRenderer& r) override;
@@ -321,6 +331,8 @@ private:
     ui::FocusGrid grid_;
     int first_row_ = 0;
     std::optional<plex::PlexServer::Group> group_;
+    std::optional<emby::Browse> emby_group_;
+    std::optional<SharedGroup> shared_group_;
     bool group_play_pending_=false;
     std::shared_ptr<std::atomic_bool> group_cancel_=std::make_shared<std::atomic_bool>(false);
     void activate_item();
@@ -328,9 +340,11 @@ private:
     std::shared_ptr<std::atomic_bool> merged_cancel_;
     std::shared_ptr<provider::Catalog> merged_plex_,merged_emby_;
     std::map<std::string,provider::Ref> alternatives_;
+    std::string shared_token_;
+    void load_shared_group();
     void load_merged();
-    bool collections_available() const {return !merged_&&ctx_.settings.show_collections&&ctx_.supports(provider::Capability::Collections,lib_.source.kind);}
-    bool accepts_library() const { if(merged_)return merged_emby_&&ctx_.catalog(provider::Kind::Emby)==merged_emby_&&ctx_.catalog()==merged_plex_;return lib_.source.kind==provider::Kind::Emby?bool(ctx_.providers.find(lib_.source)):ctx_.accepts_plex(lib_.source); }
+    bool collections_available() const {return !group_&&!merged_&&ctx_.settings.show_collections&&ctx_.supports(provider::Capability::Collections,lib_.source.kind);}
+    bool accepts_library() const { if(shared_group_)return (merged_plex_||merged_emby_)&&ctx_.catalog()==merged_plex_&&ctx_.catalog(provider::Kind::Emby)==merged_emby_&&ctx_.auth.token==shared_token_;if(merged_)return merged_emby_&&ctx_.catalog(provider::Kind::Emby)==merged_emby_&&ctx_.catalog()==merged_plex_;return lib_.source.kind==provider::Kind::Emby?bool(ctx_.providers.find(lib_.source)):ctx_.accepts_plex(lib_.source); }
 };
 
 class DetailScreen final : public ui::Screen {
@@ -352,7 +366,7 @@ private:
     struct Button { std::string label; int64_t start_ms; bool toggle_watched; bool season_watched=false; bool version=false; bool more=false; };
     std::vector<Button> buttons() const;
     ui::OptionsMenu version_menu_; // also hosts pre-play track selection and search
-    enum class DetailOption { Version, Audio, Subtitles, SubtitleLanguage, SubtitleResults, Provider };
+    enum class DetailOption { Version, Audio, Subtitles, SubtitleLanguage, SubtitleResults, Provider, PreferredProvider, WatchedSync };
     DetailOption detail_option_=DetailOption::Version;
     bool track_busy_=false,track_cancelable_=false;
     unsigned track_generation_=0;
@@ -401,6 +415,16 @@ private:
     void play_plex(int64_t start);
     void offer_sources(int64_t start,const provider::Ref& alternate);
     void choose_source(int value);
+    std::optional<std::pair<provider::Ref,provider::Ref>> provider_pair() const;
+    int preferred_provider() const;
+    void open_provider_preference();
+    void save_provider_preference(int value);
+    void open_watched_sync();
+    void prepare_watched_sync(int direction);
+    void apply_watched_sync();
+    struct WatchedSync {provider::MediaItem plex,emby;bool to_emby=false;};
+    std::optional<WatchedSync> watched_sync_;
+    bool sync_busy_=false;
     std::optional<provider::Ref> alternate_,play_alternate_,episode_alternate_;
     std::string episode_alternate_key_;
     std::shared_ptr<provider::Catalog> play_catalog_;
@@ -450,7 +474,7 @@ private:
 // Live TV: What's On, the Guide, and Recordings, plus the program sheet (watch / record).
 class LiveTvScreen final : public ui::Screen {
 public:
-    explicit LiveTvScreen(AppContext& c, bool auto_live=false, bool guide=false, bool service=false) : Screen(c), auto_live_(auto_live), service_mode_(service), whats_on_(kWoCols, 0) {if(guide){tab_=Tab::Guide;tab_cursor_=1;}}
+    explicit LiveTvScreen(AppContext& c, bool auto_live=false, bool guide=false, bool service=false, std::shared_ptr<provider::LiveTv> live={}, bool other_available=false) : Screen(c), live_(live?std::move(live):std::make_shared<provider::LiveTv>(c.server)), other_available_(other_available), auto_live_(auto_live), service_mode_(service), whats_on_(kWoCols, 0) {if(guide){tab_=Tab::Guide;tab_cursor_=1;}}
     ~LiveTvScreen() override { release_tune(); }
 #ifdef WEBZY_TV_LAUNCHER
     bool launcher_live();
@@ -462,7 +486,7 @@ public:
     bool has_sheet() const {return sheet_!=Sheet::None;}
     void set_preview_visible(bool visible,bool native){preview_visible_=visible;preview_native_=native;}
     void on_enter() override { load(); if(!preview_select_)load_recordings(); }
-    void on_resume() override { favorites_.load(ctx_.storage,ctx_.auth.server_id,ctx_.auth.profile_uuid);load_groups();rebuild_guide();load_recordings(); }
+    void on_resume() override { load_favorites();load_groups();rebuild_guide();load_recordings(); }
     std::vector<std::pair<plex::Channel,plex::Program>> current_channels() const;
     std::vector<plex::Program> channel_schedule() const;
     void use_dvr(std::string key){dvr_key_=std::move(key);}
@@ -472,8 +496,14 @@ public:
     void focus_hit(int id) override;
     bool on_pointer_click(int x, int y) override;
 private:
+    std::shared_ptr<provider::LiveTv> live_;
+    bool other_available_=false;
+    void switch_source(bool emby);
+    void load_favorites();
+    int live_artwork(const std::string&,int,int,int=1600);
+    void play_recording(const plex::MediaItem&);
     enum class Tab { WhatsOn, Guide, Recordings };
-    enum class Sheet { None, Details, Busy, StartChoice, Record, Destination, Options, RuleActions, Conflict, Confirm, GuideFilters, FavoriteList, FavoriteMove, GroupList, DvrList };
+    enum class Sheet { None, Details, Busy, StartChoice, Record, Destination, Options, RuleActions, Conflict, Confirm, GuideFilters, FavoriteList, FavoriteMove, GroupList, DvrList, SourceList };
     struct Row { plex::Channel ch; std::vector<plex::Program> progs; };
     static constexpr int kWoCols = 4;
 
@@ -572,8 +602,8 @@ private:
 // Live playback of a tuned channel. Keeps the tuner session alive and releases it on exit.
 class LivePlayerScreen final : public ui::Screen {
 public:
-    LivePlayerScreen(AppContext& c, plex::TuneResult tune, plex::Program program, plex::Channel channel, std::optional<int> offset_seconds, std::string dvr = {}, std::vector<std::pair<plex::Channel,plex::Program>> channels = {}, bool service=false, std::vector<plex::Program> schedule = {})
-        : Screen(c), tune_(std::move(tune)), prog_(std::move(program)), chan_(std::move(channel)), offset_(offset_seconds), dvr_(std::move(dvr)), channels_(std::move(channels)), schedule_(std::move(schedule)), service_mode_(service) {}
+    LivePlayerScreen(AppContext& c, plex::TuneResult tune, plex::Program program, plex::Channel channel, std::optional<int> offset_seconds, std::string dvr = {}, std::vector<std::pair<plex::Channel,plex::Program>> channels = {}, bool service=false, std::vector<plex::Program> schedule = {}, std::shared_ptr<provider::LiveTv> live={})
+        : Screen(c), live_(live?std::move(live):std::make_shared<provider::LiveTv>(c.server)), tune_(std::move(tune)), prog_(std::move(program)), chan_(std::move(channel)), offset_(offset_seconds), dvr_(std::move(dvr)), channels_(std::move(channels)), schedule_(std::move(schedule)), service_mode_(service) {}
     ~LivePlayerScreen() override;
     bool service_mode() const {return service_mode_;}
     bool launcher_active() const {return started_&&!finished_&&!switching_&&error_.empty()&&ctx_.player.first_frame_shown();}
@@ -591,6 +621,7 @@ public:
     void on_pointer_move(int x,int y) override { if(guide_)guide_->on_pointer_move(x,y);else Screen::on_pointer_move(x,y); }
     bool on_pointer_click(int x, int y) override;
 private:
+    std::shared_ptr<provider::LiveTv> live_;
     app::NetworkAdvisor network_advisor_;
     ui::SleepStop sleep_stop_;
     bool sleep_menu_=false;
@@ -626,7 +657,7 @@ private:
     int64_t last_watching_epoch_=0;
     uint64_t stream_generation_=0;
     bool pause_intent_=false, stream_origin_confirmed_=false, seek_request_pending_=false;
-    int seek_heartbeat_grace_ms_=0;
+    int seek_heartbeat_grace_ms_=0,emby_cache_ms_=0;
     std::string error_;
     bool started_ = false, finished_ = false, tuner_released_ = false;
     bool remembered_channel_=false;
@@ -710,6 +741,7 @@ private:
     enum class Mode { Direct, Transcode };
     void start(int64_t start_ms);                       // (re)start the stream with the current choices
     void begin_stream(const std::string& url, int64_t engine_start_ms);
+    std::shared_ptr<app::SyncPlan> progress_sync_;
     std::optional<plex::PartTimeline> part_timeline_;
     std::vector<plex::MediaPart> movie_parts_;
     size_t active_part_=0;
@@ -884,6 +916,10 @@ private:
     void load(int start);
     void fetch(int start,int64_t account);
     int64_t account_=0;
+    std::shared_ptr<provider::Catalog> history_plex_,history_emby_;
+    bool emby_history_loaded_=false;
+    std::string emby_history_error_;
+    bool history_current() const {return ctx_.catalog()==history_plex_&&ctx_.catalog(provider::Kind::Emby)==history_emby_;}
     int next_=0,filter_=0,focus_=0,scroll_=0,content_height_=0;
     void update(int) override;
     std::vector<std::pair<std::string,int64_t>> last_page_;
@@ -911,6 +947,26 @@ private:
     std::shared_ptr<std::atomic_bool> cancel_;
     int focus_=0, running_=-1;
     void start_test();
+};
+
+class ServerManagementScreen final : public ui::Screen {
+public:
+    using Screen::Screen;
+    void on_enter() override;
+    void on_resume() override {on_enter();}
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    std::vector<plex::ServerInfo> plex_servers_;
+    bool loading_=false,switching_=false;
+    int focus_=0,first_=0;
+    std::string error_;
+    int count() const {return int(plex_servers_.size())+1+int(bool(ctx_.server))+int(bool(ctx_.catalog(provider::Kind::Emby)));}
+    std::shared_ptr<provider::Catalog> quality_catalog(int row) const;
+    std::shared_ptr<provider::Catalog> quality_target_;
+    int quality_focus_=0;
+    void switch_plex();
 };
 
 class SettingsScreen final : public ui::Screen {
@@ -945,6 +1001,8 @@ private:
     int audio_delay_row() const {return marker_row()+26;}
     int night_mode_row() const {return marker_row()+27;}
     int forced_subtitles_row() const {return marker_row()+28;}
+    int emby_preferences_row() const {return marker_row()+29;}
+    int media_servers_row() const {return marker_row()+30;}
     int shelf_setting_=-1;
     bool group_focus_=false;
     bool editing_relay_=false,editing_pms_=false;

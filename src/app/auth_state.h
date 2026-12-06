@@ -15,6 +15,7 @@ struct AuthState {
     std::string token;          // token in use: the active profile's
     std::string account_token;  // the signing-in account's token; needed to switch profiles
     std::string server_id;
+    bool server_pinned=false; // explicit server choice, not a preferred connection route
     std::string profile_uuid, profile_name;
     std::optional<bool> profile_admin; // cached role from the Plex Home response
     std::string account_scope; // opaque device-local namespace for an account without a profile UUID
@@ -26,7 +27,7 @@ struct AuthState {
     std::optional<plex::ServerInfo> known_server;
     std::string manual_endpoint;
     int64_t history_account=0;
-    void forget_server(){known_server.reset();manual_endpoint.clear();history_account=0;}
+    void forget_server(){known_server.reset();manual_endpoint.clear();history_account=0;server_pinned=false;}
 };
 
 inline std::string random_client_id() {
@@ -50,6 +51,7 @@ inline AuthState load_auth(Storage& st) {
             a.account_scope = j->get("accountScope").as_string();
             if(a.account_scope.size()!=32||a.account_scope.find_first_not_of("0123456789abcdef")!=std::string::npos)a.account_scope.clear();
             a.server_id = j->get("serverId").as_string();
+            a.server_pinned = !a.server_id.empty()&&j->get("serverPinned").as_bool(false);
             // Old auth files have no verified endpoint. Never share records across profiles.
             const auto& k=j->get("knownServer");
             if(!a.token.empty()&&k.get("id").as_string()==a.server_id&&!a.server_id.empty()&&k.get("profile").as_string()==a.profile_uuid){
@@ -71,6 +73,7 @@ inline void save_auth(Storage& st, AuthState& a) {
     j.set("clientId", util::Json::string(a.client_id));
     j.set("token", util::Json::string(a.token));
     j.set("serverId", util::Json::string(a.server_id));
+    j.set("serverPinned", util::Json::boolean(a.server_pinned));
     j.set("accountToken", util::Json::string(a.account_token));
     j.set("profileUuid", util::Json::string(a.profile_uuid));
     j.set("profileName", util::Json::string(a.profile_name));

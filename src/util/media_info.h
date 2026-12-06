@@ -6,6 +6,9 @@
 #include <locale>
 #include <sstream>
 #include <cstdlib>
+#include <initializer_list>
+#include <utility>
+#include <string_view>
 namespace util {
 inline std::string media_codec(std::string value){
     value=lowercase_trimmed(value);
@@ -40,6 +43,12 @@ inline std::string media_resolution(const std::string& value,int w,int h){
     if(w>=1900||h>=1000)return "1080p";
     if(w>=1250||h>=700)return "720p";
     return h>0?std::to_string(h)+"p":std::string{};
+}
+// Normalize the ISO 639-1 and bibliographic/terminologic codes used by media servers.
+inline std::string media_language(std::string v){
+    v=lowercase_trimmed(v);if(auto sep=v.find_first_of("-_");sep!=v.npos)v.resize(sep);
+    for(const auto& [a,b]:std::initializer_list<std::pair<std::string_view,std::string_view>>{{"en","eng"},{"ro","rum"},{"ron","rum"},{"es","spa"},{"fr","fre"},{"fra","fre"},{"de","ger"},{"deu","ger"},{"it","ita"},{"pt","por"},{"hu","hun"},{"pl","pol"},{"ru","rus"},{"ja","jpn"},{"ko","kor"},{"zh","chi"},{"zho","chi"},{"ar","ara"},{"tr","tur"}})if(v==a)return std::string(b);
+    return v;
 }
 inline void append_media_field(std::string& out,const std::string& value){if(!value.empty())out+=(out.empty()?"":" · ")+value;}
 }

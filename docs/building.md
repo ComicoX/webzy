@@ -154,7 +154,7 @@ TV commands: `package`, `check` (dependencies), `logs` (application log), `unins
 | `WEBZY_ASS=0` | Build without native libass; plain-text ASS fallback |
 | `WEBZY_TV_FONT`, `WEBZY_TV_FONT_LICENSE`, `WEBZY_TV_CA_BUNDLE` | Override packaged font, license or CA bundle |
 
-Linux settings and logs are under `$XDG_CONFIG_HOME/webzy` (normally `~/.config/webzy`). TV configuration is normally under `/media/developer/temp/dev.webzy.app-config`.
+Linux settings and logs are under `$XDG_CONFIG_HOME/webzy` (normally `~/.config/webzy`). TV configuration is normally under `/media/developer/temp/io.github.comicox.webzy-config`.
 
 For SDK problems, run `./scripts/diag-ndk.sh`. A custom SDK may also require `perl`, `xz-utils` and git for dependency builds. `./scripts/build-tls-webos.sh` builds the private TLS libraries separately.
 

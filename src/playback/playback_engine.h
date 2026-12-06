@@ -5,6 +5,8 @@
 #include <cstdint>
 #include "playback/subtitle_style.h"
 #include <memory>
+#include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,7 @@ struct PlaybackSource {
     int preferred_audio_index=-1, preferred_subtitle_index=-1; // -1 auto, -2 subtitles off
     bool low_latency=false; // live streams and synchronized rooms: smaller read-ahead
     bool live_offset=false; // server-positioned live HLS starts at the first available segment
+    int64_t hls_sequence=-1; // exact retained media sequence for native Emby Live TV
 };
 
 // A decoded frame from a software engine (desktop). TV engines render to a hardware video
@@ -55,6 +58,7 @@ public:
     virtual bool using_software_video_decode() const {return false;}
     virtual bool supports_hls() const { return true; }
     virtual bool supports_hls_seek() const { return true; }
+    virtual std::optional<std::pair<int64_t,int64_t>> cached_seek_window_ms() const { return {}; }
     virtual bool hardware_video_plane() const { return false; }
     // Set the logical video viewport; hardware backend fits aspect ratio inside it.
     virtual bool set_video_viewport(int,int,int,int) { return false; }

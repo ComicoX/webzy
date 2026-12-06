@@ -49,6 +49,12 @@ else:
             self.assertNotIn(' -a ', call[-1])
         return [call[-1] for call in calls]
 
+    def test_explicit_migration_command_uses_authorized_ssh_only(self):
+        result = self.run_deploy('migrate-settings')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.commands(), ['sh -s'])
+        self.assertIn('back up the new settings', result.stdout)
+
     def test_registration_uses_installed_manifest_and_exact_input(self):
         result = self.run_deploy('input-register')
         self.assertEqual(result.returncode, 0, result.stderr)

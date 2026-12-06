@@ -44,9 +44,14 @@ void HomeScreen::update(int){
 #ifdef WEBZY_TV_LAUNCHER
         launcher_recent_.clear();launcher_recent_ready_=false;launcher_cw_ready_=false;
 #endif
-        replace_shelf_group({},0);load_dvr_availability();
+        replace_shelf_group({},0);
     }
-    if(emby!=emby_home_catalog_){emby_home_catalog_=emby;emby_home_.clear();emby_cw_.clear();}
+    if(emby!=emby_home_catalog_){emby_home_catalog_=emby;emby_home_.clear();emby_cw_.clear();has_emby_dvr_=false;
+#ifdef WEBZY_TV_LAUNCHER
+        launcher_emby_cw_ready_=launcher_emby_recent_ready_=false;ctx_.storage.remove("glasshouse-home.json");ctx_.images.prefetch_disk({});
+#endif
+    }
+    load_dvr_availability();
     error_.clear();refresh_continue();refresh_local_shelves();
     load_continue();load_discovery();if(plex_changed&&ctx_.server)load_cloud_shelves();
 }
@@ -64,6 +69,12 @@ void HomeScreen::on_resume() {
 void HomeScreen::load_dvr_availability() {
     auto srv = ctx_.server;
     const auto generation = ++dvr_generation_;
+    if(auto emby=ctx_.catalog(provider::Kind::Emby))ctx_.exec.async<util::Result<std::vector<plex::Channel>>>([emby]{return emby::live_channels(*emby);},[this,emby,generation](auto r){
+        if(generation!=dvr_generation_||emby!=ctx_.catalog(provider::Kind::Emby))return;
+        const auto before=tiles();const int old=std::clamp(tile_col_,0,int(before.size())-1);const auto selected=before[old];
+        has_emby_dvr_=r&&!r->empty();const auto after=tiles();auto match=std::find_if(after.begin(),after.end(),[&](const Tile& t){return t.kind==selected.kind&&(t.kind!=1||(t.lib.id==selected.lib.id&&t.lib.source==selected.lib.source));});
+        tile_col_=match==after.end()?std::min(old,int(after.size())-1):int(match-after.begin());
+    },life_);else has_emby_dvr_=false;
 #ifdef WEBZY_TV_LAUNCHER
     launcher_dvr_checked_=false;
 #endif
@@ -89,7 +100,7 @@ void HomeScreen::load_dvr_availability() {
 #endif
             const auto after = tiles();
             auto match = std::find_if(after.begin(), after.end(), [&](const Tile& t) {
-                return t.kind == selected.kind && (t.kind != 1 || t.lib.id == selected.lib.id);
+                return t.kind == selected.kind && (t.kind != 1 || (t.lib.id == selected.lib.id&&t.lib.source==selected.lib.source));
             });
             tile_col_ = match == after.end() ? std::min(old, int(after.size()) - 1) : int(match - after.begin());
         }, life_);
@@ -151,7 +162,11 @@ void HomeScreen::load_continue() {
     if(emby)ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([emby]{return emby->continue_watching();},[this,emby,generation](auto r){
         if(generation!=cw_generation_||!ctx_.providers.current(emby))return;
         cw_loaded_=true;
-        if(r){emby_cw_=std::move(*r);refresh_continue();}else error_=r.error;
+        if(r){emby_cw_=std::move(*r);
+#ifdef WEBZY_TV_LAUNCHER
+            launcher_emby_cw_ready_=true;
+#endif
+            refresh_continue();publish_launcher();}else error_=r.error;
     },life_);
 }
 std::optional<provider::Ref> HomeScreen::alternative(const plex::MediaItem& item,bool continuing) const {
@@ -217,11 +232,21 @@ void HomeScreen::refresh_local_shelves(){
     std::vector<plex::Hub> hubs;
     const auto& hidden=ctx_.settings.hidden_home_hubs;
     auto hidden_hub=[&](const auto& h){return std::find(hidden.begin(),hidden.end(),h.identifier)!=hidden.end();};
+    std::vector<plex::MediaItem> recommended_plex,recommended_emby;
+    auto recommendation=[](const auto& h){return lower(h.title)=="recommended for you"||h.identifier=="shared.recommendations";};
     for(const auto& h:plex_home_){
-        if(recent(h))std::erase_if(ctx_.home_shelves,[&](const auto& entry){return entry.first==h.identifier;});
-        else hubs.push_back(h);
+        if(recent(h)||recommendation(h)){
+            std::erase_if(ctx_.home_shelves,[&](const auto& entry){return entry.first==h.identifier;});
+            if(recommendation(h)&&!hidden_hub(h))recommended_plex.insert(recommended_plex.end(),h.items.begin(),h.items.end());
+        }else hubs.push_back(h);
     }
-    for(const auto& h:emby_home_)if(recent(h))std::erase_if(ctx_.home_shelves,[&](const auto& entry){return entry.first==h.identifier;});
+    for(const auto& h:emby_home_)if(recent(h)||recommendation(h)){
+        std::erase_if(ctx_.home_shelves,[&](const auto& entry){return entry.first==h.identifier;});
+        if(recommendation(h)&&!hidden_hub(h))recommended_emby.insert(recommended_emby.end(),h.items.begin(),h.items.end());
+    }else hubs.push_back(h);
+    auto suggestions=provider::merge_libraries(std::move(recommended_plex),std::move(recommended_emby));
+    home_alternatives_.insert(suggestions.alternatives.begin(),suggestions.alternatives.end());
+    if(!suggestions.items.empty()){plex::Hub h;h.title="Recommended for you";h.identifier="shared.recommendations";h.items=std::move(suggestions.items);hubs.push_back(std::move(h));}
     for(bool tv:{false,true}){
         std::vector<plex::MediaItem> p,e;
         auto collect=[&](const auto& from,auto& out){for(const auto& h:from)if(recent(h)&&!hidden_hub(h))for(const auto& i:h.items)if(tv?(i.type=="show"||i.type=="season"||i.type=="episode"):i.type=="movie")out.push_back(i);};
@@ -305,42 +330,51 @@ void HomeScreen::load_discovery() {
         return HomeHubs::ok(std::move(hubs));
     },[this,srv,generation](auto r){
         if(generation!=home_generation_||!ctx_.providers.current(srv))return;
-        if(r){emby_home_=std::move(*r);refresh_local_shelves();}else error_=r.error;
+        if(r){emby_home_=std::move(*r);
+#ifdef WEBZY_TV_LAUNCHER
+            launcher_emby_recent_ready_=true;publish_launcher();
+#endif
+            refresh_local_shelves();}else error_=r.error;
     },life_);
 }
 #ifdef WEBZY_TV_LAUNCHER
 void HomeScreen::publish_launcher(){
-    if(!ctx_.launcher_bridge||(!launcher_cw_ready_&&!launcher_recent_ready_)||!ctx_.server)return;
+    if(!ctx_.launcher_bridge||(!ctx_.server&&!emby_home_catalog_))return;
+    if(emby_home_catalog_!=ctx_.catalog(provider::Kind::Emby)||plex_home_catalog_!=ctx_.catalog())return;
     auto items=launcher_recent_;
-    auto url=[this](const auto& item){const auto& landscape=item.landscape_image();const auto& fallback=item.card_image();return ctx_.server->image_url(landscape.empty()?(!item.art.empty()?item.art:fallback):landscape,kCardW*2,kCardH*2);};
-    std::unordered_map<std::string,std::string> sources;
-    app::publish_launcher_home(ctx_.storage,ctx_.auth,plex_cw_,items,ctx_.now_epoch(),[&](const auto& item){
-        auto source=url(item);auto key=ui::ImageCache::disk_artwork_key(ctx_.server->scope(),source);
-        if(!key.empty())sources.emplace(key,std::move(source));
+    for(const auto& h:emby_home_)if(recent(h))items.insert(items.end(),h.items.begin(),h.items.end());
+    auto continuing=plex_cw_;continuing.insert(continuing.end(),emby_cw_.begin(),emby_cw_.end());
+    std::stable_sort(continuing.begin(),continuing.end(),[](const auto& a,const auto& b){return a.last_viewed_at>b.last_viewed_at;});
+    const auto emby_scope=emby_home_catalog_?emby_home_catalog_->scope():provider::Scope{};
+    std::unordered_map<std::string,ui::ImageCache::ScopedArtwork> sources;
+    auto artwork=[&](const auto& item){
+        auto c=ctx_.providers.find(item.source);if(!c&&item.source.legacy_plex())c=ctx_.catalog();if(!c)return std::string{};
+        const auto& landscape=item.landscape_image();const auto& fallback=item.card_image();
+        auto path=landscape.empty()?(!item.art.empty()?item.art:fallback):landscape;
+        auto ref=item.ref();if(item.source.legacy_plex())ref.scope=c->scope();
+        auto url=c->artwork_url(ref,path,kCardW*2,kCardH*2);auto key=ui::ImageCache::disk_artwork_key(c->scope(),url);
+        if(!key.empty())sources.emplace(key,ui::ImageCache::ScopedArtwork{c->scope(),std::move(url),c->artwork_headers()});
         return key;
-    },launcher_cw_ready_,launcher_recent_ready_);
-    // A partial response can preserve a previously published row. Include its
-    // current sources too, rather than resetting its pending disk downloads.
-    for(const auto* row:{&plex_cw_,&items})for(const auto& item:*row){
-        auto source=url(item);auto key=ui::ImageCache::disk_artwork_key(ctx_.server->scope(),source);
-        if(!key.empty())sources.emplace(key,std::move(source));
-    }
-    // Prefetch the exact deduplicated keys that the launcher sees. Interleave
-    // both rows so slow requests do not starve Recently Added behind CW.
-    if(auto raw=ctx_.storage.read("glasshouse-home.json"))if(auto snapshot=util::parse_json(*raw);snapshot&&snapshot->get("scope").as_string()==app::launcher_scope(ctx_.auth)){
-        const auto cw=snapshot->get("continueWatching"), recent_row=snapshot->get("recentlyAdded");
-        std::vector<std::string> urls;
+    };
+    app::publish_launcher_home(ctx_.storage,ctx_.auth,continuing,items,ctx_.now_epoch(),artwork,
+        (!ctx_.server||launcher_cw_ready_)&&(!emby_home_catalog_||launcher_emby_cw_ready_),
+        (!ctx_.server||launcher_recent_ready_)&&(!emby_home_catalog_||launcher_emby_recent_ready_),emby_scope);
+    for(const auto* row:{&continuing,&items})for(const auto& item:*row)artwork(item);
+    if(auto raw=ctx_.storage.read("glasshouse-home.json"))if(auto snapshot=util::parse_json(*raw);snapshot&&snapshot->get("scope").as_string()==app::launcher_scope(ctx_.auth,emby_scope)){
+        const auto cw=snapshot->get("continueWatching"),recent_row=snapshot->get("recentlyAdded");
+        std::vector<ui::ImageCache::ScopedArtwork> urls;
         for(size_t i=0;i<25;++i)for(const auto* row:{&cw,&recent_row})if(row->is_array()&&i<row->size()){
-            auto found=sources.find((*row)[i].get("artwork").as_string());
-            if(found!=sources.end())urls.push_back(found->second);
+            auto found=sources.find((*row)[i].get("artwork").as_string());if(found!=sources.end())urls.push_back(found->second);
         }
-        ctx_.images.prefetch_disk(ctx_.server->scope(),std::move(urls));
+        ctx_.images.prefetch_scoped_disk(std::move(urls));
     }
 }
 std::optional<plex::MediaItem> HomeScreen::launcher_item(const std::string& id) const {
-    auto find=[&](const auto& items)->std::optional<plex::MediaItem>{for(const auto& i:items)if(i.rating_key==id)return i;return {};};
+    auto find=[&](const auto& items)->std::optional<plex::MediaItem>{for(const auto& i:items)if(app::launcher_item_id(i)==id&&(ctx_.providers.find(i.source)||(i.source.legacy_plex()&&ctx_.server)))return i;return {};};
     if(auto item=find(plex_cw_))return item;
+    if(auto item=find(emby_cw_))return item;
     if(auto item=find(launcher_recent_))return item;
+    for(const auto& h:emby_home_)if(recent(h))if(auto item=find(h.items))return item;
     return {};
 }
 #endif
@@ -353,15 +387,16 @@ std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     std::vector<Tile> t;
     if(ctx_.catalog()||ctx_.catalog(provider::Kind::Emby))t.push_back({"Search", 0, {}});
     if(ctx_.supports(provider::Capability::Discover))t.push_back({"Discover", 7, {}});
-    if(ctx_.supports(provider::Capability::Watchlist))t.push_back({"Watchlist", 8, {}});
-    if(auto emby=ctx_.catalog(provider::Kind::Emby)){
+    const auto emby=ctx_.catalog(provider::Kind::Emby);
+    if(ctx_.supports(provider::Capability::Watchlist)||emby)t.push_back({"Watchlist", 8, {}});
+    if(emby){
         auto primary=ctx_.catalog();const auto scope=primary?primary->scope():emby->scope();
         t.push_back({"Movies",10,{"@merged-movies","Movies","movie",scope}});
         t.push_back({"TV Shows",10,{"@merged-shows","TV Shows","show",scope}});
-        for(const auto& l:libs_)if(l.type!="movie"&&l.type!="show")t.push_back({l.title,1,l});
-    }else if(ctx_.catalog())for(const auto& l:libs_)t.push_back({l.title,1,l});
-    if (has_dvr_) t.push_back({"Live TV", 4, {}});
-    if(ctx_.settings.show_playlists&&ctx_.supports(provider::Capability::Playlists))t.push_back({"Playlists", 9, {}});
+        if(ctx_.settings.show_collections&&(ctx_.supports(provider::Capability::Collections)||emby->supports(provider::Capability::Collections)))t.push_back({"Collections",13,{}});
+    }else if(ctx_.catalog())for(const auto& l:libs_)if(l.type=="movie"||l.type=="show"||(lower(l.type)!="livetv"&&lower(l.type)!="channel"&&lower(l.title)!="live tv"))t.push_back({l.title,1,l});
+    if ((has_dvr_&&ctx_.server&&ctx_.supports(provider::Capability::LiveTv))||(has_emby_dvr_&&ctx_.catalog(provider::Kind::Emby))) t.push_back({"Live TV", 4, {}});
+    if(ctx_.settings.show_playlists&&(ctx_.supports(provider::Capability::Playlists)||(emby&&emby->supports(provider::Capability::Playlists))))t.push_back({"Playlists", 9, {}});
     if ((ctx_.supports(provider::Capability::WatchTogether)||ctx_.supports(provider::Capability::WatchTogether,provider::Kind::Emby))&&ctx_.party_transport && !ctx_.party_relay.empty()) t.push_back({"Watch Together", 6, {}});
     if ((ctx_.supports(provider::Capability::Profiles)&&!ctx_.auth.account_token.empty())||!ctx_.server) t.push_back({"Switch profile", 3, {}});
     t.push_back({"Settings", 5, {}});
@@ -394,7 +429,7 @@ void HomeScreen::on_key(Key k) {
         case Key::Back: ctx_.quit = true; break;
         case Key::Ok:
             if (row_ == 0 && cw_col_ < static_cast<int>(cw_.size())) {
-                ctx_.nav.push(std::make_unique<DetailScreen>(ctx_, cw_[cw_col_],std::nullopt,std::string{},cw_[cw_col_].source.kind==provider::Kind::Plex,alternative(cw_[cw_col_],true)));
+                ctx_.nav.push(std::make_unique<DetailScreen>(ctx_, cw_[cw_col_],std::nullopt,std::string{},true,alternative(cw_[cw_col_],true)));
             } else if(row_>=2 && col<count) {
                 if(is_cloud(discovery_[row_-2]))ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,discovery_[row_-2].items[col]));
                 else if(discovery_[row_-2].items[col].source.kind==provider::Kind::Emby){if(ctx_.providers.find(discovery_[row_-2].items[col].source))ctx_.nav.push(std::make_unique<DetailScreen>(ctx_,discovery_[row_-2].items[col]));}
@@ -402,10 +437,13 @@ void HomeScreen::on_key(Key k) {
             } else if (row_ == 1 && tile_col_ < static_cast<int>(tl.size())) {
                 const Tile& t = tl[tile_col_];
                 if (t.kind == 0) ctx_.nav.push(std::make_unique<SearchScreen>(ctx_));
+                else if(t.kind==13)ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Collections","collection"},LibraryScreen::SharedGroup::Collections));
                 else if (t.kind == 10) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,t.lib,true));
-                else if (t.kind == 4) { if(ctx_.watch)ctx_.watch->leave(); ctx_.nav.push(std::make_unique<LiveTvScreen>(ctx_)); }
+                else if (t.kind == 4) { if(ctx_.watch)ctx_.watch->leave(); auto live=has_dvr_&&ctx_.server?std::make_shared<provider::LiveTv>(ctx_.server):std::make_shared<provider::LiveTv>(ctx_.catalog(provider::Kind::Emby));ctx_.nav.push(std::make_unique<LiveTvScreen>(ctx_,false,false,false,live,has_dvr_&&has_emby_dvr_)); }
                 else if (t.kind == 6) ctx_.nav.push(std::make_unique<PartyRoomScreen>(ctx_));
+                else if(t.kind==8&&ctx_.catalog(provider::Kind::Emby))ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Watchlist","movie"},LibraryScreen::SharedGroup::Watchlist));
                 else if (t.kind == 7 || t.kind == 8) ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,t.kind==8));
+                else if(t.kind==9&&ctx_.catalog(provider::Kind::Emby))ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Playlists","playlist"},LibraryScreen::SharedGroup::Playlists));
                 else if (t.kind == 9) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Playlists","playlist"},plex::PlexServer::Group::Playlists));
                 else if (t.kind == 5) {returning_from_settings_=true;ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_));}
                 else if (t.kind == 1) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_, t.lib));

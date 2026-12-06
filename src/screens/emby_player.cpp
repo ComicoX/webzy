@@ -1,3 +1,5 @@
+#include "app/progress_sync.h"
+#include "app/server_quality.h"
 #include "app/quality_display.h"
 #include "emby/playback_choices.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -12,13 +14,14 @@ constexpr Rect timeline=vod_timeline;
 constexpr int timeline_hit=2999, background_hit=2998, chapter_hit=7000, chapter_shelf=6999;
 class EmbyPlayerScreen final : public Screen {
 public:
-    EmbyPlayerScreen(AppContext& c,provider::Ref ref,bool resume,std::string party_ref,int64_t room_start_ms,std::string media_source_id,int audio_index,int subtitle_index):Screen(c),ref_(std::move(ref)),resume_(resume),party_ref_(std::move(party_ref)),adapter_(c.player),room_start_ms_(room_start_ms){options_.media_source_id=std::move(media_source_id);options_.audio_index=audio_index;options_.subtitle_index=subtitle_index;}
+    EmbyPlayerScreen(AppContext& c,provider::Ref ref,bool resume,std::string party_ref,int64_t room_start_ms,std::string media_source_id,int audio_index,int subtitle_index,std::vector<provider::MediaItem> playlist,int playlist_index,std::string playlist_title,int64_t start_ms):Screen(c),ref_(std::move(ref)),resume_(resume),party_ref_(std::move(party_ref)),adapter_(c.player),room_start_ms_(room_start_ms){options_.media_source_id=std::move(media_source_id);options_.audio_index=audio_index;options_.subtitle_index=subtitle_index;options_.position_ms=start_ms;if(playlist_index>=0&&playlist_index<int(playlist.size())&&playlist[playlist_index].ref()==ref_){episodes_=std::move(playlist);episode_index_=playlist_index;playlist_title_=std::move(playlist_title);playlist_queue_=true;}}
     ~EmbyPlayerScreen() override {cancel_->store(true);stop();}
     void on_enter() override {
         catalog_=ctx_.providers.find(ref_.scope);
         if(!ctx_.player.available()){fail("Playback backend unavailable");return;}
         if(!catalog_||ref_.scope.kind!=provider::Kind::Emby||!catalog_->owns(ref_,provider::Resource::Item)){fail("Emby connection unavailable");return;}
         party_playback_=ctx_.watch&&ctx_.watch->active();
+        if(party_playback_&&playlist_queue_){fail("Leave Watch Together before playing a playlist");return;}
         if(party_playback_){options_.media_source_id.clear();options_.audio_index=options_.subtitle_index=-1;}
         if(party_playback_){
             if(ctx_.watch->emby_catalog()!=catalog_){fail("Emby connection changed. Reopen Watch Together.");return;}
@@ -32,17 +35,48 @@ public:
             }else if(!party.is_host()){fail("Only the host can select room media");return;}
         }else if(!party_ref_.empty()){fail("Room ended");return;}
         const auto& s=ctx_.settings;
-        quality_=std::clamp(s.quality,0,int(app::quality_options().size())-1);
+        quality_=std::clamp(app::effective_quality(ctx_.storage,ref_.scope,s),0,int(app::quality_options().size())-1);
         options_.direct_play=s.allow_direct_play;options_.direct_stream=s.allow_direct_stream;options_.transcode=s.allow_server_transcoding;
         options_.hls=ctx_.player.supports_hls();options_.native=ctx_.player.hardware_video_plane();options_.downmix=s.allow_audio_downmix;
-        options_.subtitles_on=s.subtitles_on;options_.forced_subtitles=s.forced_subtitles;options_.audio_lang=s.audio_lang;options_.subtitle_lang=s.subtitle_lang;
+        options_.account_preferences=s.emby_account_preferences;options_.subtitles_on=s.subtitles_on;options_.forced_subtitles=s.forced_subtitles;options_.audio_lang=s.audio_lang;options_.subtitle_lang=s.subtitle_lang;
         if(party_playback_){
             if(!s.allow_direct_play){fail("Watch Together requires Direct Play");return;}
             ctx_.sleep_timer.reset();
             quality_=0;options_.room=true;options_.transcode=false;options_.direct_stream=false;options_.hls=false;
         }
         if(!party_playback_&&options_.media_source_id.empty())if(auto choice=emby::load_choice(ctx_.storage,ref_)){options_.media_source_id=choice->source;options_.audio_index=choice->audio;options_.subtitle_index=choice->subtitle;}
-        set_quality(options_,quality_);launch(options_,quality_,false);
+        set_quality(options_,quality_);
+        if(!party_playback_&&!playlist_queue_&&s.cinema_trailers&&options_.position_ms<0){
+            auto c=catalog_;auto ref=ref_;auto cancel=cancel_;auto resume=resume_;auto trailers=s.cinema_trailer_count;auto prerolls=s.cinema_prerolls;
+            ctx_.exec.async<std::vector<provider::Ref>>([c,ref,cancel,resume,trailers,prerolls]{return emby::cinema_prefix(*c,ref,resume,trailers,prerolls,[cancel]{return cancel->load();});},[this,c,ref](auto prefix){
+                if(closing_||!ctx_.providers.current(c))return;
+                if(prefix.empty()){launch(options_,quality_,false);return;}
+                cinema_main_=ref;cinema_options_=options_;cinema_refs_=std::move(prefix);cinema_active_=true;start_cinema_next();
+            },life_);return;
+        }
+        launch(options_,quality_,false);
+    }
+    bool emby_remote(const util::Json& message) override {
+        if(party_playback_||(ctx_.watch&&ctx_.watch->active())||closing_||!ctx_.providers.current(catalog_))return false;
+        const auto& d=message.get("Data");const auto& type=message.get("MessageType").as_string();
+        if(type=="Playstate"){
+            const auto& command=d.get("Command").as_string();
+            if(command=="Stop"){close();return true;}
+            if(!ready())return false;
+            if(command=="Pause"){ctx_.player.pause();report_tick(0);reveal();return true;}
+            if(command=="Unpause"){ctx_.player.play();report_tick(0);reveal();return true;}
+            if(command=="PlayPause"){toggle();return true;}
+            if(command=="Seek"){auto ticks=emby::command_integer(d.get("SeekPositionTicks"));if(ticks&&*ticks>=0&&duration()>0){seek(*ticks/10000);return true;}return false;}
+            if(command=="NextTrack"&&has_next()){switch_episode(episode_index_+1);return true;}
+            if(command=="PreviousTrack"&&has_previous()){switch_episode(episode_index_-1);return true;}
+        }else if(type=="GeneralCommand"&&ready()){
+            const auto& name=d.get("Name").as_string();const auto& args=d.get("Arguments");
+            bool sub=name=="SetSubtitleStreamIndex";if(!sub&&name!="SetAudioStreamIndex")return false;
+            auto index=emby::command_integer(args.get("Index"));if(!index||*index>=65536||*index<-1)return false;
+            if(sub&&*index==-1){menu_.close();cancel_subtitle_search();sleep_menu_=false;choose(2,-2);return true;}
+            if(*index>=0&&std::any_of(playback_.tracks.begin(),playback_.tracks.end(),[&](const auto& t){return t.index==*index&&t.type==(sub?"sub":"audio");})){menu_.close();cancel_subtitle_search();sleep_menu_=false;choose(sub?2:1,int(*index));return true;}
+        }
+        return false;
     }
     void on_key(Key k) override {
         if(sleep_stop_.active()){if(sleep_stop_.failed()&&(k==Key::Ok||k==Key::Back))ctx_.nav.pop();return;}
@@ -53,6 +87,19 @@ public:
             party_focus_=std::clamp(party_focus_+(k==Key::Up?-1:k==Key::Down?1:0),0,int(a.size())-1);
             if(k==Key::Ok)a[party_focus_].run();
             return;
+        }
+        if(post_play_){
+            if(k==Key::Back){close();return;}
+            if(k==Key::Up)recommendation_done_=true;
+            if(k==Key::Down&&!recommendations_.empty())recommendation_done_=false;
+            if((k==Key::Left||k==Key::Right)&&!recommendations_.empty()){recommendation_done_=false;recommendation_focus_=std::clamp(recommendation_focus_+(k==Key::Left?-1:1),0,int(recommendations_.size())-1);}
+            if(k==Key::Ok)open_recommendation();
+            return;
+        }
+        if(cinema_skip_visible()&&!menu_.is_open()&&!controls_.info){
+            if(cinema_focus_&&k==Key::Ok){skip_cinema();return;}
+            if(k==Key::Up&&controls_.focus<0){cinema_focus_=true;return;}
+            cinema_focus_=false;
         }
         if(up_next_){if(k==Key::Back){close();return;}if(k==Key::Left||k==Key::Right)up_focus_=1-up_focus_;if(k==Key::Ok){if(up_focus_)close();else start_next();}return;}
         if(queue_open_){if(k==Key::Back){queue_open_=false;return;}if(k==Key::Up||k==Key::Down)queue_focus_=std::clamp(queue_focus_+(k==Key::Up?-1:1),0,int(episodes_.size())-1);if(k==Key::Ok){queue_open_=false;switch_episode(queue_focus_);}return;}
@@ -85,7 +132,7 @@ public:
     }
     void on_key_down(Key k,bool repeat) override {
         hover_preview_.reset();released_preview_.reset();
-        if(sleep_stop_.active()||party_panel_||appearance_.is_open()||timing_open_||chapters_open_||queue_open_||up_next_||closing_){if(!repeat||accepts_repeat(k))on_key(k);return;}
+        if(sleep_stop_.active()||party_panel_||appearance_.is_open()||timing_open_||chapters_open_||queue_open_||up_next_||post_play_||closing_){if(!repeat||accepts_repeat(k))on_key(k);return;}
         if(SeekPreview::is_seek(k)&&(controls_.focus<0||k==Key::Forward||k==Key::Rewind)&&!controls_.info&&!menu_.is_open()){
             if(repeat&&!preview_.target())return;
             if(ready()&&room_can_control()&&duration()>0){skip_focus_=false;reveal();preview_.press(k,position(),0,duration());request_bif();}return;
@@ -104,6 +151,8 @@ public:
         if(!error_.empty())return;
         if(!ctx_.providers.current(catalog_)){cancel_->store(true);fail("Emby connection unavailable");return;}
         if(party_playback_&&!room_current()){close(false);return;}
+        if(post_play_)return;
+        if(cinema_transition_){if(!retirement_||retirement_->load())start_cinema_next();return;}
         if(up_next_){if(!retirement_||retirement_->load()){up_ms_=std::max(0,up_ms_-std::max(0,dt));if(!up_ms_)start_next();}return;}
         if(part_transition_){if(!retirement_||retirement_->load())start_part();return;}
         if(completion_waiting_){if(!queue_loading_)complete();return;}
@@ -124,6 +173,7 @@ public:
             ctx_.player.buffering(),state==webzy::PlaybackState::Paused||ctx_.player.seek_pending()||preview_.target().has_value(),quality_,item_.bitrate_kbps,ctx_.connection_measurements.recent(catalog_));
         if(state!=webzy::PlaybackState::Error&&state!=webzy::PlaybackState::Ended)report_tick(dt);
         if(state==webzy::PlaybackState::Error){
+            if(cinema_active_){stop(true);cinema_transition_=true;return;}
             if(ctx_.player.transient_network_failure()){
                 if(!party_playback_&&!(ctx_.watch&&ctx_.watch->active())&&!network_recovery_attempted_){
                     network_recovery_attempted_=true;auto o=reload_options();
@@ -135,13 +185,15 @@ public:
             if(retry_compatible_stream(confirmed_.value_or(position()),ctx_.player.recovery_paused()))return;
             fail("Emby playback failed. The stream may not be supported by this device.");return;
         }
-        if(state==webzy::PlaybackState::Ended){capture_position();if(ctx_.sleep_timer.at_end()&&remaining_parts_.empty()){expire_timer();return;}complete();return;}
+        if(state==webzy::PlaybackState::Ended){capture_position();if(!cinema_active_&&ctx_.sleep_timer.at_end()&&remaining_parts_.empty()){expire_timer();return;}complete();return;}
         update_marker(dt);
     }
     void focus_hit(int id) override {
         if(sleep_stop_.active())return;
         if(party_panel_){if(id>=room_hit&&id<room_hit+int(party_actions().size()))party_focus_=id-room_hit;return;}
         if(id==room_button){return;}
+        if(post_play_){if(id==6099)recommendation_done_=true;else if(id>=6100&&id<6100+int(recommendations_.size())){recommendation_focus_=id-6100;recommendation_done_=false;}return;}
+        if(id==904&&cinema_skip_visible()){cinema_focus_=true;return;}
         if(up_next_){if(id==4100||id==4101)up_focus_=id-4100;return;}
         if(queue_open_){if(id>=4200&&id<4200+int(episodes_.size()))queue_focus_=id-4200;return;}
         if(chapters_open_){if(id>=chapter_hit&&id<chapter_hit+int(item_.chapters.size()))chapter_focus_=id-chapter_hit;return;}
@@ -154,7 +206,7 @@ public:
         else if(id==timeline_hit){controls_.timeline();reveal();}
     }
     void on_pointer_move(int x,int y) override {
-        hover_preview_.reset();released_preview_.reset();if(party_panel_||up_next_||queue_open_||chapters_open_){Screen::on_pointer_move(x,y);return;}if(!ready()||controls_.info)return;
+        hover_preview_.reset();released_preview_.reset();if(party_panel_||post_play_||up_next_||queue_open_||chapters_open_){Screen::on_pointer_move(x,y);return;}if(!ready()||controls_.info)return;
         if(!menu_.is_open()&&!appearance_.is_open()&&!timing_open_&&duration()>0&&x>=timeline.x&&x<=timeline.x+timeline.w&&y>=bar_y()-18&&y<=bar_y()+18){
             hover_preview_=duration()*(x-timeline.x)/timeline.w;hover_ms_=1000;controls_.timeline();reveal();return;
         }
@@ -166,6 +218,8 @@ public:
         if(sleep_stop_.active()){if(sleep_stop_.failed()&&hit_at(x,y)==SleepStop::DismissHit)ctx_.nav.pop();return true;}
         if(party_panel_){int id=hit_at(x,y);if(id>=room_hit&&id<room_hit+int(party_actions().size())){focus_hit(id);on_key(Key::Ok);}return true;}
         if(hit_at(x,y)==room_button&&room_current()&&!menu_.is_open()&&!appearance_.is_open()&&!timing_open_){on_key(Key::Blue);return true;}
+        if(post_play_){int id=hit_at(x,y);if(id==6099||(id>=6100&&id<6100+int(recommendations_.size()))){focus_hit(id);open_recommendation();}return true;}
+        if(hit_at(x,y)==904&&cinema_skip_visible()){skip_cinema();return true;}
         if(up_next_||queue_open_||chapters_open_){int id=hit_at(x,y);if((up_next_&&(id==4100||id==4101))||(queue_open_&&id>=4200&&id<4200+int(episodes_.size()))||(chapters_open_&&id>=chapter_hit&&id<chapter_hit+int(item_.chapters.size()))){focus_hit(id);on_key(Key::Ok);}return true;}
         if(appearance_.is_open()){if(appearance_.click(hit_at(x,y),ctx_.settings))apply_appearance();reveal();return true;}
         if(timing_open_){int id=hit_at(x,y);if(id>=2110&&id<=2113){timing_focus_=id-2110;timing_key(Key::Ok);}return true;}
@@ -177,6 +231,7 @@ public:
     }
     void draw(IRenderer& r) override {
         if(sleep_stop_.active()){sleep_stop_.draw(r,[this](Rect rc,int id){add_hit(rc,id);});return;}
+        if(post_play_){draw_recommendations(r);return;}
         if(up_next_){draw_up_next(r);return;}
         r.clear({0,0,0,static_cast<uint8_t>(owns_engine_&&ctx_.player.hardware_video_plane()?0:255)});
         if(!error_.empty()){
@@ -219,7 +274,7 @@ public:
             if(dur>0)add_hit({timeline.x,bar_y()-24,timeline.w,64},timeline_hit);
             draw_sleep_remaining(r,ctx_,bar_y()+27);
             auto row=controls_;if(chapters_open_)row.focus=-1;
-            row.draw(r,paused,party_playback_,[this](Rect rc,int id){add_hit(rc,id);},false,has_previous(),has_next(),!episodes_.empty(),false,false,985-lift(),timer_allowed());
+            row.draw(r,paused,party_playback_,[this](Rect rc,int id){add_hit(rc,id);},false,has_previous(),has_next(),!episodes_.empty(),playlist_queue_,false,985-lift(),timer_allowed());
             if(has_chapters()&&!chapters_open_&&!menu_.is_open()&&!controls_.info&&!queue_open_){r.draw_text("Chapters",kScreenW/2,1020,22,theme::kTextDim,Align::Center);add_hit({kScreenW/2-130,1014,260,36},chapter_shelf);}
             if(chapters_open_)draw_chapters(r);
         }
@@ -239,8 +294,10 @@ public:
         if(menu_.is_open())menu_.draw(r,[this](Rect rc,int id){add_hit(rc,id);});
         if(queue_open_)draw_queue(r);
         if(marker_visible())draw_marker(r);
+        if(cinema_skip_visible()&&!queue_open_&&!chapters_open_){Rect rc{kScreenW-kMargin-330,650,330,70};draw_button(r,rc,"Skip trailers",cinema_focus_);add_hit(rc,904);}
     }
 private:
+    std::shared_ptr<app::SyncPlan> progress_sync_;
     provider::Ref ref_;bool resume_;std::shared_ptr<provider::Catalog> catalog_;
     std::string party_ref_,room_,peer_;watch_together::PlayerAdapter adapter_;
     watch_together::Controller* room_controller_=nullptr;
@@ -306,6 +363,7 @@ private:
     SleepStop sleep_stop_;bool sleep_menu_=false,timing_open_=false;int timing_focus_=0,subtitle_delay_=0;SubtitleAppearance appearance_;
     bool reported_=false;std::optional<int64_t> confirmed_;int report_ms_=0;bool report_paused_=false,report_seek_=false;
     std::shared_ptr<std::atomic_bool> retirement_;
+    bool playlist_queue_=false;std::string playlist_title_;
     std::vector<provider::MediaItem> episodes_;int episode_index_=-1,queue_focus_=0;bool queue_loading_=false,queue_open_=false,completion_waiting_=false,up_next_=false;int up_ms_=0,up_total_=0,up_focus_=0;
     std::vector<provider::Ref> remaining_parts_;bool part_transition_=false,playing_additional_part_=false;
     int part_number_=1,part_total_=1;
@@ -329,24 +387,63 @@ private:
             auto event=paused!=report_paused_?(paused?"Pause":"Unpause"):"TimeUpdate";report_paused_=paused;report_seek_=false;report_ms_=0;emby::queue_checkin(catalog_,ctx_.exec,emby::CheckIn::Progress,report_data(event));
         }
     }
-    void close(bool clear=true){closing_=true;cancel_->store(true);if(clear&&party_playback_&&room_current()&&attached_){auto& p=ctx_.watch->party();if(p.is_host()&&p.bound()&&p.connection()==owp::ConnState::Connected)p.clear_media();}stop();if(!retirement_||retirement_->load())ctx_.nav.pop();}
+    void close(bool clear=true){closing_=true;cancel_->store(true);if(clear&&party_playback_&&room_current()&&attached_){auto& p=ctx_.watch->party();if(p.is_host()&&p.bound()&&p.connection()==owp::ConnState::Connected)p.clear_media();}stop(false,false,true);if(!retirement_||retirement_->load())ctx_.nav.pop();}
     void load_queue(){
-        if(party_playback_||part_total_>1)return;
+        if(playlist_queue_||party_playback_||part_total_>1)return;
         if(item_.type!="episode"||item_.grandparent_rating_key.empty())return;
         if(!episodes_.empty()){locate_episode();return;}if(queue_loading_)return;queue_loading_=true;
         auto c=catalog_;provider::Ref series{ref_.scope,provider::Resource::Item,item_.grandparent_rating_key};auto cancel=cancel_;
         ctx_.exec.async<util::Result<std::vector<provider::MediaItem>>>([c,series,cancel]{return emby::episode_queue(*c,series,[cancel]{return cancel->load();});},[this,c,series](auto r){queue_loading_=false;if(!ctx_.providers.current(c)||closing_||item_.grandparent_rating_key!=series.id||!r)return;episodes_=std::move(*r);locate_episode();},life_);
     }
     void locate_episode(){episode_index_=-1;for(int i=0;i<int(episodes_.size());++i)if(episodes_[i].ref()==ref_){episode_index_=i;break;}if(episode_index_<0)episodes_.clear();}
-    void switch_episode(int i){if(i<0||i>=int(episodes_.size())||i==episode_index_||!ready())return;auto opt=options_;opt.position_ms=0;opt.media_source_id.clear();opt.previous_session=playback_.play_session_id;opt.audio_index=opt.subtitle_index=-1;opt.force_hls=opt.force_encode=false;launch(opt,quality_,true,true,episodes_[i].ref());}
+    void switch_episode(int i){if(i<0||i>=int(episodes_.size())||i==episode_index_||!ready())return;auto opt=options_;opt.position_ms=0;opt.media_source_id.clear();opt.previous_session=playback_.play_session_id;opt.audio_index=opt.subtitle_index=-1;opt.force_hls=opt.force_encode=false;launch(opt,quality_,true,true,episodes_[i].ref(),{},false,false,playlist_queue_?i:-1);}
     void start_part(){
         part_transition_=false;if(remaining_parts_.empty()){close();return;}
         auto next=remaining_parts_.front();remaining_parts_.erase(remaining_parts_.begin());++part_number_;
         auto opt=options_;opt.position_ms=0;opt.media_source_id.clear();opt.previous_session=playback_.play_session_id;opt.audio_index=opt.subtitle_index=-1;opt.force_hls=opt.force_encode=false;
         launch(opt,quality_,false,false,next,{},false,true);
     }
-    void complete(bool credits=false){if(party_playback_){close();return;}stop(false,credits);if(!remaining_parts_.empty()){part_transition_=true;return;}if(!ctx_.settings.autoplay_next){close();return;}if(queue_loading_){completion_waiting_=true;return;}completion_waiting_=false;if(!has_next()){close();return;}up_next_=true;up_focus_=0;up_ms_=up_total_=ctx_.settings.autoplay_countdown*1000;controls_.timeline();}
-    void start_next(){if(!up_next_||!has_next())return;if(retirement_&&!retirement_->load()){up_ms_=0;return;}up_next_=false;auto opt=options_;opt.position_ms=0;opt.media_source_id.clear();opt.previous_session=playback_.play_session_id;opt.audio_index=opt.subtitle_index=-1;opt.force_hls=opt.force_encode=false;launch(opt,quality_,false,false,episodes_[episode_index_+1].ref());}
+    void complete(bool credits=false){
+        if(party_playback_){close();return;}
+        if(cinema_active_){stop();cinema_transition_=true;return;}
+        stop(false,credits,true);if(!remaining_parts_.empty()){part_transition_=true;return;}
+        if(queue_loading_){completion_waiting_=true;return;}completion_waiting_=false;
+        if((playlist_queue_?ctx_.settings.autoplay_next:playback_.account_autoplay.value_or(ctx_.settings.autoplay_next))&&has_next()){up_next_=true;up_focus_=0;up_ms_=up_total_=ctx_.settings.autoplay_countdown*1000;controls_.timeline();return;}
+        if(!playlist_queue_&&ctx_.settings.post_play_recommendations&&(item_.type=="movie"||(item_.type=="episode"&&episode_index_>=0&&!has_next()))){begin_recommendations();return;}
+        close();
+    }
+    bool cinema_active_=false,cinema_transition_=false,cinema_focus_=false;
+    provider::Ref cinema_main_;emby::PlaybackOptions cinema_options_;std::vector<provider::Ref> cinema_refs_;
+    bool cinema_skip_visible()const{return cinema_active_&&ready()&&!cinema_transition_&&!menu_.is_open()&&!controls_.info&&!appearance_.is_open()&&!timing_open_;}
+    void skip_cinema(){cinema_refs_.clear();cinema_focus_=false;stop();cinema_transition_=true;}
+    void start_cinema_next(){
+        cinema_transition_=false;cinema_focus_=false;remaining_parts_.clear();part_total_=part_number_=1;playing_additional_part_=false;
+        auto opt=cinema_options_;opt.position_ms=0;opt.previous_session=playback_.play_session_id;
+        if(cinema_refs_.empty()){cinema_active_=false;launch(opt,quality_,false,false,cinema_main_);return;}
+        auto target=cinema_refs_.front();cinema_refs_.erase(cinema_refs_.begin());opt.media_source_id.clear();opt.audio_index=opt.subtitle_index=-1;
+        launch(opt,quality_,false,false,target);
+    }
+    bool post_play_=false,recommendation_loading_=false,recommendation_done_=true;
+    int recommendation_focus_=0;std::vector<provider::MediaItem> recommendations_;
+    void begin_recommendations(){
+        post_play_=recommendation_loading_=true;recommendation_done_=true;ctx_.sleep_timer.reset();auto c=catalog_;auto target=ref_;
+        if(item_.type=="episode")target.id=item_.grandparent_rating_key;
+        ctx_.exec.async<util::Result<std::vector<provider::MediaItem>>>([c,target]{return emby::similar(*c,target);},[this,c](auto result){
+            if(closing_||!ctx_.providers.current(c))return;
+            recommendation_loading_=false;if(result)recommendations_=std::move(*result);
+        },life_);
+    }
+    void open_recommendation(){if(recommendation_done_||recommendations_.empty()){close();return;}if(retirement_&&!retirement_->load())return;ctx_.nav.replace(std::make_unique<DetailScreen>(ctx_,recommendations_[recommendation_focus_]));}
+    void draw_recommendations(IRenderer& r){
+        r.clear({10,13,18,255});if(auto tex=ctx_.artwork(item_,item_.landscape_image(),1280,720,1280)){r.draw_texture_cover(tex,{0,0,kScreenW,kScreenH});r.fill_rect({0,0,kScreenW,kScreenH},{8,10,14,220});}
+        r.draw_text(item_.type=="episode"?"SERIES COMPLETE":"MOVIE COMPLETE",kMargin,90,27,theme::kAccent);r.draw_text(item_.type=="episode"?item_.grandparent_title:item_.pretty_title(),kMargin,145,54,theme::kText,Align::Left,1450);
+        Rect done{kScreenW-kMargin-200,90,200,70};draw_button(r,done,"Done",recommendation_done_);add_hit(done,6099);
+        if(recommendation_loading_){r.draw_text("Loading recommendations…",kMargin,390,30,theme::kTextDim);return;}
+        if(recommendations_.empty())return;
+        r.draw_text("You might also like",kMargin,300,38,theme::kText);int first=std::clamp(recommendation_focus_-4,0,std::max(0,int(recommendations_.size())-5));
+        for(int i=first;i<std::min(first+5,int(recommendations_.size()));++i){const auto& e=recommendations_[i];Rect rc{kMargin+(i-first)*350,380,300,450};draw_card(r,rc,ctx_.artwork(e,e.thumb,480,720,1600),e.pretty_title(),item_subtitle(e),!recommendation_done_&&i==recommendation_focus_,item_progress(e),{e.watched(),e.unwatched_count()},12);add_hit({rc.x,rc.y,rc.w,rc.h+90},6100+i);}
+    }
+    void start_next(){if(!up_next_||!has_next())return;if(retirement_&&!retirement_->load()){up_ms_=0;return;}up_next_=false;auto opt=options_;opt.position_ms=0;opt.media_source_id.clear();opt.previous_session=playback_.play_session_id;opt.audio_index=opt.subtitle_index=-1;opt.force_hls=opt.force_encode=false;launch(opt,quality_,false,false,episodes_[episode_index_+1].ref(),{},false,false,playlist_queue_?episode_index_+1:-1);}
     void open_chapters(){if(!has_chapters())return;chapters_open_=true;chapter_focus_=0;for(int i=0;i<int(item_.chapters.size());++i)if(item_.chapters[i].start_ms<=position())chapter_focus_=i;preview_.cancel();hover_preview_.reset();reveal();}
     void request_bif(){if(bif_requested_||!playback_.preview_allowed)return;bif_requested_=true;auto c=catalog_;auto ref=ref_;auto source=playback_.media_source_id;auto cancel=cancel_;auto gen=bif_generation_;
         ctx_.exec.async<std::optional<plex::BifIndex>>([c,ref,source,cancel]{return emby::preview_index(*c,ref,source,[cancel]{return cancel->load();});},[this,c,gen](auto result){if(gen==bif_generation_&&ctx_.providers.current(c)&&!closing_)bif_=std::move(result);},life_);
@@ -355,8 +452,8 @@ private:
     void draw_preview(IRenderer& r,int64_t at,int64_t dur){if(auto tex=preview_texture(at)){int x=std::clamp(vod_seek_x(at,dur)-160,kMargin,kScreenW-kMargin-320);r.fill_round_rect({x-6,bar_y()-234,332,222},12,{13,15,19,235});r.draw_texture_rounded(tex,{x,bar_y()-228,320,180},8);r.draw_text(util::format_clock(at),x+160,bar_y()-44,24,theme::kText,Align::Center);}else draw_vod_seek_time(r,at,dur,lift());}
     void draw_chapters(IRenderer& r){constexpr int visible=6,gap=16,w=(kScreenW-2*kMargin-(visible-1)*gap)/visible,h=w*9/16;r.draw_text("Chapters",kMargin,790,30,theme::kText);r.draw_text(std::to_string(chapter_focus_+1)+" / "+std::to_string(item_.chapters.size()),kScreenW-kMargin,794,23,theme::kTextDim,Align::Right);
         int first=std::clamp(chapter_focus_-visible+2,0,std::max(0,int(item_.chapters.size())-visible));for(int i=first;i<int(item_.chapters.size())&&i<first+visible;++i){const auto& ch=item_.chapters[i];bool focused=i==chapter_focus_;Rect art{kMargin+(i-first)*(w+gap),834,w,h};r.fill_round_rect({art.x-4,art.y-4,art.w+8,art.h+8},12,focused?theme::kAccent:Color{35,40,47,215});r.fill_round_rect(art,8,{25,29,35,230});auto tex=ch.thumb.empty()?0:ctx_.artwork(item_,ch.thumb,320,180,320);if(!tex)tex=preview_texture(ch.start_ms);if(tex)r.draw_texture_rounded(tex,art,8);else r.draw_text(std::to_string(i+1),art.x+art.w/2,art.y+art.h/2-19,32,theme::kTextDim,Align::Center);auto time=util::format_clock(ch.start_ms);int tw=r.text_width(time,20)+20;r.fill_round_rect({art.x+art.w-tw-8,art.y+art.h-36,tw,28},6,{10,12,16,215});r.draw_text(time,art.x+art.w-18,art.y+art.h-33,20,theme::kText,Align::Right);r.draw_text(ch.title,art.x,art.y+art.h+9,24,focused?theme::kAccent:theme::kText,Align::Left,art.w);add_hit({art.x-4,art.y-4,art.w+8,art.h+43},chapter_hit+i);}}
-    void draw_up_next(IRenderer& r){r.clear({0,0,0,255});if(!has_next())return;const auto& e=episodes_[episode_index_+1];if(auto tex=ctx_.artwork(e,e.landscape_image(),1280,720,1280))r.draw_texture_cover(tex,{850,110,980,550});r.fill_rect({0,0,850,1080},{10,13,18,255});r.draw_text("UP NEXT",100,170,32,theme::kAccent);r.draw_text(e.grandparent_title,100,235,38,theme::kTextDim,Align::Left,740);r.draw_text(e.pretty_title(),100,300,52,theme::kText,Align::Left,760);r.draw_text("Season "+std::to_string(e.parent_index)+" · Episode "+std::to_string(e.index),100,380,30,theme::kTextDim,Align::Left,740);int y=440;for(const auto& line:wrap_text(r,e.summary,30,720,5)){r.draw_text(line,100,y,30,theme::kText);y+=40;}r.draw_text("Playing in "+std::to_string((up_ms_+999)/1000)+" seconds",100,720,34,theme::kText);r.fill_round_rect({100,790,720,8},4,theme::kPanelLight);if(up_total_>0&&up_ms_>0)r.fill_round_rect({100,790,std::max(1,720*up_ms_/up_total_),8},4,theme::kAccent);Rect play{100,850,340,80},cancel{460,850,340,80};draw_button(r,play,"Play now",up_focus_==0);add_hit(play,4100);draw_button(r,cancel,"Cancel",up_focus_==1);add_hit(cancel,4101);}
-    void draw_queue(IRenderer& r){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,180});r.fill_round_rect({860,75,980,930},22,theme::kPanel);r.draw_text("Play queue",900,105,44,theme::kText);r.draw_text(item_.grandparent_title,900,165,27,theme::kTextDim,Align::Left,850);int first=std::max(0,std::min(queue_focus_-3,int(episodes_.size())-6));for(int i=first;i<std::min(first+6,int(episodes_.size()));++i){const auto& e=episodes_[i];Rect row{890,215+(i-first)*120,920,108};r.fill_round_rect(row,12,i==queue_focus_?theme::kPanelLight:theme::kPanel);if(i==queue_focus_)r.fill_round_rect({row.x,row.y+10,5,88},2,theme::kAccent);if(auto tex=ctx_.artwork(e,e.landscape_image(),320,180,320))r.draw_texture_cover(tex,{row.x+12,row.y+9,160,90});r.draw_text(e.pretty_title(),row.x+190,row.y+12,30,theme::kText,Align::Left,710);r.draw_text(std::string("S") + std::to_string(e.parent_index)+" E"+std::to_string(e.index)+(i==episode_index_?" · Now playing":""),row.x+190,row.y+56,25,theme::kTextDim);add_hit(row,4200+i);}r.draw_text("Back: close",900,955,25,theme::kTextDim);}
+    void draw_up_next(IRenderer& r){r.clear({0,0,0,255});if(!has_next())return;const auto& e=episodes_[episode_index_+1];if(auto tex=ctx_.artwork(e,e.landscape_image(),1280,720,1280))r.draw_texture_cover(tex,{850,110,980,550});r.fill_rect({0,0,850,1080},{10,13,18,255});r.draw_text("UP NEXT",100,170,32,theme::kAccent);r.draw_text(playlist_queue_?playlist_title_:e.grandparent_title,100,235,38,theme::kTextDim,Align::Left,740);r.draw_text(e.pretty_title(),100,300,52,theme::kText,Align::Left,760);r.draw_text(playlist_queue_?"Item "+std::to_string(episode_index_+2):"Season "+std::to_string(e.parent_index)+" · Episode "+std::to_string(e.index),100,380,30,theme::kTextDim,Align::Left,740);int y=440;for(const auto& line:wrap_text(r,e.summary,30,720,5)){r.draw_text(line,100,y,30,theme::kText);y+=40;}r.draw_text("Playing in "+std::to_string((up_ms_+999)/1000)+" seconds",100,720,34,theme::kText);r.fill_round_rect({100,790,720,8},4,theme::kPanelLight);if(up_total_>0&&up_ms_>0)r.fill_round_rect({100,790,std::max(1,720*up_ms_/up_total_),8},4,theme::kAccent);Rect play{100,850,340,80},cancel{460,850,340,80};draw_button(r,play,"Play now",up_focus_==0);add_hit(play,4100);draw_button(r,cancel,"Cancel",up_focus_==1);add_hit(cancel,4101);}
+    void draw_queue(IRenderer& r){r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,180});r.fill_round_rect({860,75,980,930},22,theme::kPanel);r.draw_text("Play queue",900,105,44,theme::kText);r.draw_text(playlist_queue_?playlist_title_:item_.grandparent_title,900,165,27,theme::kTextDim,Align::Left,850);int first=std::max(0,std::min(queue_focus_-3,int(episodes_.size())-6));for(int i=first;i<std::min(first+6,int(episodes_.size()));++i){const auto& e=episodes_[i];Rect row{890,215+(i-first)*120,920,108};r.fill_round_rect(row,12,i==queue_focus_?theme::kPanelLight:theme::kPanel);if(i==queue_focus_)r.fill_round_rect({row.x,row.y+10,5,88},2,theme::kAccent);if(auto tex=ctx_.artwork(e,e.landscape_image(),320,180,320))r.draw_texture_cover(tex,{row.x+12,row.y+9,160,90});r.draw_text(e.pretty_title(),row.x+190,row.y+12,30,theme::kText,Align::Left,710);r.draw_text((playlist_queue_?"Item "+std::to_string(i+1):std::string("S") + std::to_string(e.parent_index)+" E"+std::to_string(e.index))+(i==episode_index_?" · Now playing":""),row.x+190,row.y+56,25,theme::kTextDim);add_hit(row,4200+i);}r.draw_text("Back: close",900,955,25,theme::kTextDim);}
 
     bool timer_allowed()const{return sleep_timer_allowed(ctx_,party_playback_);}
     void expire_timer(){sleep_stop_.begin(ctx_);closing_=true;cancel_->store(true);menu_.close();appearance_.close();timing_open_=false;preview_.cancel();stop();}
@@ -380,7 +477,7 @@ private:
         auto o=options_;o.position_ms=position();o.media_source_id=playback_.media_source_id;o.previous_session=playback_.play_session_id;
         o.audio_index=playback_.audio_index;o.subtitle_index=playback_.subtitle_index;return o;
     }
-    void launch(emby::PlaybackOptions opt,int quality,bool reload,bool preserve=true,std::optional<provider::Ref> target={},std::optional<bool> recovery_paused={},bool save_tracks=false,bool additional_part=false){
+    void launch(emby::PlaybackOptions opt,int quality,bool reload,bool preserve=true,std::optional<provider::Ref> target={},std::optional<bool> recovery_paused={},bool save_tracks=false,bool additional_part=false,int playlist_target=-1){
         if(starting_&&reload)return;
         cancel_subtitle_search();network_advisor_.reset();notice_.clear();starting_=true;preview_.cancel();hover_preview_.reset();menu_.close();
         const bool paused=recovery_paused.value_or(reload&&ctx_.player.state()==webzy::PlaybackState::Paused);
@@ -395,26 +492,30 @@ private:
             std::optional<owp::Media> descriptor;
             if(publish&&result&&!result->source.hls)descriptor=watch_together::describe_emby(*catalog,watch_together::emby_copy(*result),cancelled);
             return RoomPrepared{std::move(result),std::move(descriptor)};
-        },[this,catalog,opt,quality,reload,paused,preserve,ref,publish,save_tracks,additional_part](RoomPrepared prepared){
+        },[this,catalog,opt,quality,reload,paused,preserve,ref,publish,save_tracks,additional_part,playlist_target](RoomPrepared prepared){
             auto& result=prepared.playback;
             if(closing_)return;
             if(!ctx_.providers.current(catalog)){fail("Emby connection unavailable");return;}
             if(party_playback_&&(!room_current()||ctx_.watch->party().epoch()!=party_epoch_||ctx_.watch->party().connection()!=owp::ConnState::Connected)){fail("Room changed during media selection");return;}
             if(party_playback_&&result&&(result->source.hls||(!publish&&(result->media_source_id!=opt.media_source_id||result->duration_ms!=room_duration_||(room_size_&&result->size_bytes!=room_size_))))){fail("Matched Emby source changed");return;}
             if(publish&&result&&(!ctx_.watch->party().is_host()||!prepared.descriptor)){fail("Could not describe an original Emby file for Watch Together");return;}
-            if(!result){if(reload&&preserve&&owns_engine_){starting_=false;notice_=result.error;if(!paused)ctx_.player.play();reveal();return;}fail(result.error);return;}
+            if(!result){if(cinema_active_){starting_=false;stop(true);cinema_transition_=true;return;}if(reload&&preserve&&owns_engine_){starting_=false;notice_=result.error;if(!paused)ctx_.player.play();reveal();return;}fail(result.error);return;}
             const bool new_item=ref_!=ref||!owns_engine_;
             if(!additional_part&&!playing_additional_part_&&part_total_==1&&new_item){remaining_parts_=result->additional_parts;part_number_=1;part_total_=1+int(remaining_parts_.size());}
-            if(!additional_part&&ref_!=ref){remaining_parts_=result->additional_parts;part_number_=1;part_total_=1+int(remaining_parts_.size());playing_additional_part_=false;}
+            if(!additional_part&&(ref_!=ref||playlist_target>=0)){remaining_parts_=result->additional_parts;part_number_=1;part_total_=1+int(remaining_parts_.size());playing_additional_part_=false;}
             if(additional_part)playing_additional_part_=true;
-            stop();if(ref_!=ref||playback_.media_source_id!=result->media_source_id){attempted_markers_.clear();shown_marker_.reset();skip_remaining_=0;skip_focus_=false;bif_.reset();bif_requested_=false;++bif_generation_;}if(ref_!=ref){fallback_attempted_=false;encode_fallback_attempted_=false;network_recovery_attempted_=false;}
+            if(playlist_target>=0)episode_index_=playlist_target;
+            stop(false,false,ref_!=ref);if(ref_!=ref)progress_sync_.reset();if(playlist_target>=0||ref_!=ref||playback_.media_source_id!=result->media_source_id){attempted_markers_.clear();shown_marker_.reset();skip_remaining_=0;skip_focus_=false;bif_.reset();bif_requested_=false;++bif_generation_;}if(playlist_target>=0||ref_!=ref){fallback_attempted_=false;encode_fallback_attempted_=false;network_recovery_attempted_=false;}
             ref_=ref;playback_=std::move(*result);item_=playback_.item;options_=opt;quality_=quality;reported_=false;confirmed_.reset();report_seek_=false;chapters_open_=false;
+            if(new_item&&!progress_sync_&&!party_playback_&&!cinema_active_&&part_total_==1)if(auto other=ctx_.providers.get(provider::Kind::Plex))if(auto target=app::sync_target(ctx_.storage,ref,other->scope())){
+                ctx_.exec.async<std::shared_ptr<app::SyncPlan>>([catalog,other,ref,target=*target]{return app::prepare_sync(catalog,other,ref,target);},[this,ref,other](auto plan){if(!closing_&&ref_==ref&&ctx_.providers.current(other))progress_sync_=std::move(plan);},life_);
+            }
             auto& p=ctx_.player;const auto& s=ctx_.settings;
             p.set_picture_mode(s.picture_mode);p.set_audio_processing(s.audio_delay_ms,s.night_mode);
             p.set_allow_audio_downmix(s.allow_audio_downmix);p.set_presentation_preferences(s.subtitle_size,s.audio_boost);
             p.set_subtitle_style(s.subtitle_style,s.subtitle_size);p.set_subtitle_delay_ms(playback_.source.hls?0:subtitle_delay_);p.set_preferences(s.audio_lang,!playback_.source.hls&&playback_.external_cues.empty()&&playback_.subtitle_index!=-2,s.subtitle_lang);
             owns_engine_=true;starting_=false;playback_.source.low_latency=party_playback_;
-            if(!p.load(playback_.source)||(!party_playback_&&!paused&&!p.try_play())){if(retry_compatible_stream(playback_.offset_ms+playback_.source.start_ms,paused,save_tracks))return;fail("Could not start Emby playback");return;}
+            if(!p.load(playback_.source)||(!party_playback_&&!paused&&!p.try_play())){if(cinema_active_){stop(true);cinema_transition_=true;return;}if(retry_compatible_stream(playback_.offset_ms+playback_.source.start_ms,paused,save_tracks))return;fail("Could not start Emby playback");return;}
             if(party_playback_){
                 auto& party=ctx_.watch->party();
                 p.pause();
@@ -534,14 +635,14 @@ private:
     void reveal(){overlay_ms_=4000;controls_.hidden=false;}
     void toggle(){if(!ready())return;if(party_playback_){if(room_current()&&room_can_control()){auto& p=ctx_.watch->party();ctx_.watch->error=ctx_.player.paused_for_sync()?p.play():p.pause();}reveal();return;}if(ctx_.player.state()==webzy::PlaybackState::Paused)ctx_.player.play();else ctx_.player.pause();report_tick(0);reveal();}
     void seek(int64_t at){if(ready()&&duration()>0){at=std::clamp<int64_t>(at,0,duration());if(party_playback_){if(room_current()&&room_can_control())ctx_.watch->error=ctx_.watch->party().seek(at);reveal();return;}if(playback_.source.hls){auto opt=reload_options();opt.position_ms=at;opt.force_hls=true;launch(opt,quality_,true);}else if(ctx_.player.try_seek_ms(at)){report_seek_=true;report_tick(0);}}reveal();}
-    void stop(bool failed=false,bool credits=false){detach_room();if(!owns_engine_)return;capture_position();auto data=report_data();data.failed=failed;ctx_.player.stop();owns_engine_=false;
+    void stop(bool failed=false,bool credits=false,bool final=false){detach_room();if(!owns_engine_)return;capture_position();auto data=report_data();data.failed=failed;const auto at=confirmed_.value_or(0),dur=duration();auto sync=final&&!failed&&!party_playback_&&!cinema_active_&&part_total_==1&&progress_sync_&&ctx_.providers.current(progress_sync_->target)&&ctx_.providers.current(progress_sync_->source)?progress_sync_:nullptr;ctx_.player.stop();owns_engine_=false;
         if(catalog_&&(reported_||playback_.source.hls||credits)){auto c=catalog_;auto sid=playback_.play_session_id;auto ticket=ctx_.sleep_timer.track_cleanup();retirement_=std::make_shared<std::atomic_bool>(false);auto done=retirement_;
-            if(reported_)emby::queue_checkin(c,ctx_.exec,emby::CheckIn::Stopped,std::move(data),playback_.source.hls,[ticket,done,c,ref=ref_,credits]{if(credits)emby::set_watched(*c,ref,true);done->store(true);});
+            if(reported_)emby::queue_checkin(c,ctx_.exec,emby::CheckIn::Stopped,std::move(data),playback_.source.hls,[ticket,done]{done->store(true);},[c,ref=ref_,credits,sync,at,dur](bool ok){if(credits)emby::set_watched(*c,ref,true);if(ok&&sync)app::apply_sync(*sync,at,dur,credits);});
             else ctx_.exec.submit([c,sid,ticket,done,ref=ref_,credits]{emby::stop_encoding(*c,sid);if(credits)emby::set_watched(*c,ref,true);done->store(true);});}
         reported_=false;
     }
     void fail(std::string error){up_next_=completion_waiting_=queue_open_=chapters_open_=false;ctx_.sleep_timer.reset();stop(true);starting_=false;error_=std::move(error);}
 };
 }
-std::unique_ptr<ui::Screen> emby_player(AppContext& c,provider::Ref ref,bool resume,std::string party_ref,int64_t room_start_ms,std::string media_source_id,int audio_index,int subtitle_index){return std::make_unique<EmbyPlayerScreen>(c,std::move(ref),resume,std::move(party_ref),room_start_ms,std::move(media_source_id),audio_index,subtitle_index);}
+std::unique_ptr<ui::Screen> emby_player(AppContext& c,provider::Ref ref,bool resume,std::string party_ref,int64_t room_start_ms,std::string media_source_id,int audio_index,int subtitle_index,std::vector<provider::MediaItem> playlist,int playlist_index,std::string playlist_title,int64_t start_ms){return std::make_unique<EmbyPlayerScreen>(c,std::move(ref),resume,std::move(party_ref),room_start_ms,std::move(media_source_id),audio_index,subtitle_index,std::move(playlist),playlist_index,std::move(playlist_title),start_ms);}
 } // namespace screens

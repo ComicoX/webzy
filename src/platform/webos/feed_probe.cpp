@@ -1,3 +1,4 @@
+#include "platform/webos/app_identity.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One-shot H264 diagnostic. ABI and BUFFERSTREAM payload adapted from PlxNative
 // (Copyright 2026 Gleb Linnik, GPL-3.0-or-later), src/starfish.c and play-feed/src/lib.rs.
@@ -173,7 +174,7 @@ int run_feed_probe(const std::string& path,void* renderer){
     if(!create||!place||!destroy){delete p;return 24;}
     const char* id=create(0);if(!id||!*id){delete p;return 24;}std::string window(id);
     Rect src{0,0,1280,720},dst{0,0,1920,1080};
-    std::string payload=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":"io.github.comicox.webzy","windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":"H264"},"esInfo":{"pauseAtDecodeTime":false,"ptsToDecode":0,"seperatedPTS":true},"format":"RAW","provider":"plxnative"},"streamQualityInfo":true,"streamQualityInfoNonFlushable":true,"audioSync":true,"restartStreaming":false,"bufferingCtrInfo":{"bufferMaxLevel":0,"bufferMinLevel":0,"preBufferByte":0,"qBufferLevelAudio":0,"qBufferLevelVideo":0,"srcBufferLevelAudio":{"minimum":1,"maximum":32768},"srcBufferLevelVideo":{"minimum":1,"maximum":8388608}}},"needAudio":false,"queryPosition":false,"lowDelayMode":true,"transmission":{"contentsType":"LIVE"},"adaptiveStreaming":{"audioOnly":false,"maxWidth":1920,"maxHeight":1080,"maxFrameRate":30}}}]})";
+    std::string payload=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":)"+util::Json::string(std::string(installed_app_id())).dump()+R"(,"windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":"H264"},"esInfo":{"pauseAtDecodeTime":false,"ptsToDecode":0,"seperatedPTS":true},"format":"RAW","provider":"plxnative"},"streamQualityInfo":true,"streamQualityInfoNonFlushable":true,"audioSync":true,"restartStreaming":false,"bufferingCtrInfo":{"bufferMaxLevel":0,"bufferMinLevel":0,"preBufferByte":0,"qBufferLevelAudio":0,"qBufferLevelVideo":0,"srcBufferLevelAudio":{"minimum":1,"maximum":32768},"srcBufferLevelVideo":{"minimum":1,"maximum":8388608}}},"needAudio":false,"queryPosition":false,"lowDelayMode":true,"transmission":{"contentsType":"LIVE"},"adaptiveStreaming":{"audioOnly":false,"maxWidth":1920,"maxHeight":1080,"maxFrameRate":30}}}]})";
     if(p->audio){
         auto replace=[&](const std::string& from,const std::string& to){auto at=payload.find(from);if(at!=std::string::npos)payload.replace(at,from.size(),to);};
         replace("\"video\":\"H264\"", "\"video\":\""+p->video_codec+"\",\"audio\":\""+p->audio_codec+"\"");

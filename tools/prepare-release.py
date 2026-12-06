@@ -68,7 +68,7 @@ def prepare(dist, version, out, repo):
 | Windows x86-64 | [{prefix}-windows-x86_64.zip]({base}/{prefix}-windows-x86_64.zip) |
 | Linux x86-64 | [webzy-linux-x86_64]({base}/webzy-linux-x86_64) |
 
-Use the [SHA-256 checksums]({base}/{prefix}-SHA256SUMS.txt) to verify downloads. The remaining assets are used by the in-app updater and optional Webzy Launcher. Existing LG installations under `dev.webzy.app` receive the migration package through the normal update; new installations use the main IPK above.
+Use the [SHA-256 checksums]({base}/{prefix}-SHA256SUMS.txt) to verify downloads. The remaining assets are used by the in-app updater and optional Webzy Launcher. Existing LG installations under `dev.webzy.app` receive the usable compatibility package through the normal update. Its explicit update installs the new-ID app; keep the old app and private settings until the new app launches and playback works. New installations use the main IPK above. Old-ID manifest aliases are retained solely for previously installed updaters.
 
 Webzy source: GitHub's automatic **Source code (zip)** or **Source code (tar.gz)** below. [Exact bundled dependency sources, notices and relinking materials]({source_url}).
 ''', encoding='utf-8')

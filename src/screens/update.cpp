@@ -7,7 +7,7 @@ namespace screens {
 using namespace ui;
 void UpdateScreen::on_enter(){
     ctx_.update_prompt_handled=true;ctx_.startup_update_prompt=false;
-    if(startup_&&ctx_.update_release&&ctx_.update_release->available){release_=ctx_.update_release;status_="Webzy "+release_->version+" is available";confirm_=true;focus_=0;}else check();
+    if(startup_&&ctx_.update_release&&ctx_.update_release->available){release_=ctx_.update_release;status_=ctx_.update_platform=="webos-migration"?"New Webzy app is ready to install":"Webzy "+release_->version+" is available";confirm_=true;focus_=0;}else check();
 }
 void UpdateScreen::check(){
     if(busy_||submitted_)return;
@@ -45,7 +45,8 @@ void UpdateScreen::draw(IRenderer& r){
     r.fill_round_rect({80,170,1760,740},24,theme::kPanel);
     r.draw_text(status_,120,215,40,theme::kText,Align::Left,1680);
     if(ctx_.update_repository.empty()){r.draw_text("Updates are disabled until the GitHub repository is configured in the build.",120,300,30,theme::kTextDim,Align::Left,1680);return;}
-    r.draw_text(migration?"Install the new Webzy app. Existing settings remain in place.":"Repository: "+ctx_.update_repository,120,285,27,theme::kTextDim,Align::Left,1680);
+    r.draw_text(migration?"Install the new Webzy app with its new application ID.":"Repository: "+ctx_.update_repository,120,285,27,theme::kTextDim,Align::Left,1680);
+    if(migration)r.draw_text("Keep this app until the new app launches and your settings and playback work.",120,320,26,theme::kTextDim,Align::Left,1680);
     if(release_&&!release_->notes.empty()){
         constexpr int top=350, bottom=688, font=26, step=34;
         constexpr int max_lines=1+(bottom-top-font)/step;

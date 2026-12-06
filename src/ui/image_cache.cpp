@@ -163,7 +163,19 @@ void ImageCache::queue_prefetch(std::vector<std::string> urls,const std::string&
         if(disk_prefetch_.size()>=50)break;
         if(url.empty()||std::any_of(disk_prefetch_.begin(),disk_prefetch_.end(),[&](const auto& entry){return entry.url==url;}))continue;
         auto id=scoped_cache_id(scope_key,url);
-        disk_prefetch_.push_back({std::move(url),std::move(id),redirects});
+        disk_prefetch_.push_back({std::move(url),std::move(id),redirects,{}});
+    }
+}
+void ImageCache::prefetch_scoped_disk(std::vector<ScopedArtwork> artwork){
+    if(disk_.empty())return;
+    disk_prefetch_.clear();
+    for(auto& art:artwork){
+        if(disk_prefetch_.size()>=50)break;
+        if(!art.scope.valid()||art.url.empty())continue;
+        auto id=scoped_cache_id(art.scope.key(),art.url);
+        if(std::any_of(disk_prefetch_.begin(),disk_prefetch_.end(),[&](const auto& entry){return entry.cache_id==id;}))continue;
+        bool redirects=art.scope.kind==provider::Kind::Plex&&art.headers.empty();
+        disk_prefetch_.push_back({std::move(art.url),std::move(id),redirects,std::move(art.headers)});
     }
 }
 void ImageCache::pump_disk_prefetch(){
@@ -178,7 +190,7 @@ void ImageCache::pump_disk_prefetch(){
         if(supported(cached))return true;
         if(!cached.empty())remove_disk(disk,entry.cache_id);
         net::HttpRequest rq;rq.url=entry.url;rq.timeout_ms=5000;rq.max_body_bytes=12*1024*1024;rq.follow_redirects=entry.redirects;
-        rq.headers.emplace_back("Accept","image/jpeg,image/png,image/webp,*/*");
+        rq.headers=entry.headers;rq.headers.emplace_back("Accept","image/jpeg,image/png,image/webp,*/*");
         auto r=http->send(rq);if(!r.ok())return false;
         const auto& b=r.body;
         if(!supported(b))return false;

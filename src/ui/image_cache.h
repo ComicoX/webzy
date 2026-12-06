@@ -47,6 +47,8 @@ public:
     static std::string disk_artwork_key(const provider::Scope& scope,const std::string& url);
     void prefetch_disk(std::vector<std::string> urls);
     void prefetch_disk(const provider::Scope& scope,std::vector<std::string> urls);
+    struct ScopedArtwork {provider::Scope scope;std::string url;net::Headers headers;};
+    void prefetch_scoped_disk(std::vector<ScopedArtwork> artwork);
     void pump_disk_prefetch();
     void configure_disk(std::string directory, size_t parallel=4) { disk_=std::move(directory); parallel_=parallel; }
 private:
@@ -62,7 +64,7 @@ private:
     uint64_t clock_ = 0;
     size_t pending_=0, parallel_=2;
     std::string disk_;
-    struct Prefetch { std::string url,cache_id; bool redirects=true; };
+    struct Prefetch { std::string url,cache_id; bool redirects=true; net::Headers headers; };
     std::deque<Prefetch> disk_prefetch_;
     bool disk_prefetch_busy_=false;
     std::string disk_prefetch_id_;

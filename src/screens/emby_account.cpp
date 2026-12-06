@@ -20,7 +20,7 @@ void EmbyAccountScreen::discover(bool select){
     scanning_=true;auto discovery=ctx_.emby_discovery;
     ctx_.exec.async<std::vector<emby::LanServer>>([discovery]{return discovery();},[this,select](auto found){
         scanning_=false;servers_=std::move(found);if(servers_.size()>8)servers_.resize(8);
-        if(has_session()||ctx_.emby_busy)return;
+        if(has_session()||ctx_.emby_busy||connect_mode_)return;
         if(servers_.size()==1&&fields_[0].empty()&&editing_!=0){fields_[0]=servers_[0].address;discovered_id_=servers_[0].id;}
         if(select&&!modal()&&focus_==4){if(servers_.empty())error_="No local servers found. Enter an address.";else{selecting_server_=true;server_focus_=0;}}
     },life_);
@@ -35,16 +35,35 @@ void EmbyAccountScreen::on_text(const std::string& text){
     const size_t limit=editing_==2?1024:512;if((replace_?0:draft_.size())+text.size()>limit){error_="Input is too long.";return;}
     if(replace_){draft_.clear();replace_=false;}draft_+=text;error_.clear();
 }
+void EmbyAccountScreen::toggle_connect_mode(){
+    connect_mode_=!connect_mode_;fields_[1].clear();fields_[2].clear();draft_.clear();error_.clear();ctx_.emby_error.clear();connect_servers_.clear();focus_=connect_mode_?1:0;
+}
+void EmbyAccountScreen::select_connect_server(){
+    if(server_focus_<0||server_focus_>=int(connect_servers_.size()))return;
+    auto selected=connect_servers_[server_focus_];connect_servers_.clear();selecting_connect_=false;ctx_.emby_busy=true;
+    auto* http=&ctx_.http;auto id=ctx_.identity;bool allow=ctx_.settings.emby_allow_insecure;
+    ctx_.exec.async<util::Result<emby::Session>>([http,id,selected,allow]{return emby::connect_server(*http,id,selected,allow);},[this](auto result){finish_login(std::move(result));},life_);
+}
 void EmbyAccountScreen::submit(){
     if(ctx_.emby_busy)return;
     if(!add_&&!ctx_.auth.token.empty()){error_="Use profile matching to sign in to Emby.";return;}
+    if(connect_mode_){
+        if(fields_[1].empty()||fields_[2].empty()){error_="Enter your Emby Connect username and password.";return;}
+        auto* http=&ctx_.http;auto id=ctx_.identity;auto username=fields_[1],password=std::move(fields_[2]);fields_[2].clear();draft_.clear();error_.clear();ctx_.emby_error.clear();ctx_.emby_busy=true;
+        ctx_.exec.async<util::Result<std::vector<emby::ConnectServer>>>([http,id,username,password]{return emby::connect_servers(*http,id,username,password);},[this](auto result){
+            ctx_.emby_busy=false;if(!result){error_=result.error;return;}
+            connect_servers_=std::move(*result);selecting_connect_=true;server_focus_=0;connect_first_=0;
+        },life_);return;
+    }
     auto address=fields_[0];if(address.empty()||fields_[1].empty()){error_="Enter a server address and username.";return;}
     auto canonical=emby::normalize_address(address.find("://")==std::string::npos?"https://"+address:address);
     if(!canonical){error_="Enter a valid server address.";return;}
     if(!emby::address_allowed(*canonical,ctx_.settings.emby_allow_insecure)){error_="Enable Allow insecure connections to use HTTP.";return;}
     auto* http=&ctx_.http;auto id=ctx_.identity;auto username=fields_[1],password=std::move(fields_[2]);fields_[2].clear();draft_.clear();error_.clear();ctx_.emby_error.clear();ctx_.emby_busy=true;
     bool allow=ctx_.settings.emby_allow_insecure;auto expected=discovered_id_;
-    ctx_.exec.async<util::Result<emby::Session>>([http,id,address,username,password,allow,expected]{return emby::authenticate(*http,id,address,username,password,allow,expected);},[this](auto result){
+    ctx_.exec.async<util::Result<emby::Session>>([http,id,address,username,password,allow,expected]{return emby::authenticate(*http,id,address,username,password,allow,expected);},[this](auto result){finish_login(std::move(result));},life_);
+}
+void EmbyAccountScreen::finish_login(util::Result<emby::Session> result){
         ctx_.emby_busy=false;if(!result){error_=result.error;return;}
         auto profiles=ctx_.emby_profiles;
         const bool standalone=ctx_.auth.token.empty();
@@ -57,12 +76,11 @@ void EmbyAccountScreen::submit(){
         if(add_){ctx_.refresh_emby_selection();if(manage_after_add_)ctx_.nav.replace(std::make_unique<ProfileMatchScreen>(ctx_,false));else ctx_.nav.pop();return;}
         if(!ctx_.bind_emby(*result)){error_="Could not connect Emby.";return;}
         added_during_setup_=setup_;fields_[0]=result->endpoint;fields_[1]=result->user_name;focus_=setup_?90:0;
-    },life_);
 }
 void EmbyAccountScreen::retry(){
     if(ctx_.emby_busy||!ctx_.emby_auth.valid())return;
     auto saved=ctx_.emby_auth;auto* http=&ctx_.http;auto id=ctx_.identity;bool allow=ctx_.settings.emby_allow_insecure;ctx_.emby_busy=true;error_.clear();ctx_.emby_error.clear();
-    ctx_.exec.async<util::Result<emby::Session>>([http,id,saved,allow]{return emby::restore(*http,id,saved,allow);},[this](auto result){ctx_.emby_busy=false;if(result){ctx_.bind_emby(*result);ctx_.emby_profiles.put(*result);ctx_.emby_profiles.save(ctx_.storage);}else{ctx_.providers.disconnect(provider::Kind::Emby);if(result.http_status==401)ctx_.forget_emby();error_=result.error;}focus_=0;},life_);
+    ctx_.exec.async<util::Result<emby::Session>>([http,id,saved,allow]{return emby::restore(*http,id,saved,allow);},[this,saved](auto result){ctx_.emby_busy=false;if(result){if(!ctx_.bind_restored_emby(saved,*result))error_="Could not save the verified Emby session.";}else{ctx_.providers.disconnect(provider::Kind::Emby);if(result.http_status==401)ctx_.forget_emby();error_=result.error;}focus_=0;},life_);
 }
 void EmbyAccountScreen::signout(){
     auto saved=ctx_.emby_auth;auto* http=&ctx_.http;auto id=ctx_.identity;bool allow=ctx_.settings.emby_allow_insecure;ctx_.forget_emby();ctx_.emby_error.clear();fields_[2].clear();ctx_.emby_busy=true;confirm_=false;focus_=0;error_.clear();
@@ -70,6 +88,7 @@ void EmbyAccountScreen::signout(){
 }
 void EmbyAccountScreen::focus_hit(int id){
     if(ctx_.emby_busy)return;
+    if(selecting_connect_){if(id>=400&&id<400+int(connect_servers_.size()))server_focus_=id-400;return;}
     if(selecting_server_){if(id>=300&&id<=300+int(servers_.size()))server_focus_=id-300;return;}
     if(confirm_){if(id==100||id==101)focus_=id-100;return;}
     if(editing_>=0){if(id>=200&&id<=245)key_=id-200;return;}
@@ -77,6 +96,14 @@ void EmbyAccountScreen::focus_hit(int id){
 }
 void EmbyAccountScreen::on_key(Key k){
     if(ctx_.emby_busy)return;
+    if(selecting_connect_){
+        if(k==Key::Back){selecting_connect_=false;connect_servers_.clear();return;}
+        if(k==Key::Up)server_focus_=std::max(0,server_focus_-1);
+        if(k==Key::Down)server_focus_=std::min(int(connect_servers_.size())-1,server_focus_+1);
+        connect_first_=std::clamp(connect_first_,std::max(0,server_focus_-7),server_focus_);
+        if(k==Key::Ok)select_connect_server();
+        return;
+    }
     if(selecting_server_){
         if(k==Key::Back){selecting_server_=false;return;}
         if(k==Key::Up)server_focus_=std::max(0,server_focus_-1);
@@ -99,13 +126,14 @@ void EmbyAccountScreen::on_key(Key k){
     }
     const bool saved=has_session();const int last=last_option();
     if(k==Key::Back){leave();return;}
-    if(k==Key::Up)focus_=std::max(0,focus_-1);
+    if(k==Key::Up)focus_=std::max(!saved&&connect_mode_?1:0,focus_-1);
     if(k==Key::Down)focus_=std::min(last,focus_+1);
+    if(!saved&&connect_mode_&&focus_==4)focus_=k==Key::Up?3:5;
     if(k!=Key::Ok)return;
     auto toggle=[&]{ctx_.toggle_emby_insecure();error_.clear();};
     auto done=[&]{if(root_&&ctx_.auth.token.empty())ctx_.nav.reset(std::make_unique<LoginScreen>(ctx_));else if(root_)ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_,false));else leave();};
     if(saved){if(focus_==0)retry();else if(focus_==1){confirm_=true;focus_=0;}else if(focus_==2)toggle();else if(focus_==3&&!setup_)done();else if(focus_==4&&root_){if(ctx_.auth.token.empty())ctx_.nav.push(std::make_unique<ProfileMatchScreen>(ctx_,false));else ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_,false));}}
-    else{if(focus_<3)open_edit(focus_);else if(focus_==3)toggle();else if(focus_==4)discover(true);else if(focus_==5)submit();else if(focus_==6&&!setup_)done();}
+    else{if(focus_==0&&connect_mode_)toggle_connect_mode();else if(focus_<3)open_edit(focus_);else if(focus_==3)toggle();else if(focus_==4){if(connect_mode_)toggle_connect_mode();else discover(true);}else if(focus_==5)submit();else if(focus_==6&&!setup_)done();else if(focus_==last)toggle_connect_mode();}
 }
 void EmbyAccountScreen::draw(IRenderer& r){
     draw_background(r);draw_header(r,"Emby account");
@@ -134,30 +162,37 @@ void EmbyAccountScreen::draw_account(IRenderer& r,Rect pane){
         if(root_&&!setup_&&ctx_.auth.token.empty())button(4,y+597,"Emby profiles");
 
     }else{
-        const char* labels[]={"Server address","Username","Password"};
+        const char* labels[]={connect_mode_?"Sign-in method":"Server address",connect_mode_?"Username or email":"Username","Password"};
         for(int i=0;i<3;++i){int yy=y+124+i*88;r.draw_text(labels[i],x,yy,25,theme::kTextDim);
             Rect rc{x,yy+30,w,53};const bool f=focus_==i;r.fill_round_rect(rc,10,theme::kPanelLight);if(f)r.fill_round_rect({rc.x,rc.y+6,5,rc.h-12},2,theme::kAccent);
-            auto value=i==2?mask(fields_[i]):fields_[i];if(value.empty())value=i==0?"Address or hostname":i==1?"Enter username":"Enter password";
-            r.draw_text(value,x+16,rc.y+11,27,fields_[i].empty()?theme::kTextDim:theme::kText,Align::Left,w-32);add_hit(rc,i);
+            auto value=i==0&&connect_mode_?std::string("Emby Connect"):i==2?mask(fields_[i]):fields_[i];if(value.empty())value=i==0?"Address or hostname":i==1?"Enter username":"Enter password";
+            r.draw_text(value,x+16,rc.y+11,27,fields_[i].empty()?theme::kTextDim:theme::kText,Align::Left,w-32);if(i!=0||!connect_mode_)add_hit(rc,i);
         }
         toggle(3,y+395);
-        button(4,y+465,scanning_?"Finding local servers...":servers_.empty()?"Find local servers":"Local servers ("+std::to_string(servers_.size())+")");
+        if(!connect_mode_)button(4,y+465,scanning_?"Finding local servers...":servers_.empty()?"Find local servers":"Local servers ("+std::to_string(servers_.size())+")");
+        if(connect_mode_)r.draw_text("HTTP sends credentials without encryption.",cx,y+480,24,theme::kTextDim,Align::Center,w);
         button(5,y+532,"Sign in");
         if(!setup_)button(6,y+599,root_?(ctx_.auth.token.empty()?"Back to sign-in":"Switch profile"):"Cancel");
-        r.draw_text("HTTP sends credentials without encryption.",cx,y+(setup_?598:667),24,theme::kTextDim,Align::Center,w);
+        button(setup_?6:7,y+(setup_?599:667),connect_mode_?"Use server address":"Sign in with Emby Connect");
+        if(!setup_&&!connect_mode_)r.draw_text("HTTP sends credentials without encryption.",cx,y+731,24,theme::kTextDim,Align::Center,w);
     }
     auto message=error_.empty()?ctx_.emby_error:error_;if(!message.empty()){
-        int yy=y+(setup_?636:735);for(const auto& line:wrap_text(r,message,24,w,2)){r.draw_text(line,cx,yy,24,theme::kAccent,Align::Center,w);yy+=29;}
+        int yy=y+(setup_?660:765);for(const auto& line:wrap_text(r,message,24,w,2)){r.draw_text(line,cx,yy,24,theme::kAccent,Align::Center,w);yy+=29;}
     }
 }
 void EmbyAccountScreen::draw_overlays(IRenderer& r){
+    if(selecting_connect_){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});r.fill_round_rect({360,135,1200,810},24,theme::kPanel);
+        r.draw_text("Choose an Emby Connect server",960,175,40,theme::kText,Align::Center);
+        for(int i=connect_first_;i<std::min(connect_first_+8,int(connect_servers_.size()));++i){Rect rc{420,245+(i-connect_first_)*80,1080,70};const auto& server=connect_servers_[i];draw_button(r,rc,server.name.empty()?"Emby server":server.name,server_focus_==i);add_hit(rc,400+i);}
+        r.draw_text("Back to cancel",960,902,26,theme::kTextDim,Align::Center);return;
+    }
     if(selecting_server_){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});r.fill_round_rect({360,135,1200,810},24,theme::kPanel);
         r.draw_text("Local Emby servers",960,175,40,theme::kText,Align::Center);
         for(int i=0;i<int(servers_.size());++i){Rect rc{420,245+i*80,1080,70};const auto& server=servers_[i];draw_button(r,rc,(server.name.empty()?"Emby":server.name)+"  •  "+server.address,server_focus_==i);add_hit(rc,300+i);}
         Rect refresh{420,245+int(servers_.size())*80,1080,55};draw_button(r,refresh,"Scan again",server_focus_==int(servers_.size()));add_hit(refresh,300+int(servers_.size()));
         return;
     }
-    if(editing_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});r.fill_round_rect({360,190,1200,690},24,theme::kPanel);const char* labels[]={"Server address","Username","Password"};r.draw_text(labels[editing_],960,235,40,theme::kText,Align::Center);r.fill_round_rect({430,310,1060,85},12,theme::kPanelLight);r.draw_text(editing_==2?mask(draft_):draft_,450,332,32,replace_?theme::kAccent:theme::kText,Align::Left,1020);
+    if(editing_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});r.fill_round_rect({360,190,1200,690},24,theme::kPanel);const char* labels[]={"Server address",connect_mode_?"Username or email":"Username","Password"};r.draw_text(labels[editing_],960,235,40,theme::kText,Align::Center);r.fill_round_rect({430,310,1060,85},12,theme::kPanelLight);r.draw_text(editing_==2?mask(draft_):draft_,450,332,32,replace_?theme::kAccent:theme::kText,Align::Left,1020);
         if(keyboard()){auto layout=symbols_?symbols:letters;for(int i=0;i<40;++i){if(size_t(i)>=layout.size())continue;char c=layout[i];if(shift_&&c>='a'&&c<='z')c=char(c-'a'+'A');Rect rc{430+(i%10)*106,435+(i/10)*70,96,60};draw_button(r,rc,std::string(1,c),key_==i);add_hit(rc,200+i);}const char* controls[]={"Shift","Symbols","Space","Delete","Clear","Done"};for(int i=0;i<6;++i){Rect rc{430+i*178,735,166,65};draw_button(r,rc,controls[i],key_==40+i);add_hit(rc,240+i);}}
         else{Rect rc{740,530,440,72};draw_button(r,rc,"Done",true);add_hit(rc,245);}
         if(!error_.empty())r.draw_text(error_,960,825,25,theme::kAccent,Align::Center,1040);

@@ -93,6 +93,7 @@ public:
     void reconcile_continue(std::vector<MediaItem>& items, bool authoritative);
     struct HistoryPage { std::vector<MediaItem> items; int next=0; bool more=false; };
     util::Result<HistoryPage> watch_history(int64_t account_id,int start,int size);
+    util::Result<bool> set_resume(const std::string& rating_key,int64_t position);
     util::Result<bool> mark_watched(const std::string& rating_key);
     util::Result<bool> mark_unwatched(const std::string& rating_key);
 
@@ -104,6 +105,9 @@ public:
     util::Result<TuneResult> tune(const std::string& dvr_key, const std::string& channel_identifier);
     struct PlaybackDecision {
         std::string url, mode, video, audio, reason, output, transcode_session, container;
+        int64_t hls_sequence=-1;
+        std::optional<double> live_origin_epoch{};
+        std::optional<CaptureBuffer> live_window{};
     };
     util::Result<PlaybackDecision> active_playback(const std::string& rating_key, const std::string& session, int part_id=0);
     static PlaybackDecision parse_playback_decision(const std::string& body, int part_id=0);

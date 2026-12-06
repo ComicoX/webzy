@@ -16,5 +16,5 @@ struct ConnectedPms { ServerInfo server; Connection route; };
 using LanDiscovery=std::function<std::vector<LanHint>()>;
 util::Result<ConnectedPms> connect_pms(net::IHttpClient&,const ClientIdentity&,const std::string& profile_token,
     const std::string& preferred,const std::optional<ServerInfo>& known,const std::string& manual,
-    bool local_only,const LanDiscovery& discover={},std::optional<ServerInfo>* learned=nullptr);
+    bool local_only,const LanDiscovery& discover={},std::optional<ServerInfo>* learned=nullptr,bool strict_preferred=false);
 }

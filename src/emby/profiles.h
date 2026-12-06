@@ -52,7 +52,7 @@ struct Profiles {
         if(entries.empty()&&standalone_selected.empty()){storage.remove("emby-auth.json");return true;}
         auto root=util::Json::object();auto list=util::Json::array();auto mappings=util::Json::object();
         for(const auto& e:entries){const auto& s=e.session;auto j=util::Json::object();
-            j.set("endpoint",util::Json::string(s.endpoint));j.set("serverId",util::Json::string(s.server_id));j.set("serverName",util::Json::string(s.server_name));j.set("userId",util::Json::string(s.user_id));j.set("userName",util::Json::string(s.user_name));j.set("token",util::Json::string(s.token));j.set("standalone",util::Json::boolean(e.standalone));j.set("admin",util::Json::boolean(s.admin));list.push(std::move(j));}
+            j.set("endpoint",util::Json::string(s.endpoint));j.set("serverId",util::Json::string(s.server_id));j.set("serverName",util::Json::string(s.server_name));j.set("userId",util::Json::string(s.user_id));j.set("userName",util::Json::string(s.user_name));j.set("token",util::Json::string(s.token));if(!s.connect_key.empty()){j.set("connectUser",util::Json::string(s.connect_user));j.set("connectKey",util::Json::string(s.connect_key));j.set("localEndpoint",util::Json::string(s.local_endpoint));j.set("remoteEndpoint",util::Json::string(s.remote_endpoint));}j.set("standalone",util::Json::boolean(e.standalone));j.set("admin",util::Json::boolean(s.admin));list.push(std::move(j));}
         // An empty value is an explicit Plex-only choice, not an unreviewed match.
         for(const auto& [profile,key]:links)if(key.empty()||find(key))mappings.set(profile,util::Json::string(key));
         root.set("profiles",std::move(list));root.set("links",std::move(mappings));root.set("standaloneSelected",util::Json::string(standalone_selected));return storage.write("emby-auth.json",root.dump());
@@ -60,7 +60,7 @@ struct Profiles {
     static Profiles load(app::Storage& storage,const app::AuthState& auth) {
         Profiles p;auto raw=storage.read("emby-auth.json");if(!raw||raw->size()>1024*1024)return p;
         auto root=util::parse_json(*raw);if(!root)return p;
-        auto parse_session=[](const util::Json& j){return Session{j.get("endpoint").as_string(),j.get("serverId").as_string(),j.get("serverName").as_string(),j.get("userId").as_string(),j.get("userName").as_string(),j.get("token").as_string(),j.get("admin").as_bool()};};
+        auto parse_session=[](const util::Json& j){return Session{j.get("endpoint").as_string(),j.get("serverId").as_string(),j.get("serverName").as_string(),j.get("userId").as_string(),j.get("userName").as_string(),j.get("token").as_string(),j.get("admin").as_bool(),j.get("connectUser").as_string(),j.get("connectKey").as_string(),j.get("localEndpoint").as_string(),j.get("remoteEndpoint").as_string()};};
         if(!root->get("profiles").is_array()){
             auto s=parse_session(*root);if(s.valid()){p.put(s,auth.token.empty());if(auth.token.empty())p.standalone_selected=s.scope().key();}return p;
         }

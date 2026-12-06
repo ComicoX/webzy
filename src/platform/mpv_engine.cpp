@@ -4,6 +4,8 @@
 #include <mpv/render.h>
 
 #include <clocale>
+#include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -174,6 +176,28 @@ bool MpvPlaybackEngine::try_seek_ms(int64_t ms) {
     if (mpv_command(h_, cmd) < 0) return false;
     seeking_=true;
     return true;
+}
+
+std::optional<std::pair<int64_t,int64_t>> MpvPlaybackEngine::cached_seek_window_ms() const {
+    if(!loaded_||!h_||!have_frame_)return {};
+    mpv_node root{};if(mpv_get_property(h_,"demuxer-cache-state",MPV_FORMAT_NODE,&root)<0)return {};
+    auto field=[](const mpv_node& n,const char* key)->const mpv_node*{
+        if(n.format!=MPV_FORMAT_NODE_MAP||!n.u.list)return nullptr;
+        for(int i=0;i<n.u.list->num;++i)if(std::strcmp(n.u.list->keys[i],key)==0)return &n.u.list->values[i];
+        return nullptr;
+    };
+    std::optional<std::pair<int64_t,int64_t>> out;
+    const auto* ranges=field(root,"seekable-ranges");
+    if(ranges&&ranges->format==MPV_FORMAT_NODE_ARRAY&&ranges->u.list){
+        for(int i=0;i<ranges->u.list->num;++i){const auto& range=ranges->u.list->values[i];const auto* a=field(range,"start");const auto* b=field(range,"end");
+            if(!a||!b||a->format!=MPV_FORMAT_DOUBLE||b->format!=MPV_FORMAT_DOUBLE)continue;
+            const double lo=a->u.double_,hi=b->u.double_;
+            if(!std::isfinite(lo)||!std::isfinite(hi)||lo<0||hi<=lo||hi>604800)continue;
+            const auto start=static_cast<int64_t>(std::ceil(lo*1000)),end=static_cast<int64_t>(std::floor(hi*1000));
+            if(pos_ms_>=start-1000&&pos_ms_<=end+1000&&end>start){out=std::pair{start,end};break;}
+        }
+    }
+    mpv_free_node_contents(&root);return out;
 }
 
 void MpvPlaybackEngine::set_rate(double rate) { if(h_) mpv_set_property(h_, "speed", MPV_FORMAT_DOUBLE, &rate); }

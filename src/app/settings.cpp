@@ -50,6 +50,7 @@ static PlaybackSettings decode_settings(const util::Json* j) {
             s.audio_delay_ms=int(std::clamp<int64_t>(j->get("audioDelayMs").as_int(),-2000,2000));
             s.night_mode=j->get("nightMode").as_bool(false);
             s.forced_subtitles=j->get("forcedSubtitles").as_bool(false);
+            s.emby_account_preferences=j->get("embyAccountPreferences").as_bool(false);
             if (!j->get("subtitleLang").as_string().empty()) s.subtitle_lang = j->get("subtitleLang").as_string();
             s.relay_configured = j->get("relayConfigured").as_bool(false);
             s.relay_url = j->get("relayUrl").as_string();
@@ -81,7 +82,7 @@ static PlaybackSettings decode_settings(const util::Json* j) {
             s.allow_server_transcoding = j->get("allowServerTranscoding").as_bool(true);
             s.plex_local_only=j->get("plexLocalOnly").as_bool(false);
             s.emby_allow_insecure=j->get("embyAllowInsecure").as_bool(false);
-            const auto prefer=j->get("sharedContentPreference").as_int();s.shared_content_preference=prefer>=0&&prefer<=2?int(prefer):0;
+            const auto prefer=j->get("sharedContentPreference").as_int();s.shared_content_preference=prefer>=0&&prefer<=3?int(prefer):0;
             s.auto_check_updates = j->get("autoCheckUpdates").as_bool(true);
             s.allow_audio_downmix = j->get("allowAudioDownmix").as_bool(true);
             s.audio_boost = static_cast<int>(std::clamp<int64_t>(j->get("audioBoost").as_int(100),100,400));
@@ -115,6 +116,7 @@ static util::Json encode_settings(const PlaybackSettings& s) {
     j.set("audioDelayMs",util::Json::integer(s.audio_delay_ms));
     j.set("nightMode",util::Json::boolean(s.night_mode));
     j.set("forcedSubtitles",util::Json::boolean(s.forced_subtitles));
+    j.set("embyAccountPreferences",util::Json::boolean(s.emby_account_preferences));
     j.set("subtitleLang", util::Json::string(s.subtitle_lang));
     j.set("relayConfigured", util::Json::boolean(s.relay_configured));
     j.set("relayUrl", util::Json::string(s.relay_url));
@@ -172,7 +174,7 @@ namespace {
 // This allowlist is also the boundary for profile overrides: technical and account
 // settings in a profile file cannot override device policy.
 constexpr const char* personal_keys[] = {
-    "audioLang", "subtitlesOn", "subtitleLang", "desktopOnscreenKeyboard", "pictureMode", "audioDelayMs", "nightMode", "forcedSubtitles",
+    "audioLang", "subtitlesOn", "subtitleLang", "desktopOnscreenKeyboard", "pictureMode", "audioDelayMs", "nightMode", "forcedSubtitles", "embyAccountPreferences",
     "hiddenHomeHubs", "homeRows", "showHomeServer", "showCollections", "showPlaylists",
     "subtitleSize", "subtitleStyleFont", "subtitleStyleColor", "subtitleStyleBackground",
     "subtitleStyleOpacity", "subtitleStyleOutline", "subtitleStyleShadow", "subtitleStylePosition",

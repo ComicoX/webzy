@@ -13,8 +13,10 @@
 #include "app/launcher_management.h"
 #endif
 #include "app/preferred_versions.h"
+#include "app/preferred_provider.h"
 #include "plex/parse.h"
 #include "provider/merged.h"
+#include "emby/live_tv.h"
 #include "plex/media_versions.h"
 #include "plex/preplay_tracks.h"
 #include "platform/desktop_instance.h"
@@ -365,6 +367,9 @@ void test_update_screen(){
     tv_yes.http.on("GET",".manifest.json",200,"{\"id\":\"io.github.comicox.webzy\",\"version\":\"1.0.2\",\"ipkUrl\":\"webzy-1.0.2-webos-arm.ipk\",\"ipkHash\":{\"sha256\":\""+std::string(64,'a')+"\"}}");
     tv_yes.sign_in();CHECK(tv_yes.shows("Yes")&&tv_installs==0,"TV startup prompts before installation");
     tv_yes.key(Key::Right);tv_yes.key(Key::Ok);CHECK(tv_installs==1&&tc.update_install_submitted&&!tv_yes.app->wants_quit(),"TV startup confirmation hands off installation and relaunch to helper");
+
+    Rig legacy;auto& lc=legacy.app->context();lc.identity.version="1.0.9";lc.update_platform="webos-migration";lc.settings.auto_check_updates=false;lc.save_settings();
+    legacy.sign_in();CHECK(legacy.shows_part("Continue Watching")||legacy.shows_part("Recently Added")||legacy.shows_part("Home"),"legacy app can still reach normal media UI instead of a forced migration screen");
 
     Rig yes;auto& yc=yes.app->context();int desktop_installs=0;yc.identity.version="1.0.2";yc.build_id="1.0.2-g123456789abc-dirty";yc.update_repository="ComicoX/webzy";yc.update_platform="linux-x86_64";
     yc.install_update=[&](const app::UpdatePackage& p){++desktop_installs;CHECK(p.url.ends_with("/webzy-linux-x86_64")&&p.version=="1.0.2","startup Yes uses correct desktop asset");return util::Result<bool>::ok(true);};
@@ -1577,7 +1582,7 @@ void emby_fixture(Rig& t){
 }
 void emby_library_fixture(Rig& t){
     // Later rules override the broad user-identity fixture. Item IDs deliberately collide with Plex.
-    t.http.on("GET","/emby/Users/emby-user/Views",200,R"({"Items":[{"Id":"1","Name":"Emby Movies","CollectionType":"movies"},{"Id":"2","Name":"Emby Series","CollectionType":"tvshows"},{"Id":"3","Name":"Music","CollectionType":"music"}]})");
+    t.http.on("GET","/emby/Users/emby-user/Views",200,R"({"Items":[{"Id":"1","Name":"Emby Movies","CollectionType":"movies"},{"Id":"2","Name":"Emby Series","CollectionType":"tvshows"},{"Id":"3","Name":"Music","CollectionType":"music"},{"Id":"4","Name":"Live TV","Type":"LiveTv"}]})");
     t.http.on("GET","/emby/Users/guest/Views",200,R"({"Items":[]})");
     t.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","Name":"Emby Alpha","ProductionYear":2025,"RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":1200000000},"ImageTags":{"Primary":"abc"}}],"TotalRecordCount":1})");
     t.http.on("GET","ParentId=2&",200,R"({"Items":[{"Id":"200","Type":"Series","Name":"Emby Show","ImageTags":{"Primary":"s"}}],"TotalRecordCount":1})");
@@ -1621,6 +1626,9 @@ void test_emby_library(){
     ea.guids.clear();CHECK(provider::merge_libraries({pa},{ea}).items.size()==2,"same title and local ID alone do not merge");
     const auto requests=t.http.log.size();auto other=ref;other.scope.user="guest";CHECK(!cat->library_page(other,0,60)&&!cat->item({s.scope(),provider::Resource::Item,"../101"})&&t.http.log.size()==requests,"foreign and malformed refs rejected before network");
     if(page&&!page->items.empty()) {auto item=page->items[0];CHECK(cat->artwork_url(item.ref(),"https://evil.example/x",10,10).empty()&&cat->artwork_url(item.ref(),"/Items/101/Images/Primary?api_key=evil",10,10).empty(),"artwork rejects arbitrary destinations and query strings");}
+    t.frame();t.app->on_pointer_click(100,65);t.tick();t.frame();
+    CHECK(t.r.has("Movies")&&t.r.has("TV Shows")&&t.r.has("Watchlist")&&!t.r.has("Emby Movies · Emby")&&!t.r.has("Emby Series · Emby")&&!t.r.has("Live TV")&&!t.r.has("Live TV · Emby"),"Emby navigation is shared and excludes unconfigured Live TV");
+    t.key(Key::Back);
     open_home_destination(t,"Movies");CHECK(t.shows("Emby Alpha"),"shared library grid renders Emby title");t.tick();t.frame();t.tick();t.frame();
     bool art=false;for(const auto& req:t.http.log)if(req.url.find("/emby/Items/101/Images/")!=std::string::npos)art=FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects&&req.https_only&&req.url.find("emby-token")==std::string::npos;CHECK(art,"Emby artwork uses scoped token header without redirect or URL token");
     t.key(Key::Ok);t.tick();CHECK(t.shows("Movie synopsis")&&t.shows_part("Actor A")&&t.shows("Resume from 2:00"),"movie details hydrated with cast and resume");
@@ -1652,6 +1660,10 @@ void test_emby_library(){
     auto seasons=cat->child_items({s.scope(),provider::Resource::Item,"200"});CHECK(seasons&&seasons->size()==3&&(*seasons)[0].index==0&&(*seasons)[1].index==1&&(*seasons)[2].index==10,"season ordering uses numeric indexes and preserves specials");
     t.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","DateCreated":"2025-01-02T00:00:00.1234567Z","UserData":{"LastPlayedDate":"2025-01-02T00:00:01Z"}},{"Id":"102","Type":"Movie","DateCreated":"2025-02-29T00:00:00Z"},{"Id":"103","Type":"Movie","DateCreated":"2025-01-02T00:00:00.Z"}],"TotalRecordCount":3})");
     auto dates=cat->library_page(ref,0,60);CHECK(dates&&dates->items.size()==3&&dates->items[0].added_at==1735776000&&dates->items[0].last_viewed_at==1735776001&&dates->items[1].added_at==0&&dates->items[2].added_at==0,"portable Emby UTC timestamps and invalid dates");
+    t.http.on("GET","/Items/Filters",200,R"({"Genres":["Comedy","Drama"],"OfficialRatings":["PG-13"]})");
+    auto choices=emby::filter_choices(*cat,ref,"genre");CHECK(choices&&choices->size()==2&&choices->front().first=="Comedy","Emby filter choices use the server filter response");
+    t.http.on("GET","/Playlists/list/Items",200,R"({"Items":[{"Id":"101","Type":"Movie","PlaylistItemId":"a"},{"Id":"101","Type":"Movie","PlaylistItemId":"b"}],"TotalRecordCount":2})");
+    auto playlist=emby::browse(*cat,emby::Browse::PlaylistItems,"list");CHECK(playlist&&playlist->size()==2&&playlist->front().rating_key==playlist->back().rating_key,"Emby playlist preserves repeated media at separate positions");
     // API failures must not look like a successful empty library or leak Plex access.
     t.http.on("GET","ParentId=1&",200,R"({"Items":[],"TotalRecordCount":3})");CHECK(!cat->library_page(ref,0,60),"incomplete page fails explicitly");
     t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"999","Type":"Movie"})");CHECK(!cat->item({s.scope(),provider::Resource::Item,"101"}),"metadata ID mismatch rejected");
@@ -1659,6 +1671,18 @@ void test_emby_library(){
     mixed.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"101","Type":"Movie","Name":"Emby Alpha","ProviderIds":{"Imdb":"tt123"}},{"Id":"102","Type":"Movie","Name":"Only Emby","ProviderIds":{"Tmdb":"995"}}],"TotalRecordCount":2})");
     mixed.http.on("GET","/library/metadata/101",200,kMetaStreams);
     mixed.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","MediaSources":[{"Id":"movie-source","Protocol":"File","DefaultAudioStreamIndex":2,"MediaStreams":[{"Type":"Video","Width":3840,"Height":2160},{"Type":"Audio","Index":1,"Codec":"aac","Channels":2},{"Type":"Audio","Index":2,"Codec":"truehd","Channels":8}]}]})");
+    mixed.http.on("GET","/library/sections/watchlist/all",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"cloud-saved","type":"movie","title":"Plex saved"}]}})");
+    mixed.http.on("GET","IsFavorite=true",200,R"({"Items":[{"Id":"fav-saved","Type":"Movie","Name":"Emby saved","UserData":{"IsFavorite":true}}],"TotalRecordCount":1})");
+    open_home_destination(mixed,"Watchlist");CHECK(mixed.shows("Plex saved")&&mixed.shows("Emby saved"),"shared Watchlist contains both providers without treating cloud IDs as local ones");mixed.key(Key::Back);mixed.tick();
+    mc.settings.show_playlists=true;mc.settings.show_collections=true;
+    mixed.http.on("GET","/playlists?",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"plex-list","type":"playlist","playlistType":"video","title":"Plex queue"}]}})");
+    mixed.http.on("GET","IncludeItemTypes=Playlist",200,R"({"Items":[{"Id":"emby-list","Type":"Playlist","MediaType":"Video","Name":"Emby queue"}],"TotalRecordCount":1})");
+    mixed.http.on("GET","/library/sections/1/collections",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"plex-set","type":"collection","title":"Plex set"}]}})");
+    mixed.http.on("GET","/library/sections/2/collections",200,R"({"MediaContainer":{"totalSize":0,"Metadata":[]}})");
+    mixed.http.on("GET","IncludeItemTypes=BoxSet",200,R"({"Items":[{"Id":"emby-set","Type":"BoxSet","Name":"Emby set"}],"TotalRecordCount":1})");
+    open_home_destination(mixed,"Playlists");CHECK(mixed.shows("Plex queue")&&mixed.shows("Emby queue"),"shared playlists include both providers");mixed.key(Key::Back);mixed.tick();
+    open_home_destination(mixed,"Collections");CHECK(mixed.shows("Plex set")&&mixed.shows("Emby set"),"shared collections include both providers");mixed.key(Key::Back);mixed.tick();
+    mc.settings.show_playlists=false;mc.settings.show_collections=false;
     open_home_destination(mixed,"Movies");CHECK(mixed.shows("Alpha")&&mixed.shows("Beta")&&mixed.shows("Only Emby")&&!mixed.shows("Emby Alpha"),"merged grid keeps Plex metadata and distinct scoped local IDs");
     const auto negotiations=mixed.http.count("/PlaybackInfo");
     mixed.key(Key::Ok);mixed.tick();mixed.key(Key::Ok);mixed.tick();CHECK(mixed.shows("Play from")&&mixed.shows_part("Plex")&&mixed.shows_part("Emby"),"Ask offers both playback sources");
@@ -1685,6 +1709,22 @@ void test_emby_stream_controls(){
     auto direct=emby::prepare_playback(*cat,ref,true,opt);
     CHECK(direct&&!direct->source.hls&&direct->source.start_ms==120000&&direct->source.preferred_audio_index==1&&direct->source.preferred_subtitle_index==-2,"original Emby file uses resume and explicit default track indexes");
     CHECK(direct&&direct->item.markers.size()==1&&direct->item.markers.front().start_ms==5000&&direct->item.markers.front().end_ms==30000,"Emby reads source-relative intro markers in milliseconds");
+    t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":1200000000},"Chapters":[{"MarkerType":"IntroStart","StartPositionTicks":0},{"MarkerType":"IntroEnd","StartPositionTicks":10000000},{"MarkerType":"IntroEnd","StartPositionTicks":20000000},{"MarkerType":"CommercialsEnd","StartPositionTicks":30000000},{"MarkerType":"CommercialsStart","StartPositionTicks":40000000},{"MarkerType":"CommercialsEnd","StartPositionTicks":50000000},{"MarkerType":"CommercialsStart","StartPositionTicks":60000000},{"MarkerType":"CreditsEnd","StartPositionTicks":70000000},{"MarkerType":"CreditsStart","StartPositionTicks":80000000},{"MarkerType":"CreditsEnd","StartPositionTicks":90000000},{"MarkerType":"CreditsStart","StartPositionTicks":71000000000}]})");
+    const auto marked=cat->item(ref);
+    using MarkerKind=provider::PlaybackMarker::Kind;
+    CHECK(marked&&marked->markers.size()==4,"Emby ignores unmatched ends and incomplete commercials without duplicating consumed starts");
+    if(marked&&marked->markers.size()==4){
+        const auto& m=marked->markers;
+        CHECK(m[0].kind==MarkerKind::Intro&&m[0].start_ms==0&&m[0].end_ms==1000&&!m[0].final,"Emby retains zero-position intro start");
+        CHECK(m[1].kind==MarkerKind::Commercial&&m[1].start_ms==4000&&m[1].end_ms==5000&&!m[1].final,"Emby retains paired commercial");
+        CHECK(m[2].kind==MarkerKind::Credits&&m[2].start_ms==8000&&m[2].end_ms==9000&&!m[2].final,"Emby paired non-final credits stay non-final");
+        CHECK(m[3].kind==MarkerKind::Credits&&m[3].start_ms==7100000&&m[3].end_ms==7200000&&m[3].final,"Emby unpaired final credits extend to duration");
+    }
+    t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":1200000000},"Chapters":[{"MarkerType":"CreditsStart","StartPositionTicks":72000000000}]})");
+    const auto at_end=cat->item(ref);
+    CHECK(at_end&&at_end->markers.empty(),"Emby credits starting at duration do not produce a zero-length marker");
+    t.http.on("GET","/emby/Users/emby-user/Items/101",200,R"({"Id":"101","Type":"Movie","Name":"Emby Alpha","Overview":"Movie synopsis","ImageTags":{"Primary":"abc"},"BackdropImageTags":["b"],"Genres":["Drama"],"People":[{"Name":"Actor A","Type":"Actor","Id":"actor1"}],"RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":1200000000}})");
+    CHECK(emby::remote_socket_url(*cat).starts_with("wss://emby.example.com/embywebsocket?")&&emby::command_integer(util::Json::string("12345"))==12345&&!emby::command_integer(util::Json::string("12x")),"Emby remote endpoint remains scoped and command numbers are strict");
     t.http.on("GET","/Videos/101/movie-source/Subtitles/9/Stream.srt",200,"1\n00:02:00,000 --> 00:02:02,000\nExternal cue\n\n");
     opt.media_source_id="movie-source";opt.subtitle_index=9;opt.transcode=false;
     auto external=emby::prepare_playback(*cat,ref,true,opt);
@@ -1730,7 +1770,8 @@ void test_emby_stream_controls(){
     CHECK(t.player.last_url.find("AudioStreamIndex=4")!=std::string::npos&&t.player.last_url.find("StartTimeTicks=1500000000")!=std::string::npos,"Emby audio selection preserves HLS offset");
     t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);t.tick();
     CHECK(t.player.last_url.find("SubtitleStreamIndex=6")!=std::string::npos&&t.player.last_url.find("SubtitleMethod=Encode")!=std::string::npos,"Emby HLS subtitle selection requests burn-in");
-    t.key(Key::PlayPause);CHECK(t.player.state()==webzy::PlaybackState::Paused,"Emby paused state remains usable after stream changes");
+    auto pause=util::parse_json(R"({"MessageType":"Playstate","Data":{"Command":"Pause"}})");
+    CHECK(pause&&t.app->top()->emby_remote(*pause)&&t.player.state()==webzy::PlaybackState::Paused,"Emby remote pause uses the existing player after stream changes");
     now+=std::chrono::minutes(15)-std::chrono::seconds(1);t.tick();CHECK(t.shows("Sleep timer · 0:01"),"timer counts down during Emby pause");
     const auto cleanup=t.http.count("/Videos/ActiveEncodings");int standby=0;
     c.request_tv_power_off=[&]{++standby;CHECK(t.player.state()==webzy::PlaybackState::Idle&&t.http.count("/Videos/ActiveEncodings")==cleanup+1,"Emby standby happens after exact encoding cleanup");return util::Result<bool>::ok(true);};
@@ -2057,6 +2098,36 @@ void test_emby_only_profiles_and_migration(){
 }
 
 void test_emby_setup_and_connection_policy(){
+    {
+        FakeHttp http;plex::ClientIdentity id;
+        http.on("POST","connect.emby.media/service/user/authenticate",200,R"({"ConnectUserId":"cloud-user","ConnectAccessToken":"cloud-token"})");
+        http.on("GET","connect.emby.media/service/servers?",200,R"([{"SystemId":"emby-srv","Name":"Emby","AccessKey":"server-key","LocalAddress":"https://local.example:8096","Url":"https://remote.example"}])");
+        http.on("GET","local.example:8096/emby/System/Info/Public",200,R"({"Id":"wrong-server","ServerName":"Wrong","ProductName":"Emby Server"})");
+        http.on("GET","remote.example/emby/System/Info/Public",200,R"({"Id":"emby-srv","ServerName":"Emby","ProductName":"Emby Server"})");
+        http.on("GET","remote.example/emby/Connect/Exchange?",200,R"({"LocalUserId":"emby-user","AccessToken":"remote-token"})");
+        http.on("GET","remote.example/emby/Users/emby-user",200,R"({"Id":"emby-user","Name":"Viewer","ServerId":"emby-srv"})");
+        auto servers=emby::connect_servers(http,id,"viewer","password");
+        CHECK(servers&&servers->size()==1,"Emby Connect returns linked servers");
+        if(servers&&!servers->empty()){
+            auto session=emby::connect_server(http,id,servers->front());
+            CHECK(session&&session->token=="remote-token"&&http.count("local.example:8096/emby/Connect/Exchange")==0,"wrong LAN identity gets no access key; verified remote fallback");
+            if(session){
+                app::MemoryStorage storage;emby::Profiles profiles;profiles.put(*session,true);profiles.standalone_selected=session->scope().key();profiles.save(storage);
+                auto saved=emby::Profiles::load(storage,app::AuthState{});
+                http.on("GET","local.example:8096/emby/System/Info/Public",200,R"({"Id":"emby-srv","ServerName":"Emby","ProductName":"Emby Server"})");
+                http.on("GET","local.example:8096/emby/Connect/Exchange?",200,R"({"LocalUserId":"emby-user","AccessToken":"local-token"})");
+                http.on("GET","local.example:8096/emby/Users/emby-user",200,R"({"Id":"emby-user","Name":"Viewer","ServerId":"emby-srv"})");
+                auto restored=emby::restore(http,id,saved.entries.empty()?emby::Session{}:saved.entries.front().session);
+                CHECK(restored&&restored->scope()==session->scope()&&restored->token=="local-token","saved Connect session returns to verified local address");
+            }
+        }
+        provider::Ref p{{provider::Kind::Plex,"plex-server","plex-user"},provider::Resource::Item,"101"},e{{provider::Kind::Emby,"emby-srv","emby-user"},provider::Resource::Item,"101"};
+        app::MemoryStorage prefs;
+        CHECK(app::PreferredProvider::remember(prefs,p,e,2)&&app::PreferredProvider::choice(prefs,p,e)==2,"per-title provider choice persists");
+        e.scope.user="other-user";
+        CHECK(app::PreferredProvider::choice(prefs,p,e)==0,"provider choice isolated by exact account");
+    }
+
     const auto hint=emby::parse_lan_reply(R"({"Address":"http://192.168.1.10:8096","Id":"emby-srv","Name":"Living room"})","192.168.1.10");
     CHECK(hint&&hint->address=="192.168.1.10:8096/emby"&&hint->id=="emby-srv","Emby LAN discovery suggests HTTPS-first address");
     CHECK(!emby::parse_lan_reply(R"({"Address":"http://192.168.1.99:8096","Id":"emby-srv","Name":"Wrong"})","192.168.1.10"),"discovery refuses unrelated advertised origin");
@@ -2675,6 +2746,23 @@ void test_live_tv_visibility() {
     t.http.on("GET", "/livetv/dvrs", 403, "forbidden");
     home->on_resume(); t.tick();
     CHECK(!t.shows("Live TV"), "Home hides inaccessible DVR");
+    Rig e;emby_fixture(e);emby_library_fixture(e);auto& ec=e.app->context();
+    const auto session=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    ec.emby_profiles.put(session,true);ec.emby_profiles.standalone_selected=session.scope().key();ec.emby_profiles.save(e.storage);
+    e.http.on("GET","/LiveTv/Info",200,R"({"IsEnabled":true,"EnabledUsers":["emby-user"]})");
+    e.http.on("GET","/LiveTv/Channels",200,R"({"Items":[{"Id":"301","Name":"News channel","ChannelNumber":"7","ChannelType":"TV"}],"TotalRecordCount":1})");
+    e.http.on("GET","/LiveTv/Programs",200,R"({"Items":[],"TotalRecordCount":0})");
+    e.app->start();for(int i=0;i<5;++i)e.tick();
+    auto cat=ec.catalog(provider::Kind::Emby);CHECK(bool(cat),"Emby TV test has active profile");if(!cat)return;
+    open_home_destination(e,"Live TV");for(int i=0;i<3;++i)e.tick();CHECK(e.shows("News channel"),"configured Emby channels appear in shared guide without EPG");
+    e.http.on("POST","/Items/301/PlaybackInfo",200,R"({"PlaySessionId":"tv-session","MediaSources":[{"Id":"tv-source","LiveStreamId":"tv-stream","SupportsTranscoding":true}]})");
+    e.http.on("GET","/Videos/301/master.m3u8",200,"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:4.0,\n10.ts\n#EXTINF:4.0,\n11.ts\n#EXTINF:4.0,\n12.ts\n");
+    e.http.on("POST","/LiveStreams/Close",204,"");e.http.on("DELETE","/Videos/ActiveEncodings",204,"");
+    auto tune=emby::live_tune(*cat,"301");CHECK(bool(tune),"Emby channel has independent tune identity");if(!tune)return;
+    auto stream=emby::live_stream(*cat,*tune,20000,"1920x1080",true,{});
+    auto rewind=emby::live_stream(*cat,*tune,20000,"1920x1080",true,4);
+    CHECK(stream&&rewind&&stream->hls_sequence==12&&rewind->hls_sequence==11&&rewind->transcode_session==stream->transcode_session&&e.http.count("/Items/301/PlaybackInfo")==1,"Emby seek selects retained segment within the existing stream");
+    (void)emby::live_checkin(*cat,*tune,"stopped",0);CHECK(e.http.count("/LiveStreams/Close")==1,"Emby stop releases stream once");
 }
 
 void test_live_tv_flow() {
@@ -3684,7 +3772,9 @@ void test_emby_admin_preferences(){
     t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();auto& c=t.app->context();CHECK(c.settings_admin()&&!c.server&&c.emby_auth.admin,"verified standalone Emby admin gets device settings");
     c.settings.home_rows=3;c.save_settings();c.nav.push(std::make_unique<screens::ProfileScreen>(c,false));t.tick();t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
     CHECK(!c.settings_admin()&&c.settings.home_rows==1&&c.emby_auth.user_id=="guest","standalone Emby guest gets independent preferences and restricted settings");
-    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();CHECK(!t.shows("Account")&&!t.shows("App information")&&!t.shows("Video quality")&&t.shows("Skip intro"),"standalone guest does not see empty administrator categories");
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();CHECK(t.shows("Account")&&!t.shows("App information")&&!t.shows("Video quality")&&t.shows("Skip intro"),"standalone guest gets personal account history but no administrator categories");
+    const int account_y=t.r.text_y("Account");if(account_y>=0)t.app->on_pointer_click(200,account_y+8);t.tick();
+    CHECK(t.shows("Watch history")&&!t.shows("Emby account")&&!t.shows("Ask profile at launch"),"guest account exposes only personal history");
 }
 
 void test_profile_management_policy(){

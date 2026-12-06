@@ -1,6 +1,6 @@
 # Webzy media provider — local integration contract (protocol 1)
 
-A third-party launcher may reuse Webzy's last authorized Plex profile's Continue Watching and combined Recently Added movie/show rows. Webzy publishes the same snapshots on webOS even when its own Home overlay or Live TV replacement is disabled. Start full Webzy and let its Home load to populate the cache; data can be stale or empty while Webzy is closed, changing profiles, offline or not signed in. This contract does not add Emby rows or query Plex directly.
+A third-party launcher may reuse Webzy's last authorized profile's combined Plex/Emby Continue Watching and Recently Added movie/show rows. Webzy publishes the same snapshots on webOS even when its own Home overlay or Live TV replacement is disabled. Start full Webzy and let its Home load to populate the cache; data can be stale or empty while Webzy is closed, changing profiles, offline or not signed in. Emby items share the existing rows; there are no dedicated provider rows. The adapter does not query media servers directly.
 
 ## Host adapter
 
@@ -9,7 +9,7 @@ A third-party launcher may reuse Webzy's last authorized Plex profile's Continue
 ```js
 // Inside a trusted TV-local integration component, not a browser page.
 const provider = require('./bridge.js').mediaProvider(
-    '/media/developer/temp/dev.webzy.app-config'
+    '/media/developer/temp/io.github.comicox.webzy-config'
 );
 const snapshot = provider.snapshot();
 if (snapshot.returnValue) {
@@ -23,7 +23,7 @@ The host controls how to deliver the sanitized data to its own authorized launch
 ## Methods
 
 - `protocol`: numeric `1`; check compatibility before using the adapter.
-- `snapshot()`: returns `{returnValue, scope, updated, continueWatching, recentlyAdded}`. Each row has up to 50 cards: `id` (Plex numeric rating key as a string), `type`, `title`, `showTitle`, `year`, `duration`, `offset`, `addedAt`, `artwork`. `duration` and `offset` are milliseconds; clamp progress to `[0,1]`, treating zero duration as no progress. `scope` and artwork keys are opaque. An unavailable snapshot may have empty rows and scope. No token, server URL or direct media URL is returned.
+- `snapshot()`: returns `{returnValue, scope, updated, continueWatching, recentlyAdded}`. Each row has up to 50 cards: `id` (Plex numeric rating key or `e-` followed by the Emby item ID; treat as opaque), `type`, `title`, `showTitle`, `year`, `duration`, `offset`, `addedAt`, `artwork`. `duration` and `offset` are milliseconds; clamp progress to `[0,1]`, treating zero duration as no progress. `scope` and artwork keys are opaque. An unavailable snapshot may have empty rows and scope. No token, server URL or direct media URL is returned.
 - `artwork(scope, key)`: returns `{returnValue, image, mime}` on success, where `image` is a binary Node Buffer and `mime` is JPEG, PNG or WebP. Use only a key from the current snapshot. Recheck scope on every request. Missing artwork may be retried with bounded delays; the provider never fetches a network image or accepts a filesystem path. A host exposing images to a UI should use single-image short-lived capabilities, not public paths or data from private storage.
 - `open(scope, id)`: queues one validated media selection and returns `{returnValue, requestId}` or an error. On success the trusted launcher should launch `io.github.comicox.webzy` via its normal authorized webOS application launch mechanism; Webzy consumes the expiring command when ready, validates the scope and actual local media item, and opens normal Details. A queued command is not proof of playback or authorization. Do not retry repeatedly or overwrite a pending command. Opening a media card does not automatically play it.
 

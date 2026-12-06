@@ -597,6 +597,12 @@ Result<PlexServer::HistoryPage> PlexServer::watch_history(int64_t account_id,int
     return R::ok(std::move(page));
 }
 
+Result<bool> PlexServer::set_resume(const std::string& rating_key,int64_t position){
+    if(!numeric_path_component(rating_key)||position<=0)return Result<bool>::fail("Invalid resume position.");
+    auto j=get_json("/:/progress",{{"key",rating_key},{"identifier","com.plexapp.plugins.library"},{"time",std::to_string(position)},{"state","stopped"}});
+    if(!j&&!(j.http_status==0&&j.error=="invalid JSON from server"))return Result<bool>::fail(j.error,j.http_status);
+    return Result<bool>::ok(true);
+}
 Result<bool> PlexServer::mark_watched(const std::string& rating_key) {
     auto j = get_json("/:/scrobble", {{"key", rating_key}, {"identifier", "com.plexapp.plugins.library"}});
     if (!j) {

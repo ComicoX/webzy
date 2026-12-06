@@ -3,7 +3,7 @@
 // Authenticated loopback helper. No LAN listener.
 var http = require('http'), crypto = require('crypto'), child = require('child_process'), fs = require('fs');
 var createBridge = require('./bridge');
-var APP = 'dev.webzy.launcher', CONFIG = '/media/developer/temp/dev.webzy.app-config';
+var APP = 'dev.webzy.launcher', CONFIG = '/media/developer/temp/io.github.comicox.webzy-config';
 var MAX_BODY = 4096;
 function makeServer(dispatch, capability, onClose, onQueue, onDeparture) {
     var token = Buffer.from('Bearer ' + capability);

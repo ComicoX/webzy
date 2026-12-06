@@ -1,3 +1,4 @@
+#include "app/server_quality.h"
 #include "app/quality_display.h"
 #include <algorithm>
 #include <cmath>
@@ -29,7 +30,7 @@ std::optional<int> capture_offset(const plex::CaptureBuffer& b,int64_t epoch){
 LivePlayerScreen::~LivePlayerScreen(){close_guide();if(!finished_){release_tuner();ctx_.player.stop();}}
 
 void LivePlayerScreen::on_enter() {
-    quality_ = std::clamp(app::live_quality_index(ctx_.settings), 0, static_cast<int>(app::quality_options().size()) - 1);
+    quality_ = std::clamp(app::effective_quality(ctx_.storage,live_->catalog()->scope(),ctx_.settings,true), 0, static_cast<int>(app::quality_options().size()) - 1);
     ctx_.player.set_picture_mode(ctx_.settings.picture_mode);
     ctx_.player.set_audio_processing(ctx_.settings.audio_delay_ms,ctx_.settings.night_mode);
     ctx_.player.set_allow_audio_downmix(ctx_.settings.allow_audio_downmix);
@@ -47,6 +48,7 @@ void LivePlayerScreen::request_stream(std::optional<int> off, bool paused, bool 
     seek_request_pending_=seek_reload;
     seek_heartbeat_grace_ms_=0;
     pause_intent_=paused;
+    if(live_->is_emby()&&!seek_reload)tune_.buffer.reset();
     if(!ctx_.settings.allow_server_transcoding){seek_request_pending_=false;committed_seek_.reset();error_="Live TV requires server streaming; enable server side transcoding";release_tuner();return;}
     const double origin=off&&tune_.buffer?tune_.buffer->started_at+*off:
         tune_.buffer?tune_.buffer->started_at+tune_.buffer->seek_end_s:static_cast<double>(ctx_.now_epoch());
@@ -55,7 +57,7 @@ void LivePlayerScreen::request_stream(std::optional<int> off, bool paused, bool 
         offset_=off;stream_start_epoch_=origin;stream_clock_base_ms_.reset();stream_origin_confirmed_=false;
         started_=false;last_timeline_state_.clear();server_decision_={};error_.clear();
     }
-    auto srv = ctx_.server;
+    auto srv = live_;
     const plex::TuneResult t = tune_;
     const auto& q = app::quality_options()[quality_];
     const int kbps = q.max_kbps;
@@ -81,13 +83,14 @@ void LivePlayerScreen::request_stream(std::optional<int> off, bool paused, bool 
             if(!r&&seek_reload){committed_seek_.reset();channel_notice("Could not seek. Try again.");WLOG_W("Live TV seek decision failed: %s",r.error.c_str());return;}
             if(r&&seek_reload){
                 ctx_.player.stop();
-                offset_=off;stream_start_epoch_=off_origin;stream_clock_base_ms_.reset();stream_origin_confirmed_=false;
+                offset_=off;stream_start_epoch_=r->live_origin_epoch.value_or(off_origin);stream_clock_base_ms_.reset();stream_origin_confirmed_=false;
                 started_=false;last_timeline_state_.clear();committed_seek_ms_=0;seek_heartbeat_grace_ms_=3000;
             }
             if(r&&ctx_.sleep_timer.due(ctx_.sleep_now())){server_decision_=std::move(*r);expire_sleep_timer();return;}
             if(!r){committed_seek_.reset();error_="Could not start the stream: "+r.error;WLOG_E("live player: %s",error_.c_str());release_tuner();return;}
             server_decision_=std::move(*r);
-            webzy::PlaybackSource src{std::move(server_decision_.url),0,0,true};src.low_latency=true;src.live_offset=offset_.has_value();
+            if(live_->is_emby()&&server_decision_.live_origin_epoch){stream_start_epoch_=*server_decision_.live_origin_epoch;stream_origin_confirmed_=true;tune_.buffer=server_decision_.live_window;if(seek_reload)committed_seek_=static_cast<int64_t>(stream_start_epoch_*1000);}
+            webzy::PlaybackSource src{std::move(server_decision_.url),0,0,true};src.low_latency=true;src.live_offset=offset_.has_value()&&!live_->is_emby();src.hls_sequence=server_decision_.hls_sequence;
             if(!ctx_.player.load(src)){committed_seek_.reset();error_=ctx_.player.error_message();if(error_.empty())error_="Playback failed (backend supplied no reason)";release_tuner();return;}
             if(pause_intent_)ctx_.player.pause();else ctx_.player.play();
             started_=true;beat_ms_=2000;update_live_clock();
@@ -120,7 +123,7 @@ void LivePlayerScreen::menu_select(int col, int value) {
         if(ctx_.settings_admin()){ctx_.settings.live_quality=quality_;ctx_.save_settings();}
         // Keep the viewing position: stay time-shifted if we are behind live, else rejoin the live edge.
         std::optional<int> off;
-        if (tune_.buffer) {
+        if (tune_.buffer&&!live_->is_emby()) {
             off=capture_offset(*tune_.buffer,watching_epoch());
         }
         ctx_.player.stop();
@@ -131,7 +134,7 @@ void LivePlayerScreen::menu_select(int col, int value) {
 }
 
 void LivePlayerScreen::heartbeat(const char* state, bool terminal) {
-    auto srv = ctx_.server;
+    auto srv = live_;
     const plex::TuneResult t = tune_;
     update_live_clock();
     const int64_t pos = last_live_pos_;
@@ -149,7 +152,8 @@ void LivePlayerScreen::heartbeat(const char* state, bool terminal) {
             if(result&&result->terminated){server_stop(std::move(result->reason));return;}
             if(result){
                 // The capture window belongs to the tuner, not to the playback transcode.
-                if(result->capture_buffer)tune_.buffer=result->capture_buffer;
+                if(!live_->is_emby()){if(result->capture_buffer)tune_.buffer=result->capture_buffer;}
+                else if(!ctx_.player.supports_hls_seek()&&generation==stream_generation_&&!seek_request_pending_)tune_.buffer=result->capture_buffer;
                 if(clock_ready&&generation==stream_generation_&&!stream_origin_confirmed_&&result->playback_stream&&tune_.buffer){
                     const double origin=result->playback_stream->started_at;
                     if(origin>=tune_.buffer->started_at&&origin<=ctx_.now_epoch()+5){
@@ -158,6 +162,7 @@ void LivePlayerScreen::heartbeat(const char* state, bool terminal) {
                     }
                 }
             }
+            if(!result&&live_->is_emby()&&!ctx_.player.supports_hls_seek()&&generation==stream_generation_&&!seek_request_pending_)tune_.buffer.reset();
             if(sleep_stop_.active()||!terminal)return;
             if(ctx_.player.state()==webzy::PlaybackState::Error){error_=ctx_.player.error_message();if(error_.empty())error_="Playback failed (backend supplied no reason)";close_guide();release_tuner();ctx_.player.stop();}
             else if(ctx_.player.state()==webzy::PlaybackState::Ended)finish();
@@ -168,7 +173,7 @@ void LivePlayerScreen::server_stop(std::string reason) {
     ctx_.sleep_timer.reset();sleep_stop_.cancel();
     server_stopped_=true;
     close_guide();release_tuner();
-    if(!server_decision_.transcode_session.empty()){auto srv=ctx_.server;auto sess=server_decision_.transcode_session;ctx_.exec.submit([srv,sess]{srv->stop_transcode(sess);});}
+    if(!server_decision_.transcode_session.empty()){auto srv=live_;auto sess=server_decision_.transcode_session;ctx_.exec.submit([srv,sess]{srv->stop_transcode(sess);});}
     ctx_.player.stop();started_=false;
     preview_.cancel();committed_seek_.reset();menu_.close();
     error_=std::move(reason);
@@ -182,6 +187,7 @@ void LivePlayerScreen::expire_sleep_timer(){
 }
 void LivePlayerScreen::update(int dt_ms) {
     if(finished_||server_stopped_)return;
+    if(live_->is_emby()&&!ctx_.providers.current(live_->catalog())){server_stop("Live TV connection unavailable");return;}
     if(sleep_stop_.active()){if(sleep_stop_.update(ctx_,life_))finish();return;}
     if(!sleep_timer_allowed(ctx_)&&sleep_menu_&&menu_.is_open())menu_.close();
     if(!sleep_timer_allowed(ctx_)||!error_.empty()||(started_&&ctx_.player.state()==webzy::PlaybackState::Error))ctx_.sleep_timer.reset();
@@ -190,6 +196,10 @@ void LivePlayerScreen::update(int dt_ms) {
     if(channel_notice_ms_>0)channel_notice_ms_=std::max(0,channel_notice_ms_-dt_ms);
     
     if(started_){ctx_.player.update(dt_ms);update_live_clock();}
+    if(live_->is_emby()&&started_&&ctx_.player.supports_hls_seek()&&stream_clock_base_ms_){
+        emby_cache_ms_-=dt_ms;
+        if(emby_cache_ms_<=0){emby_cache_ms_=1000;auto range=ctx_.player.cached_seek_window_ms();if(range)tune_.buffer=plex::CaptureBuffer{stream_start_epoch_-*stream_clock_base_ms_/1000.0,range->first/1000.0,range->second/1000.0};else tune_.buffer.reset();}
+    }
     if(started_&&!seek_request_pending_&&(ctx_.player.state()==webzy::PlaybackState::Error||ctx_.player.state()==webzy::PlaybackState::Ended)){
         if(!tuner_gate_->pending)heartbeat("playing",true);
         return;
@@ -197,9 +207,9 @@ void LivePlayerScreen::update(int dt_ms) {
     if(channel_digits_ms_>0&&!terminal_pending_){channel_digits_ms_-=dt_ms;if(channel_digits_ms_<=0)submit_channel_number();if(switching_)return;}
     if(started_&&ctx_.player.progress_valid()&&!prog_.airing_at(watching_epoch()))if(const auto* p=scheduled_program(chan_,watching_epoch()))prog_=*p;
     network_advisor_.update(dt_ms,started_&&ctx_.player.first_frame_shown()&&!guide_&&ctx_.settings.allow_server_transcoding&&ctx_.player.supports_hls(),
-        ctx_.player.buffering(),pause_intent_||ctx_.player.seek_pending()||committed_seek_.has_value()||preview_.target().has_value(),quality_,0,ctx_.connection_measurements.recent(ctx_.server));
+        ctx_.player.buffering(),pause_intent_||ctx_.player.seek_pending()||committed_seek_.has_value()||preview_.target().has_value(),quality_,0,ctx_.connection_measurements.recent(live_->catalog()));
 #ifdef WEBZY_TV_LAUNCHER
-    if(started_&&!remembered_channel_&&ctx_.player.first_frame_shown()){app::remember_live_channel(ctx_.storage,ctx_.auth,chan_.key);remembered_channel_=true;}
+    if(started_&&!remembered_channel_&&ctx_.player.first_frame_shown()){if(!live_->is_emby())app::remember_live_channel(ctx_.storage,ctx_.auth,chan_.key);remembered_channel_=true;}
 #endif
     if(guide_){
         if(!guide_plane_attempted_&&ctx_.player.hardware_video_plane()){
@@ -226,7 +236,7 @@ void LivePlayerScreen::update(int dt_ms) {
 void LivePlayerScreen::release_tuner(bool sleep) {
     if(tuner_released_)return;
     tuner_released_=true;
-    auto srv=ctx_.server;const auto t=tune_;
+    auto srv=live_;const auto t=tune_;
     update_live_clock();
     const auto pos=last_live_pos_;auto gate=tuner_gate_;auto ticket=ctx_.sleep_timer.track_cleanup();
     // On sleep expiration retire the current transcoder explicitly, after the
@@ -268,7 +278,10 @@ void LivePlayerScreen::seek_to_epoch(int64_t target){
     committed_seek_=actual_target*1000;committed_seek_ms_=0;controls_.timeline();overlay_ms_=5000;
     // Plex owns the entire DVR window. The local HLS playlist/cache is only a
     // small part of it, even on a backend which supports ordinary HLS seeking.
-    request_stream(off,pause_intent_,true);
+    if(live_->is_emby()&&ctx_.player.supports_hls_seek()){
+        auto range=ctx_.player.cached_seek_window_ms();if(!range||!ctx_.player.try_seek_ms(std::clamp(static_cast<int64_t>(*off)*1000,range->first,range->second))){committed_seek_.reset();channel_notice("Could not seek. Try again.");return;}
+        if(pause_intent_)ctx_.player.pause();else ctx_.player.play();
+    }else request_stream(off,pause_intent_,true);
 }
 
 void LivePlayerScreen::on_key_down(Key k, bool repeat) {
@@ -329,7 +342,7 @@ void LivePlayerScreen::switch_channel(int direction){
 }
 void LivePlayerScreen::switch_to(std::pair<plex::Channel,plex::Program> target){
     if(sleep_stop_.active()||server_stopped_||terminal_pending_||committed_seek_||switching_||!started_||!error_.empty()||dvr_.empty()||target.first.key==chan_.key)return;
-    auto srv=ctx_.server;auto dvr=dvr_;auto old=tune_;auto pos=ctx_.player.progress_valid()?ctx_.player.position_ms():last_live_pos_;
+    auto srv=live_;auto dvr=dvr_;auto old=tune_;auto pos=ctx_.player.progress_valid()?ctx_.player.position_ms():last_live_pos_;
     channel_digits_.clear();channel_digits_ms_=0;channel_notice_ms_=0;controls_.info=false;
     switching_title_=target.first.title;switching_=true;started_=false;tuner_released_=true;preview_.cancel();committed_seek_.reset();ctx_.player.stop();
     auto token=life_.token();auto* exec=&ctx_.exec;auto gate=tuner_gate_;auto ticket=ctx_.sleep_timer.track_cleanup();server_decision_={};
@@ -347,7 +360,7 @@ void LivePlayerScreen::switch_to(std::pair<plex::Channel,plex::Program> target){
 void LivePlayerScreen::open_guide(bool record){
     if(committed_seek_||!started_||finished_||switching_||!error_.empty()||guide_)return;
     preview_.cancel();menu_.close();controls_.info=false;
-    guide_=std::make_unique<LiveTvScreen>(ctx_);
+    guide_=std::make_unique<LiveTvScreen>(ctx_,false,true,false,live_);
     guide_->use_dvr(dvr_);channel_digits_.clear();channel_digits_ms_=0;
     guide_->set_preview(chan_.key,chan_.number+"  "+chan_.title,[this](const plex::Channel& c,const plex::Program& p){guide_selection_=std::make_pair(c,p);});
     const auto v=LiveTvScreen::preview_rect;
@@ -487,7 +500,7 @@ void LivePlayerScreen::update_live_clock(){
 
 int64_t LivePlayerScreen::watching_epoch() const {
     if(!stream_clock_base_ms_)return last_watching_epoch_?last_watching_epoch_:static_cast<int64_t>(stream_start_epoch_);
-    return static_cast<int64_t>(stream_start_epoch_+std::max<int64_t>(0,last_live_pos_-*stream_clock_base_ms_)/1000.0);
+    return static_cast<int64_t>(stream_start_epoch_+(live_->is_emby()?last_live_pos_-*stream_clock_base_ms_:std::max<int64_t>(0,last_live_pos_-*stream_clock_base_ms_))/1000.0);
 }
 
 void LivePlayerScreen::draw(IRenderer& r) {
@@ -503,7 +516,7 @@ void LivePlayerScreen::draw(IRenderer& r) {
     if(!menu_.is_open()) add_hit({0, 0, kScreenW, kScreenH}, 999);
     if (!error_.empty()) {
         if(server_stopped_){
-            r.draw_text("Playback stopped by Plex",kScreenW/2,370,46,theme::kText,Align::Center);
+            r.draw_text(live_->is_emby()?"Playback stopped by Emby":"Playback stopped by Plex",kScreenW/2,370,46,theme::kText,Align::Center);
             int y=450;for(const auto& line:wrap_server_notice(r,error_,32,1400,7)){r.draw_text(line,kScreenW/2,y,32,theme::kText,Align::Center,1400);y+=45;}
             Rect b{760,790,400,76};draw_button(r,b,"OK",true);add_hit(b,903);
         }else{
@@ -546,19 +559,21 @@ void LivePlayerScreen::draw(IRenderer& r) {
         double p = 0;
         if (hi>lo) p=std::clamp(static_cast<double>(watching-lo)/static_cast<double>(hi-lo),0.0,1.0);
         if(tune_.buffer&&hi>lo&&stream_clock_base_ms_&&!committed_seek_)add_hit({kBarX,kBarY-22,kBarW,54},kTimelineHit);
+        if(hi>lo){
         r.fill_rect({kBarX, kBarY, kBarW, 10}, theme::kBar);
         r.fill_rect({kBarX, kBarY, static_cast<int>(kBarW * p), 10}, theme::kAccent);
         if(controls_.focus<0)r.fill_round_rect({kBarX+static_cast<int>(kBarW*p)-10,kBarY-6,22,22},11,theme::kText);
         r.draw_text(util::format_hhmm(lo), kBarX, kBarY + 24, 28, theme::kTextDim);
         r.draw_text(util::format_hhmm(watching), kBarX + kBarW / 2, kBarY + 24, 28, theme::kText, Align::Center);
         r.draw_text(util::format_hhmm(hi), kBarX + kBarW, kBarY + 24, 28, theme::kTextDim, Align::Right);
+        }
         draw_sleep_remaining(r,ctx_,kBarY-36);
     }
     if(committed_seek_ || menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0))) controls_.draw(r,paused,false,[this](Rect rc,int id){add_hit(rc,id);},true,false,false,false,false,false,985,sleep_timer_allowed(ctx_));
     if(controls_.info&&!menu_.is_open()) {
         if(diagnostic_ms_<=0){diagnostic_lines_=started_?ctx_.player.playback_details():std::vector<std::string>{};diagnostic_ms_=1000;}
         const auto method=server_decision_.mode=="Transcoding"||server_decision_.mode=="Direct Stream"?server_decision_.mode:std::string("HLS");
-        std::vector<std::string> lines{"Playback: "+method,"Server: Plex","Channel: "+chan_.title};
+        std::vector<std::string> lines{"Playback: "+method,live_->is_emby()?"Server: Emby":"Server: Plex","Channel: "+chan_.title};
         append_playing_media(lines,diagnostic_lines_);
         info_field(lines,"Quality limit",app::quality_options()[quality_].label);
         info_field(lines,"Video conversion",stream_conversion(server_decision_.video));

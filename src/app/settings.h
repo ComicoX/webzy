@@ -45,11 +45,12 @@ struct PlaybackSettings {
     int audio_delay_ms=0; // desktop only
     bool night_mode=false; // desktop PCM compressor
     bool forced_subtitles=false;
+    bool emby_account_preferences=false;
     bool auto_check_updates = true;
     bool ask_profile_at_launch = false;
     bool plex_local_only = false;
     bool emby_allow_insecure = false;
-    int shared_content_preference = 0; // 0 Ask, 1 Plex, 2 Emby
+    int shared_content_preference = 0; // 0 Ask, 1 Plex, 2 Emby, 3 Best available
     bool allow_audio_downmix = true;
     // 0 = Off, 1 = Manual, 2 = Automatic, 3= Automatic execpt first episode in season
     bool cinema_trailers = false;

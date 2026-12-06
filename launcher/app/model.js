@@ -37,7 +37,7 @@
     }
     function media(snap,key){
         if(!snap||typeof snap.scope!=='string'||!snap.scope)return [];
-        return list(snap[key]).slice(0,50).filter(function(i){return i&&typeof i.id==='string'&&/^[0-9]{1,64}$/.test(i.id);}).map(function(i){
+        return list(snap[key]).slice(0,50).filter(function(i){return i&&typeof i.id==='string'&&/^(?:[0-9]{1,64}|e-[A-Za-z0-9_-]{1,64})$/.test(i.id);}).map(function(i){
             return {name:text(i.showTitle&&i.type==='episode'?i.showTitle:i.title,'Untitled'),sub:text(i.showTitle&&i.type==='episode'?i.title:(i.year?String(i.year):''),''),id:i.id,scope:snap.scope,action:'open',kind:'media',artwork:i.artwork,progress:key==='continueWatching'&&i.duration>0?Math.max(0,Math.min(1,i.offset/i.duration)):0};
         });
     }

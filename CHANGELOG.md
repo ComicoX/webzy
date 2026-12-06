@@ -2,6 +2,14 @@
 
 ## 1.0.9
 
+- Fix new-ID LG webOS startup with independent private settings storage and safe migration from the old installation.
+- Keep the legacy Webzy app usable if migration fails; verify package identities and align the native player and launcher with the installed app.
+- Fix Windows Release compilation of Emby playback markers.
+- Give notice about the updated app id
+- Finish up Emby integration
+- Add a Provider filter to shared Movies and TV Shows, preserving the selected Plex or Emby source.
+- Integrate Emby LiveTV
+- Add shared movie resolution, dynamic-range and audio/subtitle language filters; include Emby recommendations, playable local extras, cinema sequences and post-play suggestions.
 - Complete Emby playback improvements with subtitle search/download, remembered in-player track choices, sequential multipart playback, commercial marker support and Direct Stream fallback.
 - Confirm removal of a scheduled recording before deleting its rule.
 - Fix Live TV time-shifting in active recordings

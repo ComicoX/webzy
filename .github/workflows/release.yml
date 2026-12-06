@@ -106,6 +106,7 @@ jobs:
           mkdir -p dist
           ipk="build/ipk/io.github.comicox.webzy_${GITHUB_REF_NAME#v}_arm.ipk"
           test -s "$ipk"
+          python3 tools/webos_ipk.py "$ipk" io.github.comicox.webzy "${GITHUB_REF_NAME#v}"
           ar t "$ipk"
           ar p "$ipk" data.tar.gz | tar tzf - > "$RUNNER_TEMP/ipk-contents.txt"
           app=usr/palm/applications/io.github.comicox.webzy
@@ -117,6 +118,7 @@ jobs:
           python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="io.github.comicox.webzy" and j["version"]==sys.argv[2] and j["supportGIP"] is True' "$RUNNER_TEMP/appinfo.json" "${GITHUB_REF_NAME#v}"
           cp "$ipk" "dist/webzy-${GITHUB_REF_NAME#v}-webos-arm.ipk"
           bridge=$(python3 tools/mkipk.py build/webos/webzy.stripped build/pkg build/ipk build/webos/stage --migration-bridge)
+          python3 tools/webos_ipk.py "$bridge" dev.webzy.app "${GITHUB_REF_NAME#v}"
           ar p "$bridge" data.tar.gz | tar xOzf - usr/palm/applications/dev.webzy.app/appinfo.json > "$RUNNER_TEMP/bridge-appinfo.json"
           python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["id"]=="dev.webzy.app" and j["version"]==sys.argv[2] and j["title"]=="Webzy (migration)"' "$RUNNER_TEMP/bridge-appinfo.json" "${GITHUB_REF_NAME#v}"
           cp "$bridge" "dist/webzy-${GITHUB_REF_NAME#v}-webos-migration.ipk"

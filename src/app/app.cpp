@@ -10,6 +10,7 @@
 #include "screens/screens.h"
 #include "util/log.h"
 #include "ui/theme.h"
+#include "ui/widgets.h"
 
 namespace app {
 
@@ -43,9 +44,9 @@ App::~App(){
 }
 
 void App::start() {
-    if(ctx_.update_platform=="webos-migration"){
-        ctx_.nav.reset(std::make_unique<screens::UpdateScreen>(ctx_));apply_nav();return;
-    }
+    migration_notice_=ctx_.update_platform=="webos"&&
+        (ctx_.webos_legacy_app_present||ctx_.storage.read("package-migration-pending")==std::optional<std::string>("1"))&&
+        ctx_.storage.read("package-migration-notice-seen")!=std::optional<std::string>("1");
 #ifdef WEBZY_TV_LAUNCHER
     if(ctx_.launcher_bridge)ctx_.live_service_enabled=launcher_mode(ctx_.storage,ctx_.live_service_enabled);
     live_service_pending_=ctx_.launcher_bridge&&ctx_.live_service_enabled;
@@ -168,33 +169,42 @@ bool App::exit_key(ui::Key k){if(!exit_confirm_)return false;
     else if(k==ui::Key::Ok){exit_confirm_=false;ctx_.quit=exit_yes_;}
     return true;
 }
+void App::acknowledge_migration(){
+    migration_notice_=false;
+    if(ctx_.storage.write("package-migration-notice-seen", "1"))ctx_.storage.remove("package-migration-pending");
+}
 void App::on_key(ui::Key k, bool repeat) {
+    if(migration_notice_){if(!repeat&&(k==ui::Key::Ok||k==ui::Key::Back))acknowledge_migration();return;}
     if(resetting_){if(!repeat&&reset_failed_&&k==ui::Key::Ok)reset_failed_=false;return;}
     if(exit_confirm_){if(!repeat)exit_key(k);return;}
+    if(emby_message_ms_<0){if(!repeat&&(k==ui::Key::Ok||k==ui::Key::Back))emby_message_ms_=0;return;}
     if (ui::Screen* s = top(); s && (!repeat || s->accepts_repeat(k))) s->on_key(k);
     apply_nav();intercept_quit();
 }
 
-void App::on_key_down(ui::Key k, bool repeat) { if(resetting_){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
+void App::on_key_down(ui::Key k, bool repeat) { if(migration_notice_||resetting_||emby_message_ms_<0){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
 void App::on_text_enter(bool repeat) {
     auto* s=top();
     on_key_down(s&&s->wants_text_input()?s->text_enter_key():ui::Key::Ok,repeat);
 }
-void App::on_key_up(ui::Key k) { if(exit_confirm_)return;if(auto* s=top()) s->on_key_up(k); apply_nav(); }
+void App::on_key_up(ui::Key k) { if(migration_notice_||exit_confirm_||emby_message_ms_<0)return;if(auto* s=top()) s->on_key_up(k); apply_nav(); }
 void App::cancel_input() { if(auto* s=top()) s->cancel_input(); }
 
 void App::on_pointer_move(int x, int y) {
+    if(migration_notice_||emby_message_ms_<0)return;
     if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270)exit_yes_=x>=970;return;}
     if (ui::Screen* s = top()) s->on_pointer_move(x, y);
 }
 void App::on_pointer_click(int x, int y) {
+    if(migration_notice_){if(x>=760&&x<1160&&y>=706&&y<786)acknowledge_migration();return;}
     if(resetting_){if(reset_failed_&&x>=720&&x<1200&&y>=635&&y<715)reset_failed_=false;return;}
     if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270){exit_yes_=x>=970;exit_key(ui::Key::Ok);}return;}
+    if(emby_message_ms_<0){if(x>=810&&x<1110&&y>=745&&y<825)emby_message_ms_=0;return;}
     if (ui::Screen* s = top()) s->on_pointer_click(x, y);
     apply_nav();
 }
 void App::on_scroll(int dy) {
-    if(exit_confirm_)return;
+    if(migration_notice_||exit_confirm_||emby_message_ms_<0)return;
     if (ui::Screen* s = top()) s->on_scroll(dy);
     apply_nav();
 }
@@ -223,8 +233,9 @@ void App::poll_launcher(){
     if(dynamic_cast<screens::BootScreen*>(top()))return;
     // Do not discard an account screen with a credential request in flight.
     if(ctx_.emby_busy&&dynamic_cast<screens::EmbyAccountScreen*>(top())){complete("busy");return;}
-    if(ctx_.auth.token.empty()||!ctx_.server){complete("notReady");return;}
-    if(!cmd.scope.empty()&&cmd.scope!=launcher_scope(ctx_.auth)){complete("scopeMismatch");return;}
+    auto emby=ctx_.catalog(provider::Kind::Emby);const auto emby_scope=emby?emby->scope():provider::Scope{};
+    if((ctx_.auth.token.empty()||!ctx_.server)&&!emby){if(ctx_.emby_busy)return;complete("notReady");return;}
+    if(!cmd.scope.empty()&&cmd.scope!=launcher_scope(ctx_.auth,emby_scope)){if(ctx_.emby_busy)return;complete("scopeMismatch");return;}
     auto* home=dynamic_cast<screens::HomeScreen*>(top());
     auto* tv=dynamic_cast<screens::LiveTvScreen*>(top());
     auto* live=dynamic_cast<screens::LivePlayerScreen*>(top());
@@ -242,6 +253,7 @@ void App::poll_launcher(){
     }
     if(cmd.action=="liveService"){
         if(!ctx_.live_service_enabled){complete("disabled");return;}
+        if(!ctx_.server){complete("unavailable");return;}
         if(ctx_.plex_profile_hidden(ctx_.auth.profile_uuid)){complete("notReady");return;}
         if(live&&live->service_mode()){complete(live->launcher_active()?"accepted":"busy");return;}
         if(tv&&tv->service_mode()){complete(tv->launcher_live()?"accepted":"notReady");return;}
@@ -276,8 +288,9 @@ void App::publish_launcher_status(){
     if(!ctx_.launcher_bridge)return;
     auto root=util::Json::object();root.set("version",util::Json::integer(kLauncherVersion));root.set("pid",util::Json::integer(ctx_.launcher_pid));
     auto* live=dynamic_cast<screens::LivePlayerScreen*>(top());
-    const bool ready=ctx_.server&&!ctx_.auth.token.empty()&&!ctx_.auth.server_id.empty();
-    root.set("ready",util::Json::boolean(ready));root.set("scope",util::Json::string(ready?launcher_scope(ctx_.auth):std::string{}));
+    const auto emby=ctx_.catalog(provider::Kind::Emby);const auto emby_scope=emby?emby->scope():provider::Scope{};
+    const bool ready=(ctx_.server&&!ctx_.auth.token.empty()&&!ctx_.auth.server_id.empty())||bool(emby);
+    root.set("ready",util::Json::boolean(ready));root.set("scope",util::Json::string(ready?launcher_scope(ctx_.auth,emby_scope):std::string{}));
     root.set("liveAvailable",util::Json::boolean(ready&&launcher_live_configured(ctx_.storage,ctx_.auth)&&ctx_.player.available()&&ctx_.player.supports_hls()&&ctx_.settings.allow_server_transcoding));
     auto* tv=dynamic_cast<screens::LiveTvScreen*>(top());
     root.set("liveService",util::Json::boolean((live&&live->service_mode())||(tv&&tv->service_mode())));
@@ -290,9 +303,71 @@ void App::publish_launcher_status(){
     if(ctx_.storage.write("glasshouse-status.json",root.dump()))launcher_status_=std::move(state);
 }
 #endif
+void App::retire_emby_remote(){
+    emby_inbox_.reset();emby_remote_catalog_.reset();emby_remote_registered_=emby_remote_registering_=false;emby_message_ms_=0;
+    if(emby_socket_)ctx_.exec.submit([old=std::move(emby_socket_)]() mutable {old.reset();});
+}
+void App::handle_emby_remote(const util::Json& message){
+    if(!emby_remote_registered_||!ctx_.providers.current(emby_remote_catalog_)||exit_confirm_||!top())return;
+    if(dynamic_cast<screens::BootScreen*>(top())||dynamic_cast<screens::ProfileScreen*>(top())||dynamic_cast<screens::ProfileMatchScreen*>(top())||dynamic_cast<screens::LoginScreen*>(top())||dynamic_cast<screens::EmbyAccountScreen*>(top()))return;
+    const auto& type=message.get("MessageType").as_string();const auto& data=message.get("Data");
+    if(type=="DisplayMessage"||(type=="GeneralCommand"&&data.get("Name").as_string()=="DisplayMessage")){
+        const auto& args=type=="DisplayMessage"?data:data.get("Arguments");
+        auto clean=[&](std::string s,size_t limit){
+            if(!ctx_.emby_auth.token.empty())for(size_t at=0;(at=s.find(ctx_.emby_auth.token,at))!=std::string::npos;at+=10)s.replace(at,ctx_.emby_auth.token.size(),"[redacted]");
+            s=util::redact_secrets(std::move(s));for(auto& c:s)if(static_cast<unsigned char>(c)<32)c=' ';
+            if(s.size()>limit){while(limit>0&&(static_cast<unsigned char>(s[limit])&0xc0)==0x80)--limit;s.resize(limit);s+="…";}return s;
+        };
+        auto text=clean(args.get("Text").as_string(),1600);if(text.empty())return;
+        emby_message_header_=clean(args.get("Header").as_string(),160);if(emby_message_header_.empty())emby_message_header_="Message from your server";
+        emby_message_=std::move(text);auto timeout=emby::command_integer(args.get("TimeoutMs"));emby_message_ms_=timeout&&*timeout>0?int(std::clamp<int64_t>(*timeout,2000,60000)):-1;
+        if(emby_message_ms_<0)top()->cancel_input();
+        return;
+    }
+    if(ctx_.watch&&ctx_.watch->active())return;
+    if(top()->emby_remote(message))return;
+    // Do not let a remote provider interrupt Plex, Live TV, profile setup or a room.
+    if(type!="Play"||data.get("PlayCommand").as_string()!="PlayNow"||!dynamic_cast<screens::HomeScreen*>(top())||ctx_.player.state()!=webzy::PlaybackState::Idle||!ctx_.player.available())return;
+    const auto& ids=data.get("ItemIds");if(!ids.is_array()||ids.size()!=1||!ids[0].is_string())return;
+    auto valid_id=[](const std::string& id){return !id.empty()&&id.size()<=512&&id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==std::string::npos;};
+    auto id=ids[0].as_string();if(!valid_id(id))return;auto source=data.get("MediaSourceId").as_string();if(!source.empty()&&!valid_id(source))return;
+    auto track=[&](const char* key,bool subtitle){auto n=emby::command_integer(data.get(key));if(!n||*n>=65536||*n<-1)return -1;return subtitle&&*n==-1?-2:int(*n);};
+    auto ticks=emby::command_integer(data.get("StartPositionTicks")).value_or(0);if(ticks<0)return;
+    ctx_.nav.push(screens::emby_player(ctx_,{emby_remote_catalog_->scope(),provider::Resource::Item,id},false,{},0,source,track("AudioStreamIndex",false),track("SubtitleStreamIndex",true),{},-1,{},ticks/10000));
+}
+void App::update_emby_remote(int dt_ms){
+    if(emby_message_ms_>0)emby_message_ms_=std::max(0,emby_message_ms_-std::max(0,dt_ms));
+    auto catalog=ctx_.providers.get(provider::Kind::Emby);
+    if(emby_remote_catalog_&&emby_remote_catalog_!=catalog){retire_emby_remote();emby_remote_retry_=0;}
+    if(!catalog||!ctx_.emby_remote_transport||!ctx_.emby_auth.valid()||catalog->scope()!=ctx_.emby_auth.scope()){if(emby_socket_)retire_emby_remote();return;}
+    if(emby_inbox_&&emby_inbox_->closed.load()){retire_emby_remote();emby_remote_retry_=15000;}
+    if(!emby_socket_){
+        if(emby_remote_retry_>0){emby_remote_retry_=std::max(0,emby_remote_retry_-std::max(0,dt_ms));return;}
+        if(!top()||dynamic_cast<screens::BootScreen*>(top())||dynamic_cast<screens::ProfileScreen*>(top())||dynamic_cast<screens::ProfileMatchScreen*>(top())||dynamic_cast<screens::EmbyAccountScreen*>(top()))return;
+        auto url=emby::remote_socket_url(*catalog);if(url.empty())return;
+        auto inbox=std::make_shared<RemoteInbox>();emby_inbox_=inbox;emby_remote_catalog_=catalog;
+        net::WebSocketClient::Events ev;
+        ev.on_open=[inbox]{inbox->opened.store(true);};
+        ev.on_close=[inbox](int,const std::string&){inbox->closed.store(true);};
+        ev.on_text=[inbox](const std::string& text){if(text.size()>32768)return;std::lock_guard lock(inbox->mutex);if(inbox->messages.size()<32)inbox->messages.push_back(text);};
+        emby_socket_=std::make_shared<net::WebSocketClient>(ctx_.emby_remote_transport,std::move(ev));emby_socket_->connect(url);return;
+    }
+    if(emby_inbox_->opened.load()&&!emby_remote_registered_&&!emby_remote_registering_){
+        emby_remote_registering_=true;auto inbox=emby_inbox_;
+        ctx_.exec.async<bool>([catalog]{return emby::register_remote(*catalog);},[this,catalog,inbox](bool ok){
+            if(emby_inbox_!=inbox||!ctx_.providers.current(catalog))return;
+            emby_remote_registering_=false;emby_remote_registered_=ok;
+            if(!ok){retire_emby_remote();emby_remote_retry_=30000;}
+        },life_);
+    }
+    std::deque<std::string> messages;{std::lock_guard lock(emby_inbox_->mutex);messages.swap(emby_inbox_->messages);}
+    if(!emby_remote_registered_)return;
+    for(const auto& text:messages)if(auto j=util::parse_json(text);j&&j->is_object()){handle_emby_remote(*j);apply_nav();if(!ctx_.providers.current(catalog))break;}
+}
 void App::tick(int dt_ms) {
     ctx_.exec.drain_main();
-    if(resetting_){finish_reset();return;}
+    if(migration_notice_)return;
+    if(resetting_){retire_emby_remote();finish_reset();return;}
     if(ctx_.watch&&ctx_.watch->emby_catalog()&&!ctx_.providers.current(ctx_.watch->emby_catalog()))ctx_.watch.reset();
     if (ctx_.watch) ctx_.watch->tick(dt_ms);
     apply_nav();
@@ -304,6 +379,7 @@ void App::tick(int dt_ms) {
     if (ui::Screen* s = top()) s->update(dt_ms);
     ctx_.update_live_reminders(dt_ms);
     apply_nav();
+    update_emby_remote(dt_ms);apply_nav();
 #ifdef WEBZY_TV_LAUNCHER
     // Only the normal authenticated Home route may start television mode.
     // Never skip mandatory profile setup, sign-in or startup update confirmation.
@@ -335,6 +411,22 @@ void App::draw() {
         r.fill_round_rect({kMargin,70,900,110},16,{13,15,19,238});
         r.draw_text("Program reminder",kMargin+24,84,24,theme::kAccent);
         r.draw_text(ctx_.live_reminder_notice,kMargin+24,120,32,theme::kText,Align::Left,852);
+    }
+    if(!exit_confirm_&&emby_message_ms_!=0){auto& r=ctx_.renderer;using namespace ui;
+        if(emby_message_ms_<0){r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);r.fill_round_rect({410,245,1100,610},20,theme::kPanel);r.draw_text(emby_message_header_,960,285,38,theme::kText,Align::Center,1000);int y=360;for(const auto& line:wrap_text(r,emby_message_,30,1000,8)){r.draw_text(line,960,y,30,theme::kText,Align::Center);y+=43;}r.fill_round_rect({810,745,300,80},14,theme::kAccent);r.draw_text("OK",960,765,32,theme::kAccentText,Align::Center);}
+        else{auto lines=wrap_text(r,emby_message_,26,810,5);r.fill_round_rect({kScreenW-kMargin-860,70,860,74+36*int(lines.size())},16,{13,15,19,238});r.draw_text(emby_message_header_,kScreenW-kMargin-835,84,25,theme::kAccent,Align::Left,810);int y=128;for(const auto& line:lines){r.draw_text(line,kScreenW-kMargin-835,y,26,theme::kText);y+=36;}}
+    }
+    if(migration_notice_){auto& r=ctx_.renderer;using namespace ui;
+        r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
+        r.fill_round_rect({360,270,1200,560},24,theme::kPanel);
+        r.draw_text("Welcome to the new Webzy",960,312,44,theme::kText,Align::Center);
+        r.draw_text("Webzy's application ID has changed.",960,400,32,theme::kText,Align::Center);
+        r.draw_text("io.github.comicox.webzy",960,452,28,theme::kTextDim,Align::Center);
+        r.draw_text("After checking your settings and playback in this app,",960,536,30,theme::kText,Align::Center);
+        r.draw_text("you may remove the old Webzy (migration) app from your TV.",960,582,30,theme::kText,Align::Center,1120);
+        r.draw_text("If settings did not transfer, keep the old app and restore or sign in again.",960,628,28,theme::kTextDim,Align::Center,1120);
+        r.fill_round_rect({760,706,400,80},14,theme::kAccent);
+        r.draw_text("OK",960,726,32,theme::kAccentText,Align::Center);
     }
     if(exit_confirm_){auto& r=ctx_.renderer;using namespace ui;
         r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);r.fill_round_rect({560,365,800,350},24,theme::kPanel);

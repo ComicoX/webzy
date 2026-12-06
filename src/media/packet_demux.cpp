@@ -205,8 +205,8 @@ bool PacketDemux::transient_network_failure() const{return p_->network_transient
 size_t PacketDemux::buffered_bytes() const{return p_->ahead?p_->ahead->buffered():0;}
 bool PacketDemux::open(const std::string& path,std::function<bool()> cancelled){return open_impl(path,std::move(cancelled),false);}
 bool PacketDemux::open_http(const std::string& url,std::function<bool()> cancelled){return open_impl(url,std::move(cancelled),true);}
-bool PacketDemux::open_hls(const std::string& url,std::function<bool()> cancelled){return open_impl(url,std::move(cancelled),true,true);}
-bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancelled,bool network,bool hls){
+bool PacketDemux::open_hls(const std::string& url,std::function<bool()> cancelled,int64_t sequence){return open_impl(url,std::move(cancelled),true,true,sequence);}
+bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancelled,bool network,bool hls,int64_t sequence){
     p_=std::make_unique<Impl>();auto& p=*p_;p.cancel=std::move(cancelled);p.audio_boost=std::clamp(audio_boost_,100,kMaxPcmGain);p.allow_audio_downmix=allow_audio_downmix_;
     if(path.empty()||(!network&&path.find("://")!=std::string::npos)||path.find('\0')!=std::string::npos){p.error="invalid media source";return false;}
     if(!p.input||!p.output||!(p.fmt=avformat_alloc_context())){p.error="allocation failed";return false;}
@@ -215,7 +215,7 @@ bool PacketDemux::open_impl(const std::string& path,std::function<bool()> cancel
     if(network){
         p.ahead=std::make_unique<ReadAhead>(read_ahead_limit_);
         auto transport_cancel=[&p]{return p.cancelled()||p.ahead->interrupted();};
-        if(hls){p.hls=std::make_unique<HlsStream>();if(!p.hls->open(path,transport_cancel)){p.error=p.hls->error();p.network_transient=p.hls->transient_failure();return false;}}
+        if(hls){p.hls=std::make_unique<HlsStream>();if(!p.hls->open(path,transport_cancel,sequence)){p.error=p.hls->error();p.network_transient=p.hls->transient_failure();return false;}}
         else {p.http=std::make_unique<HttpRange>();if(!p.http->open(path,transport_cancel)){p.error=p.http->error();p.network_transient=p.http->transient_failure();return false;}p.network_size=p.http->size();}
         p.ahead->start([&p](unsigned char* dst,int size){return p.hls?p.hls->read(dst,size):p.http->read(dst,size);},
             hls?ReadAhead::Seeker{}:ReadAhead::Seeker{[&p](int64_t at){return p.http->seek(at);}},

@@ -4,7 +4,7 @@
 // commands/paths/URLs from the app. Only exact official release assets, checked
 // independently over HTTPS before any installed helper is stopped or replaced.
 var fs=require('fs'), path=require('path'), cp=require('child_process'), crypto=require('crypto'), https=require('https');
-var dir=__dirname, config='/media/developer/temp/dev.webzy.app-config';
+var dir=__dirname, config='/media/developer/temp/io.github.comicox.webzy-config';
 var native='/media/developer/apps/usr/palm/applications/io.github.comicox.webzy', bar='/media/developer/apps/usr/palm/applications/dev.webzy.launcher';
 var id='dev.webzy.launcher', hook='/var/lib/webosbrew/init.d/94-webzy-launcher-manager';
 var record=path.join(dir,'manager.json'), stateFile=path.join(dir,'manager-state.json'), ready=path.join(dir,'manager-ready');

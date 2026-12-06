@@ -3,6 +3,7 @@
 #include "provider/catalog.h"
 #include "plex/catalog_identity.h"
 #include "util/strutil.h"
+#include "util/media_info.h"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -49,12 +50,13 @@ inline MergedLibrary merge_libraries(std::vector<MediaItem> plex_items,std::vect
     }
     for(size_t n=0;n<emby_items.size();++n){
         auto& item=emby_items[n];if(item.rating_key.empty())continue;
-        if(matches[n]&&count[*matches[n]]==1)result.alternatives.emplace(result.items[*matches[n]].ref().key(),item.ref());
+        if(matches[n]&&count[*matches[n]]==1&&result.items[*matches[n]].edition_title==item.edition_title&&
+            (result.items[*matches[n]].year<=0||item.year<=0||result.items[*matches[n]].year==item.year))result.alternatives.emplace(result.items[*matches[n]].ref().key(),item.ref());
         else result.items.push_back(std::move(item));
     }
     return result;
 }
-inline MergedLibrary collect_library(const std::shared_ptr<Catalog>& catalog,const std::string& type,net::Cancelled cancelled={}) {
+inline MergedLibrary collect_library(const std::shared_ptr<Catalog>& catalog,const std::string& type,net::Cancelled cancelled={},const std::string& codec={},const util::Params& technical={}) {
     constexpr int page_size=100,max_items=20000,max_pages=512;
     std::string warning;
     auto collect=[&](const std::shared_ptr<Catalog>& cat){
@@ -71,7 +73,11 @@ inline MergedLibrary collect_library(const std::shared_ptr<Catalog>& catalog,con
             for(;;){
                 if(cancelled&&cancelled())return items;
                 if(++requests>max_pages||items.size()>=max_items){incomplete();return items;}
-                util::Params q;if(cat->scope().kind==Kind::Plex)q.emplace_back("includeGuids","1");
+                util::Params q;if(cat->scope().kind==Kind::Plex)q.emplace_back("includeGuids","1");else if(!codec.empty())q.emplace_back("videoCodec",codec);
+                if(!technical.empty()){
+                    if(cat->scope().kind==Kind::Emby)q.emplace_back("mediaMetadata","1");
+                    else q.emplace_back("includeMedia","1");
+                }
                 auto page=cat->library_page(lib.ref(),offset,page_size,q);
                 if(!page||page->items.size()>page_size||page->total<0){failed=true;break;}
                 if(page->items.empty()){if(offset<page->total)failed=true;break;}
@@ -79,6 +85,24 @@ inline MergedLibrary collect_library(const std::shared_ptr<Catalog>& catalog,con
                 for(auto& item:page->items){
                     if(!cat->owns(item.ref(),Resource::Item)||!page_seen.insert(item.rating_key).second){repeated=true;break;}
                     if(item.type!=type||!all_seen.insert(item.rating_key).second)continue;
+                    if(technical.empty()&&cat->scope().kind==Kind::Plex&&!codec.empty()&&util::lowercase_trimmed(item.video_codec)!=codec&&std::none_of(item.versions.begin(),item.versions.end(),[&](const auto& v){return util::lowercase_trimmed(v.video_codec)==codec;}))continue;
+                    auto matches_technical=[&](const auto& source){
+                        if(!codec.empty()&&util::lowercase_trimmed(source.video_codec)!=codec)return false;
+                        for(const auto& [key,v]:technical){
+                            if(key=="resolution"&&util::media_resolution(source.video_resolution,source.width,source.height)!=v)return false;
+                            if(key=="hdr"){
+                                const auto hdr=util::lowercase_trimmed(source.hdr);
+                                if(hdr.empty()||(v=="1"?hdr=="sdr":hdr!="sdr"))return false;
+                            }
+                            if(key=="audioLanguage"||key=="subtitleLanguage"){
+                                const int kind=key=="audioLanguage"?2:3;bool found=false;
+                                for(const auto& part:source.parts)for(const auto& t:part.streams)if(t.type==kind&&util::media_language(t.language_code)==util::media_language(v))found=true;
+                                if(!found)return false;
+                            }
+                        }
+                        return true;
+                    };
+                    if(!technical.empty()&&!matches_technical(item)&&std::none_of(item.versions.begin(),item.versions.end(),matches_technical))continue;
                     // Details are hydrated when opened; do not retain large stream/extra payloads for a merged grid.
                     item.parts.clear();item.versions.clear();item.extras.clear();item.people.clear();item.chapters.clear();item.markers.clear();
                     items.push_back(std::move(item));
@@ -106,6 +130,8 @@ inline void sort_merged(std::vector<MediaItem>& items,const std::string& sort) {
         if(sort=="addedAt:desc"&&a.added_at!=b.added_at)return a.added_at>b.added_at;
         if(sort=="year:desc"&&a.year!=b.year)return a.year>b.year;
         if(sort=="year:asc"&&a.year!=b.year)return a.year<b.year;
+        if(sort=="lastViewedAt:desc"&&a.last_viewed_at!=b.last_viewed_at)return a.last_viewed_at>b.last_viewed_at;
+        if(sort=="audienceRating:desc"&&a.audience_rating!=b.audience_rating)return a.audience_rating>b.audience_rating;
         auto x=util::lowercase_trimmed(a.pretty_title()),y=util::lowercase_trimmed(b.pretty_title());
         if(x!=y)return sort=="titleSort:desc"?x>y:x<y;
         return a.ref().key()<b.ref().key();

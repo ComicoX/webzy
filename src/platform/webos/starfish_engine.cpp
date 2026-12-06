@@ -1,3 +1,4 @@
+#include "platform/webos/app_identity.h"
 #include "media/pcm_gain.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Native ABI/payload derived from PlxNative, Copyright 2026 Gleb Linnik (GPL-3.0-or-later),
@@ -145,7 +146,7 @@ void callback(int type,long long n,const char* text,void* ctx){
 }
 std::string payload(const std::string& window,const media::StreamInfo& info,bool vision){
     // Use the same BUFFERSTREAM load vocabulary proven by the diagnostic matrix.
-    std::string p=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":"io.github.comicox.webzy","windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":)"+util::Json::string(info.video_codec).dump();
+    std::string p=R"({"args":[{"mediaTransportType":"BUFFERSTREAM","option":{"appId":)"+util::Json::string(std::string(installed_app_id())).dump()+R"(,"windowId":)"+util::Json::string(window).dump()+R"(,"externalStreamingInfo":{"contents":{"codec":{"video":)"+util::Json::string(info.video_codec).dump();
     if(!info.audio_codec.empty())p+=",\"audio\":"+util::Json::string(info.audio_codec).dump();
     p+=R"(},"esInfo":{"pauseAtDecodeTime":false,"ptsToDecode":0,"seperatedPTS":true},"format":"RAW","provider":"plxnative")";
     if(info.audio_codec=="PCM")p+=R"(,"pcmInfo":{"format":"S16LE","channelMode":"stereo","layout":"interleaved","sampleRate":48,"bitsPerSample":16})";
@@ -189,7 +190,7 @@ void playback(Session& s,const Api& api){
     demux.set_audio_preference(s.audio_language,s.audio_track_id);demux.set_allow_missing_preferred_audio(s.initial_audio_hint);demux.set_audio_boost(s.audio_boost);demux.set_allow_audio_downmix(s.allow_audio_downmix);demux.set_force_pcm(s.force_pcm);
     WLOG_I("Native compat: demux open begin");
     if(s.source.hls)WLOG_I("Native playback opening MPEG-TS HLS (complete segments)");
-    if(!(s.source.hls?demux.open_hls(s.source.url,cancelled):demux.open_http(s.source.url,cancelled))){if(!s.cancel){s.network_failure=demux.transient_network_failure();fail(s,demux.error().c_str());}return;}
+    if(!(s.source.hls?demux.open_hls(s.source.url,cancelled,s.source.hls_sequence):demux.open_http(s.source.url,cancelled))){if(!s.cancel){s.network_failure=demux.transient_network_failure();fail(s,demux.error().c_str());}return;}
     // Credentials are only retained by the active demux transport. Never log the URL.
     std::string{}.swap(s.source.url);
     WLOG_I("Native compat: demux open returned");

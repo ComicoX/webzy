@@ -65,7 +65,8 @@ util::Result<UpdateRelease> check_update(net::IHttpClient& http,std::string_view
 util::Result<UpdatePackage> update_package(net::IHttpClient& http,std::string_view repo,std::string_view version,std::string_view platform){
     using R=util::Result<UpdatePackage>;
     if(!valid_update_repository(repo)||!version_parts(version))return R::fail("Invalid package release");
-    if(platform=="webos-migration")platform="webos";
+    const bool migration=platform=="webos-migration";
+    if(migration)platform="webos";
     if(platform!="webos"&&platform!="linux-x86_64"&&platform!="windows-x86_64")return R::fail("Unsupported update platform");
     const bool tv=platform=="webos";
     auto base=download_base(repo,version);
@@ -77,7 +78,7 @@ util::Result<UpdatePackage> update_package(net::IHttpClient& http,std::string_vi
     if(!tv&&j->get("platform").as_string()!=platform)return R::fail("Package platform mismatch");
     auto file=j->get(tv?"ipkUrl":"file").as_string(),sha=tv?j->get("ipkHash").get("sha256").as_string():j->get("sha256").as_string();
     std::string versioned="webzy-";versioned+=version;versioned+='-';versioned+=platform;if(platform=="windows-x86_64")versioned+=".zip";
-    const bool valid_file=tv?file.ends_with(".ipk"):platform=="windows-x86_64"?file==versioned:(file=="webzy-linux-x86_64"||file==versioned);
+    const bool valid_file=tv?(migration?file==versioned+"-arm.ipk":file.ends_with(".ipk")):platform=="windows-x86_64"?file==versioned:(file=="webzy-linux-x86_64"||file==versioned);
     if(!safe_component(file)||!valid_file||sha.size()!=64||!std::all_of(sha.begin(),sha.end(),[](unsigned char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F');}))return R::fail("Invalid package filename or SHA-256");
     for(auto& c:sha)c=char(std::tolower(static_cast<unsigned char>(c)));
     return R::ok({std::string(version),base+file,sha});

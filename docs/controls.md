@@ -58,13 +58,13 @@ Desktop display mode and Home shelf preferences are under Interface. Configure t
 
 Select Version on movie or episode details to choose an available media file/version. The selection is remembered locally. Back cancels. Movie edition labels distinguish separately listed Plex titles.
 
-For Plex single-part media, More → Audio or Subtitles selects tracks before playback, including subtitle Off and online search. For Plex multipart titles, select tracks in the player for the current file. File transitions use the combined title timeline. Emby also offers Version and More → Audio/Subtitles on movie and episode details when media-source/track metadata is available. Select Automatic to use normal language/default preferences, or Off for subtitles. Emby choices are saved locally for that exact account and media source; online subtitle search and multipart playback remain Plex-only.
+For Plex single-part media, More → Audio or Subtitles selects tracks before playback, including subtitle Off and online search. For Plex multipart titles, select tracks in the player for the current file. File transitions use the combined title timeline. Emby also offers Version and More → Audio/Subtitles on movie and episode details when media-source/track metadata is available. Select Automatic to use normal language/default preferences, or Off for subtitles. Emby choices are saved locally for that exact account and media source; online subtitle search is available on both providers; Emby multipart playback uses separate part timelines.
 
 ### Skip markers and cinema
 
-Playback settings offer Off, Manual or Automatic for intro, credits and commercials. Manual displays a five-second Skip prompt; Automatic skips unless you select Watch. Intro also offers Auto except season premieres. Final-credit skip finishes playback. Emby supports intro and credits markers where provided by the server; commercial markers remain Plex-only. Skip prompts are not offered in Watch Together.
+Playback settings offer Off, Manual or Automatic for intro, credits and commercials. Manual displays a five-second Skip prompt; Automatic skips unless you select Watch. Intro also offers Auto except season premieres. Final-credit skip finishes playback. Emby supports intro, credits and commercial markers when provided by the server. Skip prompts are not offered in Watch Together.
 
-Cinema mode reveals trailer count and pre-roll options. Select Skip to movie above the timeline to bypass remaining clips. More → Watch Trailer plays an available trailer. Post-play recommendations can be disabled independently; select a card to open details or Done/Back to dismiss.
+Cinema mode reveals trailer count and pre-roll options for both providers. Select Skip to movie (Plex) or Skip trailers (Emby) to bypass remaining clips. More → Watch Trailer plays an available trailer. Post-play recommendations can be disabled independently; select a card to open details or Done/Back to dismiss.
 
 ### Subtitles
 
@@ -78,16 +78,18 @@ Enable Allow sleep timer in Playback settings to show the clock button before In
 
 ## Live TV
 
+Live TV appears only for a connected provider with accessible configured television service. When both Plex and Emby qualify, Guide → Filters → TV source switches between them. The same channel and recording controls are used; favorites, groups and reminders stay scoped to the selected provider/account.
+
 - Red/Blue switches channels (F1/F4 on desktop). Last channel in the player (L on desktop) returns to the previous successfully tuned channel.
 - Enter the channel number during playback using a supported remote or keyboard. OK tunes immediately, or wait briefly; Back cancels entry. For a decimal channel number, use the period key. The channel must be in the loaded lineup and match uniquely.
-- The playback overlay includes the current program and upcoming program from the loaded guide. The timeline spans the available capture buffer. On the timeline use Left/Right (or rewind/fast-forward), hold to move farther, release to seek; Back cancels the preview. Click anywhere on the timeline to seek directly, including to the latest available point. Seeking works while paused and does not resume playback until requested.
+- The playback overlay includes the current program and upcoming program from the loaded guide. The timeline spans the available capture buffer. For Emby, this means retained HLS segments on native webOS or the backend-reported seekable cache on desktop, not the whole elapsed programme. On the timeline use Left/Right (or rewind/fast-forward), hold to move farther, release to seek; Back cancels the preview. Click anywhere on the timeline to seek directly, including to the latest available point. Seeking works while paused and does not resume playback until requested.
 - Remove recording asks for confirmation, with No selected. Back or No cancels without changing the recording.
 - Guide in the player (G on desktop) opens the guide with the active channel in a preview. Back restores fullscreen; select another channel to tune it.
 - Green/F2 opens guide Filters. Select Reorder favorites to change channel order; changes save immediately for the active server/profile.
 - Guide Filters includes four saved channel groups. Add or remove a channel from groups using the program options. When more than one DVR is listed, use DVR source from the full guide to select a separately mapped lineup.
 - Choose Remind me in a future program’s options to display an in-app notification at its start. Reminders are session-only and do not wake the device or tune automatically.
 - Record opens recording options for the current program. In the guide, Yellow opens program options; OK on a future program opens recording options.
-- Recordings → Manage rule edits preferences, priority or deletes a rule. History and Calendar show server-reported events. Select Schedule recording or Save changes to commit recording options.
+- Recordings → Manage rule edits available preferences or deletes a rule; Plex also supports priority changes. Emby scheduling and series rules use its server defaults. Completed recordings can be played; deletion of completed Emby recordings and editing individual existing Emby timers are not supported. History and Calendar show server-reported events. Select Schedule recording or Save changes to commit recording options.
 
 ## Sign-in and profiles
 
@@ -117,3 +119,19 @@ Green/I opens or closes the same playback information layout for Plex, Emby and 
 ### Emby playback additions
 
 Use Subtitles → Search subtitles to select a language and choose a result from the connected server. A successful download with a returned track index selects the subtitle for the current source, preserving playback position. Back closes the search. Explicit audio/subtitle choices are remembered for the selected Emby item/source; version and pre-play choices remain available in details. Intro, credits and commercials use the existing skip controls when Emby provides markers. Additional video parts play in server order; the timeline shows the current part.
+
+### Emby browsing and account actions
+
+Use Movies and TV Shows for the combined Plex/Emby library grids and common Filters / sort. Choose Provider → All providers, Plex or Emby when both are connected. Watchlist includes Plex Watchlist items and Emby Favorites. Enable Collections and Playlists in Interface settings to show their shared destinations. Settings → Account → Watch history includes both connected providers' viewing activity. Live TV appears only when a supported server reports configured TV service. In a video playlist, use Play all or choose an item; the player offers Previous/Next item and Play queue. In details, use More for Watchlist, Like/Dislike/Clear rating, Watch Trailer when available, or Remove from Continue Watching when opened from that shelf. Select a cast member to browse their titles. Select an extra to play it. Provider-specific operations remain scoped to the selected item/account.
+
+### Emby recommendations and remote control
+
+The combined Movies filters include resolution, dynamic range, audio language and subtitle language, using available file metadata. New Emby movies use the shared cinema preferences when a server-provided intro list is available. Up focuses Skip trailers; OK starts the main movie. After completion select a recommendation or Done. Under Settings → Subtitles, Use Emby playback preferences enables account defaults for automatic tracks, resume rewind and episode autoplay; explicit choices take priority. Authorized Emby remote commands operate on standalone Emby playback. Play Now can start one item from Home; timed server messages dismiss automatically, and OK or Back acknowledges a modal message.
+
+### Media servers and playback-source preferences
+
+Open Settings → Account → Media servers to select an authorized Plex server or open the Emby profile manager. Use Up/Down, OK or the pointer. The existing active server remains connected if a switch fails. In the Emby sign-in form, choose Sign in with Emby Connect to use a Connect username/email and password, then choose the linked server; Use server address returns to ordinary sign-in. Local/remote HTTP routes still require the existing insecure connection permission.
+
+For supported matched titles, open More → Preferred playback source and choose Plex, Emby, Ask, Best available or Use global preference. More → Copy watched status offers Plex to Emby or Emby to Plex; read the confirmation before selecting Yes. No is initially focused. This manual copy does not synchronize resume positions or enable the separate optional progress sync.
+
+In Media servers, choose a connected server’s Video quality row to set a server/account-specific override or Use default. Settings → Playback → Shared content preference offers Best available; More → Preferred playback source can override that setting for a matched title. More → Copy watched status also offers Enable/Disable progress sync for a matched movie or episode; enable only if you want subsequent normal playback to update the matching title on the other server. The first launch after the webOS ID migration offers an OK acknowledgement; check settings and playback before removing the old app.

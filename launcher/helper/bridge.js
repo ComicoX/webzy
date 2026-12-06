@@ -7,7 +7,7 @@ var constants = fs.constants || require('constants');
 var APP = 'dev.webzy.launcher';
 var MAX_JSON = 256 * 1024;
 var MAX_IMAGE = 12 * 1024 * 1024;
-var ID = /^[0-9]{1,64}$/;
+var ID = /^(?:[0-9]{1,64}|e-[A-Za-z0-9_-]{1,64})$/;
 var ART = /^[0-9a-f]{1,16}\.img$/;
 function fail(text) { var e = new Error(text); e.safe = true; throw e; }
 function ownDirectory(dir, owner) {
@@ -169,4 +169,4 @@ createBridge.mediaProvider=function(dir){
 };
 module.exports = createBridge;
 
-if(require.main===module){try{console.log(JSON.stringify(createBridge('/media/developer/temp/dev.webzy.app-config').diagnostics(),null,2));}catch(e){console.error('Unable to inspect private Webzy artwork cache.');process.exitCode=1;}}
+if(require.main===module){try{console.log(JSON.stringify(createBridge('/media/developer/temp/io.github.comicox.webzy-config').diagnostics(),null,2));}catch(e){console.error('Unable to inspect private Webzy artwork cache.');process.exitCode=1;}}

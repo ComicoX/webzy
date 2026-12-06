@@ -83,7 +83,7 @@ std::optional<std::string> FileStorage::take(const std::string& name,size_t limi
 bool FileStorage::reset_app_data() {
     // Do not remove the directory, instance lock/socket, or unrelated files.
     constexpr const char* names[]={"auth.json","emby-auth.json","settings.json","profile-settings.json",
-        "library-preferences.json","preferred-versions.json","emby-playback-choices.json","channel-favorites.json","last-live-channel.json",
+        "library-preferences.json","preferred-versions.json","preferred-providers.json","server-quality.json","progress-sync.json","emby-playback-choices.json","channel-favorites.json","last-live-channel.json",
         "glasshouse-home.json","glasshouse-status.json","glasshouse-command.json","party-relay"};
     bool ok=true;
     for (const auto* name:names) for (const auto* suffix:{"",".tmp",".reading"}) {
