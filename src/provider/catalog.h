@@ -1,6 +1,7 @@
 #pragma once
 #include "provider/models.h"
 #include "net/http.h"
+#include "net/connection_speed.h"
 #include "util/result.h"
 #include <memory>
 #include <map>
@@ -37,6 +38,7 @@ public:
     virtual util::Result<std::vector<Hub>> home_hubs(int count = 12) = 0;
     virtual util::Result<std::vector<MediaItem>> continue_watching(int count = 20) = 0;
     virtual util::Result<std::vector<Hub>> search(const std::string& query, int limit = 20, net::Cancelled cancelled = {}) = 0;
+    virtual net::ConnectionSpeed test_connection(net::Cancelled) {return {0,"Connection testing unavailable"};}
     virtual net::Headers artwork_headers() const { return {}; }
     virtual std::string artwork_url(const Ref& ref, const std::string& path, int width, int height) const = 0;
 };

@@ -72,7 +72,7 @@ endif()
 
 if(WEBZY_BUILD_TESTS)
   enable_testing()
-  add_executable(webzy_tests tests/test_main.cpp tests/test_log.cpp tests/test_plex.cpp tests/test_livetv.cpp tests/test_owp_protocol.cpp tests/test_websocket.cpp tests/test_party.cpp tests/test_matching.cpp tests/test_plex_resolver.cpp tests/test_app.cpp)
+  add_executable(webzy_tests tests/test_main.cpp tests/test_network_quality.cpp tests/test_log.cpp tests/test_plex.cpp tests/test_livetv.cpp tests/test_owp_protocol.cpp tests/test_websocket.cpp tests/test_party.cpp tests/test_matching.cpp tests/test_plex_resolver.cpp tests/test_app.cpp)
   if(WEBZY_TARGET_WEBOS OR WEBZY_WEBOS_HOST_TESTS)
     target_sources(webzy_tests PRIVATE tests/test_webos_input.cpp)
   endif()

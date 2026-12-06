@@ -1,3 +1,4 @@
+#include "app/quality_display.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "screens/screens.h"
 #include "util/strutil.h"
@@ -107,6 +108,8 @@ public:
             p.player_changed();
         }
         const auto state=ctx_.player.state();
+        network_advisor_.update(dt,owns_engine_&&ctx_.player.first_frame_shown()&&!party_playback_&&options_.transcode&&options_.hls&&state!=webzy::PlaybackState::Error&&state!=webzy::PlaybackState::Ended,
+            ctx_.player.buffering(),state==webzy::PlaybackState::Paused||ctx_.player.seek_pending()||preview_.target().has_value(),quality_,item_.bitrate_kbps,ctx_.connection_measurements.recent(catalog_));
         if(state!=webzy::PlaybackState::Error&&state!=webzy::PlaybackState::Ended)report_tick(dt);
         if(state==webzy::PlaybackState::Error){if(!playback_.source.hls&&!fallback_attempted_&&options_.transcode&&options_.hls){fallback_attempted_=true;auto o=reload_options();o.force_hls=true;o.force_encode=true;launch(o,quality_,true,false);return;}fail("Emby playback failed. The stream may not be supported by this device.");return;}
         if(state==webzy::PlaybackState::Ended){capture_position();if(ctx_.sleep_timer.at_end()){expire_timer();return;}complete();}
@@ -190,6 +193,7 @@ public:
         }
         if(timing_open_){draw_subtitle_timing(r,subtitle_delay_,timing_focus_,playback_.source.hls,[this](Rect rc,int id){add_hit(rc,id);});return;}
         if(controls_.info){auto lines=ctx_.player.playback_details();lines.insert(lines.begin(),{"Provider: Emby",playback_.source.hls?(playback_.remux_requested?"Playback: HLS (stream copy allowed)":"Playback: HLS transcode requested"):"Playback: Original file"});draw_playback_info(r,lines);}
+        if(!party_playback_&&!menu_.is_open()&&!controls_.info&&!queue_open_&&!chapters_open_)draw_network_advice(r,network_advisor_);
         if(!notice_.empty())r.draw_text(notice_,kScreenW/2,670,30,theme::kText,Align::Center,1600);
         if(menu_.is_open())menu_.draw(r,[this](Rect rc,int id){add_hit(rc,id);});
         if(queue_open_)draw_queue(r);
@@ -213,6 +217,7 @@ private:
     std::shared_ptr<std::atomic_bool> cancel_=std::make_shared<std::atomic_bool>(false);
     provider::MediaItem item_;bool starting_=true,owns_engine_=false,closing_=false;
     std::string error_,notice_;PlayerControls controls_;SeekPreview preview_;OptionsMenu menu_;int overlay_ms_=4000,hover_ms_=0,released_ms_=0;std::optional<int64_t> hover_preview_,released_preview_;
+    app::NetworkAdvisor network_advisor_;
     SleepStop sleep_stop_;bool sleep_menu_=false,timing_open_=false;int timing_focus_=0,subtitle_delay_=0;SubtitleAppearance appearance_;
     bool reported_=false;std::optional<int64_t> confirmed_;int report_ms_=0;bool report_paused_=false,report_seek_=false;
     std::shared_ptr<std::atomic_bool> retirement_;
@@ -282,7 +287,7 @@ private:
     }
     void launch(emby::PlaybackOptions opt,int quality,bool reload,bool preserve=true,std::optional<provider::Ref> target={}){
         if(starting_&&reload)return;
-        notice_.clear();starting_=true;preview_.cancel();hover_preview_.reset();menu_.close();
+        network_advisor_.reset();notice_.clear();starting_=true;preview_.cancel();hover_preview_.reset();menu_.close();
         const bool paused=reload&&ctx_.player.state()==webzy::PlaybackState::Paused;
         if(reload&&owns_engine_)ctx_.player.pause();
         auto catalog=catalog_;auto ref=target.value_or(ref_);auto resume=target?false:resume_;auto cancel=cancel_;
@@ -326,7 +331,7 @@ private:
     void open_menu(int column){
         if(!ready())return;
         sleep_menu_=false;preview_.cancel();menu_.set_titles({"Quality","Audio","Subtitles"});OptionsMenu::Columns cols;
-        const auto& qualities=app::quality_options();for(int i=0;i<int(qualities.size());++i)if(i==0||(options_.transcode&&options_.hls))cols[0].push_back({qualities[i].label,i,quality_==i});
+        const auto& qualities=app::quality_options();for(int i:app::quality_display_order())if(i==0||(options_.transcode&&options_.hls&&!party_playback_))cols[0].push_back({qualities[i].label,i,quality_==i});
         cols[2].push_back({"Off",-2,playback_.subtitle_index==-2});
         cols[2].push_back({playback_.source.hls?"Subtitle timing (server-rendered unavailable)":"Subtitle timing: "+std::to_string(subtitle_delay_)+" ms",-110,false});
         cols[2].push_back({"Subtitle appearance",-111,false});

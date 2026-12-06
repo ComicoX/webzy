@@ -166,6 +166,26 @@ class EmbyCatalog final: public Catalog {
 public:
     EmbyCatalog(net::IHttpClient& http,const plex::ClientIdentity& id,const Session& s):http_(http),identity_(id),session_(s),scope_(s.scope()){}
     const Scope& scope()const override{return scope_;} Capabilities capabilities()const override{return flag(Capability::WatchTogether);} const std::string& name()const override{return session_.server_name;}
+    net::ConnectionSpeed test_connection(net::Cancelled cancelled)override{
+        auto candidates=video_items("Movie,Episode",8,{},cancelled);
+        if(!candidates)return {0,"Cannot load Emby videos"};
+        int inspected=0;
+        for(const auto& item:*candidates){
+            if(cancelled&&cancelled())return {0,"Cancelled"};
+            const auto ref=item.ref();if(!owns(ref,Resource::Item)||!safe_id(ref.id))continue;
+            if(inspected++>=3)break;
+            auto info=get("/Items/"+ref.id+"/PlaybackInfo",{{"UserId",session_.user_id}},cancelled);
+            if(!info||!info->get("ErrorCode").is_null())continue;
+            const auto& sources=info->get("MediaSources");if(!sources.is_array()||sources.size()>128)continue;
+            for(const auto& media:sources.items()){
+                if(!local_source(media,ref)||!original_source(media))continue;
+                if(auto size=file_size(media);size&&*size<static_cast<int64_t>(net::speed_min_file_bytes))continue;
+                auto url=util::with_query(session_.endpoint+"/Videos/"+ref.id+"/stream",{{"MediaSourceId",text(media,"Id")},{"Static","true"},{"DeviceId",identity_.client_id}});
+                return net::measure_connection(http_,std::move(url),artwork_headers(),cancelled);
+            }
+        }
+        return {0,"No suitable movie or episode found on Emby"};
+    }
     net::Headers artwork_headers()const override{return {{"X-Emby-Token",session_.token},{"X-Emby-Authorization","Emby Client=\"Webzy\", Device=\""+util::url_encode(identity_.device_name)+"\", DeviceId=\""+util::url_encode(identity_.client_id)+"\", Version=\""+util::url_encode(identity_.version)+"\""}};}
     util::Result<std::vector<Library>> libraries()override{
         auto j=get(user_path()+"/Views",{{"IncludeExternalContent","false"}});if(!j)return util::Result<std::vector<Library>>::fail(j.error,j.http_status);
@@ -223,6 +243,8 @@ public:
             auto id=text(media,"Id");
             if(!local_source(media,ref)||(!opt.media_source_id.empty()&&id!=opt.media_source_id))continue;
             DirectPlayback out;out.item=*metadata;out.media_source_id=id;out.play_session_id=sid;out.size_bytes=file_size(media);
+            const auto bitrate=media.get("Bitrate").as_int();
+            if(bitrate>0&&bitrate<=2000000000)out.item.bitrate_kbps=static_cast<int>(bitrate/1000);
             auto duration=ticks(media,"RunTimeTicks");if(!duration&&(!opt.room||sources.size()==1))duration=out.item.duration_ms;
             if(opt.room&&(duration<=0||duration>604800000))continue;
             auto start=opt.position_ms>=0?opt.position_ms:resume?out.item.view_offset_ms:0;

@@ -82,6 +82,12 @@ void OptionsMenu::draw(IRenderer& r, const std::function<void(Rect, int)>& add_h
         if (list.empty()) { r.draw_text("Not available", cx, kY + 100, 28, theme::kTextDim); continue; }
         const int idx = idx_[c];
         const int first = std::max(0, std::min(idx - kVisible / 2, static_cast<int>(list.size()) - kVisible));
+        if(c==0&&titles_[c]=="Quality"&&int(list.size())>kVisible){
+            const int track=kVisible*kRowH-6;
+            const int thumb=std::max(30,track*kVisible/int(list.size()));
+            r.fill_round_rect({cx+width-4,kY+90,5,track},2,theme::kPanelLight);
+            r.fill_round_rect({cx+width-4,kY+90+(track-thumb)*first/(int(list.size())-kVisible),5,thumb},2,theme::kTextDim);
+        }
         for (int i = first; i < std::min(static_cast<int>(list.size()), first + kVisible) && i < 100; ++i) {
             const Rect rc{cx - 10, kY + 90 + (i - first) * kRowH, width, kRowH - 6};
             const bool foc = !footer_focus_&&c == col_ && i == idx;

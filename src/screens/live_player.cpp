@@ -1,3 +1,4 @@
+#include "app/quality_display.h"
 #include <algorithm>
 #include <utility>
 
@@ -30,6 +31,7 @@ void LivePlayerScreen::on_enter() {
 
 // Where the stream's own clock starts, so the overlay can show the wall-clock time being watched.
 void LivePlayerScreen::request_stream(std::optional<int> off) {
+    network_advisor_.reset();
     offset_ = off;
     error_.clear();
     if(!ctx_.settings.allow_server_transcoding){error_="Live TV requires server streaming; enable server side transcoding";release_tuner();return;}
@@ -73,7 +75,7 @@ void LivePlayerScreen::open_menu(int column) {
     sleep_menu_=false;menu_.set_titles({"Quality","Audio","Subtitles"});
     OptionsMenu::Columns cols;
     const auto& qs = app::quality_options();
-    for (size_t i = 0; i < qs.size(); ++i) cols[0].push_back({qs[i].label, static_cast<int>(i), static_cast<int>(i) == quality_});
+    for (int i : app::quality_display_order()) cols[0].push_back({qs[i].label,i,i==quality_});
     // A broadcast usually carries a single audio track; when the stream has several (or subtitles) the engine lists them.
     cols[2].push_back({"Off", 0, true});
     for (const auto& t : ctx_.player.tracks()) {
@@ -155,6 +157,8 @@ void LivePlayerScreen::update(int dt_ms) {
         if(!tuner_gate_->pending)heartbeat("playing",true);
         return;
     }
+    network_advisor_.update(dt_ms,started_&&ctx_.player.first_frame_shown()&&!guide_&&ctx_.settings.allow_server_transcoding&&ctx_.player.supports_hls(),
+        ctx_.player.buffering(),ctx_.player.state()==webzy::PlaybackState::Paused||ctx_.player.seek_pending()||committed_seek_.has_value()||preview_.target().has_value(),quality_,0,ctx_.connection_measurements.recent(ctx_.server));
 #ifdef WEBZY_TV_LAUNCHER
     if(started_&&!remembered_channel_&&ctx_.player.first_frame_shown()){app::remember_live_channel(ctx_.storage,ctx_.auth,chan_.key);remembered_channel_=true;}
 #endif
@@ -450,6 +454,7 @@ void LivePlayerScreen::draw(IRenderer& r) {
         for(const auto& line:diagnostic_lines_)if(!line.starts_with("Audio path:")&&!line.starts_with("Audio source:")&&!line.starts_with("Audio channels reduced")&&!line.starts_with("Effective audio gain:")&&!line.starts_with("Audio volume:"))lines.push_back(line);
         draw_playback_info(r,lines);
     }
+    if(!menu_.is_open()&&!controls_.info)draw_network_advice(r,network_advisor_);
     menu_.draw(r, [this](Rect rc, int id) { add_hit(rc, id); });
 }
 

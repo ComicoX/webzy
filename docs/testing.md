@@ -57,6 +57,8 @@ Check initial Profile management with Plex only, Emby only and both providers; h
 
 Check App information on Linux and webOS, including manual update checks, startup update preference persistence, focus and pointer navigation, and reset confirmation on a disposable installation. Verify administrator access, cache removal and a fresh sign-in after reset; ensure desktop hardware decoding is in Playback and not Interface.
 
+For server speed advice, run a test on each connected Plex and Emby server, compare the estimate against a known network bottleneck, and confirm cancellation with Back and correct focus on remote/pointer. Test missing media, range rejection and server denial; ensure no playback session is created. During playback, test a slow link or sustained stalls, check the suggested quality against the actual bitrate, and verify that no automatic restart or settings change occurs. Repeat during pause, seeking, Watch Together and at the lowest quality. Reconnect or switch profiles and confirm old measurements are not reused. Compare on physical webOS, Linux and Windows; bounded range tests do not establish maximum sustained streaming throughput. Select 4K presets up to 80 Mbps in Settings and player menus, verify persistence and correct requested caps in Plex/Emby (including separate Live TV quality), and check remote/pointer scrolling and Original playback. A server may return a lower resolution or bitrate.
+
 Headless and fake-firmware tests do not verify on-screen rendering, audible output or physical-device compatibility.
 
 ## Update acceptance checklist

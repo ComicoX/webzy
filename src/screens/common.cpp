@@ -1,8 +1,17 @@
 #include "screens/screens.h"
+#include "ui/widgets.h"
 #include <algorithm>
 #include <cmath>
 
 namespace screens {
+void draw_network_advice(ui::IRenderer& r,const app::NetworkAdvisor& advisor){
+    if(!advisor.visible())return;
+    const ui::Rect rc{460,105,1000,112};
+    r.fill_round_rect(rc,18,{34,40,48,225});
+    r.draw_text(advisor.headline(),rc.x+24,rc.y+16,31,ui::theme::kAccent,ui::Align::Left,rc.w-48);
+    r.draw_text(advisor.detail(),rc.x+24,rc.y+61,25,ui::theme::kText,ui::Align::Left,rc.w-48);
+}
+
 
 std::string item_title(const plex::MediaItem& it) {
     return (it.type == "episode" && !it.grandparent_title.empty()&&!util::looks_like_media_filename(it.grandparent_title)) ? it.grandparent_title : it.pretty_title();

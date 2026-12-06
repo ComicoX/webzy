@@ -8,6 +8,7 @@
 #include "media/pcm_gain.h"
 #include "ui/plex_link_qr.h"
 #include "app/settings.h"
+#include "app/quality_display.h"
 #include "app/update.h"
 #include "app/storage.h"
 #include "plex/plex_server.h"
@@ -627,7 +628,18 @@ void run_plex_tests() {
         CHECK(e.quality == 4 && e.audio_lang == "rum" && e.subtitles_on && !e.allow_hevc, "settings round trip");
         st.write("settings.json", R"({"quality":99})");
         CHECK(app::load_settings(st).quality == 0, "out-of-range quality falls back to original");
-        CHECK(app::quality_options().size() == 8 && app::quality_options()[0].max_kbps == 0 && app::quality_options()[4].max_kbps == 4000, "quality table");
+        const auto& qualities=app::quality_options();
+        const auto& order=app::quality_display_order();
+        const std::vector<int> previous{0,20000,12000,8000,4000,3000,2000,1500,40000,80000};
+        CHECK(qualities.size()==14&&order.size()==qualities.size()&&order.front()==0&&order[1]==9&&qualities[order[1]].max_kbps==80000,"extended quality table, Original first and high bitrate immediately visible");
+        for(size_t i=0;i<previous.size();++i)CHECK(qualities[i].max_kbps==previous[i],"existing persisted quality IDs unchanged");
+        for(size_t i=1;i<order.size();++i){
+            CHECK(app::quality_display_position(order[i])==int(i),"display order maps back to persisted ID");
+            if(i>1)CHECK(qualities[order[i-1]].max_kbps>qualities[order[i]].max_kbps,"display bitrate order strictly descending");
+            if(qualities[order[i]].max_kbps>20000)CHECK(std::string(qualities[order[i]].resolution)=="3840x2160","higher quality requests 4K resolution");
+            d.quality=order[i];d.live_quality=order[i];app::save_settings(st,d);e=app::load_settings(st);
+            CHECK(e.quality==order[i]&&e.live_quality==order[i],"every extended quality round trips for VOD and Live TV");
+        }
     }
     std::printf("plex tests done\n");
 }

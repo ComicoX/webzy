@@ -1,3 +1,4 @@
+#include "app/quality_display.h"
 #include "platform/portable.h"
 #include <algorithm>
 #include <ctime>
@@ -69,6 +70,64 @@ size_t lang_index(const std::string& code) {
 }
 }  // namespace
 
+void NetworkTestScreen::on_enter(){
+    for(auto kind:{provider::Kind::Plex,provider::Kind::Emby})if(auto c=ctx_.catalog(kind))servers_.push_back(std::move(c));
+    results_.resize(servers_.size());tested_.resize(servers_.size());
+}
+void NetworkTestScreen::focus_hit(int id){if(id>=0&&id<static_cast<int>(servers_.size()))focus_=id;}
+void NetworkTestScreen::start_test(){
+    if(running_>=0||focus_<0||focus_>=static_cast<int>(servers_.size()))return;
+    auto server=servers_[focus_];if(!ctx_.providers.current(server))return;
+    if(ctx_.watch&&ctx_.watch->active())return;
+    running_=focus_;cancel_=std::make_shared<std::atomic_bool>(false);auto cancel=cancel_;const int index=running_;
+    ctx_.exec.async<net::ConnectionSpeed>([server,cancel]{
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(35);
+        auto result=server->test_connection([cancel,deadline]{return cancel->load()||std::chrono::steady_clock::now()>=deadline;});
+        if(!cancel->load()&&std::chrono::steady_clock::now()>=deadline)return net::ConnectionSpeed{0,"Connection test timed out"};
+        return result;
+    },[this,server,cancel,index](auto result){
+        if(cancel->load()||running_!=index)return;
+        running_=-1;if(!ctx_.providers.current(server))return;
+        results_[index]=std::move(result);tested_[index]=true;ctx_.connection_measurements.record(server,results_[index]);
+    },life_);
+}
+void NetworkTestScreen::on_key(Key k){
+    if(k==Key::Back){if(cancel_)cancel_->store(true);ctx_.nav.pop();return;}
+    if(running_>=0||servers_.empty())return;
+    if(k==Key::Up||k==Key::Left)focus_=std::max(0,focus_-1);
+    else if(k==Key::Down||k==Key::Right)focus_=std::min(static_cast<int>(servers_.size())-1,focus_+1);
+    else if(k==Key::Ok)start_test();
+}
+void NetworkTestScreen::draw(IRenderer& r){
+    draw_background(r);draw_header(r,"Network speed test","Server connection");
+    r.draw_text("Measure the connection to your media server.",kMargin,145,36,theme::kText);
+    r.draw_text("Measures about five seconds of original-file transfer (up to 512 MiB).",kMargin,200,28,theme::kTextDim,Align::Left,1760);
+    if(servers_.empty()){r.draw_text("No connected media server",kMargin,320,32,theme::kTextDim);return;}
+    const bool room=ctx_.watch&&ctx_.watch->active();
+    for(int i=0;i<static_cast<int>(servers_.size());++i){
+        const auto& server=servers_[i];const bool active=ctx_.providers.current(server);
+        Rect rc{kMargin,280+i*290,kScreenW-2*kMargin,260};const bool focus=focus_==i;
+        r.fill_round_rect(rc,20,focus?theme::kPanelLight:theme::kPanel);
+        const std::string provider=server->scope().kind==provider::Kind::Plex?"Plex":"Emby";
+        r.draw_text(provider+(server->name().empty()?"":" · "+server->name()),rc.x+30,rc.y+26,34,theme::kText,Align::Left,rc.w-480);
+        const auto recent=ctx_.connection_measurements.recent(server);
+        if(running_==i)r.draw_text("Testing connection...",rc.x+30,rc.y+85,40,theme::kAccent);
+        else if(!active)r.draw_text("Connection changed. Reopen this screen.",rc.x+30,rc.y+90,30,theme::kTextDim);
+        else if(tested_[i]&&!results_[i].valid())r.draw_text(results_[i].error,rc.x+30,rc.y+88,30,theme::kTextDim,Align::Left,rc.w-80);
+        else if(recent||(tested_[i]&&results_[i].valid())){
+            const double speed=recent?*recent:results_[i].mbps;
+            r.draw_text(net::speed_label(speed),rc.x+30,rc.y+78,50,theme::kText);
+            const int quality=app::quality_for_speed(speed);
+            r.draw_text(app::original_quality_headroom(speed)?"Suggested: Original (Direct Play) · depends on source bitrate":quality?"Suggested maximum: "+std::string(app::quality_options()[quality].label):"Below the suggested bandwidth for the lowest quality",rc.x+30,rc.y+156,28,theme::kTextDim,Align::Left,rc.w-80);
+        }else r.draw_text("Not tested",rc.x+30,rc.y+90,32,theme::kTextDim);
+        Rect button{rc.x+rc.w-320,rc.y+26,290,70};
+        draw_button(r,button,running_==i?"Testing...":room?"In a room":!active?"Unavailable":recent||tested_[i]?"Test again":"Run test",focus&&running_<0&&active&&!room);
+        if(active&&!room&&running_<0)add_hit(rc,i);
+    }
+    r.draw_text(room?"Leave Watch Together before running a speed test.":"Estimated server throughput, not a guarantee of streaming quality.",kMargin,880,26,theme::kTextDim,Align::Left,1760);
+    r.draw_text("Back: "+std::string(running_>=0?"cancel test and return":"return to Settings"),kMargin,947,26,theme::kTextDim);
+}
+
 void SettingsScreen::reconnect(){
     if(ctx_.watch&&ctx_.watch->active())return;
     ctx_.watch.reset();ctx_.nav.reset(std::make_unique<BootScreen>(ctx_));
@@ -76,11 +135,12 @@ void SettingsScreen::reconnect(){
 void SettingsScreen::change(int dir) {
     const auto visible=group_rows();if(std::find(visible.begin(),visible.end(),row_)==visible.end())return;
     auto& st = ctx_.settings;
+    if(row_==network_row()){ctx_.nav.push(std::make_unique<NetworkTestScreen>(ctx_));return;}
 #ifdef WEBZY_TV_LAUNCHER
     if(row_==launcher_row()){if(ctx_.launcher_bridge&&ctx_.settings_admin())ctx_.nav.push(std::make_unique<LauncherSettingsScreen>(ctx_));return;}
 #endif
     if(row_==reset_row()){if(ctx_.settings_admin()&&!ctx_.update_install_submitted)reset_choice_=0;return;}
-    if(row_==live_quality_row()){language_choice_=st.live_quality+1;return;}
+    if(row_==live_quality_row()){language_choice_=st.live_quality<0?0:app::quality_display_position(st.live_quality)+1;return;}
     if(row_==ask_profile_row()){st.ask_profile_at_launch=!st.ask_profile_at_launch;ctx_.save_settings();return;}
     if(row_==marker_row()+19){language_choice_=st.shared_content_preference;return;}
     if(row_==marker_row()+18){ctx_.toggle_emby_insecure();return;}
@@ -112,7 +172,7 @@ void SettingsScreen::change(int dir) {
     if(row_==relay_row()+10+bool(ctx_.set_desktop_fullscreen)){st.home_rows=st.home_rows%3+1;ctx_.save_settings();return;}
     if(row_==relay_row()+11+bool(ctx_.set_desktop_fullscreen)){ctx_.nav.push(std::make_unique<ProfileMatchScreen>(ctx_,false));return;}
     if(row_==relay_row()+9+bool(ctx_.set_desktop_fullscreen)){st.show_home_server=!st.show_home_server;ctx_.save_settings();return;}
-    if(row_==0){language_choice_=st.quality;return;}
+    if(row_==0){language_choice_=app::quality_display_position(st.quality);return;}
     if(row_==relay_row()+6+bool(ctx_.set_desktop_fullscreen)){signout_choice_=0;return;}
     if(row_==1||row_==3){language_choice_=int(lang_index(row_==1?st.audio_lang:st.subtitle_lang));return;}
     const int extra=row_-relay_row()-1;
@@ -182,7 +242,7 @@ bool SettingsScreen::personal_row(int row) const {
     const int rr=relay_row(), m=marker_row();
     if(row==1||row==2||row==3||row==rr+5+bool(ctx_.set_desktop_fullscreen)||row==rr+9+bool(ctx_.set_desktop_fullscreen)||row==rr+10+bool(ctx_.set_desktop_fullscreen))return true;
     if(ctx_.set_desktop_fullscreen&&row==rr+5)return true;
-    return (row>=m&&row<=m+13)||row==m+19;
+    return (row>=m&&row<=m+13)||row==m+19||row==network_row();
 }
 std::vector<int> SettingsScreen::group_rows(int group) const {
     const auto raw=[&]() -> std::vector<int> {
@@ -200,6 +260,7 @@ std::vector<int> SettingsScreen::group_rows(int group) const {
     }
     };
     auto rows=raw();
+    if(!connection_only_&&group==0&&(ctx_.catalog()||ctx_.catalog(provider::Kind::Emby)))rows.push_back(network_row());
     if(!ctx_.settings_admin()){
         if(connection_only_)return {};
         std::erase_if(rows,[&](int row){return !personal_row(row);});
@@ -309,7 +370,7 @@ void SettingsScreen::on_key(Key k) {
         if(k==Key::Back){language_choice_=-1;return;}
         if(k==Key::Up)language_choice_=std::max(min,language_choice_-1);
         if(k==Key::Down)language_choice_=std::min(count-1,language_choice_+1);
-        if(k==Key::Ok&&language_choice_>=min){if(row_==live_quality_row()){ctx_.settings.live_quality=language_choice_-1;}else if(row_==marker_row()+19){ctx_.settings.shared_content_preference=language_choice_;}else if(row_==marker_row()+9){ctx_.settings.cinema_trailer_count=language_choice_;}else if(row_==marker_row()+3){ctx_.settings.autoplay_countdown=countdown_options[language_choice_];}else if(marker_setting()){(row_==marker_row()?ctx_.settings.skip_intro:row_==marker_row()+6?ctx_.settings.skip_commercials:ctx_.settings.skip_credits)=language_choice_;}else if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=language_choice_;else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
+        if(k==Key::Ok&&language_choice_>=min){if(row_==live_quality_row()){ctx_.settings.live_quality=language_choice_?app::quality_display_order()[language_choice_-1]:-1;}else if(row_==marker_row()+19){ctx_.settings.shared_content_preference=language_choice_;}else if(row_==marker_row()+9){ctx_.settings.cinema_trailer_count=language_choice_;}else if(row_==marker_row()+3){ctx_.settings.autoplay_countdown=countdown_options[language_choice_];}else if(marker_setting()){(row_==marker_row()?ctx_.settings.skip_intro:row_==marker_row()+6?ctx_.settings.skip_commercials:ctx_.settings.skip_credits)=language_choice_;}else if(row_==relay_row()+4)ctx_.settings.audio_boost=boost_options[language_choice_];else if(row_==0)ctx_.settings.quality=app::quality_display_order()[language_choice_];else if(row_==1)ctx_.settings.audio_lang=langs[language_choice_].code;else ctx_.settings.subtitle_lang=langs[language_choice_].code;ctx_.save_settings();language_choice_=-1;}
         return;
     }
     if(group_focus_){
@@ -424,7 +485,10 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Reset app","",""});
 #ifdef WEBZY_TV_LAUNCHER
     rows.push_back({"Webzy Launcher","Manage","Install, enable, disable or update the optional television launcher."});
+#else
+    rows.push_back({"","",""}); // reserved launcher row; never exposed on desktop
 #endif
+    rows.push_back({"Network speed test","Test","Measure the download speed from your connected Plex or Emby server, not your Internet provider."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account","App information"};
     const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profiles, connections and watch history","Version, updates, storage and reset"};
     const auto visible_groups=available_groups();
@@ -549,8 +613,14 @@ void SettingsScreen::draw(IRenderer& r) {
             const bool focus=i==language_choice_;
             r.fill_round_rect(rc,12,focus?theme::kPanelLight:theme::kPanel);
             if(focus)r.fill_round_rect({rc.x+6,rc.y+12,4,rc.h-24},2,theme::kAccent);
-            r.draw_text(row_==live_quality_row()?(i?app::quality_options()[i-1].label:"Use default"):row_==marker_row()+19?std::string(source_options[i]):row_==marker_row()+9?(i?std::to_string(i):std::string("None")):row_==marker_row()+3?std::string(countdown_labels[i]):marker_setting()?std::string(skip_options[i]):row_==relay_row()+4?std::to_string(boost_options[i])+"%":row_==0?app::quality_options()[i].label:langs[i].name,rc.x+24,rc.y+17,30,focus?theme::kAccent:theme::kText,Align::Left,rc.w-48);
+            r.draw_text(row_==live_quality_row()?(i?app::quality_options()[app::quality_display_order()[i-1]].label:"Use default"):row_==marker_row()+19?std::string(source_options[i]):row_==marker_row()+9?(i?std::to_string(i):std::string("None")):row_==marker_row()+3?std::string(countdown_labels[i]):marker_setting()?std::string(skip_options[i]):row_==relay_row()+4?std::to_string(boost_options[i])+"%":row_==0?app::quality_options()[app::quality_display_order()[i]].label:langs[i].name,rc.x+24,rc.y+17,30,focus?theme::kAccent:theme::kText,Align::Left,rc.w-48);
             add_hit(rc,300+i);
+        }
+        if(count-min>shown&&(row_==0||row_==live_quality_row())){
+            const int track=shown*76-10;
+            const int thumb=std::max(30,track*shown/(count-min));
+            r.fill_round_rect({1350,top+88,5,track},2,theme::kPanelLight);
+            r.fill_round_rect({1350,top+88+(track-thumb)*(first-min)/(count-min-shown),5,thumb},2,theme::kTextDim);
         }
         r.draw_text("OK: Select   ·   Back: Cancel",590,top+height-46,24,theme::kTextDim);
     }

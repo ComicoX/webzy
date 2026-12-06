@@ -46,6 +46,10 @@ The optional Webzy Launcher uses the existing SSH deployment path, `supportGIP` 
 
 `src/plex/connectivity.*` selects local, remote direct or Relay endpoints. Saved server details are scoped to the current account/profile and stored in owner-only auth state. Match PMS identity and verify library access before creating a client. LAN replies are hints, not authorization. Reconnect replaces the screen stack; existing playback sources are never redirected mid-session.
 
+## Server throughput and quality advice
+
+`net/connection_speed.h` defines the bounded media range probe over the existing `IHttpClient` transport. Plex selects an authenticated library part; Emby selects a permitted local static media source. Requests stay on the selected connection, reject redirects, retain TLS verification and require a complete, matching HTTP 206 response. No transcode or timeline session is opened. `NetworkTestScreen` runs probes on the existing executor, with cooperative cancellation and current-provider/lifetime checks. `app/network_quality.h` keeps recent estimates scoped to the exact catalog handle and uses a conservative bitrate budget. The shared player screens issue non-modal advice from those estimates or sustained buffering; they never change a stream or saved settings automatically. No provider-specific player replacement or extra playback traffic is introduced. Quality IDs remain stable in persisted settings; `app/quality_display.h` maps them to descending bitrate display order, shared by Settings and all eligible player menus. Recommendations compare the actual bitrate, not ID order.
+
 ## Artwork and browsing
 
 `ui::ImageCache` bounds textures (160 / 48 MiB by default), failed records (512), concurrent requests and the disk cache (128 MiB). Texture creation and destruction run on the rendering thread. Visible artwork has priority over prefetch.

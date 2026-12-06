@@ -37,6 +37,7 @@ std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume,st
 struct RoomAction { std::string label; std::function<void()> run; };
 inline constexpr int room_action_hit=2000;
 std::vector<RoomAction> room_actions(AppContext&,std::function<void()> close,std::function<void()> leave);
+void draw_network_advice(ui::IRenderer&,const app::NetworkAdvisor&);
 void draw_room_panel(AppContext&,ui::IRenderer&,int& focus,const std::vector<RoomAction>&,const std::function<void(ui::Rect,int)>& hit);
 
 
@@ -572,6 +573,7 @@ public:
     void on_pointer_move(int x,int y) override { if(guide_)guide_->on_pointer_move(x,y);else Screen::on_pointer_move(x,y); }
     bool on_pointer_click(int x, int y) override;
 private:
+    app::NetworkAdvisor network_advisor_;
     ui::SleepStop sleep_stop_;
     bool sleep_menu_=false;
     ui::SubtitleAppearance subtitle_appearance_;
@@ -644,6 +646,7 @@ public:
     bool on_pointer_click(int x, int y) override;
     void on_scroll(int dy) override;
 private:
+    app::NetworkAdvisor network_advisor_;
     ui::SleepStop sleep_stop_;
     bool sleep_menu_=false;
     ui::SubtitleAppearance subtitle_appearance_;
@@ -859,6 +862,23 @@ private:
     void reveal_focus();
 };
 
+class NetworkTestScreen final : public ui::Screen {
+public:
+    using Screen::Screen;
+    ~NetworkTestScreen() override {if(cancel_)cancel_->store(true);}
+    void on_enter() override;
+    void on_key(Key k) override;
+    void draw(ui::IRenderer& r) override;
+    void focus_hit(int id) override;
+private:
+    std::vector<std::shared_ptr<provider::Catalog>> servers_;
+    std::vector<net::ConnectionSpeed> results_;
+    std::vector<bool> tested_;
+    std::shared_ptr<std::atomic_bool> cancel_;
+    int focus_=0, running_=-1;
+    void start_test();
+};
+
 class SettingsScreen final : public ui::Screen {
 public:
     explicit SettingsScreen(AppContext& c,bool connection_only=false):Screen(c),connection_only_(connection_only){if(connection_only_){group_=5;row_=marker_row()+14;}}
@@ -886,6 +906,7 @@ private:
     int signout_choice_=-1,reset_choice_=-1;
     int reset_row() const {return marker_row()+22;}
     int launcher_row() const {return marker_row()+23;}
+    int network_row() const {return marker_row()+24;}
     int shelf_setting_=-1;
     bool group_focus_=false;
     bool editing_relay_=false,editing_pms_=false;

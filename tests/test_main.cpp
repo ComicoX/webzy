@@ -19,6 +19,7 @@
 #include "util/json.h"
 
 void run_log_tests();
+void run_network_quality_tests();
 void run_plex_tests();
 void run_plex_resolver_tests();
 void run_app_tests();
@@ -276,6 +277,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 }
 int main(int argc, char** argv) {
     run_log_tests();
+    run_network_quality_tests();
     test_json();
     test_misc();
     run_plex_tests();

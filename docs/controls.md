@@ -39,6 +39,8 @@ On desktop, type or paste into Search and press Enter to submit or open results.
 
 Left focuses the Settings categories; Up/Down selects a category. Right or OK enters its settings. OK changes a switch or opens a selection list. Back cancels a pending selection.
 
+Settings → Playback → Network speed test shows a separate test for each connected server. Use Up/Down or the pointer to select Plex or Emby, OK to run or repeat a test, and Back to cancel/return. Playback speed advice is a non-modal notice; use the existing Quality action if you want to lower quality. Quality lists put Original first, then descending bitrate (up to 80 Mbps 4K; use Original for higher bitrates). Use Up/Down or the mouse wheel to scroll to the remaining choices, and OK or a pointer click to select. Live TV settings keep Use default first.
+
 Settings → Account → Watch history lists plays for the active account. Use All, Movies or Episodes to filter. Scroll with Up/Down or the wheel. Date headings scroll with the entries, and older records load automatically. OK opens details.
 
 Desktop display mode and Home shelf preferences are under Interface. Configure the relay under Watch Together; see [relay setup](watch-together.md).

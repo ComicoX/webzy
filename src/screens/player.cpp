@@ -1,3 +1,4 @@
+#include "app/quality_display.h"
 #include <algorithm>
 #include <random>
 #include <thread>
@@ -288,6 +289,7 @@ void PlayerScreen::change_part(int64_t at){
 }
 void PlayerScreen::start(int64_t start_ms) {
     if(server_stopped_||finished_||sleep_stop_.active()||up_next_||completion_pending_||completion_waiting_for_queue_)return;
+    network_advisor_.reset();
     start_ms_=start_ms;stream_started_=false;last_timeline_state_.clear();
     offset_ms_ = 0;
     const auto local_start=std::max<int64_t>(0,start_ms-part_base());
@@ -583,6 +585,9 @@ void PlayerScreen::update(int dt_ms) {
         if(!timeline_gate_->pending)report("playing",true);
         return;
     }
+    network_advisor_.update(dt_ms,stream_started_&&ctx_.player.first_frame_shown()&&!party_playback_&&item_.type!="clip"&&ctx_.settings.allow_server_transcoding&&ctx_.player.supports_hls(),
+        ctx_.player.buffering(),ctx_.player.state()==webzy::PlaybackState::Paused||ctx_.player.seek_pending()||committed_seek_.has_value()||preview_.target().has_value(),
+        quality_,item_.bitrate_kbps,ctx_.connection_measurements.recent(server_));
     if(!party_playback_&&!software_fallback_&&mode_==Mode::Direct&&ctx_.settings.allow_server_transcoding&&ctx_.settings.transcode_software&&ctx_.settings.desktop_hwdec&&ctx_.player.supports_hls()&&stream_started_&&ctx_.player.state()==webzy::PlaybackState::Playing&&ctx_.player.first_frame_shown()&&ctx_.player.using_software_video_decode()){
         software_probe_ms_+=std::max(0,dt_ms);if(software_probe_ms_>=1500){auto at=pos();software_fallback_=true;new_session();ctx_.player.stop();stream_started_=false;mode_=Mode::Transcode;start(at);return;}
     }else software_probe_ms_=0;
@@ -824,7 +829,8 @@ void PlayerScreen::open_menu(int column) {
     subtitle_timing_open_=false;menu_.set_titles({"Quality","Audio","Subtitles"});
     ui::OptionsMenu::Columns cols;
     const auto& qs = app::quality_options();
-    for (size_t i = 0; i < ((party_playback_||!ctx_.player.supports_hls()||!ctx_.settings.allow_server_transcoding)?size_t(1):qs.size()); ++i) cols[0].push_back({qs[i].label, static_cast<int>(i), static_cast<int>(i) == quality_});
+    for (int i : app::quality_display_order())
+        if(i==0||(!party_playback_&&ctx_.player.supports_hls()&&ctx_.settings.allow_server_transcoding))cols[0].push_back({qs[i].label,i,i==quality_});
     if(!ctx_.player.supports_hls()){
         cols[1].push_back({"Default audio",0,true});cols[2].push_back({"Subtitles unavailable",0,true});
         engine_tracks_[1]=engine_tracks_[2]=false;menu_.open(cols,column);return;
@@ -1403,6 +1409,9 @@ void PlayerScreen::draw(IRenderer& r) {
         r.draw_text("Watch Together "+p.code()+(p.is_host()?"  Host":"  Guest")+(p.connection()==owp::ConnState::Reconnecting?"  Reconnecting":"")+(!ctx_.watch->error.empty()?"  "+ctx_.watch->error:""),kMargin,35,30,theme::kText,Align::Left,1380);
         Rect button{1550,20,285,65};draw_button(r,button,"Room (Blue)",false);add_hit(button,kPartyHit);
         if(party_panel_){draw_party_panel(r);return;}
+    }
+    if(!party_playback_&&!menu_.is_open()&&!subtitle_appearance_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!chapters_open_&&!queue_open_){
+        draw_network_advice(r,network_advisor_);
     }
     if(!menu_.is_open()&&!subtitle_appearance_.is_open()&&!subtitle_timing_open_&&!controls_.info&&!chapters_open_&&!queue_open_){
         if(skip_prompt_visible()){

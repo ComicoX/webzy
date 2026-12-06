@@ -116,6 +116,31 @@ Result<bool> PlexServer::identity(net::Cancelled cancelled) {
     return Result<bool>::ok(true);
 }
 
+net::ConnectionSpeed PlexServer::test_connection(net::Cancelled cancelled){
+    auto sections=get_json("/library/sections",{},cancelled,2*1024*1024);
+    if(!sections)return {0,"Cannot load Plex libraries"};
+    int inspected=0;
+    for(const auto& lib:parse_libraries(*sections)){
+        if(cancelled&&cancelled())return {0,"Cancelled"};
+        if(lib.type!="movie"&&lib.type!="show")continue;
+        if(inspected++>=4)break;
+        auto page=get_json("/library/sections/"+util::url_encode(lib.id)+"/all",{{"type",lib.type=="show"?"4":"1"},{"X-Plex-Container-Start","0"},{"X-Plex-Container-Size","8"}},cancelled,4*1024*1024);
+        if(!page)continue;
+        auto items=parse_page(*page).items;
+        for(size_t i=0;i<items.size()&&i<8;++i){
+            const auto& item=items[i];if(item.type!="movie"&&item.type!="episode")continue;
+            for(const auto& part:item.parts){
+                const auto& key=part.key;
+                if(!key.starts_with("/library/parts/")||key.size()>4096||key.find_first_of("\r\n?#\\%")!=key.npos||key.find("..")!=key.npos||key.find("//")!=key.npos)continue;
+                if(std::any_of(key.begin(),key.end(),[](unsigned char c){return c<32||c==127;}))continue;
+                if(part.size_known&&part.size<static_cast<int64_t>(net::speed_min_file_bytes))continue;
+                return net::measure_connection(http_,base_+key,common_headers(id_,token_),cancelled);
+            }
+        }
+    }
+    return {0,"No suitable movie or episode found on Plex"};
+}
+
 Result<std::vector<Library>> PlexServer::libraries() {
     auto j = get_json("/library/sections");
     if (!j) return Result<std::vector<Library>>::fail(j.error, j.http_status);

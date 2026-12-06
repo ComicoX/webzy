@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "app/app.h"
+#include "app/quality_display.h"
 #ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_management.h"
 #endif
@@ -630,7 +631,7 @@ void test_cinema_experience(){
         Rig t;setup(t);auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));
         for(int i=0;i<30;++i)t.key(Key::Down);
         CHECK(t.shows("Cinema mode")&&t.shows("Post-play recommendations")&&!t.shows("Number of trailers")&&!t.shows("Cinema pre-rolls"),"disabled cinema hides dependent rows, leaves post-play visible");
-        t.key(Key::Up);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Down);
+        t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Down); // skip the network test and post-play rows
         CHECK(c.settings.cinema_trailers&&t.shows("Number of trailers")&&t.shows("Cinema pre-rolls"),"enabling cinema reveals grouped options");
         t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
         CHECK(!c.settings.cinema_trailers&&c.settings.cinema_prerolls&&!t.shows("Cinema pre-rolls"),"disabling cinema hides but preserves pre-roll option");
@@ -1673,7 +1674,8 @@ void test_emby_stream_controls(){
     CHECK(t.shows("Sleep timer"),"Emby timer follows Quality in the shared action row");t.key(Key::Ok);
     CHECK(t.shows_part("End of current movie or episode")&&t.shows_part("15 minutes"),"Emby uses the shared sleep menu");t.key(Key::Down);t.key(Key::Ok);
     CHECK(c.sleep_timer.choice()==15&&t.shows("Sleep timer · 15:00"),"Emby arms and displays timer");
-    t.key(Key::Yellow);CHECK(t.shows_part("20 Mbps")&&t.shows_part("Romanian audio")&&t.shows_part("Subtitle appearance"),"Emby options share quality, audio and subtitle UI");t.key(Key::Down);t.key(Key::Ok);t.tick();
+    t.key(Key::Yellow);CHECK(t.shows_part("80 Mbps (4K)")&&t.shows_part("Romanian audio")&&t.shows_part("Subtitle appearance"),"Emby options share quality, audio and subtitle UI");t.key(Key::Down);t.key(Key::Ok);t.tick();
+    CHECK(t.player.last_url.find("MaxWidth=3840")!=std::string::npos&&t.player.last_url.find("MaxHeight=2160")!=std::string::npos&&(t.player.last_url.find("VideoBitRate=79808000")!=std::string::npos||t.player.last_url.find("VideoBitRate=79616000")!=std::string::npos),"Emby applies 80 Mbps 4K limit, reserving audio bitrate");
     CHECK(t.player.last_url.find("/master.m3u8?")!=std::string::npos&&t.player.last_url.find("StartTimeTicks=1200000000")!=std::string::npos&&c.sleep_timer.choice()==15,"quality change preserves Emby position and timer");
     t.key(Key::Up);t.app->on_key_down(Key::Right,false);CHECK(t.player.seek_calls==0&&t.shows("SEEK PREVIEW"),"HLS seeks preview before release");t.app->on_key_up(Key::Right);t.tick();
     CHECK(t.player.last_url.find("StartTimeTicks=1500000000")!=std::string::npos&&t.http.count("/Videos/ActiveEncodings")==1&&c.sleep_timer.choice()==15,"HLS seek replaces stream at released offset and retires prior encoding");
@@ -2837,6 +2839,30 @@ void open_alpha_player(Rig& t) {
     t.key(Key::Ok);                                                // Resume from 2:00
 }
 
+void test_server_speed_test_flow(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    t.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"101","type":"movie","Media":[{"Part":[{"key":"/library/parts/55/1/file.mkv","size":999999999}]}]}]}})");
+    net::HttpResponse sample{206,{}, {}};
+    sample.content_range="bytes 0-536870911/999999999";sample.sample_bytes=5242880;sample.sample_seconds=5.0;sample.sample_stopped=true;
+    t.http.rules.push_back({"GET","/library/parts/55/1/file.mkv",sample});
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+    for(int i=0;i<30;++i)t.key(Key::Down);
+    CHECK(t.shows("Network speed test"),"speed test is reachable through Playback settings by remote");
+    t.key(Key::Ok);CHECK(dynamic_cast<screens::NetworkTestScreen*>(t.app->top())&&t.shows("Not tested"),"speed test opens separate server screen");
+    const int loads=t.player.loads;const int quality=c.settings.quality;
+    t.key(Key::Ok);t.tick();
+    CHECK(t.shows("8.4 Mbps")&&t.shows_part("Suggested maximum: 4 Mbps")&&c.connection_measurements.recent(c.catalog()).has_value(),"completed test displays measured throughput and conservative quality");
+    CHECK(t.player.loads==loads&&c.settings.quality==quality,"speed test does not play media or change saved quality");
+    auto fast=sample;fast.sample_bytes=312500000;t.http.rules.push_back({"GET","/library/parts/55/1/file.mkv",fast});
+    t.key(Key::Ok);t.tick();CHECK(t.shows("500.0 Mbps")&&t.shows_part("Suggested: Original (Direct Play)"),"fast server test recommends Original, not a higher capped preset");
+    t.http.rules.push_back({"GET","/library/parts/55/1/file.mkv",sample});t.key(Key::Ok);t.tick();
+    CHECK(t.shows_part("Suggested maximum: 4 Mbps"),"slow retest still recommends a capped quality");
+    t.key(Key::Back);CHECK(dynamic_cast<screens::SettingsScreen*>(t.app->top()),"Back restores Settings");
+    t.key(Key::Back);open_alpha_player(t);for(int i=0;i<8;++i)t.tick();
+    for(int i=0;i<6;++i)t.tick(1000);
+    CHECK(t.shows_part("Recent server connection: 8.4 Mbps")&&t.shows_part("Try 4 Mbps")&&c.settings.quality==quality&&t.player.last_url.find("/library/parts/")!=std::string::npos,"Plex playback advises lower quality without automatically reloading or persisting");
+}
+
 void test_sleep_timer(){
     using Clock=app::SleepTimer::Clock;
     auto settle=[](Rig& t){for(int i=0;i<8;++i)t.tick();};
@@ -2998,7 +3024,12 @@ void test_settings_and_quality() {
     t.key(Key::Ok); for (int i = 0; i < 7; ++i) t.key(Key::Down);    // Settings
     t.key(Key::Ok);
     CHECK(t.shows("Settings") && t.shows("Video quality") && t.shows_part("Original (Direct Play)"), "settings screen");
-    t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok); // quality dropdown -> 20 Mbps
+    t.key(Key::Right);CHECK(t.shows("80 Mbps (4K)")&&t.shows("70 Mbps (4K)"),"highest 4K qualities visible immediately");
+    t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.app->context().stored_settings().quality==9&&t.shows_part("80 Mbps (4K)"),"select and persist highest 4K quality");
+    t.key(Key::Ok);CHECK(t.shows("80 Mbps (4K)"),"reopen quality menu at saved 4K choice");
+    for(int i=app::quality_display_position(9);i<app::quality_display_position(1);++i)t.key(Key::Down);
+    t.key(Key::Ok); // preserve the existing 20 Mbps playback assertions
     CHECK(t.shows_part("20 Mbps (1080p)"), "quality changes");
     for(int i=0;i<6;++i)t.key(Key::Down);
     t.key(Key::Ok); // HEVC off
@@ -3360,7 +3391,7 @@ void test_player_menu() {
         for (auto& tr : t.player.track_list) if (tr.type == "sub" && tr.selected) sub_on = true;
         CHECK(sub_on, "subtitle track enabled");
         t.key(Key::Yellow);
-        for (int i = 0; i < 4; ++i) t.key(Key::Down);                          // quality column: 4 Mbps
+        for (int i = 0; i < app::quality_display_position(4); ++i) t.key(Key::Down); // quality column: 4 Mbps
         CHECK(t.shows_part("4 Mbps (720p)"), "quality choices listed");
         t.key(Key::Ok);
         CHECK(t.player.last_url.find("maxVideoBitrate=4000") != std::string::npos && t.player.last_url.find("offset=121") != std::string::npos, "quality change restarts at the current position");
@@ -3369,9 +3400,11 @@ void test_player_menu() {
         CHECK(q && q->get("quality").as_int() == 4, "in-video quality choice is saved like the Settings screen");
         CHECK(t.http.count("state=stopped") >= 1, "the previous stream's session is closed on restart");
         t.key(Key::Yellow);                                                         // open the menu (cursor on the current 4 Mbps)
-        for (int i = 0; i < 4; ++i) t.key(Key::Up);                             // move up to Original
+        for (int i = 0; i < app::quality_display_position(4); ++i) t.key(Key::Up); // move up to Original
         t.key(Key::Ok);
         CHECK(t.player.last_url.find("start.m3u8") == std::string::npos, "choosing Original returns to Direct Play");
+        t.key(Key::Yellow);t.key(Key::Down);t.key(Key::Ok);t.tick();
+        CHECK(t.player.last_url.find("maxVideoBitrate=80000")!=std::string::npos&&t.player.last_url.find("videoResolution=3840x2160")!=std::string::npos,"Plex in-player high quality requests actual 4K bitrate and resolution");
     }
     {   // No engine tracks: choices come from the server's streams and restart through the transcoder.
         Rig t;
@@ -3516,7 +3549,9 @@ void test_profile_settings_and_launch(){
     CHECK(c.settings_admin()&&c.auth.profile_uuid=="admin","Plex Home administrator gets device settings");
     c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows("Live TV quality")&&t.shows("Use default"),"Live TV preference offers default and quality choices");
-    for(int i=0;i<5;++i)t.key(Key::Down);
+    t.key(Key::Down);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(c.settings.live_quality==9&&c.settings.quality==0,"Live TV high quality is independently persisted");
+    t.key(Key::Ok);for(int i=app::quality_display_position(9);i<app::quality_display_position(4);++i)t.key(Key::Down);
     t.key(Key::Ok);CHECK(c.settings.live_quality==4&&c.settings.quality==0,"Live TV setting does not change movie quality");
     t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<20;++i)t.key(Key::Down);
     CHECK(t.shows("Ask profile at launch"),"administrator can find launch preference");t.key(Key::Ok);CHECK(c.settings.ask_profile_at_launch&&c.stored_settings().ask_profile_at_launch,"launch preference toggles and persists from settings");
@@ -3711,6 +3746,7 @@ void test_internal_containers() {
 }  // namespace
 
 void run_app_tests() {
+    test_server_speed_test_flow();
     test_internal_containers();
     test_app_information_and_reset();
     test_reset_waits_for_artwork();

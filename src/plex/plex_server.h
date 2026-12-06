@@ -25,6 +25,7 @@ public:
     PlexServer(net::IHttpClient& http, ClientIdentity id, std::string base_url, std::string token, std::string name = {}, provider::Scope scope = {})
         : http_(http), id_(std::move(id)), base_(std::move(base_url)), token_(std::move(token)), name_(std::move(name)), scope_(scope.kind==provider::Kind::Plex?std::move(scope):provider::Scope{}) {}
 
+    net::ConnectionSpeed test_connection(net::Cancelled cancelled) override;
     const std::string& name() const override { return name_; }
     const std::string& base_url() const { return base_; }
 

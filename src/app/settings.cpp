@@ -16,6 +16,13 @@ const std::vector<QualityOption>& quality_options() {
         {"3 Mbps (720p)", 3000, "1280x720"},
         {"2 Mbps (480p)", 2000, "854x480"},
         {"1.5 Mbps (480p)", 1500, "854x480"},
+        // Append to preserve existing persisted quality indices.
+        {"40 Mbps (4K)", 40000, "3840x2160"},
+        {"80 Mbps (4K)", 80000, "3840x2160"},
+        {"30 Mbps (4K)", 30000, "3840x2160"},
+        {"50 Mbps (4K)", 50000, "3840x2160"},
+        {"60 Mbps (4K)", 60000, "3840x2160"},
+        {"70 Mbps (4K)", 70000, "3840x2160"},
     };
     return q;
 }

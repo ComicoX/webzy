@@ -9,6 +9,7 @@
 #include "emby/profiles.h"
 #include "app/library_preferences.h"
 #include "app/settings.h"
+#include "app/network_quality.h"
 #include "app/sleep_timer.h"
 #include "app/update.h"
 #include "app/storage.h"
@@ -60,6 +61,7 @@ struct AppContext {
     plex::PlexTv tv;
     app::AuthState auth;
     app::PlaybackSettings settings;
+    app::ConnectionMeasurements connection_measurements;
     std::string settings_profile;
     std::string plex_settings_profile(const std::string& uuid) const {
         if(auth.token.empty()||auth.account_scope.empty())return {};
@@ -84,7 +86,7 @@ struct AppContext {
     void activate_profile_settings() {
         auto key=selected_settings_profile();if(key==settings_profile)return;
         settings_profile=std::move(key);settings=app::load_profile_settings(storage,settings_profile);
-        home_shelves.clear();sleep_timer.reset();
+        home_shelves.clear();sleep_timer.reset();connection_measurements.clear();
     }
     app::PlaybackSettings stored_settings() const {return app::load_profile_settings(storage,settings_profile);}
 
