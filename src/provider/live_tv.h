@@ -12,7 +12,7 @@ public:
     std::shared_ptr<Catalog> catalog() const {return catalog_;}
     const std::string& name() const {return catalog_->name();}
     util::Result<std::vector<plex::Dvr>> dvrs(){
-        if(!is_emby())return plex_->dvrs();
+        if(!is_emby())return plex_->dvrs(false);
         auto c=emby::live_channels(*catalog_);if(!c)return util::Result<std::vector<plex::Dvr>>::fail(c.error,c.http_status);
         std::vector<plex::Dvr> out;if(!c->empty()){plex::Dvr d;d.key="emby";d.lineup_title=name();out.push_back(std::move(d));}return util::Result<std::vector<plex::Dvr>>::ok(std::move(out));
     }

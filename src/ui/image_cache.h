@@ -69,6 +69,10 @@ private:
     bool disk_prefetch_busy_=false;
     std::string disk_prefetch_id_;
     std::unordered_set<std::string> pending_disk_ids_;
+    struct Missing {int status;std::chrono::steady_clock::time_point until;};
+    std::unordered_map<std::string,Missing> missing_;
+    std::optional<int> missing_status(const std::string& cache_id);
+    void remember_missing(const std::string& cache_id,int status);
     std::unordered_map<std::string, Entry> map_;
     util::Lifetime life_;
 };

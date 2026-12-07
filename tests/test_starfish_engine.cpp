@@ -67,6 +67,9 @@ int main(){
     using Caps=platform::webos::MediaCapabilities;
     const auto caps=Caps::parse(R"({"returnValue":true,"configs":{"tv.model.supportHDR":true,"tv.config.supportDolbyHDRContents":false,"tv.config.supportDolbyTVATMOS":"true"}})");
     check(caps.hdr==Caps::Support::Yes&&caps.vision==Caps::Support::No&&caps.atmos==Caps::Support::Unknown,"only explicit boolean firmware capabilities enable features");
+    platform::webos::StarfishEngine p;
+    check(p.available()&&windows==0,"candidate backend does not create a video plane at startup");
+    check(dlopen("libplayerAPIs.so.1",RTLD_NOLOAD|RTLD_NOW)==nullptr,"startup does not load firmware player library");
     auto* lib=platform::webos::open_starfish_library();
     check(lib!=nullptr,"fake firmware library");
     fake_pipeline_loaded=reinterpret_cast<bool(*)()>(dlsym(lib,"webzy_fake_pipeline_loaded"));
@@ -78,9 +81,9 @@ int main(){
     platform::webos::StarfishControlAbi controls;
     check(controls.resolve_controls(lib),"core ABI admitted without optional status query");
     check((controls.loaded==nullptr)==(std::getenv("WEBZY_TEST_LEGACY_FEED")!=nullptr),"optional Load status query differs by fixture");
+    check(!platform::webos::control_succeeded(0x100)&&platform::webos::control_succeeded(0x101),"normalize only the historical control return byte");
     check(platform::webos::run_starfish_preflight()==0,"preflight matches playback requirements");
-    platform::webos::StarfishEngine p;
-    check(p.available(),"fake firmware ABI");check(p.supports_hls(),"HLS capability");
+    check(p.supports_hls(),"HLS capability");
     check(p.load({"http://test.invalid/fixture",0,12000}),"initial load");
     check(until(p,[&]{return p.state()==PlaybackState::Paused&&p.first_frame_shown();}),"paused preroll");
     check(p.hardware_video_plane(),"owner thread placement");

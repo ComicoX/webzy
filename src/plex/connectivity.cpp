@@ -1,6 +1,7 @@
 #include "net/native_socket.h"
 #include "plex/connectivity.h"
 #include "plex/plex_tv.h"
+#include "plex/parse.h"
 #include "util/json.h"
 #include <algorithm>
 #include <charconv>
@@ -34,13 +35,13 @@ std::string machine_id(const std::string& body){
     while(!s.empty()) {trim();if(s.starts_with("/>")||s.starts_with(">"))return id;auto n=s.find_first_of("= \t\r\n");if(n==s.npos||n==0)return {};auto key=s.substr(0,n);s.remove_prefix(n);trim();if(!s.starts_with("="))return {};s.remove_prefix(1);trim();if(s.empty()||(s.front()!='\''&&s.front()!='\"'))return {};char quote=s.front();s.remove_prefix(1);n=s.find(quote);if(n==s.npos)return {};if(key=="machineIdentifier"){if(!id.empty())return {};id=std::string(s.substr(0,n));}s.remove_prefix(n+1);}
     return {};
 }
-bool probe(net::IHttpClient& http,const ClientIdentity& id,const ServerInfo& s,const Connection& c){
-    if(!id_valid(s.client_identifier)||s.access_token.empty()||!normalize_pms_origin(c.uri))return false;
+std::optional<std::vector<Library>> probe(net::IHttpClient& http,const ClientIdentity& id,const ServerInfo& s,const Connection& c){
+    if(!id_valid(s.client_identifier)||s.access_token.empty()||!normalize_pms_origin(c.uri))return {};
     net::HttpRequest rq;rq.url=c.uri+"/identity";rq.headers=common_headers(id);rq.timeout_ms=2500;rq.follow_redirects=false;rq.max_body_bytes=64*1024;
-    auto response=http.send(rq);if(!response.ok()||machine_id(response.body)!=s.client_identifier)return false;
+    auto response=http.send(rq);if(!response.ok()||machine_id(response.body)!=s.client_identifier)return {};
     // /identity is public. Prove the scoped token can actually access this PMS.
     rq.url=c.uri+"/library/sections";rq.headers=common_headers(id,s.access_token);rq.max_body_bytes=2*1024*1024;
-    response=http.send(rq);if(!response.ok())return false;auto j=util::parse_json(response.body);return j&&j->get("MediaContainer").is_object();
+    response=http.send(rq);if(!response.ok())return {};auto j=util::parse_json(response.body);if(!j||!j->get("MediaContainer").is_object())return {};return parse_libraries(*j);
 }
 void add_route(ServerInfo& s,Connection c){if(s.connections.size()<16&&std::none_of(s.connections.begin(),s.connections.end(),[&](const auto& a){return a.uri==c.uri;}))s.connections.push_back(std::move(c));}
 ServerInfo sanitize(ServerInfo s,const std::string& token){
@@ -95,10 +96,10 @@ R connect_pms(net::IHttpClient& http,const ClientIdentity& id,const std::string&
         std::stable_sort(s.connections.begin(),s.connections.end(),[&](auto& a,auto& b){
             if(s.client_identifier==preferred&&manual_origin&&(a.uri==*manual_origin||b.uri==*manual_origin))return a.uri==*manual_origin&&b.uri!=*manual_origin;
             return a.uri.starts_with("https://")&&!b.uri.starts_with("https://");});
-        for(auto& c:s.connections){if(tried.size()>=24||std::chrono::steady_clock::now()>=deadline)break;if((c.relay?2:c.local?0:1)!=rank||!tried.emplace(s.client_identifier,c.uri,s.access_token).second)continue;if(probe(http,id,s,c)){
+        for(auto& c:s.connections){if(tried.size()>=24||std::chrono::steady_clock::now()>=deadline)break;if((c.relay?2:c.local?0:1)!=rank||!tried.emplace(s.client_identifier,c.uri,s.access_token).second)continue;if(auto libraries=probe(http,id,s,c)){
             // Retain a verified discovered route but never turn a manual override into an automatic one.
             if(!manual_origin||s.client_identifier!=preferred||c.uri!=*manual_origin){std::erase_if(snapshot.connections,[&](auto& old){return old.uri==c.uri;});snapshot.connections.insert(snapshot.connections.begin(),c);if(snapshot.connections.size()>16)snapshot.connections.resize(16);}
-            return R::ok({std::move(snapshot),c});
+            return R::ok({std::move(snapshot),c,std::move(*libraries)});
         }}return R::fail("No reachable authorized Plex server");
     };
     if(known&&known->client_identifier==preferred){if(auto r=try_routes(*known,0))return r;}

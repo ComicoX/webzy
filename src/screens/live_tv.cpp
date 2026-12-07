@@ -98,8 +98,8 @@ void LiveTvScreen::load() {
             r.ok = true;
             return r;
         },
-        [this,generation](LiveLoad r) {
-            if(generation!=guide_generation_)return;
+        [this,generation,srv](LiveLoad r) {
+            if(generation!=guide_generation_||srv!=live_)return;
             loaded_ = true;dvrs_=std::move(r.dvrs);
             if (!r.ok) { auto_live_=false;error_ = r.error; WLOG_W("live tv: %s", r.error.c_str()); return; }
             error_.clear();
@@ -127,6 +127,8 @@ void LiveTvScreen::load() {
             WLOG_I("live tv: %d channels with guide data", static_cast<int>(rows_.size()));
             if(record_current_){record_current_=false;auto it=std::find_if(rows_.begin(),rows_.end(),[this](const Row& row){return row.ch.key==preview_channel_;});if(it!=rows_.end()){if(auto* p=current_program(*it)){open_sheet(*p,it->ch,true);if(p->subscription_id.empty())begin_record();}}if(sheet_==Sheet::None){status_="No current program available to record";status_ms_=5000;}}
 #ifdef WEBZY_TV_LAUNCHER
+            if(ctx_.launcher_bridge&&!srv->is_emby()&&srv->catalog()==ctx_.server&&!dvrs_.empty())
+                app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,true,ctx_.now_epoch());
             if(auto_live_)launcher_live();
 #endif
         },

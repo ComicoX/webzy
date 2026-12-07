@@ -107,7 +107,7 @@ bool read_fixture(const std::string& path,Probe& p){
 void worker(Probe* p,Api api,std::string payload){
     auto* obj=p->object;
     WLOG_I("Native feed constructing player uid=NULL");api.ctor(obj,nullptr);api.foreground(obj);
-    WLOG_I("Native feed calling BUFFERSTREAM Load");int ok=api.load(obj,payload.c_str(),callback,p);
+    WLOG_I("Native feed calling BUFFERSTREAM Load");int ok=control_succeeded(api.load(obj,payload.c_str(),callback,p));
     WLOG_I("Native feed Load returned=%d",ok);
     auto end=Clock::now()+std::chrono::seconds(15);
     while(ok&&!p->cancel&&!p->error&&Clock::now()<end&&!api.load_ready(obj,p->load_event))std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -115,15 +115,15 @@ void worker(Probe* p,Api api,std::string payload){
         WLOG_I("Native feed load complete, requesting display placement");p->place_requested=true;
         auto placement_end=Clock::now()+std::chrono::seconds(2);
         while(!p->placed&&!p->cancel&&Clock::now()<placement_end)std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        int playing=p->placed&&!p->cancel?api.play(obj):0;
+        int playing=p->placed&&!p->cancel?control_succeeded(api.play(obj)):0;
         WLOG_I("Native feed Play returned=%d",playing);
         auto start=Clock::now();unsigned i=0; bool paused_once=false, pause_ok=!p->audio; long long resume_position=-1;
         while(playing&&i<p->packets.size()&&!p->cancel&&!p->error&&Clock::now()-start<std::chrono::seconds(18)){
             if(p->audio&&!paused_once&&Clock::now()-start>=std::chrono::seconds(4)){
-                paused_once=true;int stopped=api.pause(obj);auto begin=Clock::now();
+                paused_once=true;int stopped=control_succeeded(api.pause(obj));auto begin=Clock::now();
                 std::this_thread::sleep_for(std::chrono::milliseconds(400));auto before=p->position.load();
                 while(!p->cancel&&!p->error&&Clock::now()-begin<std::chrono::seconds(2))std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                auto after=p->position.load();int resumed=p->cancel?0:api.play(obj);
+                auto after=p->position.load();int resumed=p->cancel?0:control_succeeded(api.play(obj));
                 pause_ok=stopped&&resumed&&before>0&&std::llabs(after-before)<=200000000LL;
                 resume_position=after;
                 WLOG_I("AV diagnostic pause=%d resume=%d before=%lld after=%lld stable=%d",stopped,resumed,before,after,pause_ok);

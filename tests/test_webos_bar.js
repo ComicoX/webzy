@@ -113,7 +113,7 @@ function testLifecycle(){
 async function testLiveReplacement(){
  const m=require('../launcher/helper/manager');let calls=[], ready=true, setup=false;
  const ops={serviceReady:()=>ready,configured:()=>setup,register:async()=>{calls.push('register');},unregister:async()=>{calls.push('unregister');},setPreference:on=>calls.push('preference:'+on),mode:on=>calls.push('mode:'+on)};
- await assert.rejects(m.changeLiveReplacement(true,ops),/verify Plex Live TV setup/);assert.deepStrictEqual(calls,[]);
+ await assert.rejects(m.changeLiveReplacement(true,ops),/verified private Live TV setup/);assert.deepStrictEqual(calls,[]);
  ready=false;await assert.rejects(m.changeLiveReplacement(true,ops),/Enable Webzy Launcher/);assert.deepStrictEqual(calls,[]);
  await m.changeLiveReplacement(false,ops);assert.deepStrictEqual(calls,['preference:false','mode:false','unregister']);
  calls=[];ready=true;setup=true;await m.changeLiveReplacement(true,ops);assert.deepStrictEqual(calls,['register','preference:true','mode:true']);

@@ -5,7 +5,7 @@
 #include <new>
 #include <string>
 using Callback=void(*)(int,long long,const char*,void*);
-struct Object {Callback cb=nullptr;void* ctx=nullptr;bool loaded=false,playing=false;bool presented=false;};
+struct Object {Callback cb=nullptr;void* ctx=nullptr;bool loaded=false,playing=false;bool presented=false;unsigned status_queries=0;};
 static int active=0;
 static std::atomic<bool> pipeline_loaded{false};
 extern "C" {
@@ -17,30 +17,31 @@ void dtor(void* self){static_cast<Object*>(self)->~Object();--active;hook(self,0
 
 void ctor(void* self,const char*) asm("_ZN17StarfishMediaAPIsC1EPKc");
 void ctor(void* self,const char*){new(self) Object;++active;}
-bool foreground(void*) asm("_ZN17StarfishMediaAPIs16notifyForegroundEv");
-bool foreground(void*){return true;}
-bool load(void* self,const char*,Callback cb,void* ctx) asm("_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_");
-bool load(void* self,const char* json,Callback cb,void* ctx){auto& o=*static_cast<Object*>(self);if(active!=1||!std::strstr(json,"BUFFERSTREAM")||!std::strstr(json,"\"appId\":\"io.github.comicox.webzy\"")||(!std::strstr(json,"H264")&&!(std::strstr(json,"\"AV1\"")&&std::strstr(json,"\"PCM\"")&&!std::strstr(json,"DolbyHdrInfo"))))return 0;o.cb=cb;o.ctx=ctx;if(std::strstr(json,"AC3 PLUS")||std::strstr(json,"\"DTS\"")){hook(self,18,1,nullptr);return 0;}o.loaded=true;pipeline_loaded=true;
+void foreground(void*) asm("_ZN17StarfishMediaAPIs16notifyForegroundEv");
+void foreground(void*){}
+int load(void* self,const char*,Callback cb,void* ctx) asm("_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_");
+int load(void* self,const char* json,Callback cb,void* ctx){auto& o=*static_cast<Object*>(self);if(active!=1||!std::strstr(json,"BUFFERSTREAM")||!std::strstr(json,"\"appId\":\"io.github.comicox.webzy\"")||(!std::strstr(json,"H264")&&!(std::strstr(json,"\"AV1\"")&&std::strstr(json,"\"PCM\"")&&!std::strstr(json,"DolbyHdrInfo"))))return 0;o.cb=cb;o.ctx=ctx;if(std::strstr(json,"AC3 PLUS")||std::strstr(json,"\"DTS\"")){hook(self,18,1,nullptr);return 0;}o.loaded=true;
 #if !_GLIBCXX_USE_CXX11_ABI
-    hook(self,22,0,nullptr);
+    pipeline_loaded=true;
 #endif
-    return 1;}
+    hook(self,22,0,reinterpret_cast<const char*>(1));
+    return 0x101;}
 #if _GLIBCXX_USE_CXX11_ABI
 int loaded(void* self) asm("_ZN17StarfishMediaAPIs15isLoadCompletedEv");
-int loaded(void* self){return static_cast<Object*>(self)->loaded;}
+int loaded(void* self){auto& o=*static_cast<Object*>(self);if(!o.loaded||++o.status_queries<3)return 0x100;pipeline_loaded=true;return 0x101;}
 #endif
-bool play(void* self) asm("_ZN17StarfishMediaAPIs4PlayEv");
-bool play(void* self){static_cast<Object*>(self)->playing=true;return 1;}
-bool fake_pause(void* self) asm("_ZN17StarfishMediaAPIs5PauseEv");
-bool fake_pause(void* self){static_cast<Object*>(self)->playing=false;return 1;}
-bool seek(void*,const char*) asm("_ZN17StarfishMediaAPIs4SeekEPKc");
-bool seek(void* self,const char*){return static_cast<Object*>(self)->presented?1:0;}
-bool unload(void* self) asm("_ZN17StarfishMediaAPIs6UnloadEv");
-bool unload(void* self){auto& o=*static_cast<Object*>(self);o.loaded=false;pipeline_loaded=false;hook(self,23,0,nullptr);return 1;}
-bool eos(void* self) asm("_ZN17StarfishMediaAPIs7pushEOSEv");
-bool eos(void* self){hook(self,28,1,"true");return 1;}
-bool volume(void*,const char*) asm("_ZN17StarfishMediaAPIs9setVolumeEPKc");
-bool volume(void*,const char*){return 1;}
+int play(void* self) asm("_ZN17StarfishMediaAPIs4PlayEv");
+int play(void* self){static_cast<Object*>(self)->playing=true;return 1;}
+int fake_pause(void* self) asm("_ZN17StarfishMediaAPIs5PauseEv");
+int fake_pause(void* self){static_cast<Object*>(self)->playing=false;return 1;}
+int seek(void*,const char*) asm("_ZN17StarfishMediaAPIs4SeekEPKc");
+int seek(void* self,const char*){return static_cast<Object*>(self)->presented?1:0;}
+int unload(void* self) asm("_ZN17StarfishMediaAPIs6UnloadEv");
+int unload(void* self){auto& o=*static_cast<Object*>(self);o.loaded=false;pipeline_loaded=false;hook(self,23,0,nullptr);return 1;}
+int eos(void* self) asm("_ZN17StarfishMediaAPIs7pushEOSEv");
+int eos(void* self){hook(self,28,0,reinterpret_cast<const char*>(1));return 1;}
+int volume(void*,const char*) asm("_ZN17StarfishMediaAPIs9setVolumeEPKc");
+int volume(void*,const char*){return 1;}
 #if _GLIBCXX_USE_CXX11_ABI
 void feed(void* result,void* self,const char* json) asm("_ZN17StarfishMediaAPIs4FeedB5cxx11EPKc");
 #else

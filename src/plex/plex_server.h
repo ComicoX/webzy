@@ -60,6 +60,8 @@ public:
 
     util::Result<bool> identity(net::Cancelled cancelled = {});  // GET /identity, used to probe a connection
     util::Result<std::vector<Library>> libraries() override;
+    util::Result<std::vector<Library>> browse_libraries();
+    void seed_libraries(std::vector<Library> libraries);
     util::Result<std::vector<std::pair<std::string,std::string>>> library_genres(const std::string& section_id);
     util::Result<std::vector<std::pair<std::string,std::string>>> library_filter_choices(const std::string& section_id,const std::string& field,net::Cancelled cancelled={});
     std::optional<Page> cached_library_page(const std::string& section_id, int size, const util::Params& filters = {}) const;
@@ -98,7 +100,7 @@ public:
     util::Result<bool> mark_unwatched(const std::string& rating_key);
 
     // ---- Live TV / DVR (the tuner is attached to the server; the server records and schedules)
-    util::Result<std::vector<Dvr>> dvrs();                       // GET /livetv/dvrs
+    util::Result<std::vector<Dvr>> dvrs(bool fresh=true);                       // GET /livetv/dvrs
     util::Result<std::vector<EpgProvider>> epg_providers();      // GET /media/providers
     util::Result<std::vector<Channel>> channels(const std::vector<EpgProvider>& providers);
     util::Result<std::vector<Program>> guide(const std::vector<EpgProvider>& providers, int64_t from_epoch, int64_t to_epoch);
@@ -164,6 +166,11 @@ private:
     util::Result<util::Json> get_json(const std::string& path, const util::Params& q = {}, net::Cancelled cancelled = {},size_t max_body_bytes=0);
     struct CachedPage { Page page; std::chrono::steady_clock::time_point fetched; };
     std::mutex stream_queue_mutex_, stream_send_mutex_;
+    std::mutex library_list_mutex_, dvr_list_mutex_;
+    std::optional<std::vector<Library>> library_list_;
+    std::optional<std::vector<Dvr>> dvr_list_;
+    std::chrono::steady_clock::time_point library_list_at_{},dvr_list_at_{};
+    util::Result<std::vector<Library>> library_list(bool fresh);
     std::mutex continue_mutex_;
     struct ContinueRemoval { std::string series_key; std::chrono::steady_clock::time_point expires; };
     std::map<std::string,ContinueRemoval> continue_removals_;

@@ -1,6 +1,8 @@
 #pragma once
 #include "app/auth_state.h"
 #include "plex/models.h"
+#include "plex/livetv.h"
+#include "util/result.h"
 #include "plex/catalog_identity.h"
 #include "provider/merged.h"
 #include <algorithm>
@@ -19,9 +21,25 @@ inline bool launcher_live_configured(Storage& st,const AuthState& auth){
     }
     return false;
 }
-inline bool publish_launcher_live_setup(Storage& st,const AuthState& auth,bool available){
+// A recent successful discovery for this exact scope may cover a temporary
+// failure of a redundant verification request, but never a denial or empty list.
+inline bool recent_launcher_live_setup(Storage& st,const AuthState& auth,int64_t now){
+    if(!launcher_live_configured(st,auth))return false;
+    if(auto raw=st.read("launcher-live-setup.json");raw&&raw->size()<=2048){
+        if(auto j=util::parse_json(*raw);j&&j->get("checkedAt").is_integer()){
+            const auto checked=j->get("checkedAt").as_int();return checked>0&&checked<=now&&checked>=now-120;
+        }
+    }
+    return false;
+}
+inline bool temporary_dvr_failure(const util::Result<std::vector<plex::Dvr>>& r){
+    return !r&&(r.http_status==502||r.http_status==503||r.http_status==504||(r.http_status==0&&r.error.starts_with("network: ")));
+}
+inline bool publish_launcher_live_setup(Storage& st,const AuthState& auth,bool available,int64_t now=0){
     auto j=util::Json::object();j.set("scope",util::Json::string(launcher_scope(auth)));j.set("account",util::Json::string(auth.account_scope));j.set("available",util::Json::boolean(available&&!auth.token.empty()&&!auth.server_id.empty()));
-    auto raw=j.dump();return st.read("launcher-live-setup.json")==raw||st.write("launcher-live-setup.json",raw);
+    j.set("checkedAt",util::Json::integer(now));
+    // Rewrite even identical content: webOS may have reset file permissions.
+    return st.write("launcher-live-setup.json",j.dump());
 }
 inline std::string last_live_channel(Storage& st,const AuthState& auth){
     if(auth.server_id.empty())return {};

@@ -27,10 +27,14 @@ std::string random_hex(int n) {
 }
 }  // namespace
 
-Result<std::vector<Dvr>> PlexServer::dvrs() {
+Result<std::vector<Dvr>> PlexServer::dvrs(bool fresh) {
+    std::lock_guard lock(dvr_list_mutex_);
+    if(!fresh&&dvr_list_&&std::chrono::steady_clock::now()-dvr_list_at_<std::chrono::seconds(2))return Result<std::vector<Dvr>>::ok(*dvr_list_);
+    dvr_list_.reset();
     auto j = get_json("/livetv/dvrs");
     if (!j) return Result<std::vector<Dvr>>::fail(j.error, j.http_status);
-    return Result<std::vector<Dvr>>::ok(parse_dvrs(*j));
+    auto result=parse_dvrs(*j);dvr_list_=result;dvr_list_at_=std::chrono::steady_clock::now();
+    return Result<std::vector<Dvr>>::ok(std::move(result));
 }
 
 Result<std::vector<EpgProvider>> PlexServer::epg_providers() {

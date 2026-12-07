@@ -182,12 +182,26 @@ util::Result<Page> PlexTv::watchlist(const std::string& token,int offset){
     if(!j)return util::Result<Page>::fail(j.error,j.http_status);
     auto p=parse_page(*j);for(auto& i:p.items){i.watchlisted=true;i.watchlist_known=true;}return util::Result<Page>::ok(std::move(p));
 }
+util::Result<Page> PlexTv::membership_page(const std::string& token,int offset){
+    auto& cache=*membership_cache_;
+    std::lock_guard lock(cache.mutex);
+    if(cache.token!=token){cache.pages.clear();cache.token=token;}
+    auto found=cache.pages.find(offset);
+    if(found!=cache.pages.end()&&std::chrono::steady_clock::now()-found->second.fetched<std::chrono::seconds(15))return util::Result<Page>::ok(found->second.page);
+    auto result=watchlist(token,offset);
+    if(!result){cache.pages.clear();return result;}
+    if(result->items.size()<=25){
+        if(cache.pages.size()>=8&&!cache.pages.contains(offset))cache.pages.erase(cache.pages.begin());
+        cache.pages.insert_or_assign(offset,WatchlistCache::Entry{*result,std::chrono::steady_clock::now()});
+    }
+    return result;
+}
 util::Result<bool> PlexTv::watchlist_contains(const std::string& token,const std::string& key){
     using R=util::Result<bool>;
     // The provider does not consistently include membership on search/detail responses.
     // Read the actual list rather than guessing that an absent boolean means false.
     for(int offset=0,page=0;page<200;++page){
-        auto result=watchlist(token,offset);if(!result)return R::fail(result.error,result.http_status);
+        auto result=membership_page(token,offset);if(!result)return R::fail(result.error,result.http_status);
         for(const auto& item:result->items)if(item.rating_key==key)return R::ok(true);
         if(result->items.empty()||offset+int(result->items.size())>=result->total)return R::ok(false);
         offset+=int(result->items.size());
@@ -266,6 +280,9 @@ util::Result<std::vector<Hub>> PlexTv::discover(const std::string& token,bool ea
 }
 util::Result<bool> PlexTv::set_watchlist(const std::string& token,const std::string& cloud_key,bool add){
     if(cloud_key.empty())return util::Result<bool>::fail("Missing cloud rating key");
+    auto& cache=*membership_cache_;std::lock_guard lock(cache.mutex);
+    // Even an ambiguous failed mutation may have reached the server.
+    if(cache.token==token)cache.pages.clear();
     auto r=cloud_request(token,add?"/actions/addToWatchlist":"/actions/removeFromWatchlist",{{"ratingKey",cloud_key}},"PUT");
     return r?util::Result<bool>::ok(true):util::Result<bool>::fail(r.error,r.http_status);
 }

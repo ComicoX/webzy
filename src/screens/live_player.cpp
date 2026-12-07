@@ -55,7 +55,7 @@ void LivePlayerScreen::request_stream(std::optional<int> off, bool paused, bool 
     // Keep the old decoder and its clock alive while negotiating a replacement.
     if(!seek_reload){
         offset_=off;stream_start_epoch_=origin;stream_clock_base_ms_.reset();stream_origin_confirmed_=false;
-        started_=false;last_timeline_state_.clear();server_decision_={};error_.clear();
+        started_=false;last_timeline_state_.clear();timeline_buffer_ms_=0;server_decision_={};error_.clear();
     }
     auto srv = live_;
     const plex::TuneResult t = tune_;
@@ -84,7 +84,7 @@ void LivePlayerScreen::request_stream(std::optional<int> off, bool paused, bool 
             if(r&&seek_reload){
                 ctx_.player.stop();
                 offset_=off;stream_start_epoch_=r->live_origin_epoch.value_or(off_origin);stream_clock_base_ms_.reset();stream_origin_confirmed_=false;
-                started_=false;last_timeline_state_.clear();committed_seek_ms_=0;seek_heartbeat_grace_ms_=3000;
+                started_=false;last_timeline_state_.clear();timeline_buffer_ms_=0;committed_seek_ms_=0;seek_heartbeat_grace_ms_=3000;
             }
             if(r&&ctx_.sleep_timer.due(ctx_.sleep_now())){server_decision_=std::move(*r);expire_sleep_timer();return;}
             if(!r){committed_seek_.reset();error_="Could not start the stream: "+r.error;WLOG_E("live player: %s",error_.c_str());release_tuner();return;}
@@ -227,7 +227,13 @@ void LivePlayerScreen::update(int dt_ms) {
     if (overlay_ms_ > 0 && !menu_.is_open() && controls_.focus<0) overlay_ms_ -= dt_ms;
     beat_ms_=std::min(2000,beat_ms_+std::max(0,dt_ms));
     seek_heartbeat_grace_ms_=std::max(0,seek_heartbeat_grace_ms_-std::max(0,dt_ms));
-    const char* state=!started_||ctx_.player.buffering()||!ctx_.player.progress_valid()?"buffering":pause_intent_?"paused":"playing";
+    const bool loading=!started_||!ctx_.player.progress_valid();
+    const bool buffering=loading||ctx_.player.buffering();
+    // Debounce brief live-edge underruns for reporting only. Keep the actual
+    // playback clock, decoder state and two-second heartbeat unchanged.
+    timeline_buffer_ms_=buffering?std::min(1250,timeline_buffer_ms_+std::max(0,dt_ms)):0;
+    const bool report_buffering=buffering&&(loading||last_timeline_state_!="playing"||timeline_buffer_ms_>=1250);
+    const char* state=report_buffering?"buffering":pause_intent_?"paused":"playing";
     // A replacement is not a new tuner. Do not send a zero-clock buffering
     // report while Plex is starting the new HLS stream.
     if(!seek_request_pending_&&seek_heartbeat_grace_ms_==0&&(!committed_seek_||stream_clock_base_ms_||committed_seek_ms_>=5000)&&!tuner_gate_->pending&&(beat_ms_>=2000||last_timeline_state_!=state))heartbeat(state);

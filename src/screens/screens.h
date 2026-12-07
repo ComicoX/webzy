@@ -222,7 +222,11 @@ private:
     std::vector<plex::Hub> plex_home_,emby_home_;
     std::map<std::string,provider::Ref> cw_alternatives_,home_alternatives_;
     bool libs_loaded_ = false, libs_loading_=false, cw_loaded_ = false, has_dvr_ = false, has_emby_dvr_ = false;
-    std::chrono::steady_clock::time_point libs_fetched_{};
+    std::chrono::steady_clock::time_point libs_fetched_{},cloud_fetched_{};
+    std::vector<plex::Hub> cloud_home_;
+    std::string cloud_token_;
+    bool cloud_loading_=false;
+    unsigned cloud_generation_=0;
     std::optional<util::Result<std::vector<plex::Hub>>> pending_plex_hubs_;
     unsigned dvr_generation_ = 0, cw_generation_ = 0, home_generation_ = 0;
     void reconcile_continue_focus();
@@ -687,6 +691,7 @@ private:
     bool guide_plane_=false,guide_plane_attempted_=false;
     std::string last_timeline_state_;
     int64_t last_live_pos_=0;
+    int timeline_buffer_ms_=0;
     int beat_ms_ = 0, overlay_ms_ = 5000, quality_ = 0;
     ui::OptionsMenu menu_;
 };
@@ -853,7 +858,7 @@ private:
     media::AssOverlay external_ass_;
     bool external_styled_=false;
     int initial_external_sub_=0;
-    int external_sub_id_=0;
+    int external_sub_id_=0,external_sub_pending_id_=0;
     int subtitle_delay_ms_=0;
     int preferred_audio_index_=-1,preferred_subtitle_index_=-1;
     void persist_stream(bool audio,int id);

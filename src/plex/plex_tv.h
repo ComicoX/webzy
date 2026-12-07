@@ -3,6 +3,10 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <mutex>
 
 #include "net/http.h"
 #include "plex/models.h"
@@ -38,6 +42,16 @@ public:
     util::Result<bool> set_watchlist(const std::string& token,const std::string& cloud_key,bool add);
     util::Result<MediaItem> discover_match(const std::string& token,const MediaItem& item);
 private:
+    // PlexTv is copied into network jobs; keep a single bounded membership
+    // cache shared by those copies, never shared across different tokens.
+    struct WatchlistCache {
+        std::mutex mutex;
+        std::string token;
+        struct Entry { Page page; std::chrono::steady_clock::time_point fetched; };
+        std::map<int,Entry> pages;
+    };
+    std::shared_ptr<WatchlistCache> membership_cache_=std::make_shared<WatchlistCache>();
+    util::Result<Page> membership_page(const std::string& token,int offset);
     util::Result<util::Json> cloud_request(const std::string& token,const std::string& path,const util::Params& params={},const std::string& method="GET",net::Cancelled cancelled={});
     net::IHttpClient& http_;
     ClientIdentity id_;

@@ -44,7 +44,7 @@ Updates use the TV's normal developer installer. Webzy checks the installed vers
 
 From 1.0.10, the application assumes the identity change is complete. There is one native IPK, using `io.github.comicox.webzy`, and normal same-ID updater manifests. Existing current-ID installations retain `/media/developer/temp/io.github.comicox.webzy-config`. Startup does not inspect or import any old-ID settings, show a migration prompt, or modify old installation data. Older unmigrated installations must install the current IPK through their authorized installer and sign in or configure it normally. No old-ID compatibility package or manifest is generated.
 
-The independent `dev.webzy.launcher` identity remains unchanged. An older rooted helper may need `launcher-bootstrap` or a matching launcher update. Verify ordinary native playback and the optional launcher before enabling automatic TV routing. The release tooling verifies current IPK identity and version before generating hashes. Do not reuse the published 1.0.9 tag.
+The independent `dev.webzy.launcher` identity remains unchanged. An older rooted helper may need `launcher-bootstrap` or a matching launcher update. Verify ordinary native playback and the optional launcher before enabling automatic TV routing. The release tooling verifies current IPK identity and version before generating hashes. Do not reuse the published 1.0.9 or withdrawn 1.0.10 tags. The local corrective baseline is 1.0.11; do not tag it until ordinary launch and real TV playback are accepted. Retain the dependency-source companion for binaries already downloaded.
 
 ### Optional Webzy Launcher
 

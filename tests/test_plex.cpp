@@ -298,9 +298,17 @@ void run_plex_tests() {
         http.on("GET","/library/metadata/matches",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-1","type":"movie","Guid":[{"id":"imdb://tt123"}]}]}})");
         plex::MediaItem local;local.rating_key="101";local.type="movie";local.guids={"imdb://tt123"};
         auto match=tv.discover_match("profile-token",local);CHECK(match&&match->rating_key=="cloud-1","local title resolved by external id");
+        http.on("GET","/library/sections/watchlist/all",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"cloud-1","type":"movie"}]}})");
+        const auto membership_before=http.count("/library/sections/watchlist/all");
+        auto member=tv.watchlist_contains("profile-token","cloud-1");auto copy=tv;auto missing=copy.watchlist_contains("profile-token","other");
+        CHECK(member&&*member&&missing&&!*missing&&http.count("/library/sections/watchlist/all")==membership_before+1,"membership queries reuse scoped pages across worker copies");
         http.on("PUT","/actions/addToWatchlist",200,"");http.on("PUT","/actions/removeFromWatchlist",204,"");
         CHECK(tv.set_watchlist("profile-token","cloud-1",true)&&tv.set_watchlist("profile-token","cloud-1",false),"watchlist add/remove empty success bodies");
         CHECK(http.log.back().url.find("ratingKey=cloud-1")!=std::string::npos,"mutation uses cloud key");
+        http.on("GET","/library/sections/watchlist/all",200,R"({"MediaContainer":{"size":0}})");
+        auto removed=tv.watchlist_contains("profile-token","cloud-1");
+        CHECK(removed&&!*removed&&http.count("/library/sections/watchlist/all")==membership_before+2,"mutation invalidates membership pages");
+
         http.on("GET","/library/metadata/matches",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"wrong","type":"movie","Guid":[{"id":"imdb://tt999"}]}]}})");
         CHECK(!tv.discover_match("profile-token",local),"wrong external id rejected");
         app::MemoryStorage storage;app::PlaybackSettings st;st.relay_configured=true;st.relay_url="wss://relay.example/v1/ws";st.desktop_hwdec=false;st.hidden_home_hubs={"movie.recentlyadded"};st.allow_direct_play=false;st.subtitle_size=150;
@@ -425,6 +433,7 @@ void run_plex_tests() {
         auto libs = srv.libraries();
         CHECK(libs && libs->size() == 2 && (*libs)[1].title == "TV Shows" && (*libs)[1].id == "2", "libraries");
         CHECK(FakeHttp::header(http.log[0], "X-Plex-Token") == "srvtok", "server token header");
+        CHECK(srv.browse_libraries()&&http.count("/library/sections")==1,"browse reuses successful scoped library snapshot");
 
         auto page = srv.library_items("1", 0, 50);
         CHECK(page && page->total == 57 && page->items.size() == 2, "page total from totalSize");
@@ -470,6 +479,8 @@ void run_plex_tests() {
               img.find("url=%2Flibrary%2Fmetadata%2F101%2Fthumb%2F1") != std::string::npos &&
               img.find("X-Plex-Token=srvtok") != std::string::npos, "image url encodes path and token");
         CHECK(srv.image_url("", 1, 1).empty(), "no image path -> empty url");
+        CHECK(srv.image_url("https://metadata-static.plex.tv/a/people/p.jpg",320,416)=="https://metadata-static.plex.tv/a/people/p.jpg","public portrait bypasses failing server proxy without token");
+        CHECK(srv.image_url("https://metadata-static.plex.tv.evil.test/p.jpg",320,416).starts_with("http://pms:32400/"),"untrusted artwork host does not become a direct request");
 
         http.on("GET", "/children", 200, kShowChildren);
         auto kids = srv.children("90");

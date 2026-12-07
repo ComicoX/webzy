@@ -158,6 +158,7 @@ void ServerManagementScreen::switch_plex(){
         if(next.server_id!=connected.server.client_identifier)next.forget_server();
         next.server_id=connected.server.client_identifier;next.server_pinned=true;next.known_server=connected.server;
         auto server=std::make_shared<plex::PlexServer>(ctx_.http,ctx_.identity,connected.route.uri,connected.server.access_token,connected.server.name,next.scope());
+        server->seed_libraries(connected.libraries);
         auto previous=ctx_.auth;ctx_.auth=std::move(next);
         if(!ctx_.bind_plex(server)){ctx_.auth=std::move(previous);error_="Could not connect to the selected Plex server.";return;}
         ctx_.plex_route=connected.route.relay?"Relay":connected.route.local?"Local":"Remote direct";
@@ -932,8 +933,21 @@ void LauncherSettingsScreen::on_key(Key k){
                     ctx_.exec.async<util::Result<std::vector<plex::Dvr>>>([srv]{return srv->dvrs();},[this,srv,auth](auto result){
                         checking_live_=false;
                         if(srv!=ctx_.server||auth.scope()!=ctx_.auth.scope()||auth.account_scope!=ctx_.auth.account_scope||auth.token!=ctx_.auth.token||!ctx_.settings_admin()||ctx_.update_install_submitted){message_="Plex account or application state changed. Try again.";return;}
-                        if(!result){message_="Could not verify Plex Live TV setup. Check the server connection and try again.";return;}
-                        if(!app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,!result->empty())){message_="Could not save the verified Live TV setup. Check Webzy storage.";return;}
+                        if(!result){
+                            if(app::temporary_dvr_failure(result)&&app::recent_launcher_live_setup(ctx_.storage,auth,ctx_.now_epoch())){
+                                // Do not renew evidence while the server is unavailable.
+                                const auto saved=ctx_.storage.read("launcher-live-setup.json");
+                                if(!saved||!ctx_.storage.write("launcher-live-setup.json",*saved)){message_="Could not refresh the verified Live TV setup file.";return;}
+                                submit_action();return;
+                            }
+                            if(!app::temporary_dvr_failure(result))app::publish_launcher_live_setup(ctx_.storage,auth,false);
+                            message_="Could not verify Plex Live TV setup. ";
+                            if(result.http_status>0)message_+="Plex returned HTTP "+std::to_string(result.http_status)+".";
+                            else if(result.error.starts_with("network: "))message_+="Plex connection failed.";
+                            else message_+="Plex returned an invalid response.";
+                            return;
+                        }
+                        if(!app::publish_launcher_live_setup(ctx_.storage,auth,!result->empty(),ctx_.now_epoch())){message_="Could not save the verified Live TV setup. Check Webzy storage.";return;}
                         if(result->empty()){message_="No Plex Live TV setup found. Configure Live TV on your Plex server first.";return;}
                         submit_action();
                     },life_);

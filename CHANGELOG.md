@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.11
+
+- Preserve Plex resume positions and subtitle selection during playback initialization; suppress brief Live TV timeline-state chatter.
+- Reuse scoped library, DVR, Watchlist and Home Discover results; improve public artwork loading and avoid repeatedly fetching missing images.
+- Fix Live TV replacement verification handoff for configured Plex DVRs and distinguish launcher storage failures from Plex failures.
+- Fix LG startup when webOS resets permissions on the existing app-owned settings directory; restore private access automatically without resetting accounts.
+- Defer LG firmware player initialization until a playback request, restore the previous native control-return convention, and prefer the firmware readiness query when available.
+- Add startup and native initialization diagnostics for launch and playback failures; preserve the current app ID and private settings.
+
 ## 1.0.10
 
 - Harden LG native playback startup and firmware callback handling, including compatibility with both observed Starfish string ABIs.

@@ -271,7 +271,7 @@ void PlayerScreen::use_part(size_t index){
     active_part_=index;item_.part_index=index;item_.parts={movie_parts_[index]};
     audio_id_=sub_id_=initial_external_sub_=external_sub_id_=0;
     preferred_audio_index_=preferred_subtitle_index_=-1;server_track_override_=false;
-    external_cues_.clear();external_ass_.reset();external_styled_=false;subtitle_busy_=false;subtitle_search_stage_=0;subtitle_results_.clear();subtitle_notice_.clear();
+    external_cues_.clear();external_ass_.reset();external_styled_=false;subtitle_busy_=false;external_sub_pending_id_=0;subtitle_search_stage_=0;subtitle_results_.clear();subtitle_notice_.clear();
     preview_index_.reset();preview_index_requested_=false;++preview_index_generation_;last_seek_preview_key_.clear();
     software_fallback_=false;software_probe_ms_=0;
 }
@@ -283,7 +283,7 @@ void PlayerScreen::change_part(int64_t at){
     movie_parts_[active_part_]=item_.parts.front();
     resume_paused_=ctx_.player.state()==webzy::PlaybackState::Paused;
     auto srv=server_;auto gate=timeline_gate_;auto sess=session_;auto key=item_.rating_key;
-    auto transcode=server_decision_.transcode_session;auto dur=duration();auto p=ctx_.player.progress_valid()?pos():last_report_pos_.value_or(start_ms_);
+    auto transcode=server_decision_.transcode_session;auto dur=duration();auto p=ctx_.player.progress_valid()&&!ctx_.player.seek_pending()?pos():last_report_pos_.value_or(start_ms_);
     auto ticket=ctx_.sleep_timer.track_cleanup();
     starting_=true;stream_started_=false;last_report_pos_=p;server_decision_.transcode_session.clear();ctx_.player.stop();
     menu_.close();subtitle_appearance_.close();subtitle_timing_open_=false;chapters_open_=false;skip_focus_=false;skip_remaining_ms_=0;
@@ -306,6 +306,7 @@ void PlayerScreen::start(int64_t start_ms) {
     if(server_stopped_||finished_||sleep_stop_.active()||up_next_||completion_pending_||completion_waiting_for_queue_)return;
     network_advisor_.reset();diagnostic_ms_=0;diagnostic_lines_.clear();
     start_ms_=start_ms;stream_started_=false;last_timeline_state_.clear();
+    if(external_sub_pending_id_){initial_external_sub_=external_sub_pending_id_;external_sub_pending_id_=0;subtitle_busy_=false;}
     offset_ms_ = 0;
     const auto local_start=std::max<int64_t>(0,start_ms-part_base());
     if(mode_==Mode::Transcode&&!ctx_.settings.allow_server_transcoding){error_=playback_error("Server side transcoding is disabled in Settings");return;}
@@ -462,7 +463,7 @@ void PlayerScreen::seek_to(int64_t abs) {
 // ------------------------------------------------------------------ reporting / lifecycle
 // Report Plex stream IDs, not engine-local IDs or remembered language preferences.
 std::pair<int,int> PlayerScreen::timeline_streams(){
-    if(mode_==Mode::Transcode)return {audio_id_>0?audio_id_:-1,external_sub_id_?external_sub_id_:sub_id_};
+    if(mode_==Mode::Transcode)return {audio_id_>0?audio_id_:-1,external_sub_id_?external_sub_id_:(external_sub_pending_id_?-1:sub_id_)};
     int audio=-1, subtitle=-1;
     bool audio_seen=false, subtitle_seen=false, subtitle_selected=false;
     for(const auto& t:ctx_.player.tracks()){
@@ -475,13 +476,14 @@ std::pair<int,int> PlayerScreen::timeline_streams(){
     }
     if(!audio_seen&&audio_id_>0)audio=audio_id_;
     if(external_sub_id_>0)subtitle=external_sub_id_;
+    else if(external_sub_pending_id_)subtitle=-1;
     else if(subtitle_seen&&!subtitle_selected)subtitle=0;
     else if(!subtitle_seen&&preferred_subtitle_index_==-2)subtitle=0;
     else if(!subtitle_seen&&sub_id_>0)subtitle=sub_id_;
     return {audio,subtitle};
 }
 void PlayerScreen::report(const char* state, bool terminal) {
-    if(stream_started_&&ctx_.player.progress_valid())last_report_pos_=pos();
+    if(stream_started_&&ctx_.player.progress_valid()&&!ctx_.player.seek_pending())last_report_pos_=pos();
     if(!stream_started_&&server_decision_.transcode_session.empty())return;
     auto srv = server_;
     auto gate=timeline_gate_;
@@ -624,7 +626,7 @@ void PlayerScreen::update(int dt_ms) {
     if(!cinema_remaining_.empty()&&ctx_.watch&&ctx_.watch->active()){finish();return;}
     if (!error_.empty() || starting_) return;
     ctx_.player.update(dt_ms);
-    if(stream_started_&&ctx_.player.progress_valid())last_report_pos_=pos();
+    if(stream_started_&&ctx_.player.progress_valid()&&!ctx_.player.seek_pending())last_report_pos_=pos();
     // Never pop the player or close its timeline before the server can explain EOF/error.
     if(stream_started_&&(ctx_.player.state()==webzy::PlaybackState::Error||ctx_.player.state()==webzy::PlaybackState::Ended)){
         if(!timeline_gate_->pending)report("playing",true);
@@ -823,7 +825,7 @@ void PlayerScreen::finish(std::optional<plex::MediaItem> next, bool completed_cr
     if (stream_started_ || !server_decision_.transcode_session.empty()) {
         auto srv = server_;
         const std::string key = item_.rating_key, sess = session_;
-        if(stream_started_&&ctx_.player.progress_valid())last_report_pos_=pos();
+        if(stream_started_&&ctx_.player.progress_valid()&&!ctx_.player.seek_pending())last_report_pos_=pos();
         const int64_t p = last_report_pos_.value_or(start_ms_), dur = duration();
         const bool valid=last_report_pos_.has_value();
         auto transcode=server_decision_.transcode_session;
@@ -988,13 +990,13 @@ void PlayerScreen::activate_external_subtitle(int id,bool persist){
         const bool styled=webzy::native_ass_codec(codec);
         
         if(!styled&&codec!="srt"&&codec!="subrip"&&codec!="webvtt"&&codec!="vtt"&&codec!="text"){subtitle_notice_="External subtitle format not supported locally: "+codec;return;}
-        auto srv=server_;auto path=s->key;subtitle_busy_=true;subtitle_notice_="Loading subtitle...";
+        auto srv=server_;auto path=s->key;subtitle_busy_=true;external_sub_pending_id_=id;subtitle_notice_="Loading subtitle...";
         struct Download {std::string script;std::vector<media::SrtCue> text;};
         ctx_.exec.async<util::Result<Download>>([srv,path,styled]{auto r=srv->subtitle_file(path,4*1024*1024);if(!r)return util::Result<Download>::fail(r.error);
             Download out;
             {out.text=styled?media::parse_ass_text(*r):media::parse_srt(*r);if(!styled&&out.text.empty())return util::Result<Download>::fail("No valid subtitle cues");if(styled)out.script=std::move(*r);}
             return util::Result<Download>::ok(std::move(out));
-        },[this,id,styled,persist,part=active_part_,sid=session_](auto r){if(part_timeline_&&(part!=active_part_||sid!=session_||starting_))return;subtitle_busy_=false;if(finished_||server_stopped_||sleep_stop_.active()||up_next_||completion_pending_||completion_waiting_for_queue_)return;if(!r){subtitle_notice_=r.error;return;}
+        },[this,id,styled,persist,part=active_part_,sid=session_](auto r){if(part!=active_part_||sid!=session_||starting_)return;subtitle_busy_=false;external_sub_pending_id_=0;report_ms_=2000;if(finished_||server_stopped_||sleep_stop_.active()||up_next_||completion_pending_||completion_waiting_for_queue_)return;if(!r){subtitle_notice_=r.error;return;}
             if(styled){if(!external_ass_.load(r->script,true)&&r->text.empty()){subtitle_notice_="No valid ASS subtitle cues";return;}}
             else external_ass_.reset();
             const bool restart=mode_==Mode::Transcode&&sub_id_>0;

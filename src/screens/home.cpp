@@ -44,6 +44,7 @@ void HomeScreen::update(int){
 #ifdef WEBZY_TV_LAUNCHER
         launcher_recent_.clear();launcher_recent_ready_=false;launcher_cw_ready_=false;
 #endif
+        ++cloud_generation_;cloud_loading_=false;cloud_home_.clear();cloud_fetched_={};cloud_token_.clear();
         replace_shelf_group({},0);
     }
     if(emby!=emby_home_catalog_){emby_home_catalog_=emby;emby_home_.clear();emby_cw_.clear();has_emby_dvr_=false;
@@ -96,7 +97,7 @@ void HomeScreen::load_dvr_availability() {
             has_dvr_ = r && !r->empty();
 #ifdef WEBZY_TV_LAUNCHER
             launcher_dvr_checked_=true;
-            if(ctx_.launcher_bridge)app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,has_dvr_);
+            if(ctx_.launcher_bridge&&!app::temporary_dvr_failure(r))app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,has_dvr_,ctx_.now_epoch());
 #endif
             const auto after = tiles();
             auto match = std::find_if(after.begin(), after.end(), [&](const Tile& t) {
@@ -116,7 +117,7 @@ void HomeScreen::load_libraries() {
     if(libs_loaded_&&std::chrono::steady_clock::now()-libs_fetched_<std::chrono::seconds(60))return;
     libs_loading_=true;
     ctx_.exec.async<util::Result<std::vector<plex::Library>>>(
-        [srv] { return srv->libraries(); },
+        [srv] { auto pms=std::dynamic_pointer_cast<plex::PlexServer>(srv);return pms?pms->browse_libraries():srv->libraries(); },
         [this,srv](util::Result<std::vector<plex::Library>> r) {
             if(!ctx_.providers.current(srv))return;
             libs_loading_=false;libs_loaded_=bool(r);
@@ -381,7 +382,18 @@ std::optional<plex::MediaItem> HomeScreen::launcher_item(const std::string& id) 
 void HomeScreen::load_cloud_shelves(){
     if(!ctx_.supports(provider::Capability::Discover))return;
     auto srv=ctx_.catalog();auto tv=ctx_.tv;auto token=ctx_.auth.token;
-    ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token]()mutable{return tv.discover(token);},[this,srv,token](auto r){if(!ctx_.providers.current(srv)||ctx_.auth.token!=token)return;ctx_.cloud_status=r?AppContext::CloudStatus::Available:AppContext::CloudStatus::Unavailable;if(r)replace_shelf_group(std::move(*r),0);else replace_shelf_group({},0);},life_);
+    if(cloud_token_!=token){++cloud_generation_;cloud_loading_=false;cloud_home_.clear();cloud_fetched_={};cloud_token_=token;replace_shelf_group({},0);}
+    if(cloud_loading_)return;
+    if(cloud_fetched_!=std::chrono::steady_clock::time_point{}&&std::chrono::steady_clock::now()-cloud_fetched_<std::chrono::minutes(5)){
+        replace_shelf_group(cloud_home_,0);return;
+    }
+    cloud_loading_=true;const auto generation=++cloud_generation_;
+    ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token]()mutable{return tv.discover(token);},[this,srv,token,generation](auto r){
+        if(generation!=cloud_generation_||!ctx_.providers.current(srv)||ctx_.auth.token!=token)return;
+        cloud_loading_=false;ctx_.cloud_status=r?AppContext::CloudStatus::Available:AppContext::CloudStatus::Unavailable;
+        if(r){cloud_home_=std::move(*r);if(cloud_home_.size()>24)cloud_home_.resize(24);for(auto& hub:cloud_home_)if(hub.items.size()>25)hub.items.resize(25);cloud_fetched_=std::chrono::steady_clock::now();replace_shelf_group(cloud_home_,0);}
+        else if(r.unauthorized()){cloud_home_.clear();cloud_fetched_={};replace_shelf_group({},0);}
+    },life_);
 }
 std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     std::vector<Tile> t;

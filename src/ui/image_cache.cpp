@@ -131,7 +131,7 @@ bool ImageCache::clear(){
     if(pending_||disk_prefetch_busy_)return false;
     disk_prefetch_.clear();
     for(const auto& [_, e]:map_)if(e.tex)r_.destroy_texture(e.tex);
-    map_.clear();textures_=0;bytes_=0;clock_=0;
+    map_.clear();missing_.clear();textures_=0;bytes_=0;clock_=0;
     if(disk_.empty())return true;
     std::lock_guard lock(disk_mutex);
     std::error_code ec;
@@ -178,24 +178,39 @@ void ImageCache::prefetch_scoped_disk(std::vector<ScopedArtwork> artwork){
         disk_prefetch_.push_back({std::move(art.url),std::move(id),redirects,std::move(art.headers)});
     }
 }
+std::optional<int> ImageCache::missing_status(const std::string& id){
+    auto it=missing_.find(id);if(it==missing_.end())return {};
+    if(std::chrono::steady_clock::now()>=it->second.until){missing_.erase(it);return {};}
+    return it->second.status;
+}
+void ImageCache::remember_missing(const std::string& id,int status){
+    if(status!=404&&status!=410)return;
+    if(missing_.size()>=512&&!missing_.contains(id)){
+        auto oldest=std::min_element(missing_.begin(),missing_.end(),[](const auto& a,const auto& b){return a.second.until<b.second.until;});
+        missing_.erase(oldest);
+    }
+    missing_.insert_or_assign(id,Missing{status,std::chrono::steady_clock::now()+std::chrono::minutes(5)});
+}
 void ImageCache::pump_disk_prefetch(){
     if(disk_.empty()||disk_prefetch_busy_||disk_prefetch_.empty()||pending_>=parallel_)return;
+    while(!disk_prefetch_.empty()&&missing_status(disk_prefetch_.front().cache_id))disk_prefetch_.pop_front();
+    if(disk_prefetch_.empty())return;
     // Do not fetch a file that a visible artwork job is already retrieving.
     if(pending_disk_ids_.contains(disk_prefetch_.front().cache_id))return;
     auto entry=std::move(disk_prefetch_.front());disk_prefetch_.pop_front();disk_prefetch_busy_=true;disk_prefetch_id_=entry.cache_id;
     auto* http=&http_;
-    exec_.async<bool>([http,entry=std::move(entry),disk=disk_]{
+    exec_.async<int>([http,entry=std::move(entry),disk=disk_]{
         auto supported=[](const std::string& b){return (b.size()>=3&&static_cast<unsigned char>(b[0])==0xff&&static_cast<unsigned char>(b[1])==0xd8&&static_cast<unsigned char>(b[2])==0xff)||(b.size()>=8&&b.compare(0,8,"\x89PNG\r\n\x1a\n",8)==0)||(b.size()>=12&&b.compare(0,4,"RIFF")==0&&b.compare(8,4,"WEBP")==0);};
         auto cached=read_disk(disk,entry.cache_id);
-        if(supported(cached))return true;
+        if(supported(cached))return 0;
         if(!cached.empty())remove_disk(disk,entry.cache_id);
         net::HttpRequest rq;rq.url=entry.url;rq.timeout_ms=5000;rq.max_body_bytes=12*1024*1024;rq.follow_redirects=entry.redirects;
         rq.headers=entry.headers;rq.headers.emplace_back("Accept","image/jpeg,image/png,image/webp,*/*");
-        auto r=http->send(rq);if(!r.ok())return false;
+        auto r=http->send(rq);if(!r.ok())return r.status;
         const auto& b=r.body;
-        if(!supported(b))return false;
-        write_disk(disk,entry.cache_id,b);return true;
-    },[this](bool){disk_prefetch_busy_=false;disk_prefetch_id_.clear();},life_);
+        if(!supported(b))return 0;
+        write_disk(disk,entry.cache_id,b);return 0;
+    },[this](int status){remember_missing(disk_prefetch_id_,status);disk_prefetch_busy_=false;disk_prefetch_id_.clear();},life_);
 }
 int ImageCache::get(const std::string& url,int max_side) {return get_impl(url,max_side,{},url);}
 int ImageCache::get_scoped(const provider::Scope& scope,const std::string& url,int max_side,net::Headers headers){
@@ -223,6 +238,7 @@ std::optional<int> ImageCache::response_status(const std::string& url,int max_si
     return it->second.status;
 }
 void ImageCache::forget_missing(const std::string& url,int max_side){
+    missing_.erase(url);
     auto it=map_.find(std::to_string(max_side)+":"+url);
     if(it!=map_.end()&&!it->second.loading&&it->second.failed&&it->second.status==404)map_.erase(it);
 }
@@ -235,6 +251,10 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
         current.used=++clock_;
         if(current.tex) return current.tex;
         if(current.loading || (current.failed && (current.attempts>=3 || std::chrono::steady_clock::now()<current.retry))) return 0;
+    }
+    if(encoded.empty())if(auto status=missing_status(cache_id)){
+        auto& e=map_[key];e.used=++clock_;e.failed=true;e.status=*status;e.attempts=0;
+        e.retry=missing_.at(cache_id).until;trim_records();return 0;
     }
     // An off-screen request refused by the worker budget needs no cache entry.
     if(pending_>=parallel_) return 0;
@@ -274,7 +294,9 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
             else {
                 if(loaded.preview&&en.attempts==1)WLOG_W("seek preview image: HTTP %d, %zu bytes, %s",loaded.response.status,loaded.bytes,
                     !loaded.response.ok()?"request failed":loaded.prepared&&!loaded.image?"decode failed":"texture creation failed");
-                en.failed=true;en.retry=std::chrono::steady_clock::now()+std::chrono::seconds(5*en.attempts);
+                en.failed=true;
+                if(en.status==404||en.status==410){remember_missing(cache_id,*en.status);en.attempts=0;en.retry=missing_.at(cache_id).until;}
+                else en.retry=std::chrono::steady_clock::now()+std::chrono::seconds(5*en.attempts);
             }
             trim_records();
         },

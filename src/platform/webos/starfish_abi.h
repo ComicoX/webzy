@@ -24,21 +24,23 @@ struct StarfishFeedAbi {
         return feed&&string_dtor;
     }
 };
-// Event IDs and boolean method signatures follow webOS Userland's
-// StarfishMediaAPIs.h (PF_EVENT_T). Numeric events need not carry valid text.
+// Event IDs follow webOS Userland's StarfishMediaAPIs.h (PF_EVENT_T).
+// Numeric events need not carry valid text. Preserve the established native
+// ARM control-return convention: normalize the low byte, not the whole register.
 inline constexpr int frame_ready=0, decoder_error=0x12, load_completed=0x16,
     unload_completed=0x17, end_of_stream=0x1c;
 using StarfishCallback=void(*)(int,long long,const char*,void*);
+inline constexpr bool control_succeeded(int result){return (result&255)!=0;}
 struct StarfishControlAbi : StarfishFeedAbi {
     void* lib=nullptr;
     void(*ctor)(void*,const char*)=nullptr;
-    bool(*foreground)(void*)=nullptr;
-    bool(*load)(void*,const char*,StarfishCallback,void*)=nullptr;
+    void(*foreground)(void*)=nullptr;
+    int(*load)(void*,const char*,StarfishCallback,void*)=nullptr;
     // Private legacy query: retain the observed low-byte return convention.
     int(*loaded)(void*)=nullptr;
-    bool(*play)(void*)=nullptr;
-    bool(*pause)(void*)=nullptr;
-    bool(*unload)(void*)=nullptr;
+    int(*play)(void*)=nullptr;
+    int(*pause)(void*)=nullptr;
+    int(*unload)(void*)=nullptr;
     template<class T> bool get(T& f,const char* n){
         f=reinterpret_cast<T>(dlsym(lib,n));
         if(!f)WLOG_E("Native playback missing %s",n);
@@ -47,8 +49,8 @@ struct StarfishControlAbi : StarfishFeedAbi {
     bool resolve_controls(void* library){
         lib=library;
         if(!lib)return false;
-        // The documented completion callback is sufficient; the private status
-        // query is optional and used only when exported by the firmware.
+        // Prefer the earlier, observed status-query contract when exported.
+        // Only use the numeric completion event when the query is absent.
         loaded=reinterpret_cast<decltype(loaded)>(dlsym(lib,"_ZN17StarfishMediaAPIs15isLoadCompletedEv"));
         WLOG_I("Native compat: Load completion event; optional status query=%d",loaded!=nullptr);
         return resolve(lib)&&get(ctor,"_ZN17StarfishMediaAPIsC1EPKc")&&
@@ -58,11 +60,12 @@ struct StarfishControlAbi : StarfishFeedAbi {
             get(unload,"_ZN17StarfishMediaAPIs6UnloadEv");
     }
     bool load_ready(void* object,bool acknowledged)const{
-        return acknowledged||(loaded&&(loaded(object)&255)!=0);
+        return loaded?control_succeeded(loaded(object)):acknowledged;
     }
 };
 inline void* open_starfish_library(){
     for(const char* name:{"libplayerAPIs.so.1","libplayerAPIs.so"}){
+        WLOG_I("Native compat: opening %s",name);
         if(auto* lib=dlopen(name,RTLD_NOW|RTLD_LOCAL)){WLOG_I("Native compat: opened %s",name);return lib;}
     }
     WLOG_E("Native compat: player library unavailable");return nullptr;

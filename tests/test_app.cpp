@@ -255,6 +255,7 @@ void test_live_service_mode(){
     command("browse","bar-only-browse");CHECK(dynamic_cast<screens::HomeScreen*>(t.app->top()),"bar-only browse still works");
     CHECK(app::launcher_live_configured(t.storage,c.auth),"successful DVR discovery records scoped Live TV availability");
     auto other=c.auth;other.profile_uuid="other";CHECK(!app::launcher_live_configured(t.storage,other),"DVR availability cannot cross profiles");
+    CHECK(app::recent_launcher_live_setup(t.storage,c.auth,c.now_epoch())&&!app::recent_launcher_live_setup(t.storage,other,c.now_epoch())&&!app::recent_launcher_live_setup(t.storage,c.auth,c.now_epoch()+121),"temporary verification evidence is scoped and expires");
     t.storage.remove("last-live-channel.json");c.live_service_enabled=true;t.app->start();settle();
     CHECK(dynamic_cast<screens::LiveTvScreen*>(t.app->top())&&t.shows("Guide"),"missing saved channel leaves a usable guide");
     t.key(Key::Back);settle();CHECK(dynamic_cast<screens::LiveTvScreen*>(t.app->top()),"dedicated fallback guide Back cannot leave television mode");
@@ -304,6 +305,16 @@ void test_launcher_management_screen(){
     t.http.on("GET","/livetv/dvrs",200,kDvrs);
     choose_live();request=t.storage.read("launcher-manager-request.json");j=util::parse_json(request.value_or(""));
     CHECK(j&&j->get("action").as_string()=="live-enable"&&app::launcher_live_configured(t.storage,c.auth),"fresh DVR check enables despite stale manager availability");
+    t.storage.remove("launcher-manager-request.json");
+    publish(true,false,"1.0.7",j?j->get("id").as_string():std::string{},"Manager ready",1700000000);t.tick(500);
+    t.http.on("GET","/livetv/dvrs",503,"unavailable");
+    choose_live();request=t.storage.read("launcher-manager-request.json");j=util::parse_json(request.value_or(""));
+    CHECK(j&&j->get("action").as_string()=="live-enable","recent successful scoped DVR verification survives temporary redundant check failure");
+    t.storage.remove("launcher-manager-request.json");
+    publish(true,false,"1.0.7",j?j->get("id").as_string():std::string{},"Manager ready",1700000000);t.tick(500);
+    t.http.on("GET","/livetv/dvrs",403,"forbidden");choose_live();
+    CHECK(t.shows_part("HTTP 403")&&!t.storage.read("launcher-manager-request.json")&&!app::launcher_live_configured(t.storage,c.auth),"authorization failure invalidates earlier verification");
+    t.http.on("GET","/livetv/dvrs",200,kDvrs);choose_live();request=t.storage.read("launcher-manager-request.json");j=util::parse_json(request.value_or(""));
     t.storage.remove("launcher-manager-request.json");publish(true,false,"1.0.7",j?j->get("id").as_string():std::string{},"Enabled",1700000000,true,false);t.tick(500);
     t.storage.write("launcher-mode","on");
     const auto dvr_queries=t.http.count("/livetv/dvrs");
@@ -1085,6 +1096,15 @@ void test_plex_session_lifecycle(){
         CHECK(t.http.count("/transcode/universal/stop")==quality,"normal VOD exit releases transcode only when present");
         if(quality)CHECK(t.http.count("/transcode/universal/stop?session="+first)==1,"normal VOD exit releases exact transcoder once");
     }
+    {
+        Rig resume;resume.sign_in();auto& c=resume.app->context();c.settings.quality=0;
+        resume.player.pending_seek=true;resume.player.buffering_now=true;
+        c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<5;++i)resume.tick();
+        resume.player.seek_ms(250);resume.tick(2000);resume.tick();
+        CHECK(reported(resume,"time=10000"),"first presentation during pending initial seek preserves requested resume on timeline");
+        resume.key(Key::Back);resume.tick();
+        CHECK(reported(resume,"state=stopped")&&reported(resume,"time=10000"),"exit during initial seek preserves resume without reporting unconfirmed clock");
+    }
     Rig t;t.sign_in();auto& c=t.app->context();c.settings.quality=1;
     t.http.on("GET","/transcode/universal/decision",200,"{}");t.http.on("GET","/transcode/universal/stop",200,"");
     c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<5;++i)t.tick();
@@ -1104,8 +1124,14 @@ void test_plex_session_lifecycle(){
     CHECK(reported(t,"state=buffering")&&session(t)==tune.session_id,"live startup reports buffering with tuner identity");
     t.player.valid_progress=true;t.player.buffering_now=false;t.tick(100);t.tick();
     CHECK(reported(t,"state=playing")&&reported(t,"time=100&"),"live buffering recovery reports actual position immediately");
+    auto beats=t.http.count("/:/timeline");
+    for(int i=0;i<10;++i){t.player.buffering_now=true;t.tick(100);t.player.buffering_now=false;t.tick(100);}
+    t.tick();CHECK(t.http.count("/:/timeline")<=beats+2&&reported(t,"state=playing"),"brief live queue stalls do not flood Plex timeline; heartbeat remains active");
+    t.player.buffering_now=true;t.tick(1300);t.tick();CHECK(reported(t,"state=buffering"),"sustained live buffering is still reported");
+    t.player.buffering_now=false;t.tick(100);t.tick();CHECK(reported(t,"state=playing"),"live buffering recovery reported immediately");
+    const auto confirmed=t.player.position_ms();
     t.player.valid_progress=false;t.player.seek_ms(999999);t.key(Key::Back);t.tick();
-    CHECK(reported(t,"state=stopped")&&reported(t,"time=100&"),"live exit preserves last confirmed position");
+    CHECK(reported(t,"state=stopped")&&reported(t,"time="+std::to_string(confirmed)+"&"),"live exit preserves last confirmed position");
 }
 
 void test_plex_skip_markers(){
@@ -1250,6 +1276,7 @@ void test_cloud_home_shelves(){
     CHECK(t.shows("Unowned movie synopsis")&&t.shows("Add to Watchlist"),"home cloud title opens hydrated cloud detail");
     CHECK(t.http.count("discover.provider.plex.tv/library/metadata/cloud-a")==1,"cloud home item uses provider metadata");
     t.key(Key::Back);t.key(Key::Down);
+    CHECK(t.http.count("discover.provider.plex.tv/hubs/sections/home")==1,"returning Home reuses scoped Discover shelves");
     CHECK(!t.shows("Your Watchlist")&&!t.shows("Cloud show"),"Watchlist excluded from home shelves");
 }
 
@@ -3489,6 +3516,18 @@ void test_saved_tracks_and_subtitle_timing(){
     c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,125000));t.tick();t.tick();
     CHECK(t.player.track_list[0].selected&&!t.player.track_list[2].selected,"reopening honors fresh server selection and subtitles off");
 }
+void test_external_subtitle_initial_reporting(){
+    Rig t;t.sign_in();auto& c=t.app->context();
+    const std::string meta=R"({"ratingKey":"991","type":"movie","title":"External subtitle","duration":120000,"Media":[{"container":"mkv","videoCodec":"h264","audioCodec":"ac3","Part":[{"id":991,"key":"/library/parts/991/file.mkv","Stream":[{"id":20,"streamType":2,"index":1,"codec":"ac3","selected":true},{"id":30,"streamType":3,"codec":"srt","selected":true,"key":"/library/streams/30"}]}]}]})";
+    auto item=plex::parse_item(*util::parse_json(meta));
+    t.http.on("GET","/library/metadata/991",200,"{\"MediaContainer\":{\"Metadata\":["+meta+"]}}");
+    t.http.on("GET","/library/streams/30",200,"1\n00:00:00,000 --> 00:01:00,000\nExternal cue\n\n");
+    t.http.on("GET","/transcode/universal/decision",200,R"({"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"id":991,"decision":"directplay"}]}]}]}})");
+    t.player.track_list={{7,"audio","English","eng","ac3",6,true,false,false,"",1},{9,"sub","Embedded","eng","srt",0,false,false,false,"",2}};
+    c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<8;++i)t.tick();
+    CHECK(t.http.count("subtitleStreamID=0")==0&&t.http.count("/transcode/universal/decision")==1,"pending external subtitle never produces a false Off metadata decision");
+    CHECK(t.http.count("subtitleStreamID=30")>=2&&t.shows_part("External cue"),"external subtitle activates and is reported using Plex stream ID");
+}
 // Subtitle switches send a new metadata decision, not a session status poll.
 void test_dashboard_subtitle_reporting(){
     Rig t;t.sign_in();auto& c=t.app->context();
@@ -3640,6 +3679,11 @@ void test_image_cache_eviction() {
     cache.get("http://x/bad"); exec.drain_main();
     cache.get("http://x/bad");
     CHECK(http.count("bad") == 1, "failed image is not retried every frame");
+    cache.get("http://x/bad",512);exec.drain_main();
+    CHECK(http.count("bad")==1&&cache.response_status("http://x/bad",512)==404,"missing artwork is shared across texture sizes");
+    cache.forget_missing("http://x/bad",1600);cache.get("http://x/bad");exec.drain_main();
+    CHECK(http.count("bad")==2,"explicit preview recheck can retry missing image");
+
     auto disk=std::filesystem::temp_directory_path()/("webzy-cache-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     {ui::ImageCache first(exec,http,r);first.configure_disk(disk.string());first.get("http://x/img-disk");exec.drain_main();}
     auto disk_fetches=http.count("img-disk");
@@ -4021,6 +4065,7 @@ void run_app_tests() {
     test_player_menu();
     test_bitmap_platform_policy();
     test_saved_tracks_and_subtitle_timing();
+    test_external_subtitle_initial_reporting();
     test_dashboard_subtitle_reporting();
     test_subtitle_search_flow();
     test_subtitle_appearance();

@@ -62,3 +62,5 @@ Turning replacement Off removes only Webzy's virtual input, hides the dedicated 
 ## Third-party launchers
 
 See [Webzy media provider integration](launcher-media-provider.md) for the versioned TV-local media-only adapter. Third-party launchers can implement their own Continue Watching and Recently Added rows without using Webzy Bar or its Live TV replacement, but must have a trusted local host component to mediate the private Webzy cache. There is no public unauthenticated HTTP API or automatic Glasshouse custom-launcher integration.
+
+Live TV replacement reuses recent (up to two minutes), exact-scope successful Plex DVR discovery only when a redundant enable-time request encounters a temporary gateway or transport failure. A successful empty inventory or access denial is not eligible. The native app refreshes the private setup file on confirmation; the manager still checks it before registering the input. A manager rejection of that file is distinct from a Plex discovery failure.

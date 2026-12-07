@@ -12,6 +12,8 @@
 #include <exception>
 #include <stdexcept>
 #include <cstdlib>
+#include <cerrno>
+#include <cstring>
 #include <memory>
 #include <algorithm>
 #include <filesystem>
@@ -151,17 +153,26 @@ int main(int argc,char** argv) {
     const auto run_dir="/tmp/"+std::string(tv_app_id);
     log_path = run_dir+"/webzy.log";
     if (const char* path = std::getenv("WEBZY_LOG"); path && *path) log_path = path;
+    util::log_init(log_path);
+    WLOG_I("TV startup: entered current-ID native process; version=%s uid=%lu",WEBZY_BUILD_VERSION,static_cast<unsigned long>(geteuid()));
     platform::env_set("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true", 1);
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
     // Both HTTPS and WSS use this packaged public CA bundle; never disable verification.
     const auto ca = assets + "/ca-bundle.crt";
-    if (std::filesystem::exists(ca)) platform::env_set("SSL_CERT_FILE", ca.c_str(), 1);
-    if(!platform::webos::prepare_config(config_dir)){
-        util::log_init(log_path);WLOG_E("TV configuration directory unavailable or not private: %s",config_dir.c_str());return 2;
+    std::error_code ca_error;
+    if (std::filesystem::is_regular_file(ca,ca_error)) platform::env_set("SSL_CERT_FILE", ca.c_str(), 1);
+    bool config_permissions_repaired=false;
+    if(!platform::webos::prepare_config(config_dir,&config_permissions_repaired)){
+        const int error=errno;
+        WLOG_E("TV startup: configuration directory unavailable or not private: %s (errno=%d: %s)",config_dir.c_str(),error,std::strerror(error));return 2;
     }
+    if(config_permissions_repaired)WLOG_I("TV startup: restored owner-only configuration permissions");
+    WLOG_I("TV startup: private configuration ready");
 #endif
     {
+#ifndef WEBZY_WEBOS
         util::log_init(log_path);
+#endif
         const char* lvl = std::getenv("WEBZY_LOG_LEVEL");
         if (lvl && std::string(lvl) == "debug") util::log_set_level(util::LogLevel::Debug);
         WLOG_I("Webzy starting; log file %s", log_path.c_str());
@@ -171,7 +182,8 @@ int main(int argc,char** argv) {
     }
     std::string font = platform::SdlRenderer::find_font();
 #ifdef WEBZY_WEBOS
-    if (std::filesystem::exists(assets + "/appfont.ttf")) font = assets + "/appfont.ttf";
+    std::error_code font_error;
+    if (std::filesystem::is_regular_file(assets + "/appfont.ttf",font_error)) font = assets + "/appfont.ttf";
 #endif
     if (font.empty()) {
         WLOG_E("No font found. Install a supported font or set WEBZY_FONT to a local font file");
@@ -180,6 +192,9 @@ int main(int argc,char** argv) {
     platform::env_set("WEBZY_SUBTITLE_FONT", font.c_str(), 0);
 #ifdef WEBZY_WEBOS
     platform::env_set("WEBZY_ASS_LIBRARY", (assets + "/lib/libass-plx.so.0").c_str(), 1);
+#endif
+#ifdef WEBZY_WEBOS
+    WLOG_I("TV startup: SDL video initialization begin");
 #endif
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { WLOG_E("SDL_Init: %s", SDL_GetError()); return 3; }
     if (TTF_Init() != 0) { WLOG_E("TTF_Init: %s", TTF_GetError()); return 3; }
@@ -192,6 +207,7 @@ int main(int argc,char** argv) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+    WLOG_I("TV startup: SDL window creation begin");
     SDL_Window* win = SDL_CreateWindow("Webzy", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                        1920, 1080, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
 #else
@@ -213,6 +229,9 @@ int main(int argc,char** argv) {
         if (auto* icon = IMG_Load(icon_path.string().c_str())) { SDL_SetWindowIcon(win, icon); SDL_FreeSurface(icon); }
         SDL_free(icon_base);
     }
+#ifdef WEBZY_WEBOS
+    WLOG_I("TV startup: SDL renderer creation begin");
+#endif
     SDL_Renderer* sdl = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 #ifndef WEBZY_WEBOS
     if (!sdl) sdl = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
@@ -259,6 +278,9 @@ int main(int argc,char** argv) {
         const int startup_logo=renderer.create_texture(ui::brand_icon,sizeof(ui::brand_icon));
         ui::draw_startup(renderer,startup_logo,"Starting Webzy...");
         renderer.present();
+#ifdef WEBZY_WEBOS
+        WLOG_I("TV startup: first UI frame presented");
+#endif
         if(startup_logo)renderer.destroy_texture(startup_logo);
         app::FileStorage storage(config_dir);
         net::CurlHttp http;
@@ -341,7 +363,13 @@ int main(int argc,char** argv) {
                 return true;
             };
 #endif
+#ifdef WEBZY_WEBOS
+            WLOG_I("TV startup: application initialization begin");
+#endif
             application.start();
+#ifdef WEBZY_WEBOS
+            WLOG_I("TV startup: application initialized");
+#endif
 #ifndef WEBZY_WEBOS
             SDL_StopTextInput();
 #endif

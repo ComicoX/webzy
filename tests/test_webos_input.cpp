@@ -20,11 +20,27 @@ void run_webos_input_tests(){
             {std::ofstream f(current/"auth.json");f<<"existing login fixture";}
             CHECK(prepare_config(current),"existing new configuration accepted");
             std::ifstream read(current/"auth.json");std::string value;std::getline(read,value);CHECK(value=="existing login fixture","existing login unchanged");
-            chmod(current.c_str(),0755);
-            CHECK(!prepare_config(current),"nonprivate configuration rejected");
-            chmod(current.c_str(),0700);fs::remove_all(current);
-            fs::create_directory_symlink(base,current);
+            // The failing TV reported a current-owner directory reset to 0777.
+            // Recover at every launch without requiring a root repair or reset.
+            for(const auto mode:{0777,0755}){
+                CHECK(chmod(current.c_str(),mode)==0,"simulate firmware resetting directory permissions");
+                bool repaired=false;
+                CHECK(prepare_config(current,&repaired)&&repaired&&private_config_directory(current),"existing app-owned directory permissions restored");
+                std::ifstream saved(current/"auth.json");std::string login;std::getline(saved,login);
+                CHECK(login=="existing login fixture","repair preserves account file");
+                repaired=true;
+                CHECK(prepare_config(current,&repaired)&&!repaired,"private directory is not changed on restart");
+            }
+            fs::remove_all(current);
+            auto other=base/"other";fs::create_directory(other);chmod(other.c_str(),0755);
+            fs::create_directory_symlink(other,current);
             CHECK(!prepare_config(current),"symlink is not accepted as private storage");
+            struct stat untouched{};
+            CHECK(stat(other.c_str(),&untouched)==0&&(untouched.st_mode&0777)==0755,"symlink target permissions unchanged");
+            fs::remove(current);
+            {std::ofstream f(current);f<<"not a directory";}
+            CHECK(!prepare_config(current),"regular file rejected as configuration directory");
+            CHECK(fs::is_regular_file(current),"non-directory is not replaced");
             fs::remove_all(base);
         }else CHECK(false,"temporary private config test directory");
     }

@@ -35,7 +35,9 @@ void BootScreen::connect() {
                 if(ctx_.auth.server_id!=s.client_identifier){ctx_.storage.remove("glasshouse-home.json");ctx_.auth.forget_server();}
                 ctx_.auth.server_id=s.client_identifier;ctx_.auth.known_server=s;
                 if(ctx_.auth.account_scope.empty())ctx_.auth.account_scope=app::random_client_id();
-                if(!ctx_.bind_plex(std::make_shared<plex::PlexServer>(ctx_.http,ctx_.identity,route.uri,s.access_token,s.name,ctx_.auth.scope()))){
+                auto server=std::make_shared<plex::PlexServer>(ctx_.http,ctx_.identity,route.uri,s.access_token,s.name,ctx_.auth.scope());
+                server->seed_libraries(std::move(result->libraries));
+                if(!ctx_.bind_plex(server)){
                     error_="Invalid Plex server or user identity";return;
                 }
                 ctx_.plex_route=route.relay?"Relay":route.local?"Local":"Remote direct";

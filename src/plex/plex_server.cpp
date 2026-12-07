@@ -7,6 +7,7 @@
 #include "plex/parse.h"
 #include "plex/cinema_clip.h"
 #include "plex/plex_tv.h"
+#include "plex/artwork.h"
 #include "util/strutil.h"
 #include "util/log.h"
 
@@ -141,10 +142,21 @@ net::ConnectionSpeed PlexServer::test_connection(net::Cancelled cancelled){
     return {0,"No suitable movie or episode found on Plex"};
 }
 
-Result<std::vector<Library>> PlexServer::libraries() {
+Result<std::vector<Library>> PlexServer::libraries() {return library_list(true);}
+Result<std::vector<Library>> PlexServer::browse_libraries() {return library_list(false);}
+void PlexServer::seed_libraries(std::vector<Library> libraries){
+    std::lock_guard lock(library_list_mutex_);
+    for(auto& lib:libraries)lib.source=scope_;
+    library_list_=std::move(libraries);library_list_at_=std::chrono::steady_clock::now();
+}
+Result<std::vector<Library>> PlexServer::library_list(bool fresh) {
+    std::lock_guard lock(library_list_mutex_);
+    if(!fresh&&library_list_&&std::chrono::steady_clock::now()-library_list_at_<std::chrono::seconds(2))return Result<std::vector<Library>>::ok(*library_list_);
+    library_list_.reset();
     auto j = get_json("/library/sections");
     if (!j) return Result<std::vector<Library>>::fail(j.error, j.http_status);
     auto libraries=parse_libraries(*j);for(auto& lib:libraries)lib.source=scope_;
+    library_list_=libraries;library_list_at_=std::chrono::steady_clock::now();
     return Result<std::vector<Library>>::ok(std::move(libraries));
 }
 
@@ -685,6 +697,7 @@ std::string PlexServer::chapter_thumbnail_url(const std::string& path) const {
 
 std::string PlexServer::image_url(const std::string& path, int width, int height) const {
     if (path.empty()) return {};
+    if(path.starts_with("https://")&&!cloud_artwork(path,{}).empty())return path;
     return util::with_query(base_ + "/photo/:/transcode",
                             {{"width", std::to_string(width)}, {"height", std::to_string(height)}, {"minSize", "1"},
                              {"upscale", "1"}, {"url", path}, {"X-Plex-Token", token_}});

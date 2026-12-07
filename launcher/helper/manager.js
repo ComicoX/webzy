@@ -81,7 +81,7 @@ async function changeLiveReplacement(on,ops){
     ops=ops||{serviceReady:serviceReady,configured:configured,register:register,unregister:unregister,setPreference:setPreference,mode:mode};
     if(on){
         if(!ops.serviceReady())throw new Error('Enable Webzy Launcher before enabling Live TV replacement.');
-        if(!ops.configured())throw new Error('Could not verify Plex Live TV setup. Open full Webzy and check the server connection.');
+        if(!ops.configured())throw new Error('Launcher could not read the verified private Live TV setup. Open full Webzy and retry; check launcher-service-status if it persists.');
         await ops.register();ops.setPreference(true);ops.mode(true);
     }else{ops.setPreference(false);ops.mode(false);await ops.unregister();}
 }
