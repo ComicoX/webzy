@@ -154,7 +154,7 @@ int main(int argc,char** argv) {
     log_path = run_dir+"/webzy.log";
     if (const char* path = std::getenv("WEBZY_LOG"); path && *path) log_path = path;
     util::log_init(log_path);
-    WLOG_I("TV startup: entered current-ID native process; version=%s uid=%lu",WEBZY_BUILD_VERSION,static_cast<unsigned long>(geteuid()));
+    WLOG_I("TV startup: entered current-ID native process; version=%s build=%s uid=%lu",WEBZY_BUILD_VERSION,WEBZY_BUILD_ID,static_cast<unsigned long>(geteuid()));
     platform::env_set("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true", 1);
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
     // Both HTTPS and WSS use this packaged public CA bundle; never disable verification.

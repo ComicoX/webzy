@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <random>
@@ -67,22 +68,41 @@ std::string base64_encode(std::string_view in) {
 std::string ws_accept_key(const std::string& key) { return base64_encode(sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")); }
 
 bool parse_ws_url(const std::string& url, WsUrl* out) {
+    if (!out || std::any_of(url.begin(),url.end(),[](unsigned char c){return c<=32||c==127||c=='\\'||c=='#';}))return false;
     WsUrl u;
     size_t p;
     if (url.rfind("wss://", 0) == 0) { u.tls = true; p = 6; }
     else if (url.rfind("ws://", 0) == 0) { u.tls = false; p = 5; }
     else return false;
-    const size_t slash = url.find('/', p);
-    const std::string hostport = url.substr(p, slash == std::string::npos ? std::string::npos : slash - p);
-    u.path = slash == std::string::npos ? "/" : url.substr(slash);
-    const size_t colon = hostport.rfind(':');
-    if (colon != std::string::npos && hostport.find(']') == std::string::npos) {
-        u.host = hostport.substr(0, colon);
-        const int port = std::atoi(hostport.c_str() + colon + 1);
-        if (port <= 0 || port > 65535) return false;
-        u.port = port;
-    } else { u.host = hostport; u.port = u.tls ? 443 : 80; }
-    if (u.host.empty()) return false;
+    const auto end=url.find_first_of("/?",p);
+    const auto authority=std::string_view(url).substr(p,end==url.npos?url.npos:end-p);
+    if(authority.empty()||authority.find('@')!=authority.npos)return false;
+    if (end == url.npos || url[end] == '?') u.path.push_back('/');
+    if (end != url.npos) u.path.append(url, end, std::string::npos);
+    u.port=u.tls?443:80;
+    std::string_view host,port;
+    bool explicit_port=false;
+    if(authority.front()=='['){
+        const auto close=authority.find(']');
+        if(close==authority.npos||close==1)return false;
+        host=authority.substr(1,close-1);
+        if(host.find(':')==host.npos||host.find_first_of("[]%")!=host.npos)return false;
+        if(close+1<authority.size()){
+            if(authority[close+1]!=':')return false;
+            explicit_port=true;port=authority.substr(close+2);
+        }
+    }else{
+        const auto colon=authority.find(':');host=authority.substr(0,colon);
+        if(host.find_first_of("[]%")!=host.npos)return false;
+        if(colon!=authority.npos){explicit_port=true;port=authority.substr(colon+1);}
+    }
+    if(host.empty())return false;
+    if(explicit_port){
+        if(port.empty())return false;
+        const auto parsed=std::from_chars(port.data(),port.data()+port.size(),u.port);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=port.data()+port.size()||u.port<1||u.port>65535)return false;
+    }
+    u.host=host;
     *out = std::move(u);
     return true;
 }
@@ -186,8 +206,20 @@ void WebSocketClient::run(std::string url) {
     for (int i = 0; i < 16; ++i) raw_key.push_back(static_cast<char>(rng() & 0xFF));
     const std::string key = base64_encode(raw_key);
     const bool default_port = (u.tls && u.port == 443) || (!u.tls && u.port == 80);
-    const std::string req = "GET " + u.path + " HTTP/1.1\r\nHost: " + u.host + (default_port ? "" : ":" + std::to_string(u.port)) +
-                            "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    std::string req = "GET ";
+    req.append(u.path);
+    req.append(" HTTP/1.1\r\nHost: ");
+    const bool ipv6 = u.host.find(':') != u.host.npos;
+    if (ipv6) req.push_back('[');
+    req.append(u.host);
+    if (ipv6) req.push_back(']');
+    if (!default_port) {
+        req.push_back(':');
+        req.append(std::to_string(u.port));
+    }
+    req.append("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ");
+    req.append(key);
+    req.append("\r\nSec-WebSocket-Version: 13\r\n\r\n");
     {
         std::lock_guard<std::mutex> l(write_mu_);
         if (!transport_->write_all(reinterpret_cast<const uint8_t*>(req.data()), req.size())) { fail(1006, "handshake write failed"); return; }
@@ -201,7 +233,7 @@ void WebSocketClient::run(std::string url) {
         head.append(reinterpret_cast<char*>(buf), static_cast<size_t>(n));
         const size_t end = head.find("\r\n\r\n");
         if (end != std::string::npos) body_start = end + 4;
-        else if (head.size() > 16384) { fail(1006, "handshake response too large"); return; }
+        if ((body_start==std::string::npos?head.size():body_start)>16384) { fail(1006, "handshake response too large"); return; }
     }
     auto header_value = [&](const std::string& name) {
         std::string lower = head.substr(0, body_start), lname = name;
@@ -215,7 +247,12 @@ void WebSocketClient::run(std::string url) {
         while (!v.empty() && (v.back() == ' ' || v.back() == '\r')) v.pop_back();
         return v;
     };
-    if (head.compare(0, 12, "HTTP/1.1 101") != 0) { fail(1006, "upgrade refused: " + head.substr(0, head.find("\r\n"))); return; }
+    if (head.compare(0, 13, "HTTP/1.1 101 ") != 0) {
+        std::string reason = "upgrade refused: ";
+        reason.append(head, 0, head.find("\r\n"));
+        fail(1006, reason);
+        return;
+    }
     if (header_value("Sec-WebSocket-Accept") != ws_accept_key(key)) { fail(1006, "bad Sec-WebSocket-Accept"); return; }
 
     open_ = true;

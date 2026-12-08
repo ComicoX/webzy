@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.12
+
+- Improve metadata parsing, subtitle text handling and Watch Together WebSocket validation.
+- Recover artwork requests after temporary failures and invalidate missing-image entries consistently across sizes.
+- Isolate Webzy’s private runtime from LG native playback libraries to prevent unintended symbol interposition during decoder startup. Audit the packaged executable and log the exact build identity.
+
 ## 1.0.11
 
 - Preserve Plex resume positions and subtitle selection during playback initialization; suppress brief Live TV timeline-state chatter.

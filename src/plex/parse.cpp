@@ -3,6 +3,8 @@
 #include "plex/preview_images.h"
 
 #include <cstdlib>
+#include <cerrno>
+#include <cmath>
 #include <algorithm>
 #include <charconv>
 
@@ -17,9 +19,11 @@ std::string flex_string(const Json& j) {
 int64_t flex_int(const Json& j, int64_t def) {
     if (j.is_number()) return j.as_int(def);
     if (j.is_string() && !j.as_string().empty()) {
+        const auto& text=j.as_string();
         char* end = nullptr;
-        const long long v = std::strtoll(j.as_string().c_str(), &end, 10);
-        if (end && *end == '\0') return v;
+        errno=0;
+        const long long v = std::strtoll(text.c_str(), &end, 10);
+        if (errno==0&&end==text.c_str()+text.size()&&end!=text.c_str()) return v;
     }
     return def;
 }
@@ -46,7 +50,15 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     }
     if(include_extras){const auto& extras=m.get("Extras").get("Metadata");if(extras.is_object())it.extras.push_back(parse_item_impl(extras,false));else for(const auto& e:extras.items())if(it.extras.size()<100)it.extras.push_back(parse_item_impl(e,false));}
     it.content_rating = m.get("contentRating").as_string();
-    auto score=[](const Json& j){if(j.is_number())return j.as_double();if(j.is_string()){char* end=nullptr;double v=std::strtod(j.as_string().c_str(),&end);if(end&&*end==0&&!j.as_string().empty())return v;}return -1.0;};
+    auto score=[](const Json& j){
+        double v=-1;
+        if(j.is_number())v=j.as_double();
+        else if(j.is_string()){
+            const auto& text=j.as_string();char* end=nullptr;v=std::strtod(text.c_str(),&end);
+            if(end==text.c_str()||end!=text.c_str()+text.size())return -1.0;
+        }
+        return std::isfinite(v)&&v>=0&&v<=10?v:-1.0;
+    };
     it.rating=score(m.get("rating"));it.audience_rating=score(m.get("audienceRating"));it.user_rating=score(m.get("userRating"));it.rating_image=m.get("ratingImage").as_string();it.audience_rating_image=m.get("audienceRatingImage").as_string();
     auto genre=[&](const Json& g){if(!g.get("tag").as_string().empty())it.genres.push_back(g.get("tag").as_string());};
     const auto& genres=m.get("Genre");if(genres.is_object())genre(genres);else for(const auto& g:genres.items())genre(g);

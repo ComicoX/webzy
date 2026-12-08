@@ -239,8 +239,13 @@ std::optional<int> ImageCache::response_status(const std::string& url,int max_si
 }
 void ImageCache::forget_missing(const std::string& url,int max_side){
     missing_.erase(url);
-    auto it=map_.find(std::to_string(max_side)+":"+url);
-    if(it!=map_.end()&&!it->second.loading&&it->second.failed&&it->second.status==404)map_.erase(it);
+    (void)max_side;
+    for(auto it=map_.begin();it!=map_.end();){
+        const auto sep=it->first.find(':');
+        if(sep!=std::string::npos&&std::string_view(it->first).substr(sep+1)==url&&
+           !it->second.loading&&it->second.failed&&(it->second.status==404||it->second.status==410))it=map_.erase(it);
+        else ++it;
+    }
 }
 int ImageCache::get_impl(const std::string& url,int max_side,std::string_view encoded,const std::string& cache_id,bool redirects,net::Headers headers) {
     if (url.empty() || !max_) return 0;
@@ -296,7 +301,11 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
                     !loaded.response.ok()?"request failed":loaded.prepared&&!loaded.image?"decode failed":"texture creation failed");
                 en.failed=true;
                 if(en.status==404||en.status==410){remember_missing(cache_id,*en.status);en.attempts=0;en.retry=missing_.at(cache_id).until;}
-                else en.retry=std::chrono::steady_clock::now()+std::chrono::seconds(5*en.attempts);
+                else if(!loaded.response.ok()&&(en.status==0||en.status==408||en.status==429||
+                         (en.status>=500&&en.status<600))&&en.attempts>=3){
+                    en.attempts=0;
+                    en.retry=std::chrono::steady_clock::now()+std::chrono::minutes(5);
+                }else en.retry=std::chrono::steady_clock::now()+std::chrono::seconds(5*en.attempts);
             }
             trim_records();
         },

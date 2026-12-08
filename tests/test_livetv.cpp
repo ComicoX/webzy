@@ -34,6 +34,9 @@ void run_livetv_tests() {
     CHECK(srv.dvrs() && srv.dvrs()->empty(), "no DVR configured is an empty list, not an error");
 
     // ---- channels
+    plex::Channel bad_channel;bad_channel.number="nan";CHECK(bad_channel.number_value()==1e9,"nonfinite channel number cannot break sort comparator");
+    bad_channel.number="inf";CHECK(bad_channel.number_value()==1e9,"infinite channel number sorted with unknown channels");
+    bad_channel.number="2.1";CHECK(bad_channel.number_value()==2.1,"fractional channel numbers retained");
     http.on("GET", "/lineups/plex/channels", 200, kChannels);
     auto ch = srv.channels(*prov);
     CHECK(ch && ch->size() == 3, "channels from the cloud lineup endpoint");

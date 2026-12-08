@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <array>
+#include <new>
 #include <algorithm>
 using webzy::PlaybackState;
 using namespace std::chrono_literals;
@@ -72,6 +73,14 @@ int main(){
     check(dlopen("libplayerAPIs.so.1",RTLD_NOLOAD|RTLD_NOW)==nullptr,"startup does not load firmware player library");
     auto* lib=platform::webos::open_starfish_library();
     check(lib!=nullptr,"fake firmware library");
+    using Allocate=void*(*)(std::size_t);
+    auto allocator=reinterpret_cast<Allocate(*)()>(dlsym(lib,"webzy_fake_allocator"));
+    auto* runtime=dlopen("libstdc++.so.6",RTLD_NOW|RTLD_LOCAL);
+    check(runtime&&allocator,"firmware allocator and dynamic runtime available");
+    auto shared_allocate=reinterpret_cast<Allocate>(dlsym(runtime,sizeof(std::size_t)==8?"_Znwm":"_Znwj"));
+    check(shared_allocate&&allocator()==shared_allocate,"firmware uses its shared C++ allocator");
+    check(allocator()!=static_cast<Allocate>(&::operator new),"firmware allocator is not interposed by app's private static runtime");
+    dlclose(runtime);
     fake_pipeline_loaded=reinterpret_cast<bool(*)()>(dlsym(lib,"webzy_fake_pipeline_loaded"));
     check(fake_pipeline_loaded!=nullptr,"fake firmware placement guard");
     platform::webos::StarfishFeedAbi feed;

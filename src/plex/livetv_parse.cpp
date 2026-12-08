@@ -70,7 +70,7 @@ double Channel::number_value() const {
     if (number.empty()) return 1e9;
     char* end = nullptr;
     const double v = std::strtod(number.c_str(), &end);
-    return end == number.c_str() ? 1e9 : v;
+    return end == number.c_str() || !std::isfinite(v) || v<0 ? 1e9 : v;
 }
 
 std::string Program::display_subtitle() const {

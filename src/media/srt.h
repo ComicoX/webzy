@@ -34,12 +34,13 @@ inline int64_t subtitle_stamp(std::string_view s) {
 // Remove known presentation tags only; do not erase literal mathematical comparisons.
 inline std::string clean_subtitle_text(std::string_view s, bool ass=false) {
     std::string out;out.reserve(std::min<size_t>(s.size(),8192));
+    bool ass_close_available=true;
     for(size_t i=0;i<s.size()&&out.size()<8192;++i){
         const char c=s[i];
-        if(ass&&c=='{'&&i+1<s.size()&&s[i+1]=='\\'){auto j=s.find('}',i+2);if(j!=s.npos){i=j;continue;}}
+        if(ass&&ass_close_available&&c=='{'&&i+1<s.size()&&s[i+1]=='\\'){auto j=s.find('}',i+2);if(j!=s.npos){i=j;continue;}ass_close_available=false;}
         if(ass&&c=='\\'&&i+1<s.size()) {char n=s[i+1];if(n=='N'||n=='n'||n=='h'){out+=n=='h'?' ':'\n';++i;continue;}}
         if(c=='<'){
-            auto j=s.find('>',i+1);if(j!=s.npos&&j-i<256){auto tag=s.substr(i+1,j-i-1);if(!tag.empty()&&tag.front()=='/')tag.remove_prefix(1);
+            const auto candidate=s.substr(i+1,254);auto j=candidate.find('>');if(j!=candidate.npos){j+=i+1;auto tag=s.substr(i+1,j-i-1);if(!tag.empty()&&tag.front()=='/')tag.remove_prefix(1);
                 auto end=tag.find_first_of(" .\t/");auto name=tag.substr(0,end);std::string lower(name);for(auto& x:lower)x=static_cast<char>(std::tolower(static_cast<unsigned char>(x)));
                 if(lower=="i"||lower=="b"||lower=="u"||lower=="font"||lower=="c"||lower=="v"||lower=="lang"||lower=="ruby"||lower=="rt"||lower=="br"||(!name.empty()&&std::isdigit(static_cast<unsigned char>(name.front()))&&subtitle_stamp(tag)>=0)){if(lower=="br")out+='\n';i=j;continue;}
             }
@@ -63,7 +64,9 @@ inline std::string mov_text_packet(std::string_view packet) {
 inline std::vector<SrtCue> parse_srt(const std::string& data) {
     std::vector<SrtCue> out;if(data.size()>4*1024*1024)return out;
     std::istringstream in(data);std::string line;
+    bool first=true;
     while(std::getline(in,line)&&out.size()<20000){
+        if(first){first=false;if(line.starts_with("\xef\xbb\xbf"))line.erase(0,3);}
         auto p=line.find("-->");if(p==line.npos)continue;
         auto a=subtitle_stamp(std::string_view(line).substr(0,p)),b=subtitle_stamp(std::string_view(line).substr(p+3));
         std::string text;while(std::getline(in,line)){if(!line.empty()&&line.back()=='\r')line.pop_back();if(trim_sub(line).empty())break;if(text.size()+line.size()<8192){if(!text.empty())text+='\n';text+=line;}}

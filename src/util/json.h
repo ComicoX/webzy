@@ -32,7 +32,11 @@ public:
     bool is_integer() const { return type_ == Type::Number && is_int_; }
 
     bool as_bool(bool def = false) const { return is_bool() ? b_ : def; }
-    int64_t as_int(int64_t def = 0) const { return !is_number() ? def : (is_int_ ? i_ : static_cast<int64_t>(d_)); }
+    int64_t as_int(int64_t def = 0) const {
+        if (!is_number()) return def;
+        if (is_int_) return i_;
+        return d_ >= -0x1p63 && d_ < 0x1p63 ? static_cast<int64_t>(d_) : def;
+    }
     double as_double(double def = 0) const { return is_number() ? d_ : def; }
     const std::string& as_string() const { return s_; }  // empty unless is_string()
 

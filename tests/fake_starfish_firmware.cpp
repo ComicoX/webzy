@@ -10,6 +10,8 @@ static int active=0;
 static std::atomic<bool> pipeline_loaded{false};
 extern "C" {
 bool webzy_fake_pipeline_loaded(){return pipeline_loaded.load();}
+using Allocate=void*(*)(std::size_t);
+Allocate webzy_fake_allocator(){return static_cast<Allocate>(&::operator new);}
 void hook(void*,int,long long,const char*) asm("_ZN17StarfishMediaAPIs20callbackFunctionHookEixPKc");
 void hook(void* self,int type,long long n,const char* text){auto& o=*static_cast<Object*>(self);if(active!=1)std::abort();if(o.cb)o.cb(type,n,text,o.ctx);}
 void dtor(void*) asm("_ZN17StarfishMediaAPIsD1Ev");

@@ -20,6 +20,12 @@
 void run_plex_tests() {
     plex::ClientIdentity id;
     id.client_id = "test-client";
+    CHECK(plex::flex_int(util::Json::string("9223372036854775808"),-1)==-1&&plex::flex_int(util::Json::string("-9223372036854775809"),-1)==-1,"overflowing Plex integer strings use fallback");
+    CHECK(plex::flex_int(util::Json::string(std::string("42\0junk",7)),-1)==-1&&plex::flex_int(util::Json::string("9223372036854775807"),-1)==INT64_MAX,"Plex integer strings require full valid range");
+    const auto invalid_rating=plex::parse_item(*util::parse_json(R"({"rating":"nan","audienceRating":"1e300","userRating":"inf"})"));
+    CHECK(invalid_rating.rating<0&&invalid_rating.audience_rating<0&&invalid_rating.user_rating<0,"invalid ratings cannot reach UI numeric conversions");
+    const auto valid_rating=plex::parse_item(*util::parse_json(R"({"rating":"8.5","audienceRating":0,"userRating":10})"));
+    CHECK(valid_rating.rating==8.5&&valid_rating.audience_rating==0&&valid_rating.user_rating==10,"valid rating bounds and decimal scores retained");
     {
         FakeHttp http;plex::PlexServer srv(http,id,"https://server","profile-token");
         auto item=plex::parse_item(*util::parse_json(R"({"type":"movie","ratingKey":"9","duration":100000,"Chapter":[{"startTimeOffset":30000,"tag":"Arrival"},{"startTimeOffset":0},{"startTimeOffset":30000},{"startTimeOffset":-1},{"startTimeOffset":100000}],"Media":[{"Part":[{"id":11,"key":"/part/11","indexes":"sd"}]}]})"));

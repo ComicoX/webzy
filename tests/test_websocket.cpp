@@ -182,6 +182,14 @@ void test_pure() {
     CHECK(parse_ws_url("ws://localhost:8080/v1/ws", &u) && !u.tls && u.port == 8080, "ws url with port");
     CHECK(parse_ws_url("ws://host", &u) && u.path == "/" && u.port == 80, "default path and port");
     CHECK(!parse_ws_url("http://x/", &u) && !parse_ws_url("ws://:80/", &u) && !parse_ws_url("ws://h:99999/", &u), "bad urls");
+    CHECK(parse_ws_url("wss://[2001:db8::1]:8443/path", &u)&&u.host=="2001:db8::1"&&u.port==8443,"IPv6 WebSocket authority preserves port and bare transport host");
+    CHECK(parse_ws_url("ws://host?key=value",&u)&&u.host=="host"&&u.path=="/?key=value","query-only WebSocket path is normalized");
+    CHECK(parse_ws_url("wss://host?", &u) && u.path == "/?" && u.port == 443, "empty query retains separator");
+    CHECK(parse_ws_url("ws://host/path?x=1&y=2", &u) && u.path == "/path?x=1&y=2", "path and query preserved verbatim");
+    CHECK(parse_ws_url("wss://[::1]?x=1", &u) && u.host == "::1" && u.path == "/?x=1", "IPv6 query-only path normalized");
+    for(const auto* url:{"ws://host:80junk/","ws://host:99999999999999999999999/","ws://host:/","ws://user@host/","ws://host/x\r\nInjected: yes","ws://host/x#frag","ws://[::1]junk/","ws://::1/"})
+        CHECK(!parse_ws_url(url,&u),"malformed WebSocket authority or request target rejected");
+    CHECK(!parse_ws_url(std::string("ws://host/a\0b",13),&u),"embedded NUL rejected in WebSocket URL");
 }
 
 void test_client() {
@@ -245,6 +253,14 @@ void test_client() {
         c.connect("ws://relay.test/v1/ws");
         srv.handshake({}, "403 Forbidden");
         CHECK(seen.wait([&] { return seen.closed; }) && !seen.opened && seen.close_reason.find("403") != std::string::npos, "an HTTP error instead of 101 is reported");
+    }
+    {
+        Server srv; Seen seen;
+        WebSocketClient c([&] { return srv.client_transport(); }, seen.events());
+        c.connect("ws://[::1]:8080?test=yes");
+        CHECK(srv.handshake({},"1010 Invalid"),"IPv6 handshake sent");
+        CHECK(srv.request.starts_with("GET /?test=yes HTTP/1.1\r\nHost: [::1]:8080\r\n"),"IPv6 HTTP Host is correctly bracketed");
+        CHECK(seen.wait([&]{return seen.closed;})&&!seen.opened,"non-101 status cannot establish a WebSocket");
     }
     {   // invalid UTF-8 from the server
         Server srv; Seen seen;

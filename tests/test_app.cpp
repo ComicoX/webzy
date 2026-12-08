@@ -3683,6 +3683,13 @@ void test_image_cache_eviction() {
     CHECK(http.count("bad")==1&&cache.response_status("http://x/bad",512)==404,"missing artwork is shared across texture sizes");
     cache.forget_missing("http://x/bad",1600);cache.get("http://x/bad");exec.drain_main();
     CHECK(http.count("bad")==2,"explicit preview recheck can retry missing image");
+    http.on("GET","gone",410,"");
+    const std::string gone="http://x/gone";
+    cache.get(gone,512);exec.drain_main();cache.get(gone,1600);exec.drain_main();
+    CHECK(http.count("gone")==1&&cache.response_status(gone,1600)==410,"HTTP 410 is shared across sizes");
+    cache.forget_missing(gone,512);
+    CHECK(!cache.response_status(gone,512)&&!cache.response_status(gone,1600),"explicit recheck clears every stale size for the same missing image");
+    cache.get(gone,1600);exec.drain_main();CHECK(http.count("gone")==2,"explicit preview recheck retries HTTP 410");
 
     auto disk=std::filesystem::temp_directory_path()/("webzy-cache-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     {ui::ImageCache first(exec,http,r);first.configure_disk(disk.string());first.get("http://x/img-disk");exec.drain_main();}

@@ -1,0 +1,7 @@
+/* The firmware callback gate is the only production export. */
+{
+  global:
+    _ZN17StarfishMediaAPIs20callbackFunctionHookEixPKc;
+    @WEBZY_HOST_WINDOW_EXPORTS@
+  local: *;
+};

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -59,6 +60,10 @@ static void test_json() {
     CHECK(v && v->get("a")[5].as_string() == "x\xC3\xA9\xF0\x9F\x98\x80", "utf-8 + surrogate pair");
     CHECK(v && v->get("b").get("c").as_int() == 9007199254740993LL, "int64 exact beyond 2^53");
     CHECK(v && v->get("missing").is_null(), "absent key is null");
+    CHECK(Json::number(0x1p63).as_int(17)==17&&Json::number(-0x1p64).as_int(17)==17,"out-of-range floating JSON integers use fallback");
+    CHECK(Json::number(std::numeric_limits<double>::quiet_NaN()).as_int(17)==17&&Json::number(std::numeric_limits<double>::infinity()).as_int(17)==17,"nonfinite JSON integers use fallback");
+    CHECK(Json::integer(INT64_MAX).as_int()==INT64_MAX&&Json::number(-0x1p63).as_int()==INT64_MIN&&Json::number(2.9).as_int()==2,"exact integer boundaries and in-range truncation retained");
+    auto huge=util::parse_json("9223372036854775808");CHECK(huge&&huge->as_int(-1)==-1,"oversized server integer cannot overflow conversion");
     CHECK(!util::parse_json("{\"a\":1,}"), "trailing comma rejected");
     CHECK(!util::parse_json("[1] x"), "trailing garbage rejected");
     CHECK(!util::parse_json("\"\\ud800\""), "lone surrogate rejected");
@@ -242,6 +247,10 @@ static void test_subtitle_formats(){
     auto srt=media::parse_srt("1\r\n00:00:01,500 --> 00:00:02,750\r\n2 < 3 &lt; 4\r\n\r\n");
     CHECK(srt.size()==1&&srt[0].start==1500&&srt[0].text=="2 < 3 < 4","SRT CRLF and literal comparisons");
     CHECK(media::subtitle_stamp("00:01.5")==1500&&media::subtitle_stamp("00:01.50")==1500&&media::subtitle_stamp("00:01.500")==1500,"fractional subtitle times");
+    auto bom=media::parse_srt("\xef\xbb\xbf" "00:00:01,000 --> 00:00:02,000\nFirst cue\n");
+    CHECK(bom.size()==1&&bom[0].text=="First cue","UTF-8 BOM does not discard an unnumbered first subtitle cue");
+    CHECK(media::clean_subtitle_text(std::string(20000,'<'))==std::string(8192,'<'),"malformed markup remains bounded literal text");
+    CHECK(media::clean_subtitle_text("{\\i1}Hello {\\broken {\\again",true)=="Hello {\\broken {\\again","unclosed ASS overrides are preserved as literal text");
     CHECK(media::subtitle_stamp("00:61:00.000")<0&&media::subtitle_stamp("00:00:-1.00")<0,"invalid subtitle timestamps rejected");
     CHECK(media::mov_text_packet(std::string("\x00\x03" "ABCignored-style",19))=="ABC","MOV_TEXT length prefix excludes style data");
     CHECK(media::mov_text_packet(std::string("\x00\x10" "bad",5)).empty(),"malformed MOV_TEXT length rejected");

@@ -57,6 +57,7 @@ readelf -d "$B/$target" > "$B/$target.dynamic.txt"
 grep -qi 'SDL2' "$B/$target.dynamic.txt" || die "output does not link firmware SDL2"
 grep -q '\[libssl.so.3\]' "$B/$target.dynamic.txt" || die 'output does not link OpenSSL 3' 
 "$WEBOS_SDK/bin/arm-webos-linux-gnueabi-strip" --strip-unneeded -o "$B/$target.stripped" "$B/$target"
+python3 "$ROOT/tools/check-webos-exports.py" "$B/$target.stripped"
 sysroot="$("$WEBOS_SDK/bin/arm-webos-linux-gnueabi-gcc" -print-sysroot)"
 python3 "$ROOT/tools/stage-webos-libs.py" "$B/$target.stripped" "$sysroot" "$B/stage/lib" "$tls_prefix"
 if [ -n "$ass_library" ]; then
