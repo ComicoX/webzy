@@ -31,7 +31,20 @@ inline std::string plus_days(const std::string& day,int n){
 inline bool in_range(const std::string& stamp,const std::string& from,const std::string& to){const auto d=watchlist::date(stamp);return !d.empty()&&d>=from&&d<=to;}
 inline bool movie(const Event& e){return e.media.type=="movie";}
 inline std::string label(const Event& e){
-    switch(e.kind){case Kind::Release:return "Release";case Kind::Theatrical:return "Theatrical release";case Kind::Digital:return "Digital release";case Kind::Physical:return "Physical release";case Kind::Premiere:return "Series premiere";case Kind::Episode:return "S"+std::to_string(e.season)+" E"+std::to_string(e.episode);}
+    switch(e.kind){
+    case Kind::Release:return "Release";
+    case Kind::Theatrical:return "Theatrical release";
+    case Kind::Digital:return "Digital release";
+    case Kind::Physical:return "Physical release";
+    case Kind::Premiere:return "Series premiere";
+    case Kind::Episode:{
+        std::string result{"S"};
+        result.append(std::to_string(e.season));
+        result.append(" E");
+        result.append(std::to_string(e.episode));
+        return result;
+    }
+    }
     return {};
 }
 inline bool same_event(const Event& a,const Event& b){

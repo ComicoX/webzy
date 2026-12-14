@@ -537,6 +537,12 @@ void test_arr_watchlist_status(){
 
 void test_upcoming_calendar(){
     namespace cal=provider::upcoming;
+    cal::Event label_event;label_event.kind=cal::Kind::Episode;label_event.season=2;label_event.episode=3;
+    CHECK(cal::label(label_event)=="S2 E3","calendar episode label preserves season and episode formatting");
+    label_event.season=123;label_event.episode=456;
+    CHECK(cal::label(label_event)=="S123 E456","calendar episode label supports multi-digit numbers");
+    label_event.kind=cal::Kind::Digital;
+    CHECK(cal::label(label_event)=="Digital release","calendar release label remains unchanged");
     const auto today=cal::today(),tomorrow=cal::plus_days(today,1),later=cal::plus_days(today,45),end=cal::plus_days(today,89);
     CHECK(cal::plus_days("2024-02-28",1)=="2024-02-29"&&cal::plus_days("2026-12-31",1)=="2027-01-01"&&!cal::in_range("2026-02-30",today,end),"calendar uses actual calendar days and validates dates");
     provider::MediaItem film;film.type="movie";film.title="Film";film.guids={"tmdb://123"};film.release_date=tomorrow;
