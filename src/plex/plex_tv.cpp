@@ -177,8 +177,10 @@ util::Result<MediaItem> PlexTv::cloud_metadata(const std::string& token,const st
     for(auto& item:parse_page(*j).items)if(item.rating_key==key)return R::ok(std::move(item));
     return R::fail("Missing cloud metadata");
 }
-util::Result<Page> PlexTv::watchlist(const std::string& token,int offset){
-    auto j=cloud_request(token,"/library/sections/watchlist/all",{{"X-Plex-Container-Start",std::to_string(std::max(0,offset))},{"X-Plex-Container-Size","25"},{"includeGuids","1"},{"includeMeta","1"},{"includeUserState","1"}});
+util::Result<Page> PlexTv::watchlist(const std::string& token,int offset,const std::string& sort){
+    util::Params q{{"X-Plex-Container-Start",std::to_string(std::max(0,offset))},{"X-Plex-Container-Size","25"},{"includeGuids","1"},{"includeMeta","1"},{"includeUserState","1"}};
+    if(!sort.empty())q.emplace_back("sort",sort);
+    auto j=cloud_request(token,"/library/sections/watchlist/all",q);
     if(!j)return util::Result<Page>::fail(j.error,j.http_status);
     auto p=parse_page(*j);for(auto& i:p.items){i.watchlisted=true;i.watchlist_known=true;}return util::Result<Page>::ok(std::move(p));
 }

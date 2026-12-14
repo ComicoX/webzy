@@ -35,7 +35,7 @@ public:
     util::Result<std::vector<MediaItem>> cloud_search(const std::string& token,const std::string& query,net::Cancelled cancelled={});
     util::Result<MediaItem> cloud_metadata(const std::string& token,const std::string& key);
     util::Result<bool> watchlist_contains(const std::string& token,const std::string& key);
-    util::Result<Page> watchlist(const std::string& token,int offset=0);
+    util::Result<Page> watchlist(const std::string& token,int offset=0,const std::string& sort={});
     util::Result<std::vector<Hub>> discover(const std::string& token,bool eager=true);
     util::Result<Page> discover_page(const std::string& token,const std::string& path,int offset,const util::Params& filters={});
     util::Result<std::vector<Hub>> discover_sources(const std::string& token,int type,const std::string& genre,int sort);

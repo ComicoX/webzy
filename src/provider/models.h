@@ -83,8 +83,8 @@ struct MediaItem {
     std::vector<std::string> genres;
     std::vector<Person> people;
     std::vector<MediaItem> extras;
-    int64_t last_viewed_at=0, added_at=0;
-    std::string guid;
+    int64_t last_viewed_at=0, added_at=0, watchlisted_at=0;
+    std::string guid, release_date;
     std::vector<std::string> guids;
     std::vector<MediaVersion> versions;
     bool episode_numbers_known = false;

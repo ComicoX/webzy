@@ -453,8 +453,8 @@ void HomeScreen::on_key(Key k) {
                 else if (t.kind == 10) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,t.lib,true));
                 else if (t.kind == 4) { if(ctx_.watch)ctx_.watch->leave(); auto live=has_dvr_&&ctx_.server?std::make_shared<provider::LiveTv>(ctx_.server):std::make_shared<provider::LiveTv>(ctx_.catalog(provider::Kind::Emby));ctx_.nav.push(std::make_unique<LiveTvScreen>(ctx_,false,false,false,live,has_dvr_&&has_emby_dvr_)); }
                 else if (t.kind == 6) ctx_.nav.push(std::make_unique<PartyRoomScreen>(ctx_));
-                else if(t.kind==8&&(ctx_.catalog(provider::Kind::Emby)||(ctx_.settings_admin()&&(arr::load(ctx_.storage,ctx_.selected_settings_profile(),arr::Service::Sonarr).configured()||arr::load(ctx_.storage,ctx_.selected_settings_profile(),arr::Service::Radarr).configured()))))ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Watchlist","movie"},LibraryScreen::SharedGroup::Watchlist));
-                else if (t.kind == 7 || t.kind == 8) ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,t.kind==8));
+                else if(t.kind==8)ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Watchlist","movie"},LibraryScreen::SharedGroup::Watchlist));
+                else if (t.kind == 7) ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,false));
                 else if(t.kind==9&&ctx_.catalog(provider::Kind::Emby))ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Playlists","playlist"},LibraryScreen::SharedGroup::Playlists));
                 else if (t.kind == 9) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Playlists","playlist"},plex::PlexServer::Group::Playlists));
                 else if (t.kind == 5) {returning_from_settings_=true;ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_));}

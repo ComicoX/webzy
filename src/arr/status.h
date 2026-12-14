@@ -38,6 +38,8 @@ struct Entry {
     std::map<int,Status> seasons;
     std::vector<Episode> episodes;
     bool episodes_available=false;
+    int expected_episodes=0;
+    std::string next_airing;
 };
 struct Snapshot {
     std::vector<Entry> entries;

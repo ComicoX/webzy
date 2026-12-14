@@ -2,6 +2,7 @@
 // only `this` in the *done* lambda (guarded by the screen's Lifetime), never in the work lambda.
 #pragma once
 #include "arr/status.h"
+#include "provider/watchlist.h"
 #include "media/srt.h"
 #include "emby/auth.h"
 #include "provider/live_tv.h"
@@ -313,7 +314,7 @@ public:
     enum class SharedGroup { Watchlist, Collections, Playlists };
     LibraryScreen(AppContext& c,plex::Library lib,SharedGroup group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(plex::PlexServer::Group::Collections),shared_group_(group),merged_plex_(c.catalog()),merged_emby_(c.catalog(provider::Kind::Emby)),shared_token_(c.auth.token){}
     LibraryScreen(AppContext& c,plex::Library lib,emby::Browse group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(group==emby::Browse::PlaylistItems?plex::PlexServer::Group::PlaylistItems:plex::PlexServer::Group::Collections),emby_group_(group){}
-    ~LibraryScreen() override { *group_cancel_=true;if(merged_cancel_)merged_cancel_->store(true); }
+    ~LibraryScreen() override { *group_cancel_=true;watchlist_local_cancel_->store(true);if(merged_cancel_)merged_cancel_->store(true); }
     void on_enter() override;
     void on_resume() override { refresh(); }  // watched state may have changed
     void on_key(Key k) override;
@@ -367,6 +368,19 @@ private:
     std::map<std::string,provider::Ref> alternatives_;
     std::string shared_token_;
     void load_shared_group();
+    bool is_watchlist() const {return shared_group_==SharedGroup::Watchlist;}
+    std::vector<plex::MediaItem> watchlist_items_;
+    provider::watchlist::Inventory watchlist_local_;
+    std::map<std::string,provider::watchlist::State> watchlist_states_;
+    arr::Connection watchlist_seerr_;
+    seerr::MediaSnapshot watchlist_requests_;
+    std::shared_ptr<std::atomic_bool> watchlist_local_cancel_=std::make_shared<std::atomic_bool>(false);
+    bool watchlist_local_pending_=false,watchlist_seerr_pending_=false;
+    unsigned watchlist_generation_=0,watchlist_seerr_generation_=0;
+    int watchlist_local_ms_=0,watchlist_seerr_ms_=0;
+    void rebuild_watchlist();
+    void refresh_watchlist(int dt_ms);
+    std::string watchlist_label(const plex::MediaItem&) const;
     arr::Connection arr_connections_[2];
     arr::Snapshot arr_snapshots_[2];
     bool arr_pending_[2]={false,false};

@@ -181,6 +181,8 @@ Snapshot fetch(net::IHttpClient& http,Service service,const Connection& c,net::C
     for(const auto& media:library->items()){
         Entry e;e.id=positive_id(media.get("id"));if(!e.id||!internal.insert(e.id).second)continue;
         add_id(e,"tmdb://",media.get("tmdbId"));if(sonarr)add_id(e,"tvdb://",media.get("tvdbId"));add_imdb(e,media.get("imdbId"));if(e.ids.empty())continue;
+        if(sonarr){const auto& count=media.get("statistics").get("episodeCount");if(count.is_integer()&&count.as_int()>0&&count.as_int()<=100000)e.expected_episodes=int(count.as_int());e.next_airing=media.get("nextAiring").as_string();}
+        else e.next_airing=media.get("digitalRelease").as_string();
         const auto found=queue.find(e.id);
         if(found!=queue.end()&&found->second.active){
             e.status=queue_status(found->second);

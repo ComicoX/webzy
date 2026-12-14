@@ -534,6 +534,50 @@ void test_arr_watchlist_status(){
     CHECK(t.shows("10/10 episodes"),"completed series shown after disabling hide setting");
 }
 
+void test_watchlist_filters(){
+    using namespace provider::watchlist;
+    plex::MediaItem movie;movie.type="movie";movie.title="Movie";movie.rating_key="a";movie.guids={"tmdb://1"};movie.release_date="2020-01-01";
+    const Local absent{true,false,0,0},present{true,true,0,100};
+    CHECK(classify(movie,present,nullptr,{},"2026-01-01").matches("available"),"Watchlist available requires local inventory");
+    arr::Entry imported;imported.status={"Imported",1.,false};
+    CHECK(classify(movie,absent,&imported,{5,false},"2026-01-01").matches("missing"),"Arr import and Seerr availability do not grant playback");
+    CHECK(classify(movie,{},nullptr,{},"2026-01-01").matches("unknown"),"unknown library inventory is not marked missing");
+    CHECK(classify(movie,absent,nullptr,{2,true},"2026-01-01").matches("requested"),"pending Seerr request matches requested filter");
+    movie.release_date="2030-01-01";CHECK(classify(movie,absent,nullptr,{},"2026-01-01").matches("upcoming"),"future dated movie matches upcoming");
+    movie.release_date="2025-02-30";CHECK(classify(movie,absent,nullptr,{},"2026-01-01").matches("unknown"),"invalid dates do not produce release status");
+    plex::MediaItem series=movie;series.type="show";series.rating_key="b";series.guids={"tvdb://42"};series.release_date="2020-01-01";
+    arr::Entry partial;partial.expected_episodes=5;partial.status={"Downloading 25%",.25,true};partial.next_airing="2030-01-01T10:00:00Z";
+    const auto state=classify(series,{true,true,2,100},&partial,{4,true},"2026-01-01");
+    CHECK(state.matches("partial")&&state.matches("requested")&&state.matches("downloading")&&state.matches("upcoming")&&!state.matches("available")&&state.progress==.25,"overlapping acquisition filters retain actual download and partial states");
+    FakeHttp http;const arr::Connection seerr_connection{"https://seerr.example","key"};
+    http.on("GET","/api/v1/media?",200,R"({"pageInfo":{"results":2},"results":[{"mediaType":"tv","tmdbId":10,"tvdbId":42,"status":4,"requests":[{"status":2,"is4k":false}]},{"mediaType":"movie","tmdbId":1,"status":2}]})");
+    const auto seerr_snapshot=seerr::fetch_media(http,seerr_connection);CHECK(seerr_snapshot.available&&seerr_snapshot.match(movie).requested&&seerr_snapshot.match(series).requested&&seerr_snapshot.match(series).status==4,"bulk Seerr snapshot matches type and external IDs, including partial requested shows");
+    series.guids.push_back("tmdb://999");CHECK(!seerr_snapshot.match(series).requested,"conflicting Seerr identifiers rejected");
+    http.on("GET","/api/v1/media?",200,R"({"pageInfo":{"results":2},"results":[{"mediaType":"movie","tmdbId":1,"status":2}]})");CHECK(!seerr::fetch_media(http,seerr_connection).available,"incomplete Seerr pages rejected");
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    const arr::Connection radarr{"https://arr.example","key"};
+    CHECK(arr::save(t.storage,ctx.selected_settings_profile(),arr::Service::Radarr,radarr)&&arr::save(t.storage,ctx.selected_settings_profile(),arr::Service::Seerr,seerr_connection),"configure Watchlist test services");
+    t.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"101","type":"movie","title":"Local only","addedAt":100,"Guid":[{"id":"tmdb://11"}]}]}})");
+    t.http.on("GET","/library/sections/watchlist/all",200,R"({"MediaContainer":{"totalSize":5,"Metadata":[{"ratingKey":"c1","type":"movie","title":"Available title","originallyAvailableAt":"2020-01-01","watchlistedAt":5,"Guid":[{"id":"tmdb://11"}]},{"ratingKey":"c2","type":"movie","title":"Downloading title","originallyAvailableAt":"2020-01-01","watchlistedAt":10,"Guid":[{"id":"tmdb://22"}]},{"ratingKey":"c3","type":"movie","title":"Requested title","originallyAvailableAt":"2020-01-01","Guid":[{"id":"tmdb://33"}]},{"ratingKey":"c4","type":"movie","title":"Upcoming title","originallyAvailableAt":"9999-12-31","Guid":[{"id":"tmdb://44"}]},{"ratingKey":"c5","type":"movie","title":"Missing title","originallyAvailableAt":"2020-01-01","Guid":[{"id":"tmdb://55"}]}]}})");
+    t.http.on("GET","/api/v3/movie",200,R"([{"id":22,"tmdbId":22,"hasFile":false}])");
+    t.http.on("GET","/api/v3/queue?",200,R"({"totalRecords":1,"records":[{"id":22,"movieId":22,"size":100,"sizeLeft":25,"status":"downloading"}]})");
+    t.http.on("GET","/api/v1/media?",200,R"({"pageInfo":{"results":1},"results":[{"mediaType":"movie","tmdbId":33,"status":2}]})");
+    ctx.nav.push(std::make_unique<screens::LibraryScreen>(ctx,plex::Library{"","Watchlist","movie"},screens::LibraryScreen::SharedGroup::Watchlist));
+    for(int i=0;i<8;++i)t.tick();
+    CHECK(t.shows("Available title")&&t.shows("Downloading title")&&t.shows("Requested title")&&t.shows("Upcoming title")&&t.shows("Missing title"),"All Watchlist titles retained by default");
+    auto choose=[&](int value){t.key(Key::Yellow);t.key(Key::Down);t.key(Key::Right);for(int i=0;i<8;++i)t.key(Key::Up);for(int i=0;i<value;++i)t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);};
+    choose(1);CHECK(t.shows("Available title")&&!t.shows("Downloading title"),"available filter displays only confirmed library matches");
+    choose(3);CHECK(t.shows("Downloading title")&&!t.shows("Available title")&&t.shows("Downloading 75%"),"download filter retains actual queue bar and percentage");
+    choose(4);CHECK(t.shows("Requested title")&&!t.shows("Downloading title"),"requested filter uses bulk Seerr data");
+    choose(5);CHECK(t.shows("Upcoming title")&&!t.shows("Requested title"),"upcoming filter uses release date");
+    choose(6);CHECK(t.shows("Missing title")&&!t.shows("Available title"),"missing filter excludes available and active acquisitions");
+    choose(3);t.http.on("GET","/api/v3/queue?",200,R"({"totalRecords":0,"records":[]})");for(int i=0;i<35;++i)t.tick(1000);
+    CHECK(t.shows("No matching titles")&&!t.shows("Downloading title"),"active filter recomputes when a queue finishes");
+    t.http.on("GET","/api/v3/queue?",200,R"({"totalRecords":1,"records":[{"id":22,"movieId":22,"size":100,"sizeLeft":50,"status":"downloading"}]})");for(int i=0;i<35;++i)t.tick(1000);
+    CHECK(t.shows("Downloading title")&&t.shows("Downloading 50%"),"empty filtered grid continues to poll underlying Watchlist");
+    t.key(Key::Yellow);t.key(Key::Red);t.key(Key::Green);CHECK(t.shows("Available title")&&t.shows("Downloading title"),"reset restores entire Watchlist");
+}
+
 void test_seerr_requests(){
     const arr::Connection connection{"https://seerr.example/proxy","secret-test"};
     app::MemoryStorage storage;
@@ -4184,6 +4228,7 @@ void run_app_tests() {
     test_home_layout_and_profiles();
     test_desktop_instance();
     test_arr_watchlist_status();
+    test_watchlist_filters();
     test_arr_episode_details();
     test_seerr_requests();
     test_new_detail_shelves();

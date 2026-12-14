@@ -27,6 +27,13 @@ std::string LibraryScreen::filter_scope() const {
 void LibraryScreen::init_filters(){
     if(preferences_loaded_)return;
     preferences_loaded_=true;
+    if(is_watchlist()){
+        filter_fields_={
+            {"sort","Sort",{{"","Title A-Z"},{"titleSort:desc","Title Z-A"},{"watchlist","Recently added to Watchlist"},{"availableAt","Recently added to library"},{"release","Release date (newest)"},{"download","Download progress"}},2},
+            {"availability","Availability",{{"","All"},{"available","Available"},{"partial","Partially available"},{"downloading","Downloading"},{"requested","Requested"},{"upcoming","Upcoming"},{"missing","Missing"},{"unknown","Unknown"}},2},
+            {"layout","View",{{"","Poster grid"},{"list","List"}},2}};
+        return;
+    }
     filter_fields_={
       {"sort","Sort",{{"","Title A-Z"},{"addedAt:desc","Recently added"},{"year:desc","Newest release"},{"titleSort:desc","Title Z-A"},{"year:asc","Oldest release"},{"lastViewedAt:desc","Recently watched"},{"rating:desc","Critic rating"},{"audienceRating:desc","Audience rating"},{"userRating:desc","Personal rating"}},2},
       {"unwatched","Watch status",{{"","All"},{"1","Unwatched"},{"0","Watched"},{"progress","In progress"}},2},
@@ -98,6 +105,7 @@ void LibraryScreen::open_filters(){
 }
 void LibraryScreen::apply_filters(){
     filters_open_=false;bool changed=selected_filters_!=draft_filters_;selected_filters_=draft_filters_;list_mode_=draft_list_;grid_.set_columns(columns());save_filter_preferences();
+    if(is_watchlist()){rebuild_watchlist();return;}
     if(!changed){first_row_=std::max(0,grid_.row()-visible_rows()/2);ensure_visible();return;}
     first_row_=0;grid_.set_index(0);
     ++request_generation_;loading_=false;items_.clear();total_=-1;grid_.set_count(0);error_.clear();on_enter();
@@ -113,14 +121,14 @@ void LibraryScreen::select_filter_category(int n){
 void LibraryScreen::filter_key(Key k){
     if(k==Key::Back){filters_open_=false;return;}
     if(k==Key::Green){apply_filters();return;}
-    if(k==Key::Red){draft_filters_.clear();select_filter_category(filter_category_);return;}
+    if(k==Key::Red){draft_filters_.clear();if(is_watchlist())draft_list_=false;select_filter_category(filter_category_);return;}
     if(k==Key::Left){if(filter_pane_==1)filter_pane_=0;else if(filter_pane_==3)filter_pane_=2;return;}
     if(k==Key::Right){if(filter_pane_==0){filter_pane_=1;select_filter_category(filter_category_);}else if(filter_pane_==2)filter_pane_=3;return;}
     if(k==Key::Up){if(filter_pane_>=2)filter_pane_=1;else if(filter_pane_==0)select_filter_category(filter_category_-1);else filter_value_=std::max(0,filter_value_-1);return;}
     if(k==Key::Down){if(filter_pane_==0){if(filter_category_+1<int(filter_fields_.size()))select_filter_category(filter_category_+1);else filter_pane_=2;}else if(filter_pane_==1){if(filter_value_+1<int(filter_fields_[filter_category_].choices.size()))++filter_value_;else filter_pane_=3;}return;}
     if(k!=Key::Ok)return;
     if(filter_pane_==0){filter_pane_=1;select_filter_category(filter_category_);return;}
-    if(filter_pane_==2){draft_filters_.clear();select_filter_category(filter_category_);return;}
+    if(filter_pane_==2){draft_filters_.clear();if(is_watchlist())draft_list_=false;select_filter_category(filter_category_);return;}
     if(filter_pane_==3){apply_filters();return;}
     const auto& f=filter_fields_[filter_category_];if(filter_value_>=int(f.choices.size()))return;
     const auto& v=f.choices[filter_value_].first;if(f.key=="layout")draft_list_=v=="list";else if(v.empty())draft_filters_.erase(f.key);else draft_filters_[f.key]=v;
@@ -196,6 +204,7 @@ void LibraryScreen::on_enter(){
     if(!accepts_library()){error_="Library belongs to another connection";return;}
     configure_arr();
     if(shared_group_){
+        if(is_watchlist())init_filters();
         load_shared_group();return;
     }
     if(merged_){init_filters();load_merged();return;}
@@ -238,7 +247,7 @@ void LibraryScreen::load_shared_group(){
             if(mode==SharedGroup::Watchlist&&srv->supports(provider::Capability::Watchlist)){
                 int offset=0;std::set<std::string> pages;
                 for(int n=0;n<200&&!stopped();++n){
-                    auto page=tv.watchlist(token,offset);if(!page){warn("Plex");break;}
+                    auto page=tv.watchlist(token,offset,"watchlistedAt:desc");if(!page){warn("Plex");break;}
                     const int count=int(page->items.size());
                     if(!count){if(offset<page->total)warn("Plex");break;}
                     std::string signature;for(const auto& item:page->items)signature+=item.rating_key+"\n";
@@ -266,10 +275,26 @@ void LibraryScreen::load_shared_group(){
             auto result=emby::browse(*ec,mode==SharedGroup::Watchlist?emby::Browse::Favorites:mode==SharedGroup::Collections?emby::Browse::Collections:emby::Browse::Playlists,{},stopped);
             if(result)add(std::move(*result));else warn("Emby");
         }
-        provider::sort_merged(out.items,{});return out;
+        if(mode!=SharedGroup::Watchlist)provider::sort_merged(out.items,{});
+        return out;
     },[this,cancel](Result result){
         if(cancel->load()||!accepts_library())return;
         loading_=false;
+        if(is_watchlist()){
+            // Preserve the same scoped title's confirmed status while a refresh is in flight.
+            // Changed or removed identities never inherit a previous result.
+            std::map<std::string,const plex::MediaItem*> previous;
+            for(const auto& item:watchlist_items_)previous.emplace(provider::watchlist::key(item),&item);
+            provider::watchlist::Inventory retained;
+            for(const auto& item:result.items){
+                const auto key=provider::watchlist::key(item);
+                auto old=previous.find(key);auto state=watchlist_local_.find(key);
+                if(old!=previous.end()&&state!=watchlist_local_.end()&&item.source.legacy_plex()&&old->second->type==item.type&&plex::catalog_ids(*old->second,true)==plex::catalog_ids(item,true))retained.emplace(key,state->second);
+            }
+            watchlist_items_=std::move(result.items);error_=std::move(result.warning);
+            ++watchlist_generation_;watchlist_local_cancel_->store(true);watchlist_local_pending_=false;watchlist_local_=std::move(retained);watchlist_local_ms_=0;
+            watchlist_seerr_ms_=0;rebuild_watchlist();return;
+        }
         const auto old=grid_.index();std::optional<plex::MediaItem> selected;
         if(old>=0&&old<int(items_.size()))selected=items_[old];
         items_=std::move(result.items);total_=int(items_.size());error_=std::move(result.warning);grid_.set_count(total_);
@@ -396,11 +421,17 @@ void LibraryScreen::refresh() {
 
 void LibraryScreen::configure_arr(){
     const auto scope=ctx_.settings_admin()&&(!group_||shared_group_==SharedGroup::Watchlist)?ctx_.selected_settings_profile():std::string{};
+    const bool scope_changed=scope!=arr_scope_;
     for(int i=0;i<2;++i){auto c=arr::load(ctx_.storage,scope,i?arr::Service::Radarr:arr::Service::Sonarr);if(scope!=arr_scope_||c!=arr_connections_[i]){arr_connections_[i]=std::move(c);arr_snapshots_[i]={};arr_pending_[i]=false;++arr_generation_[i];}arr_refresh_ms_[i]=0;}
     arr_scope_=scope;
+    if(is_watchlist()){
+        auto c=arr::load(ctx_.storage,scope,arr::Service::Seerr);
+        if(scope_changed||c!=watchlist_seerr_){watchlist_seerr_=std::move(c);watchlist_requests_={};watchlist_seerr_pending_=false;++watchlist_seerr_generation_;}
+        watchlist_seerr_ms_=0;
+    }
 }
 void LibraryScreen::refresh_arr(int dt_ms){
-    if(arr_scope_.empty()||!ctx_.settings_admin()||ctx_.selected_settings_profile()!=arr_scope_||!accepts_library()||items_.empty())return;
+    if(arr_scope_.empty()||!ctx_.settings_admin()||ctx_.selected_settings_profile()!=arr_scope_||!accepts_library()||(is_watchlist()?watchlist_items_.empty():items_.empty()))return;
     for(int i=0;i<2;++i){
         if(!arr_connections_[i].configured()||arr_pending_[i]||(!shared_group_&&lib_.type!=(i?"movie":"show")))continue;
         arr_refresh_ms_[i]=std::max(0,arr_refresh_ms_[i]-std::clamp(dt_ms,0,1000));if(arr_refresh_ms_[i])continue;
@@ -411,6 +442,7 @@ void LibraryScreen::refresh_arr(int dt_ms){
             arr_pending_[i]=false;arr_refresh_ms_[i]=30000;
             if(!accepts_library()||!ctx_.settings_admin()||ctx_.selected_settings_profile()!=scope)return;
             arr_snapshots_[i]=std::move(result);
+            if(is_watchlist())rebuild_watchlist();
         },life_);
     }
 }
@@ -419,8 +451,59 @@ const arr::Status* LibraryScreen::arr_status(const plex::MediaItem& item)const{
     const auto* status=item.type=="show"?arr_snapshots_[0].match(item):item.type=="movie"?arr_snapshots_[1].match(item):nullptr;
     return status&&status->show_progress(ctx_.settings.hide_completed_arr)?status:nullptr;
 }
+void LibraryScreen::rebuild_watchlist(){
+    if(!is_watchlist()||!accepts_library())return;
+    std::string selected;
+    if(grid_.index()>=0&&grid_.index()<int(items_.size()))selected=provider::watchlist::key(items_[grid_.index()]);
+    const auto now=provider::watchlist::today();
+    const bool admin=!arr_scope_.empty()&&ctx_.settings_admin()&&ctx_.selected_settings_profile()==arr_scope_;
+    watchlist_states_.clear();items_.clear();
+    for(const auto& item:watchlist_items_){
+        const auto key=provider::watchlist::key(item);provider::watchlist::Local local;
+        if(auto it=watchlist_local_.find(key);it!=watchlist_local_.end())local=it->second;
+        else if(item.source.valid())local={item.playable()||item.leaf_count>0,item.playable()||item.leaf_count>0,item.leaf_count,item.added_at};
+        const auto* acquisition=admin?(item.type=="show"?arr_snapshots_[0].find(item):item.type=="movie"?arr_snapshots_[1].find(item):nullptr):nullptr;
+        const auto state=provider::watchlist::classify(item,local,acquisition,admin?watchlist_requests_.match(item):seerr::MediaStatus{},now);
+        watchlist_states_.emplace(key,state);
+        if(state.matches(value_of(selected_filters_,"availability")))items_.push_back(item);
+    }
+    provider::watchlist::sort(items_,watchlist_states_,value_of(selected_filters_,"sort"));
+    total_=int(items_.size());grid_.set_count(total_);
+    if(!selected.empty()){auto it=std::find_if(items_.begin(),items_.end(),[&](const auto& m){return provider::watchlist::key(m)==selected;});if(it!=items_.end())grid_.set_index(int(it-items_.begin()));}
+    first_row_=std::clamp(first_row_,0,std::max(0,(total_+columns()-1)/columns()-visible_rows()));ensure_visible();
+    if(items_.empty())filter_focus_=true;
+}
+std::string LibraryScreen::watchlist_label(const plex::MediaItem& item)const{
+    if(auto it=watchlist_states_.find(provider::watchlist::key(item));it!=watchlist_states_.end())return it->second.label();
+    return {};
+}
+void LibraryScreen::refresh_watchlist(int dt_ms){
+    if(!is_watchlist()||!accepts_library()||watchlist_items_.empty()||loading_)return;
+    const auto tick=std::clamp(dt_ms,0,1000);
+    watchlist_local_ms_=std::max(0,watchlist_local_ms_-tick);
+    if(!watchlist_local_pending_&&!watchlist_local_ms_){
+        watchlist_local_pending_=true;const auto generation=++watchlist_generation_;auto cancel=watchlist_local_cancel_=std::make_shared<std::atomic_bool>(false);auto plex=merged_plex_;auto titles=watchlist_items_;
+        ctx_.exec.async<provider::watchlist::Inventory>([cancel,plex,titles=std::move(titles)]{
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
+            return provider::watchlist::resolve(plex,titles,[cancel,deadline]{return cancel->load()||std::chrono::steady_clock::now()>=deadline;});
+        },[this,generation](auto result){
+            if(generation!=watchlist_generation_||!accepts_library())return;
+            watchlist_local_pending_=false;watchlist_local_ms_=120000;watchlist_local_=std::move(result);rebuild_watchlist();
+        },life_);
+    }
+    if(arr_scope_.empty()||!ctx_.settings_admin()||ctx_.selected_settings_profile()!=arr_scope_||!watchlist_seerr_.configured())return;
+    watchlist_seerr_ms_=std::max(0,watchlist_seerr_ms_-tick);
+    if(!watchlist_seerr_pending_&&!watchlist_seerr_ms_){
+        watchlist_seerr_pending_=true;auto* http=&ctx_.http;auto connection=watchlist_seerr_;auto cancel=group_cancel_;const auto generation=++watchlist_seerr_generation_;const auto scope=arr_scope_;
+        ctx_.exec.async<seerr::MediaSnapshot>([http,connection,cancel]{return seerr::fetch_media(*http,connection,[cancel]{return cancel->load();});},[this,generation,scope](auto result){
+            if(generation!=watchlist_seerr_generation_||!accepts_library()||!ctx_.settings_admin()||ctx_.selected_settings_profile()!=scope)return;
+            watchlist_seerr_pending_=false;watchlist_seerr_ms_=30000;watchlist_requests_=std::move(result);rebuild_watchlist();
+        },life_);
+    }
+}
 void LibraryScreen::update(int dt_ms) {
     refresh_arr(dt_ms);
+    refresh_watchlist(dt_ms);
     if(group_||merged_)return;
     // Fetch the next page once the focus is within six rows of the end of what is loaded.
     const int loaded_rows = (static_cast<int>(items_.size()) + columns() - 1) / columns();
@@ -434,8 +517,8 @@ void LibraryScreen::on_key(Key k) {
     if(group_play_pending_){if(k==Key::Back)ctx_.nav.pop();return;}
     const bool playlist=group_==plex::PlexServer::Group::PlaylistItems;
     if(!(collections_available()))collections_focus_=false;
-    if(!group_&&k==Key::Yellow){open_filters();return;}
-    if(!group_&&items_.empty())filter_focus_=true;
+    if((!group_||is_watchlist())&&k==Key::Yellow){open_filters();return;}
+    if((!group_||is_watchlist())&&items_.empty())filter_focus_=true;
     if(filter_focus_){
         if(k==Key::Back)ctx_.nav.pop();
         else if(k==Key::Down){if(!items_.empty())filter_focus_=false;}
@@ -448,7 +531,7 @@ void LibraryScreen::on_key(Key k) {
         }
         return;
     }
-    if(k==Key::Up&&grid_.row()==0&&(!group_||(playlist&&!items_.empty()))){filter_focus_=true;return;}
+    if(k==Key::Up&&grid_.row()==0&&(!group_||is_watchlist()||(playlist&&!items_.empty()))){filter_focus_=true;return;}
     if(k==Key::Ok&&group_&&!loading_&&!error_.empty()&&items_.empty()){on_enter();return;}
     switch (k) {
         case Key::Left: grid_.move(Dir::Left); break;
@@ -512,7 +595,7 @@ void LibraryScreen::draw(IRenderer& r) {
     if(!accepts_library()){draw_background(r);draw_header(r,"Library");r.draw_text("Library connection unavailable",kMargin,200,32,theme::kText);return;}
     draw_background(r);
     draw_header(r, lib_.title, total_ >= 0 ? std::to_string(total_) + " items" : std::string());
-    if(!group_){
+    if(!group_||is_watchlist()){
         if(!(collections_available()))collections_focus_=false;
         draw_button(r,{1470,100,370,60},(active_filters()?"Filters / sort ("+std::to_string(active_filters())+")":"Filters / sort"),filter_focus_&&!collections_focus_);add_hit({1470,100,370,60},99999);
         if((collections_available())){draw_button(r,{1080,100,370,60},"Collections",filter_focus_&&collections_focus_);add_hit({1080,100,370,60},99998);}
@@ -523,28 +606,29 @@ void LibraryScreen::draw(IRenderer& r) {
     if(error_.empty()&&!arr_scope_.empty()&&ctx_.settings_admin()&&ctx_.selected_settings_profile()==arr_scope_){
         std::string warning;
         for(int i=0;i<2;++i)if(arr_connections_[i].configured()&&!arr_pending_[i]&&arr_refresh_ms_[i]>0&&!arr_snapshots_[i].available){if(!warning.empty())warning+=" · ";warning+=i?"Radarr unavailable":"Sonarr unavailable";}
+        if(is_watchlist()&&watchlist_seerr_.configured()&&!watchlist_seerr_pending_&&watchlist_seerr_ms_>0&&!watchlist_requests_.available){if(!warning.empty())warning+=" · ";warning+="Seerr unavailable";}
         if(!warning.empty())r.draw_text(warning,960,115,25,theme::kTextDim,Align::Center,1300);
     }
     if (items_.empty()) {
-        r.draw_text(!error_.empty() ? error_ : (loading_ ? "Loading..." : group_?"No items available":active_filters()?"No matching titles":"This library is empty"), kScreenW / 2, 480, 36, theme::kTextDim, Align::Center, 1500);
+        r.draw_text(!error_.empty() ? error_ : (loading_ ? "Loading..." : is_watchlist()?(watchlist_local_pending_||watchlist_seerr_pending_||arr_pending_[0]||arr_pending_[1]?"Checking availability…":active_filters()?"No matching titles":"Your Watchlist is empty"):group_?"No items available":active_filters()?"No matching titles":"This library is empty"), kScreenW / 2, 480, 36, theme::kTextDim, Align::Center, 1500);
         if(filters_open_)draw_filters(r);
         return;
     }
-    if(list_mode_&&!group_){
+    if(list_mode_&&(!group_||is_watchlist())){
         for(int i=first_row_;i<std::min(int(items_.size()),first_row_+visible_rows());++i){
             const auto& it=items_[i];Rect rc{100,180+(i-first_row_)*102,1720,94};bool focus=!filter_focus_&&i==grid_.index();
             r.fill_round_rect(rc,12,focus?theme::kAccent:theme::kPanel);auto ink=focus?theme::kAccentText:theme::kText;
-            int tex=ctx_.artwork(it,it.card_image(),112,168,168);r.fill_round_rect({rc.x+8,rc.y+5,56,84},6,theme::kPanelLight);if(tex)r.draw_texture_rounded(tex,{rc.x+8,rc.y+5,56,84},6);
+            int tex=is_watchlist()&&it.source.legacy_plex()?ctx_.images.get(plex::cloud_artwork(it.card_image(),shared_token_),168):ctx_.artwork(it,it.card_image(),112,168,168);r.fill_round_rect({rc.x+8,rc.y+5,56,84},6,theme::kPanelLight);if(tex)r.draw_texture_rounded(tex,{rc.x+8,rc.y+5,56,84},6);
             r.draw_text(item_title(it),rc.x+84,rc.y+12,30,ink,Align::Left,1320);
             const auto* acquisition=arr_status(it);
-            r.draw_text(acquisition?acquisition->label:item_subtitle(it),rc.x+84,rc.y+52,24,focus?theme::kAccentText:theme::kTextDim,Align::Left,acquisition?1000:1320);
+            r.draw_text(acquisition?acquisition->label:is_watchlist()?watchlist_label(it):item_subtitle(it),rc.x+84,rc.y+52,24,focus?theme::kAccentText:theme::kTextDim,Align::Left,acquisition?1000:1320);
             if(acquisition)draw_acquisition_bar(r,{rc.x+1100,rc.y+64,260,8},acquisition->fraction,acquisition->downloading);
             if(it.watched())r.draw_text("Watched",rc.x+rc.w-28,rc.y+31,24,focus?theme::kAccentText:theme::kGreen,Align::Right);
             else if(it.unwatched_count()>0)r.draw_text(std::to_string(it.unwatched_count())+" unwatched",rc.x+rc.w-28,rc.y+31,24,ink,Align::Right);
             else if(auto progress=item_progress(it);progress>0){r.fill_round_rect({rc.x+rc.w-208,rc.y+42,180,8},4,theme::kBar);r.fill_round_rect({rc.x+rc.w-208,rc.y+42,int(180*std::clamp(progress,0.,1.)),8},4,focus?theme::kAccentText:theme::kAccent);}
             add_hit(rc,i);
         }
-        for(int i=first_row_+visible_rows();i<std::min(int(items_.size()),first_row_+visible_rows()+4);++i)ctx_.artwork(items_[i],items_[i].card_image(),112,168,168);
+        for(int i=first_row_+visible_rows();i<std::min(int(items_.size()),first_row_+visible_rows()+4);++i){const auto& item=items_[i];if(is_watchlist()&&item.source.legacy_plex())ctx_.images.get(plex::cloud_artwork(item.card_image(),shared_token_),168);else ctx_.artwork(item,item.card_image(),112,168,168);}
         if(filters_open_)draw_filters(r);
         return;
     }
@@ -561,6 +645,7 @@ void LibraryScreen::draw(IRenderer& r) {
             if(shared_group_&&merged_plex_&&merged_emby_)subtitle+=(subtitle.empty()?"":" · ")+std::string(it.source.kind==provider::Kind::Emby?"Emby":"Plex");
             const auto* acquisition=arr_status(it);
             if(acquisition)subtitle=acquisition->label;
+            else if(is_watchlist())subtitle=watchlist_label(it);
             draw_card(r, rc, tex, item_title(it), subtitle, !filter_focus_ && i == grid_.index(), folder?-1:item_progress(it), {!folder&&it.watched(), folder?0:it.unwatched_count()},0,acquisition!=nullptr);
             if(acquisition)draw_acquisition_bar(r,{rc.x+2,rc.y+rc.h+12,rc.w-4,8},acquisition->fraction,acquisition->downloading);
             add_hit({rc.x, rc.y, rc.w, rc.h + 70}, i);

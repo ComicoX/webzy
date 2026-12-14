@@ -44,6 +44,8 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     const auto& summaries=m.get("Summary");if(summaries.is_object())merge_summary(summaries);else for(const auto& x:summaries.items())merge_summary(x);
     it.last_viewed_at=flex_int(m.get("lastViewedAt"));
     it.added_at=flex_int(m.get("addedAt"));
+    it.release_date=m.get("originallyAvailableAt").as_string();
+    it.watchlisted_at=std::max<int64_t>(0,flex_int(m.get("watchlistedAt")));
     for(const auto& kind:{"Role","Director","Writer","Producer"}){
         auto add=[&](const Json& p){Person person{flex_string(p.get("id")),p.get("tag").as_string(),p.get("role").as_string(),p.get("thumb").as_string(),kind};if(person.role.empty())person.role=person.filter=="Role"?"Actor":kind;if(!person.name.empty())it.people.push_back(std::move(person));};
         const auto& people=m.get(kind);if(people.is_object())add(people);else for(const auto& p:people.items())add(p);

@@ -115,6 +115,53 @@ Details fetch_impl(net::IHttpClient& http,const arr::Connection& c,const provide
 }
 }
 std::string status_label(int status){switch(status){case 1:return "Not requested";case 2:return "Pending approval";case 3:return "Requested / processing";case 4:return "Partially available";case 5:return "Available in Seerr";case 6:return "Blocked";case 7:return "Removed";case 8:return "Request failed";default:return "Status unknown";}}
+MediaStatus MediaSnapshot::match(const provider::MediaItem& item) const {
+    if(!available)return {};
+    const auto ids=identity(item);if(ids.conflict)return {};
+    const auto prefix=item.type=="show"?"tv:":item.type=="movie"?"movie:":"";
+    if(!*prefix)return {};
+    size_t found=records.size();
+    for(const auto& id:plex::catalog_ids(item,false))if(auto it=index.find(std::string(prefix)+id);it!=index.end()){
+        if(it->second>=records.size()||(found!=records.size()&&found!=it->second))return {};
+        found=it->second;
+    }
+    if(found==records.size())return {};
+    const auto& record=records[found];
+    if((ids.tmdb&&ids.tmdb!=record.tmdb)||(ids.tvdb&&record.tvdb&&ids.tvdb!=record.tvdb)||(!ids.imdb.empty()&&!record.imdb.empty()&&ids.imdb!=record.imdb))return {};
+    return record.state;
+}
+MediaSnapshot fetch_media(net::IHttpClient& http,const arr::Connection& c,net::Cancelled cancel){
+    const auto stop=bounded(std::move(cancel));MediaSnapshot out;
+    constexpr int page_size=100,max_rows=10000;
+    int total=-1;std::set<std::string> seen;
+    for(int offset=0;offset<max_rows;offset+=page_size){
+        const auto data=json(send(http,c,"/media?filter=all&sort=added&take=100&skip="+std::to_string(offset),stop));
+        if(!data)return {};
+        const auto& count=data->get("pageInfo").get("results");const auto& rows=data->get("results");
+        if(!count.is_integer()||count.as_int()<0||count.as_int()>max_rows||!rows.is_array())return {};
+        if(total<0)total=int(count.as_int());
+        if(total!=count.as_int()||offset>total||rows.size()!=size_t(std::min(page_size,total-offset)))return {};
+        for(const auto& row:rows.items()){
+            auto type=row.get("mediaType").as_string();const int tmdb=positive(row.get("tmdbId")),s=state(row.get("status"));
+            if((type!="tv"&&type!="movie")||!tmdb||!s)return {};
+            const auto key=type+":tmdb://"+std::to_string(tmdb);if(!seen.insert(key).second)return {};
+            MediaRecord record;record.tmdb=tmdb;record.tvdb=type=="tv"?positive(row.get("tvdbId")):0;
+            auto imdb=row.get("imdbId").as_string();if(imdb.starts_with("tt")&&imdb.size()>2&&imdb.size()<=32&&imdb.find_first_not_of("0123456789",2)==imdb.npos)record.imdb=std::move(imdb);
+            record.state={s,s==2||s==3};
+            const auto& requests=row.get("requests");
+            if(requests.is_array()&&requests.size()<=1000&&s!=5&&s!=6)for(const auto& r:requests.items())if(!r.get("is4k").as_bool()){
+                const auto rs=r.get("status").as_int();if(rs==1||rs==2)record.state.requested=true;
+            }
+            const auto index=out.records.size();
+            auto add=[&](const std::string& k){auto [it,ok]=out.index.emplace(k,index);if(!ok)it->second=size_t(-1);};
+            add(key);if(record.tvdb)add(type+":tvdb://"+std::to_string(record.tvdb));
+            if(!record.imdb.empty())add(type+":imdb://"+record.imdb);
+            out.records.push_back(std::move(record));
+        }
+        if(offset+int(rows.size())==total){if(stop())return {};out.available=true;return out;}
+    }
+    return {};
+}
 Details fetch(net::IHttpClient& http,const arr::Connection& c,const provider::MediaItem& item,net::Cancelled cancel){return fetch_impl(http,c,item,bounded(std::move(cancel)));}
 RequestResult submit(net::IHttpClient& http,const arr::Connection& c,const provider::MediaItem& item,int expected_id,const std::set<int>& seasons,net::Cancelled cancel){
     const auto stop=bounded(std::move(cancel));const auto fresh=fetch_impl(http,c,item,stop);
