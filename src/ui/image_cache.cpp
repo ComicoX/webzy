@@ -251,20 +251,35 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
     if (url.empty() || !max_) return 0;
     const std::string key=std::to_string(max_side)+":"+cache_id;
     auto found=map_.find(key);
+    // Keep an already decoded version of the exact same scoped image visible
+    // while a requested size is queued. Never substitute another URL or provider.
+    auto fallback=[&](){
+        if(!encoded.empty())return 0;
+        auto best=map_.end();
+        for(auto it=map_.begin();it!=map_.end();++it){
+            if(!it->second.tex)continue;
+            const auto sep=it->first.find(':');
+            if(sep==std::string::npos||std::string_view(it->first).substr(sep+1)!=cache_id)continue;
+            if(best==map_.end()||it->second.bytes>best->second.bytes)best=it;
+        }
+        if(best==map_.end())return 0;
+        best->second.used=++clock_;
+        return best->second.tex;
+    };
     if(found!=map_.end()){
         auto& current=found->second;
         current.used=++clock_;
         if(current.tex) return current.tex;
-        if(current.loading || (current.failed && (current.attempts>=3 || std::chrono::steady_clock::now()<current.retry))) return 0;
+        if(current.loading || (current.failed && (current.attempts>=3 || std::chrono::steady_clock::now()<current.retry))) return fallback();
     }
     if(encoded.empty())if(auto status=missing_status(cache_id)){
         auto& e=map_[key];e.used=++clock_;e.failed=true;e.status=*status;e.attempts=0;
         e.retry=missing_.at(cache_id).until;trim_records();return 0;
     }
     // An off-screen request refused by the worker budget needs no cache entry.
-    if(pending_>=parallel_) return 0;
+    if(pending_>=parallel_) return fallback();
     const bool disk_request=!disk_.empty()&&encoded.empty();
-    if(disk_request&&(pending_disk_ids_.contains(cache_id)||disk_prefetch_id_==cache_id))return 0;
+    if(disk_request&&(pending_disk_ids_.contains(cache_id)||disk_prefetch_id_==cache_id))return fallback();
     if(disk_request)pending_disk_ids_.insert(cache_id);
     Entry& e=map_[key];
     e.used=++clock_;
@@ -310,7 +325,7 @@ int ImageCache::get_impl(const std::string& url,int max_side,std::string_view en
             trim_records();
         },
         life_);
-    return 0;
+    return fallback();
 }
 
 void ImageCache::trim_records(){

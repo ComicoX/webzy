@@ -178,6 +178,13 @@ int main(){
     p.select_track("sub",0);check(p.subtitle_text().empty()&&windows==1,"subtitle off retains video plane");
     p.select_track("sub",5);check(!p.tracks().back().selected,"PGS selection blocked by default");
     p.stop();check(windows==0,"subtitle fixture cleanup");
+    check(p.load({"http://test.invalid/subtitles-seek",40000,90000,false,-1,3}),"long subtitle fixture resume");
+    check(until(p,[&]{return p.first_frame_shown()&&!p.seek_pending()&&p.state()==PlaybackState::Paused;}),"long subtitle fixture resume presented");
+    check(p.position_ms()>=40000&&p.subtitle_text()=="Hi","initial resumed subtitle uses media clock");
+    check(p.try_seek_ms(2000),"backward subtitle seek accepted");
+    check(until(p,[&]{return !p.seek_pending()&&p.state()==PlaybackState::Paused;}),"backward subtitle seek presented");
+    check(p.position_ms()>=2000&&p.position_ms()<3000&&p.subtitle_text()=="Hi","new cue retained during backward seek while old frame timestamp is still active");
+    p.stop();check(windows==0,"backward subtitle seek cleanup");
     for(int i=0;i<16;++i){
         check(p.load({"http://test.invalid/fixture",0,12000}),"repeated native load beyond old limit");
         check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Paused;}),"repeated native preroll");

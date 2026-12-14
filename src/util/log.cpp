@@ -33,6 +33,8 @@ std::string redact_secrets(std::string s) {
     redact_param(s, "X-Plex-Token=");
     redact_param(s, "api_key=");
     redact_param(s, "ApiKey=");
+    redact_param(s, "X-Api-Key: ");
+    redact_param(s, "X-Api-Key=");
     redact_param(s, "X-Emby-Token=");
     redact_param(s, "X-Emby-Token: ");
     redact_param(s, "pin=");

@@ -1434,9 +1434,11 @@ void PlayerScreen::draw(IRenderer& r) {
     webzy::VideoFrame frame;
     if (ctx_.player.video_frame(frame)) r.draw_video(frame.rgba, frame.w, frame.h, frame.stride, {0, 0, kScreenW, kScreenH});
     std::shared_ptr<const webzy::SubtitleBitmap> bitmap;
+    const auto subtitle_position=external_sub_id_?ctx_.player.subtitle_position_ms():std::optional<int64_t>{};
+    const auto cue_time=subtitle_position?*subtitle_position+offset_ms_-subtitle_delay_ms_:0;
     if(!external_sub_id_)bitmap=ctx_.player.subtitle_bitmap();
-    else if(ctx_.player.progress_valid()&&!ctx_.player.seek_pending()){
-        if(ctx_.settings.subtitle_style.respect_ass&&external_ass_.loaded())bitmap=external_ass_.render(pos()-part_base()-subtitle_delay_ms_,item_.width>0?item_.width:1920,item_.height>0?item_.height:1080);
+    else if(subtitle_position){
+        if(ctx_.settings.subtitle_style.respect_ass&&external_ass_.loaded())bitmap=external_ass_.render(cue_time,item_.width>0?item_.width:1920,item_.height>0?item_.height:1080);
     }
     if(bitmap&&bitmap->canvas_w>0&&bitmap->canvas_h>0){
         Rect fit{0,0,kScreenW,kScreenH};
@@ -1445,7 +1447,7 @@ void PlayerScreen::draw(IRenderer& r) {
         for(const auto& rect:bitmap->rects)r.draw_bitmap_overlay(rect.rgba.data(),rect.w,rect.h,{fit.x+int(int64_t(rect.x)*fit.w/bitmap->canvas_w),fit.y+int(int64_t(rect.y)*fit.h/bitmap->canvas_h),int(int64_t(rect.w)*fit.w/bitmap->canvas_w),int(int64_t(rect.h)*fit.h/bitmap->canvas_h)});
     }
     auto subtitle_text=ctx_.player.subtitle_text();
-    if(external_sub_id_){subtitle_text.clear();if((!ctx_.settings.subtitle_style.respect_ass||!external_ass_.loaded())&&ctx_.player.progress_valid()&&!ctx_.player.seek_pending()){auto now=pos()-part_base()-subtitle_delay_ms_;for(const auto& cue:external_cues_)if(cue.start<=now&&now<cue.end){if(!subtitle_text.empty())subtitle_text+='\n';subtitle_text+=cue.text;}}}
+    if(external_sub_id_){subtitle_text.clear();if((!ctx_.settings.subtitle_style.respect_ass||!external_ass_.loaded())&&subtitle_position){for(const auto& cue:external_cues_)if(cue.start<=cue_time&&cue_time<cue.end){if(!subtitle_text.empty())subtitle_text+='\n';subtitle_text+=cue.text;}}}
     if(!subtitle_text.empty()){
         const int bottom=(!controls_.hidden&&(overlay_ms_>0||controls_.focus>=0||ctx_.player.state()==webzy::PlaybackState::Paused))?std::max(350,730-chapter_lift()):980;
         draw_styled_subtitle(r,subtitle_text,ctx_.settings.subtitle_style,ctx_.settings.subtitle_size,{80,100,1760,bottom-100});

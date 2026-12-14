@@ -232,6 +232,13 @@ void SettingsScreen::reconnect(){
 void SettingsScreen::change(int dir) {
     const auto visible=group_rows();if(std::find(visible.begin(),visible.end(),row_)==visible.end())return;
     auto& st = ctx_.settings;
+    if(row_>=arr_first_row()&&row_<arr_first_row()+4){
+        if(!ctx_.settings_admin()||ctx_.selected_settings_profile().empty())return;
+        arr_edit_=row_-arr_first_row();editing_pms_=false;editing_relay_=true;
+        const auto& c=arr_connections_[arr_edit_/2];relay_edit_=arr_edit_%2?c.key:c.url;
+        relay_replace_=!relay_edit_.empty();relay_cursor_=relay_edit_.size();relay_shift_=false;relay_input_rejected_=false;relay_key_=relay_keyboard_visible()?10:45;relay_error_.clear();return;
+    }
+    arr_edit_=-1;
     if(row_==picture_mode_row()){language_choice_=st.picture_mode;return;}
     if(row_==audio_delay_row()){language_choice_=(st.audio_delay_ms+2000)/50;return;}
     if(row_==night_mode_row()){st.night_mode=!st.night_mode;ctx_.save_settings();return;}
@@ -363,7 +370,10 @@ std::vector<int> SettingsScreen::group_rows(int group) const {
     }
     };
     auto rows=raw();
-    if(group==5&&ctx_.settings_admin())rows.insert(std::find(rows.begin(),rows.end(),ask_profile_row()),media_servers_row());
+    if(group==5&&ctx_.settings_admin()){
+        rows.insert(std::find(rows.begin(),rows.end(),ask_profile_row()),media_servers_row());
+        if(!connection_only_&&!ctx_.selected_settings_profile().empty())for(int i=0;i<4;++i)rows.insert(std::find(rows.begin(),rows.end(),ask_profile_row()),arr_first_row()+i);
+    }
     if(!connection_only_&&group==0){rows.push_back(picture_mode_row());if(ctx_.catalog()||ctx_.catalog(provider::Kind::Emby))rows.push_back(network_row());}
     if(!connection_only_&&group==1&&ctx_.set_desktop_hwdec){rows.push_back(audio_delay_row());rows.push_back(night_mode_row());}
     if(!connection_only_&&group==2){rows.push_back(forced_subtitles_row());if(ctx_.catalog(provider::Kind::Emby))rows.push_back(emby_preferences_row());}
@@ -381,6 +391,8 @@ std::vector<int> SettingsScreen::available_groups() const {
 }
 void SettingsScreen::on_enter(){on_resume();}
 void SettingsScreen::on_resume(){
+    const auto scope=ctx_.settings_admin()?ctx_.selected_settings_profile():std::string{};
+    arr_connections_[0]=arr::load(ctx_.storage,scope,arr::Service::Sonarr);arr_connections_[1]=arr::load(ctx_.storage,scope,arr::Service::Radarr);
     auto groups=available_groups();
     if(!groups.empty()&&std::find(groups.begin(),groups.end(),group_)==groups.end())group_=groups.front();
     auto rows=group_rows();if(std::find(rows.begin(),rows.end(),row_)==rows.end()){row_=rows.empty()?-1:rows.front();setting_first_=0;}
@@ -428,7 +440,7 @@ void SettingsScreen::on_key(Key k) {
     }
     if(editing_relay_){
         const bool keyboard=relay_keyboard_visible();
-        if(k==Key::Back){editing_relay_=false;return;}
+        if(k==Key::Back){editing_relay_=false;arr_edit_=-1;relay_edit_.clear();return;}
         if(k==Key::Green){relay_key_=relay_save;k=Key::Ok;}
         if(k==Key::Left||k==Key::Right){
             const bool left=k==Key::Left;
@@ -456,9 +468,17 @@ void SettingsScreen::on_key(Key k) {
             else if(relay_key_==relay_shift)relay_shift_=!relay_shift_;
             else if(relay_key_==relay_delete)on_text("\b");
             else if(relay_key_==relay_clear){relay_edit_.clear();relay_cursor_=0;relay_replace_=false;relay_input_rejected_=false;relay_error_.clear();}
-            else if(relay_key_==relay_cancel)editing_relay_=false;
+            else if(relay_key_==relay_cancel){editing_relay_=false;arr_edit_=-1;relay_edit_.clear();}
             else if(relay_key_==relay_save){
                 if(relay_input_rejected_)return;
+                if(arr_edit_>=0){
+                    if(!ctx_.settings_admin()){editing_relay_=false;arr_edit_=-1;relay_edit_.clear();return;}
+                    auto c=arr_connections_[arr_edit_/2];const auto service=arr_edit_<2?arr::Service::Sonarr:arr::Service::Radarr;
+                    if(arr_edit_%2){if(!relay_edit_.empty()&&!arr::valid_key(relay_edit_)){relay_error_="Enter a valid API key or clear it to disable the connection.";return;}c.key=relay_edit_;}
+                    else{auto url=relay_edit_.empty()?std::optional<std::string>(std::string{}):arr::normalize_url(relay_edit_);if(!url){relay_error_="Enter a complete HTTP or HTTPS server URL.";return;}if(c.url!=*url)c.key.clear();c.url=*url;}
+                    if(!arr::save(ctx_.storage,ctx_.selected_settings_profile(),service,c)){relay_error_="Could not save integration settings.";return;}
+                    arr_connections_[arr_edit_/2]=std::move(c);editing_relay_=false;arr_edit_=-1;relay_edit_.clear();return;
+                }
                 if(editing_pms_){
                     auto endpoint=relay_edit_.empty()?std::optional<std::string>(std::string{}):plex::normalize_pms_origin(relay_edit_,true);
                     if(!endpoint){relay_error_="Enter a private IPv4 address or HTTPS origin.";return;}
@@ -507,26 +527,29 @@ void SettingsScreen::draw(IRenderer& r) {
         const bool keyboard=relay_keyboard_visible();
         const Rect panel{340,keyboard?126:300,1240,keyboard?830:470};
         r.fill_round_rect(panel,24,theme::kPanel);
-        r.draw_text(editing_pms_?"Plex server address":"Watch Together relay",panel.x+48,panel.y+28,40,theme::kText);
-        r.draw_text(editing_pms_?"Enter the address of your authorized server":"Enter your trusted relay address",panel.x+48,panel.y+85,27,theme::kTextDim);
+        const bool secret=arr_edit_>=0&&arr_edit_%2;
+        const std::string service=arr_edit_<2?"Sonarr":"Radarr";
+        r.draw_text(arr_edit_>=0?service+(secret?" API key":" server address"):editing_pms_?"Plex server address":"Watch Together relay",panel.x+48,panel.y+28,40,theme::kText);
+        r.draw_text(arr_edit_>=0?(secret?"Enter the API key from the server’s General settings":"Enter the full server URL, including port or proxy path"):editing_pms_?"Enter the address of your authorized server":"Enter your trusted relay address",panel.x+48,panel.y+85,27,theme::kTextDim);
         const Rect field{panel.x+48,panel.y+135,panel.w-96,76};
         r.fill_round_rect(field,12,theme::kPanelLight);
         if(relay_replace_)r.fill_round_rect({field.x+10,field.y+10,field.w-20,field.h-20},8,{65,57,38,255});
         // Keep the editing caret visible even for long addresses. The displayed
         // substring is presentation-only; the entire draft is retained.
-        size_t first=0,last=relay_edit_.size();
+        const std::string displayed=secret?std::string(relay_edit_.size(),'*'):relay_edit_;
+        size_t first=0,last=displayed.size();
         const int room=field.w-100;
-        while(first<relay_cursor_&&r.text_width(std::string_view(relay_edit_).substr(first,relay_cursor_-first),32)>room)++first;
-        while(last>relay_cursor_&&r.text_width(std::string_view(relay_edit_).substr(first,last-first),32)>room)--last;
-        const std::string value=(first?"…":"")+relay_edit_.substr(first,last-first)+(last<relay_edit_.size()?"…":"");
+        while(first<relay_cursor_&&r.text_width(std::string_view(displayed).substr(first,relay_cursor_-first),32)>room)++first;
+        while(last>relay_cursor_&&r.text_width(std::string_view(displayed).substr(first,last-first),32)>room)--last;
+        const std::string value=(first?"…":"")+displayed.substr(first,last-first)+(last<displayed.size()?"…":"");
         const int text_x=field.x+24;
-        r.draw_text(value.empty()?(editing_pms_?"192.168.1.10:32400":"relay.example"):value,text_x,field.y+19,32,value.empty()?theme::kTextDim:theme::kText,Align::Left,field.w-48);
+        r.draw_text(value.empty()?(arr_edit_>=0?(secret?"API key":arr_edit_==0?"http://192.168.1.10:8989":"http://192.168.1.10:7878"):editing_pms_?"192.168.1.10:32400":"relay.example"):value,text_x,field.y+19,32,value.empty()?theme::kTextDim:theme::kText,Align::Left,field.w-48);
         if(relay_key_==relay_field){
             r.fill_round_rect({field.x,field.y+12,4,field.h-24},2,theme::kAccent);
-            if(!relay_replace_){const int caret=text_x+r.text_width((first?"…":"")+relay_edit_.substr(first,relay_cursor_-first),32);r.fill_rect({caret,field.y+16,2,43},theme::kAccent);}
+            if(!relay_replace_){const int caret=text_x+r.text_width((first?"…":"")+displayed.substr(first,relay_cursor_-first),32);r.fill_rect({caret,field.y+16,2,43},theme::kAccent);}
         }
         add_hit(field,100+relay_field);
-        r.draw_text(relay_error_.empty()?(editing_pms_?"Use HTTPS or a trusted private IP. Empty restores automatic discovery.":"Secure WebSocket endpoint is added automatically. Empty disables Watch Together."):relay_error_,panel.x+48,panel.y+224,25,relay_error_.empty()?theme::kTextDim:theme::kAccent,Align::Left,panel.w-96);
+        r.draw_text(relay_error_.empty()?(arr_edit_>=0?(secret?"Stored privately. Clear to disable status updates.":"HTTPS recommended; HTTP sends the key unencrypted. Changing URL clears the key."):editing_pms_?"Use HTTPS or a trusted private IP. Empty restores automatic discovery.":"Secure WebSocket endpoint is added automatically. Empty disables Watch Together."):relay_error_,panel.x+48,panel.y+224,25,relay_error_.empty()?theme::kTextDim:theme::kAccent,Align::Left,panel.w-96);
         if(keyboard){
             for(int i=0;i<40;++i){Rect rc{panel.x+48+(i%10)*115,panel.y+292+(i/10)*86,106,74};draw_button(r,rc,std::string(1,relay_character(i,relay_shift_)),i==relay_key_);add_hit(rc,100+i);}
         }
@@ -540,7 +563,7 @@ void SettingsScreen::draw(IRenderer& r) {
     const auto& q = app::quality_options()[st.quality];
     const auto& al = app::language_options()[lang_index(st.audio_lang)];
     const auto& sl = app::language_options()[lang_index(st.subtitle_lang)];
-    struct Row { const char* label; std::string value; const char* hint; };
+    struct Row { std::string label; std::string value; const char* hint; };
     std::vector<Row> rows = {
         {"Video quality", q.label, "Original plays the file as it is. Lower settings make your server transcode to save bandwidth."},
         {"Audio language", al.name, "Preferred audio track. Automatic uses the file's own default."},
@@ -604,6 +627,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Automatic forced subtitles",st.forced_subtitles?"On":"Off","When normal subtitles are off, select a forced track in your subtitle language if available. Explicit pre-play choices override."});
     rows.push_back({"Use Emby playback preferences",st.emby_account_preferences?"On":"Off","Use Emby audio/subtitle defaults, resume rewind and episode autoplay. Saved and explicit track choices take priority."});
     rows.push_back({"Media servers","Manage","Choose the active Plex server or manage saved Emby server connections."});
+    for(int i=0;i<2;++i){const auto& c=arr_connections_[i];const std::string service=i?"Radarr":"Sonarr";rows.push_back({service+" server",c.url.empty()?"Not configured":c.url,"Read-only Watchlist download status. Enter a trusted HTTP or HTTPS server URL."});rows.push_back({service+" API key",c.key.empty()?"Not configured":"Configured","Set the server API key. Clear the key to disable the integration."});}
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account","App information"};
     const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profiles, connections and watch history","Version, updates, storage and reset"};
     const auto visible_groups=available_groups();

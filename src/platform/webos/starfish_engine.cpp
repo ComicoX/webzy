@@ -314,8 +314,9 @@ void playback(Session& s,const Api& api){
             if(r==media::ReadResult::End){at_end=true;continue;}
             if(r!=media::ReadResult::Packet){if(healthy(s)){s.network_failure=demux.transient_network_failure();fail(s,demux.error().c_str());}break;}
             if(packet.es==3||packet.es==5){
-                std::lock_guard<std::mutex> lock(s.control);auto now=s.position_ns.load();
+                std::lock_guard<std::mutex> lock(s.control);
                 if(generation!=s.seek_generation)continue;
+                const auto now=s.seeking?s.seek_target*1000000:s.position_ns.load();
                 s.cues.erase(std::remove_if(s.cues.begin(),s.cues.end(),[&](const auto& c){return c.end<now-15000000000LL;}),s.cues.end());
                 const bool styled=packet.es==5;
                 std::string text(packet.bytes.begin(),packet.bytes.end());

@@ -256,8 +256,8 @@ public:
         }
         auto subtitle_text=ctx_.player.subtitle_text();
         if(!playback_.external_cues.empty()){
-            subtitle_text.clear();if(ctx_.player.progress_valid()&&!ctx_.player.seek_pending()){
-                const auto at=position()-subtitle_delay_;
+            subtitle_text.clear();if(auto presented=ctx_.player.subtitle_position_ms()){
+                const auto at=*presented+playback_.offset_ms-subtitle_delay_;
                 for(const auto& cue:playback_.external_cues){if(cue.start>at)break;if(at<cue.end){if(!subtitle_text.empty())subtitle_text+='\n';subtitle_text+=cue.text;}}
             }
         }

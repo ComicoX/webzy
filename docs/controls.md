@@ -135,3 +135,7 @@ Open Settings → Account → Media servers to select an authorized Plex server 
 For supported matched titles, open More → Preferred playback source and choose Plex, Emby, Ask, Best available or Use global preference. More → Copy watched status offers Plex to Emby or Emby to Plex; read the confirmation before selecting Yes. No is initially focused. This manual copy does not synchronize resume positions or enable the separate optional progress sync.
 
 In Media servers, choose a connected server’s Video quality row to set a server/account-specific override or Use default. Settings → Playback → Shared content preference offers Best available; More → Preferred playback source can override that setting for a matched title. More → Copy watched status also offers Enable/Disable progress sync for a matched movie or episode; enable only if you want subsequent normal playback to update the matching title on the other server.
+
+### Watchlist download status
+
+For the administrator, open Settings → Account and enter each optional Sonarr/Radarr server URL and API key using the existing remote keyboard or physical keyboard. Keys are masked. Clear the key to disable; changing the URL also clears the key. Back cancels editing. Open Watchlist from the drawer to see acquisition status below matching posters; normal OK/Back navigation still applies.

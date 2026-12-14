@@ -146,6 +146,7 @@ bool MpvPlaybackEngine::load(const webzy::PlaybackSource& src) {
     cache_paused_=seeking_=false;
     want_pause_ = true;
     pos_ms_ = src.start_ms;
+    subtitle_pos_ms_.reset();
     dur_ms_ = src.duration_hint_ms;
     preferred_audio_index_=src.hls?-1:src.preferred_audio_index;
     preferred_subtitle_index_=src.hls?-1:src.preferred_subtitle_index;
@@ -175,6 +176,7 @@ bool MpvPlaybackEngine::try_seek_ms(int64_t ms) {
     const char* cmd[] = {"seek", t, "absolute+exact", nullptr};
     if (mpv_command(h_, cmd) < 0) return false;
     seeking_=true;
+    subtitle_pos_ms_.reset();
     return true;
 }
 
@@ -206,6 +208,7 @@ void MpvPlaybackEngine::stop() {
     if (h_) { const char* cmd[] = {"stop", nullptr}; mpv_command(h_, cmd); }
     loading_ = loaded_ = ended_ = errored_ = have_frame_ = false;
     pos_ms_ = dur_ms_ = 0;
+    subtitle_pos_ms_.reset();
     cache_paused_=seeking_=false;
     preferred_audio_index_=preferred_subtitle_index_=-1;
     if (h_) drain_events();  // the stop's own end-of-file event must not be mistaken for the next stream's
@@ -225,7 +228,7 @@ void MpvPlaybackEngine::drain_events() {
         mpv_event* ev = mpv_wait_event(h_, 0);
         if (ev->event_id == MPV_EVENT_NONE) return;
         switch (ev->event_id) {
-            case MPV_EVENT_SEEK: seeking_=true; break;
+            case MPV_EVENT_SEEK: seeking_=true;subtitle_pos_ms_.reset();break;
             case MPV_EVENT_PLAYBACK_RESTART: seeking_=false; break;
             case MPV_EVENT_FILE_LOADED: {
                 loaded_=true;loading_=false;
@@ -278,7 +281,16 @@ void MpvPlaybackEngine::render_frame() {
                             {MPV_RENDER_PARAM_SW_STRIDE, &stride},
                             {MPV_RENDER_PARAM_SW_POINTER, buf_.data()},
                             {MPV_RENDER_PARAM_INVALID, nullptr}};
-    if (mpv_render_context_render(rc_, p) >= 0) have_frame_ = true;
+    if (mpv_render_context_render(rc_, p) >= 0) {
+        have_frame_ = true;
+        // Rendering can wait for the next presentation. A time-pos event
+        // drained before that wait belongs to the preceding video frame.
+        double seconds=0;
+        if(mpv_get_property(h_,"time-pos",MPV_FORMAT_DOUBLE,&seconds)>=0&&
+           std::isfinite(seconds)&&seconds>=0&&seconds<=604800)
+            subtitle_pos_ms_=static_cast<int64_t>(std::llround(seconds*1000.0));
+        else subtitle_pos_ms_.reset();
+    }
 }
 
 void MpvPlaybackEngine::update(int) {

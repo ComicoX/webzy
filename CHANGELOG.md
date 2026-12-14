@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.13
+
+- Stabilize movie and TV Details artwork, including poster and Extras metadata during refresh and same-image texture size changes.
+- Synchronize local external subtitle overlays with the presented playback clock and retain newly read native subtitle cues after backward seeks.
+- Add optional Sonarr v5 and Radarr v7 Watchlist download and availability indicators, with bounded refreshes and consistent queue snapshots.
+
 ## 1.0.12
 
 - Improve metadata parsing, subtitle text handling and Watch Together WebSocket validation.

@@ -75,6 +75,12 @@ public:
     virtual PlaybackState state() const = 0;
     virtual int64_t position_ms() const = 0;
     virtual int64_t duration_ms() const = 0;
+    // Local overlays sample the presented video clock, not a queued seek or
+    // playback report. Backends may supply a frame-specific clock.
+    virtual std::optional<int64_t> subtitle_position_ms() const {
+        if(!progress_valid()||seek_pending())return {};
+        return position_ms();
+    }
     // Buffering is independent of play/pause intent on an asynchronous engine.
     virtual bool paused_for_sync() const { return state() != PlaybackState::Playing; }
     virtual bool buffering() const { return state() == PlaybackState::Loading; }

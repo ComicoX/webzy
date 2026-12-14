@@ -194,7 +194,14 @@ void LibraryScreen::draw_filters(IRenderer& r){
 void LibraryScreen::on_enter(){
     auto srv=ctx_.server;const auto id=lib_.id;
     if(!accepts_library()){error_="Library belongs to another connection";return;}
-    if(shared_group_){load_shared_group();return;}
+    if(shared_group_){
+        if(*shared_group_==SharedGroup::Watchlist){
+            const auto scope=ctx_.settings_admin()?ctx_.selected_settings_profile():std::string{};
+            for(int i=0;i<2;++i){auto c=arr::load(ctx_.storage,scope,i?arr::Service::Radarr:arr::Service::Sonarr);if(scope!=arr_scope_||c!=arr_connections_[i]){arr_connections_[i]=std::move(c);arr_snapshots_[i]={};arr_pending_[i]=false;++arr_generation_[i];}arr_refresh_ms_[i]=0;}
+            arr_scope_=scope;
+        }
+        load_shared_group();return;
+    }
     if(merged_){init_filters();load_merged();return;}
     if(group_){
         if(loading_)return;
@@ -364,6 +371,7 @@ void LibraryScreen::load_more() {
 }
 
 void LibraryScreen::refresh() {
+    if(shared_group_){on_enter();return;}
     if(merged_){load_merged();return;}
     if(group_){on_enter();return;}
     if (loading_ || items_.empty()) return;
@@ -389,7 +397,29 @@ void LibraryScreen::refresh() {
         life_);
 }
 
-void LibraryScreen::update(int) {
+void LibraryScreen::refresh_arr(int dt_ms){
+    if(shared_group_!=SharedGroup::Watchlist||arr_scope_.empty()||!ctx_.settings_admin()||ctx_.selected_settings_profile()!=arr_scope_||!accepts_library()||items_.empty())return;
+    for(int i=0;i<2;++i){
+        if(!arr_connections_[i].configured()||arr_pending_[i])continue;
+        arr_refresh_ms_[i]=std::max(0,arr_refresh_ms_[i]-std::clamp(dt_ms,0,1000));if(arr_refresh_ms_[i])continue;
+        const auto connection=arr_connections_[i];auto cancel=group_cancel_;auto* http=&ctx_.http;const auto generation=++arr_generation_[i];const auto scope=arr_scope_;
+        arr_pending_[i]=true;
+        ctx_.exec.async<arr::Snapshot>([http,connection,cancel,i]{return arr::fetch(*http,i?arr::Service::Radarr:arr::Service::Sonarr,connection,[cancel]{return cancel->load();});},[this,i,generation,scope](auto result){
+            if(generation!=arr_generation_[i])return;
+            arr_pending_[i]=false;arr_refresh_ms_[i]=30000;
+            if(!accepts_library()||!ctx_.settings_admin()||ctx_.selected_settings_profile()!=scope)return;
+            arr_snapshots_[i]=std::move(result);
+        },life_);
+    }
+}
+const arr::Status* LibraryScreen::arr_status(const plex::MediaItem& item)const{
+    if(shared_group_!=SharedGroup::Watchlist||arr_scope_.empty()||!ctx_.settings_admin()||ctx_.selected_settings_profile()!=arr_scope_)return nullptr;
+    if(item.type=="show")return arr_snapshots_[0].match(item);
+    if(item.type=="movie")return arr_snapshots_[1].match(item);
+    return nullptr;
+}
+void LibraryScreen::update(int dt_ms) {
+    refresh_arr(dt_ms);
     if(group_||merged_)return;
     // Fetch the next page once the focus is within six rows of the end of what is loaded.
     const int loaded_rows = (static_cast<int>(items_.size()) + columns() - 1) / columns();
@@ -489,6 +519,11 @@ void LibraryScreen::draw(IRenderer& r) {
     if(group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()){draw_button(r,{1470,100,370,60},"Play all",filter_focus_);add_hit({1470,100,370,60},99997);}
     if(group_play_pending_)r.draw_text("Loading playlist item…",960,115,26,theme::kTextDim,Align::Center);
     else if(!error_.empty()&&!items_.empty())r.draw_text(error_,960,115,26,theme::kAccent,Align::Center,1000);
+    if(shared_group_==SharedGroup::Watchlist&&error_.empty()&&!arr_scope_.empty()&&ctx_.settings_admin()&&ctx_.selected_settings_profile()==arr_scope_){
+        std::string warning;
+        for(int i=0;i<2;++i)if(arr_connections_[i].configured()&&!arr_pending_[i]&&arr_refresh_ms_[i]>0&&!arr_snapshots_[i].available){if(!warning.empty())warning+=" · ";warning+=i?"Radarr unavailable":"Sonarr unavailable";}
+        if(!warning.empty())r.draw_text(warning,960,115,25,theme::kTextDim,Align::Center,1300);
+    }
     if (items_.empty()) {
         r.draw_text(!error_.empty() ? error_ : (loading_ ? "Loading..." : group_?"No items available":active_filters()?"No matching titles":"This library is empty"), kScreenW / 2, 480, 36, theme::kTextDim, Align::Center, 1500);
         if(filters_open_)draw_filters(r);
@@ -521,7 +556,16 @@ void LibraryScreen::draw(IRenderer& r) {
             const bool folder=it.type=="collection"||it.type=="playlist";
             auto subtitle=item_subtitle(it);
             if(shared_group_&&merged_plex_&&merged_emby_)subtitle+=(subtitle.empty()?"":" · ")+std::string(it.source.kind==provider::Kind::Emby?"Emby":"Plex");
+            const auto* acquisition=arr_status(it);
+            if(acquisition)subtitle=acquisition->label;
             draw_card(r, rc, tex, item_title(it), subtitle, !filter_focus_ && i == grid_.index(), folder?-1:item_progress(it), {!folder&&it.watched(), folder?0:it.unwatched_count()});
+            if(acquisition&&acquisition->fraction){
+                // Separate acquisition progress beneath the art; the playback indicator remains inside it.
+                const Rect bar{rc.x+2,rc.y+rc.h+7,rc.w-4,5};
+                r.fill_round_rect(bar,2,theme::kBar);
+                const int fill=int(bar.w*std::clamp(*acquisition->fraction,0.,1.));
+                if(fill>0)r.fill_round_rect({bar.x,bar.y,fill,bar.h},2,acquisition->downloading?theme::kAccent:theme::kGreen);
+            }
             add_hit({rc.x, rc.y, rc.w, rc.h + 70}, i);
         }
     // Visible cards get priority; warm the following two rows when slots are available.

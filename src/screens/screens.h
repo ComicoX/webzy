@@ -1,6 +1,7 @@
 // The app's screens. Work that touches the network runs through ctx.exec; callbacks capture
 // only `this` in the *done* lambda (guarded by the screen's Lifetime), never in the work lambda.
 #pragma once
+#include "arr/status.h"
 #include "media/srt.h"
 #include "emby/auth.h"
 #include "provider/live_tv.h"
@@ -346,6 +347,14 @@ private:
     std::map<std::string,provider::Ref> alternatives_;
     std::string shared_token_;
     void load_shared_group();
+    arr::Connection arr_connections_[2];
+    arr::Snapshot arr_snapshots_[2];
+    bool arr_pending_[2]={false,false};
+    unsigned arr_generation_[2]={0,0};
+    int arr_refresh_ms_[2]={0,0};
+    std::string arr_scope_;
+    void refresh_arr(int dt_ms);
+    const arr::Status* arr_status(const plex::MediaItem&) const;
     void load_merged();
     bool collections_available() const {return !group_&&!merged_&&ctx_.settings.show_collections&&ctx_.supports(provider::Capability::Collections,lib_.source.kind);}
     bool accepts_library() const { if(shared_group_)return (merged_plex_||merged_emby_)&&ctx_.catalog()==merged_plex_&&ctx_.catalog(provider::Kind::Emby)==merged_emby_&&ctx_.auth.token==shared_token_;if(merged_)return merged_emby_&&ctx_.catalog(provider::Kind::Emby)==merged_emby_&&ctx_.catalog()==merged_plex_;return lib_.source.kind==provider::Kind::Emby?bool(ctx_.providers.find(lib_.source)):ctx_.accepts_plex(lib_.source); }
@@ -1008,6 +1017,9 @@ private:
     int forced_subtitles_row() const {return marker_row()+28;}
     int emby_preferences_row() const {return marker_row()+29;}
     int media_servers_row() const {return marker_row()+30;}
+    int arr_first_row() const {return marker_row()+31;}
+    arr::Connection arr_connections_[2];
+    int arr_edit_=-1;
     int shelf_setting_=-1;
     bool group_focus_=false;
     bool editing_relay_=false,editing_pms_=false;

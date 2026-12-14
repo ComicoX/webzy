@@ -43,6 +43,12 @@ struct FrameEngine : webzy::MockPlaybackEngine {
     using MockPlaybackEngine::MockPlaybackEngine;
     bool frames = false;
     bool pending_seek = false;
+    bool use_presentation_clock=false;
+    std::optional<int64_t> presentation_clock;
+    std::optional<int64_t> subtitle_position_ms() const override {
+        if(use_presentation_clock)return progress_valid()&&!seek_pending()?presentation_clock:std::nullopt;
+        return MockPlaybackEngine::subtitle_position_ms();
+    }
     bool valid_progress = true, buffering_now = false;
     bool progress_valid() const override { return valid_progress&&!interrupted; }
     bool buffering() const override { return buffering_now || MockPlaybackEngine::buffering(); }
@@ -176,6 +182,11 @@ void test_provider_isolation(){
     const std::string url="http://local/image";cache.get_scoped(own,url);exec.drain_main();cache.get_scoped(other,url);exec.drain_main();
     CHECK(cache.get_scoped(own,url)!=cache.get_scoped(other,url)&&http.log.size()==2&&!http.log.back().follow_redirects,"same artwork URL isolated by provider");
     CHECK(ui::ImageCache::disk_artwork_key(own,url)!=ui::ImageCache::disk_artwork_key(other,url)&&ui::ImageCache::disk_artwork_key(own,url)!=ui::ImageCache::disk_artwork_key(user,url),"disk artwork scoped by provider and user");
+    const int own_texture=cache.get_scoped(own,url);
+    CHECK(cache.get_scoped(own,url,512)==own_texture,"ready same-scope artwork remains visible during new-size decode");
+    CHECK(cache.get_scoped(user,url,512)==0,"artwork fallback never crosses user scope");
+    exec.drain_main();
+    CHECK(cache.get_scoped(own,url,512)!=own_texture,"requested-size texture replaces temporary fallback");
 }
 
 #ifdef WEBZY_TV_LAUNCHER
@@ -452,6 +463,51 @@ void test_home_discovery(){
     auto& ctx=t.app->context();ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
     t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
     CHECK(t.shows("Home recommendations"),"home recommendations managed in interface settings");
+}
+
+void test_arr_watchlist_status(){
+    app::MemoryStorage storage;
+    const arr::Connection sonarr{"https://arr.example/sonarr","test-key"};
+    const arr::Connection radarr{"https://arr.example/radarr","other-key"};
+    CHECK(arr::normalize_url("https://arr.example/sonarr/")==sonarr.url,"Arr reverse proxy base path normalized");
+    CHECK(!arr::normalize_url("https://user@arr.example")&&!arr::normalize_url("https://arr.example/../secret"),"Arr rejects userinfo and traversal");
+    CHECK(arr::save(storage,"profile-a",arr::Service::Sonarr,sonarr)&&arr::load(storage,"profile-a",arr::Service::Sonarr)==sonarr&&!arr::load(storage,"profile-b",arr::Service::Sonarr).configured(),"Arr configuration isolated by profile");
+    FakeHttp http;
+    http.on("GET","/sonarr/api/v5/series",200,R"([{"id":1,"tvdbId":42,"statistics":{"episodeCount":10,"episodeFileCount":2}},{"id":2,"tvdbId":43,"statistics":{"episodeCount":4,"episodeFileCount":3}}])");
+    http.on("GET","/sonarr/api/v5/queue?",200,R"({"totalRecords":3,"records":[{"id":-1,"seriesId":1,"downloadId":"same","size":100,"sizeLeft":25,"status":"downloading"},{"id":2,"seriesId":1,"downloadId":"same","size":100,"sizeLeft":25,"status":"downloading"},{"id":3,"seriesId":1,"downloadId":"other","size":300,"sizeLeft":75,"status":"downloading"}]})");
+    http.on("GET","/radarr/api/v3/movie",200,R"([{"id":3,"tmdbId":70,"imdbId":"tt123","hasFile":true}])");
+    http.on("GET","/radarr/api/v3/queue?",200,R"({"totalRecords":0,"records":[]})");
+    auto shows=arr::fetch(http,arr::Service::Sonarr,sonarr),movies=arr::fetch(http,arr::Service::Radarr,radarr);
+    plex::MediaItem show;show.type="show";show.guids={"tvdb://42"};auto progress=shows.match(show);
+    CHECK(progress&&progress->fraction==0.75&&progress->label=="Downloading 75%","Sonarr v5 queue groups repeated season-pack downloads");
+    show.guids={"tvdb://43"};progress=shows.match(show);CHECK(progress&&progress->fraction==0.75&&progress->label=="3/4 episodes","Sonarr episode availability uses reported statistics");
+    plex::MediaItem movie;movie.type="movie";movie.guids={"imdb://tt123"};auto imported=movies.match(movie);
+    CHECK(imported&&imported->fraction==1.0&&imported->label=="Imported","Radarr v7 uses v3 movie API and actual imported status");
+    movie.guids.clear();movie.title="Same title";CHECK(!movies.match(movie),"Arr never matches by title");
+    CHECK(http.log.size()==4&&FakeHttp::header(http.log.front(),"X-Api-Key")==sonarr.key&&!http.log.front().follow_redirects&&http.log.front().url.find(sonarr.key)==std::string::npos,"Arr credentials scoped to request header without redirects");
+    http.on("GET","/radarr/api/v3/queue?",503,"");CHECK(!arr::fetch(http,arr::Service::Radarr,radarr).available,"Arr failed requests cannot invent download status");
+    http.on("GET","/sonarr/api/v5/queue?",200,R"({"totalRecords":2,"records":[{"id":1,"seriesId":1,"downloadId":"same","size":100,"sizeLeft":25,"status":"downloading"},{"id":2,"seriesId":1,"downloadId":"same","size":100,"sizeLeft":25,"trackedDownloadState":"importBlocked"}]})");
+    shows=arr::fetch(http,arr::Service::Sonarr,sonarr);show.guids={"tvdb://42"};progress=shows.match(show);
+    CHECK(progress&&progress->fraction==0.75&&progress->label=="Download issue","duplicated download bytes counted once but all episode import warnings retained");
+    http.on("GET","/sonarr/api/v5/queue?",200,R"({"totalRecords":0,"records":[{"id":1,"seriesId":1,"status":"downloading"}]})");
+    CHECK(!arr::fetch(http,arr::Service::Sonarr,sonarr).available,"queue rejects inconsistent record totals");
+    std::string page1=R"({"totalRecords":101,"records":[)";
+    for(int i=1;i<=100;++i){if(i>1)page1+=',';page1+="{\"id\":"+std::to_string(i)+"}";}
+    page1+="]}";
+    http.on("GET","/sonarr/api/v5/queue?page=1&",200,page1);
+    http.on("GET","/sonarr/api/v5/queue?page=2&",200,R"({"totalRecords":100,"records":[]})");
+    CHECK(!arr::fetch(http,arr::Service::Sonarr,sonarr).available,"queue rejects changed total between pages instead of displaying partial progress");
+    int checks=0;
+    CHECK(!arr::fetch(http,arr::Service::Sonarr,sonarr,[&]{return ++checks>=2;}).available,"Arr cancellation after HTTP response discards data");
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    const auto scope=ctx.selected_settings_profile();
+    CHECK(!scope.empty()&&arr::save(t.storage,scope,arr::Service::Sonarr,sonarr),"Watchlist integration configured for selected profile");
+    t.http.on("GET","/library/sections/watchlist/all",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"cloud-saved","type":"show","title":"Saved show","Guid":[{"id":"tvdb://42"}]}]}})");
+    t.http.on("GET","/sonarr/api/v5/series",200,R"([{"id":1,"tvdbId":42,"statistics":{"episodeCount":10,"episodeFileCount":2}}])");
+    t.http.on("GET","/sonarr/api/v5/queue?",200,R"({"totalRecords":1,"records":[{"id":1,"seriesId":1,"size":100,"sizeLeft":25,"status":"downloading"}]})");
+    ctx.nav.push(std::make_unique<screens::LibraryScreen>(ctx,plex::Library{"","Watchlist","movie"},screens::LibraryScreen::SharedGroup::Watchlist));
+    for(int i=0;i<6;++i)t.tick();
+    CHECK(t.shows("Saved show")&&t.shows("Downloading 75%"),"Watchlist poster shows matching download status");
 }
 
 void test_new_detail_shelves(){
@@ -3527,6 +3583,16 @@ void test_external_subtitle_initial_reporting(){
     c.nav.push(std::make_unique<screens::PlayerScreen>(c,item,10000));for(int i=0;i<8;++i)t.tick();
     CHECK(t.http.count("subtitleStreamID=0")==0&&t.http.count("/transcode/universal/decision")==1,"pending external subtitle never produces a false Off metadata decision");
     CHECK(t.http.count("subtitleStreamID=30")>=2&&t.shows_part("External cue"),"external subtitle activates and is reported using Plex stream ID");
+    t.player.use_presentation_clock=true;t.player.presentation_clock=59999;
+    CHECK(t.shows_part("External cue"),"external subtitle remains through last millisecond before cue end");
+    t.player.presentation_clock=60000;
+    CHECK(!t.shows_part("External cue")&&t.player.position_ms()==10000&&t.player.last_subtitle_delay==0,"external subtitle uses displayed frame clock at zero offset without moving report clock");
+    t.player.presentation_clock.reset();
+    CHECK(!t.shows_part("External cue"),"external subtitle hidden until a presentation clock exists");
+    t.player.presentation_clock=10000;t.player.pending_seek=true;
+    CHECK(!t.shows_part("External cue"),"pending seek hides old external subtitle");
+    t.player.pending_seek=false;
+    CHECK(t.shows_part("External cue"),"external subtitle restored after confirmed seek");
 }
 // Subtitle switches send a new metadata decision, not a session status poll.
 void test_dashboard_subtitle_reporting(){
@@ -4021,6 +4087,7 @@ void run_app_tests() {
     test_home_recent_dedup_and_drawer();
     test_home_layout_and_profiles();
     test_desktop_instance();
+    test_arr_watchlist_status();
     test_new_detail_shelves();
     test_episode_secondary_shelves();
     test_show_resume_selection();

@@ -34,6 +34,10 @@ public:
     webzy::PlaybackState state() const override;
     int64_t position_ms() const override { return pos_ms_; }
     int64_t duration_ms() const override { return dur_ms_; }
+    std::optional<int64_t> subtitle_position_ms() const override {
+        if(!first_frame_shown()||seeking_||ended_||errored_)return {};
+        return subtitle_pos_ms_;
+    }
     void update(int dt_ms) override;
     bool buffering() const override { return loading_ || cache_paused_ || seeking_; }
     bool first_frame_shown() const override { return loaded_ && have_frame_; }
@@ -66,6 +70,7 @@ private:
     bool cache_paused_=false, seeking_=false;
     int preferred_audio_index_=-1, preferred_subtitle_index_=-1;
     int64_t pos_ms_ = 0, dur_ms_ = 0;
+    std::optional<int64_t> subtitle_pos_ms_;
 };
 
 }  // namespace platform
