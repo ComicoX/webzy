@@ -239,6 +239,7 @@ void SettingsScreen::change(int dir) {
         relay_replace_=!relay_edit_.empty();relay_cursor_=relay_edit_.size();relay_shift_=false;relay_input_rejected_=false;relay_key_=relay_keyboard_visible()?10:45;relay_error_.clear();return;
     }
     arr_edit_=-1;
+    if(row_==arr_hide_completed_row()){if(ctx_.settings_admin()){st.hide_completed_arr=!st.hide_completed_arr;ctx_.save_settings();}return;}
     if(row_==picture_mode_row()){language_choice_=st.picture_mode;return;}
     if(row_==audio_delay_row()){language_choice_=(st.audio_delay_ms+2000)/50;return;}
     if(row_==night_mode_row()){st.night_mode=!st.night_mode;ctx_.save_settings();return;}
@@ -372,7 +373,7 @@ std::vector<int> SettingsScreen::group_rows(int group) const {
     auto rows=raw();
     if(group==5&&ctx_.settings_admin()){
         rows.insert(std::find(rows.begin(),rows.end(),ask_profile_row()),media_servers_row());
-        if(!connection_only_&&!ctx_.selected_settings_profile().empty())for(int i=0;i<4;++i)rows.insert(std::find(rows.begin(),rows.end(),ask_profile_row()),arr_first_row()+i);
+        if(!connection_only_&&!ctx_.selected_settings_profile().empty())for(int i=0;i<5;++i)rows.insert(std::find(rows.begin(),rows.end(),ask_profile_row()),arr_first_row()+i);
     }
     if(!connection_only_&&group==0){rows.push_back(picture_mode_row());if(ctx_.catalog()||ctx_.catalog(provider::Kind::Emby))rows.push_back(network_row());}
     if(!connection_only_&&group==1&&ctx_.set_desktop_hwdec){rows.push_back(audio_delay_row());rows.push_back(night_mode_row());}
@@ -475,7 +476,7 @@ void SettingsScreen::on_key(Key k) {
                     if(!ctx_.settings_admin()){editing_relay_=false;arr_edit_=-1;relay_edit_.clear();return;}
                     auto c=arr_connections_[arr_edit_/2];const auto service=arr_edit_<2?arr::Service::Sonarr:arr::Service::Radarr;
                     if(arr_edit_%2){if(!relay_edit_.empty()&&!arr::valid_key(relay_edit_)){relay_error_="Enter a valid API key or clear it to disable the connection.";return;}c.key=relay_edit_;}
-                    else{auto url=relay_edit_.empty()?std::optional<std::string>(std::string{}):arr::normalize_url(relay_edit_);if(!url){relay_error_="Enter a complete HTTP or HTTPS server URL.";return;}if(c.url!=*url)c.key.clear();c.url=*url;}
+                    else{auto url=relay_edit_.empty()?std::optional<std::string>(std::string{}):arr::normalize_url(relay_edit_);if(!url){relay_error_="Enter a valid server address or HTTP(S) URL.";return;}if(c.url!=*url)c.key.clear();c.url=*url;}
                     if(!arr::save(ctx_.storage,ctx_.selected_settings_profile(),service,c)){relay_error_="Could not save integration settings.";return;}
                     arr_connections_[arr_edit_/2]=std::move(c);editing_relay_=false;arr_edit_=-1;relay_edit_.clear();return;
                 }
@@ -530,7 +531,7 @@ void SettingsScreen::draw(IRenderer& r) {
         const bool secret=arr_edit_>=0&&arr_edit_%2;
         const std::string service=arr_edit_<2?"Sonarr":"Radarr";
         r.draw_text(arr_edit_>=0?service+(secret?" API key":" server address"):editing_pms_?"Plex server address":"Watch Together relay",panel.x+48,panel.y+28,40,theme::kText);
-        r.draw_text(arr_edit_>=0?(secret?"Enter the API key from the server’s General settings":"Enter the full server URL, including port or proxy path"):editing_pms_?"Enter the address of your authorized server":"Enter your trusted relay address",panel.x+48,panel.y+85,27,theme::kTextDim);
+        r.draw_text(arr_edit_>=0?(secret?"Enter the API key from the server’s General settings":"Enter the address, including port or proxy path (HTTP by default)"):editing_pms_?"Enter the address of your authorized server":"Enter your trusted relay address",panel.x+48,panel.y+85,27,theme::kTextDim);
         const Rect field{panel.x+48,panel.y+135,panel.w-96,76};
         r.fill_round_rect(field,12,theme::kPanelLight);
         if(relay_replace_)r.fill_round_rect({field.x+10,field.y+10,field.w-20,field.h-20},8,{65,57,38,255});
@@ -627,7 +628,8 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Automatic forced subtitles",st.forced_subtitles?"On":"Off","When normal subtitles are off, select a forced track in your subtitle language if available. Explicit pre-play choices override."});
     rows.push_back({"Use Emby playback preferences",st.emby_account_preferences?"On":"Off","Use Emby audio/subtitle defaults, resume rewind and episode autoplay. Saved and explicit track choices take priority."});
     rows.push_back({"Media servers","Manage","Choose the active Plex server or manage saved Emby server connections."});
-    for(int i=0;i<2;++i){const auto& c=arr_connections_[i];const std::string service=i?"Radarr":"Sonarr";rows.push_back({service+" server",c.url.empty()?"Not configured":c.url,"Read-only Watchlist download status. Enter a trusted HTTP or HTTPS server URL."});rows.push_back({service+" API key",c.key.empty()?"Not configured":"Configured","Set the server API key. Clear the key to disable the integration."});}
+    for(int i=0;i<2;++i){const auto& c=arr_connections_[i];const std::string service=i?"Radarr":"Sonarr";rows.push_back({service+" server",c.url.empty()?"Not configured":c.url,"Read-only download status. Enter a trusted server address; HTTP is added if omitted."});rows.push_back({service+" API key",c.key.empty()?"Not configured":"Configured","Set the server API key. Clear the key to disable the integration."});}
+    rows.push_back({"Hide completed Sonarr/Radarr progress",st.hide_completed_arr?"On":"Off","Hide finished acquisition bars and labels; keep pending downloads, imports and missing content visible."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account","App information"};
     const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profiles, connections and watch history","Version, updates, storage and reset"};
     const auto visible_groups=available_groups();

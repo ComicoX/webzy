@@ -90,6 +90,7 @@ struct MediaItem {
     bool episode_numbers_known = false;
     bool index_known = false, parent_index_known = false;
     bool explicit_version = false;
+    bool arr_placeholder = false; // presentation-only; never a provider resource
     int emby_part_count = 1;
     size_t part_index = 0; // active file index within the selected Media entry
     size_t media_index = 0;  // selected Plex Media array index for transcoding
@@ -102,7 +103,7 @@ struct MediaItem {
     std::string alternate_display_title; // only used for presentation; canonical title and identity retained
     PreplayTracks preplay_tracks;
     Scope source{};
-    Ref ref() const { return {source,Resource::Item,rating_key}; }
+    Ref ref() const { return {source,Resource::Item,arr_placeholder?std::string{}:rating_key}; }
     std::string pretty_title() const {
         if(!title.empty()&&!util::looks_like_media_filename(title))return title;
         if(!alternate_display_title.empty()&&!util::looks_like_media_filename(alternate_display_title))return alternate_display_title;
@@ -120,7 +121,7 @@ struct MediaItem {
     }
     std::vector<const MediaStream*> audio_streams() const { return streams_of(2); }
     std::vector<const MediaStream*> subtitle_streams() const { return streams_of(3); }
-    bool playable() const { return type == "movie" || type == "episode" || type == "clip"; }
+    bool playable() const { return !arr_placeholder && (type == "movie" || type == "episode" || type == "clip"); }
     bool playable_cinema_clip() const {
         if(type!="clip"||rating_key.empty()||rating_key.find_first_not_of("0123456789")!=std::string::npos||parts.size()!=1)return false;
         const auto& key=parts.front().key;

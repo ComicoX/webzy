@@ -34,6 +34,7 @@ struct PlaybackSettings {
     bool show_home_server = false;
     bool show_collections = false;
     bool show_playlists = false;
+    bool hide_completed_arr = true; // device administrator preference
     bool desktop_fullscreen = false; // desktop window preference
     bool allow_server_transcoding = true;
     bool allow_direct_play = true;

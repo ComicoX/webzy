@@ -196,7 +196,7 @@ std::optional<Page> PlexServer::cached_library_page(const std::string& section_i
 }
 
 Result<Page> PlexServer::library_items(const std::string& section_id, int start, int size, const util::Params& filters) {
-    auto q=filters;q.emplace_back("X-Plex-Container-Start",std::to_string(start));q.emplace_back("X-Plex-Container-Size",std::to_string(size));
+    auto q=filters;q.emplace_back("X-Plex-Container-Start",std::to_string(start));q.emplace_back("X-Plex-Container-Size",std::to_string(size));q.emplace_back("includeGuids","1");
     auto j = get_json("/library/sections/" + util::url_encode(section_id) + "/all",q);
     if (!j) return Result<Page>::fail(j.error, j.http_status);
     auto page=parse_page(*j);tag(page.items);

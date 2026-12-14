@@ -10,7 +10,7 @@
 struct NullRenderer : ui::IRenderer {
     std::vector<std::string> texts;
     std::vector<int> text_positions_y;
-    std::vector<std::pair<ui::Rect,ui::Color>> scanlines;
+    std::vector<std::pair<ui::Rect,ui::Color>> scanlines,rounded;
     std::vector<ui::Rect> drawn_textures;
     std::vector<ui::Rect> clipped_rows;
     ui::Rect clip{};
@@ -35,11 +35,11 @@ struct NullRenderer : ui::IRenderer {
         for (auto& t : texts) if (t.find(s) != std::string::npos) return true;
         return false;
     }
-    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); scanlines.clear(); drawn_textures.clear(); clipped_rows.clear(); glass_prompt=false;green_badges=0; }
+    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); scanlines.clear(); rounded.clear(); drawn_textures.clear(); clipped_rows.clear(); glass_prompt=false;green_badges=0; }
     void fill_rect(ui::Rect rc, ui::Color c) override { ++fills; if(rc.h==1)scanlines.emplace_back(rc,c); }
     void stroke_rect(ui::Rect, ui::Color, int) override {}
     void fill_round_rect(ui::Rect rc, int, ui::Color c) override {
-        ++fills;
+        ++fills;rounded.emplace_back(rc,c);
         if(c.r==ui::theme::kGreen.r&&c.g==ui::theme::kGreen.g&&c.b==ui::theme::kGreen.b&&(rc.w==36||rc.w==50))++green_badges;
         if(clipping&&rc.w==ui::kScreenW-2*ui::kMargin){
             const int top=std::max(rc.y,clip.y),bottom=std::min(rc.y+rc.h,clip.y+clip.h);

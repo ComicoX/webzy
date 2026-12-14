@@ -113,7 +113,7 @@ void draw_progress(IRenderer& r, Rect img, double progress) {
 }  // namespace
 
 void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
-               bool focused, double progress, CardBadge badge, int image_radius) {
+               bool focused, double progress, CardBadge badge, int image_radius, bool acquisition_space, bool unavailable) {
     Rect img = rc;
     r.fill_round_rect({rc.x + 4, rc.y + 10, rc.w, rc.h}, 14, theme::kShadow);
     if (focused) {
@@ -123,15 +123,16 @@ void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, con
     r.fill_round_rect(img, 10, theme::kPanel);
     if (texture) r.draw_texture_rounded(texture, {img.x + 2, img.y + 2, img.w - 4, img.h - 4},image_radius);
     else r.draw_text(title.empty() ? "?" : title.substr(0, 1), img.x + img.w / 2, img.y + img.h / 2 - 34, 68, theme::kTextDim, Align::Center);
+    if(unavailable)r.fill_round_rect({img.x+2,img.y+2,img.w-4,img.h-4},image_radius?image_radius:8,texture?theme::kUnavailableScrim:theme::kUnavailableCard);
     draw_progress(r, {img.x + 2, img.y + 2, img.w - 4, img.h - 4}, progress);
     draw_badges(r, img, badge);
-    const int ty = rc.y + rc.h + (focused ? 20 : 12);
-    card_label(r,title,{rc.x,ty,rc.w,32},26,focused?theme::kText:theme::kTextDim,focused,Align::Center);
+    const int ty = rc.y + rc.h + (acquisition_space ? 23 : focused ? 20 : 12);
+    card_label(r,title,{rc.x,ty,rc.w,32},26,focused&&!unavailable?theme::kText:theme::kTextDim,focused,Align::Center);
     if (!subtitle.empty()) card_label(r,subtitle,{rc.x,ty+32,rc.w,28},22,theme::kTextDim,focused,Align::Center);
 }
 
 void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
-                    bool focused, double progress, CardBadge badge) {
+                    bool focused, double progress, CardBadge badge, bool unavailable) {
     Rect img = rc;
     r.fill_round_rect({rc.x + 4, rc.y + 10, rc.w, rc.h}, 14, theme::kShadow);
     if (focused) {
@@ -141,13 +142,21 @@ void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title
     r.fill_round_rect(img, 10, theme::kPanel);
     const Rect in{img.x + 2, img.y + 2, img.w - 4, img.h - 4};
     if (texture) r.draw_texture_cover(texture, in);
+    if(unavailable)r.fill_round_rect(in,8,texture?theme::kUnavailableScrim:theme::kUnavailableCard);
     r.fill_gradient({in.x, in.y + in.h * 45 / 100, in.w, in.h - in.h * 45 / 100}, {0, 0, 0, 0}, {0, 0, 0, 215});
-    card_label(r,title,{in.x+16,in.y+in.h-64,in.w-32,34},28,theme::kText,focused,Align::Left);
+    if(unavailable)r.draw_text("Not available",in.x+16,in.y+12,22,theme::kTextDim,Align::Left,in.w-32);
+    card_label(r,title,{in.x+16,in.y+in.h-64,in.w-32,34},28,unavailable?theme::kTextDim:theme::kText,focused,Align::Left);
     if (!subtitle.empty()) card_label(r,subtitle,{in.x+16,in.y+in.h-32,in.w-32,28},22,theme::kTextDim,focused,Align::Left);
     draw_progress(r, in, progress);
     draw_badges(r,img,badge);
 }
 
+void draw_acquisition_bar(IRenderer& r,Rect rc,std::optional<double> fraction,bool downloading){
+    r.fill_round_rect(rc,3,theme::kTextDim);
+    const Rect inner{rc.x+1,rc.y+1,rc.w-2,rc.h-2};
+    r.fill_round_rect(inner,2,theme::kPanel);
+    if(fraction){const int width=int(inner.w*std::clamp(*fraction,0.,1.));if(width>0)r.fill_round_rect({inner.x,inner.y,width,inner.h},2,downloading?theme::kAccent:theme::kGreen);}
+}
 void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused) {
     r.fill_round_rect(rc, std::min(14,rc.h/4), focused ? theme::kText : theme::kPanelLight);
     const int inset = std::min(40,std::max(12,rc.w/5));

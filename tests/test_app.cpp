@@ -470,7 +470,16 @@ void test_arr_watchlist_status(){
     const arr::Connection sonarr{"https://arr.example/sonarr","test-key"};
     const arr::Connection radarr{"https://arr.example/radarr","other-key"};
     CHECK(arr::normalize_url("https://arr.example/sonarr/")==sonarr.url,"Arr reverse proxy base path normalized");
-    CHECK(!arr::normalize_url("https://user@arr.example")&&!arr::normalize_url("https://arr.example/../secret"),"Arr rejects userinfo and traversal");
+    CHECK(arr::normalize_url("192.168.1.10:8989")=="http://192.168.1.10:8989"&&arr::normalize_url("arr.example:7878/radarr/")=="http://arr.example:7878/radarr"&&arr::normalize_url("[fd00::1]:8989")=="http://[fd00::1]:8989","Arr adds HTTP to bare IPv4, hostname and IPv6 addresses without losing proxy paths");
+    CHECK(!arr::normalize_url("https://user@arr.example")&&!arr::normalize_url("https://arr.example/../secret")&&!arr::normalize_url("ftp://arr.example")&&!arr::normalize_url("arr.example:99999")&&!arr::normalize_url("arr.example/../secret"),"Arr rejects userinfo, traversal, unsupported schemes and invalid ports");
+    CHECK(app::load_settings(storage).hide_completed_arr,"completed Arr progress hidden on new installs");
+    storage.write("settings.json",R"({"hideCompletedArr":"invalid"})");CHECK(app::load_settings(storage).hide_completed_arr,"invalid completed Arr preference defaults to hidden");
+    auto preferences=app::load_settings(storage);preferences.hide_completed_arr=false;app::save_profile_settings(storage,"profile-a",preferences,true);
+    CHECK(!app::load_profile_settings(storage,"profile-a").hide_completed_arr,"administrator completed Arr preference persists");
+    preferences.hide_completed_arr=true;app::save_profile_settings(storage,"profile-b",preferences,false);
+    CHECK(!app::load_profile_settings(storage,"profile-b").hide_completed_arr,"nonadministrator cannot override device Arr preference");
+    const arr::Status completed{"Imported",1.,false}, importing{"Importing",1.,true}, missing{"Missing",0.,false}, unknown{"Monitored",{},false};
+    CHECK(!completed.show_progress(true)&&completed.show_progress(false)&&importing.show_progress(true)&&missing.show_progress(true)&&unknown.show_progress(true),"only completed acquisitions are hidden, including when active import reaches 100 percent");
     CHECK(arr::save(storage,"profile-a",arr::Service::Sonarr,sonarr)&&arr::load(storage,"profile-a",arr::Service::Sonarr)==sonarr&&!arr::load(storage,"profile-b",arr::Service::Sonarr).configured(),"Arr configuration isolated by profile");
     FakeHttp http;
     http.on("GET","/sonarr/api/v5/series",200,R"([{"id":1,"tvdbId":42,"statistics":{"episodeCount":10,"episodeFileCount":2}},{"id":2,"tvdbId":43,"statistics":{"episodeCount":4,"episodeFileCount":3}}])");
@@ -480,7 +489,7 @@ void test_arr_watchlist_status(){
     auto shows=arr::fetch(http,arr::Service::Sonarr,sonarr),movies=arr::fetch(http,arr::Service::Radarr,radarr);
     plex::MediaItem show;show.type="show";show.guids={"tvdb://42"};auto progress=shows.match(show);
     CHECK(progress&&progress->fraction==0.75&&progress->label=="Downloading 75%","Sonarr v5 queue groups repeated season-pack downloads");
-    show.guids={"tvdb://43"};progress=shows.match(show);CHECK(progress&&progress->fraction==0.75&&progress->label=="3/4 episodes","Sonarr episode availability uses reported statistics");
+    show.guids={"tvdb://43"};progress=shows.match(show);CHECK(progress&&progress->fraction==0.75&&progress->label=="1 missing · 3/4","Sonarr episode availability uses reported statistics");
     plex::MediaItem movie;movie.type="movie";movie.guids={"imdb://tt123"};auto imported=movies.match(movie);
     CHECK(imported&&imported->fraction==1.0&&imported->label=="Imported","Radarr v7 uses v3 movie API and actual imported status");
     movie.guids.clear();movie.title="Same title";CHECK(!movies.match(movie),"Arr never matches by title");
@@ -508,6 +517,59 @@ void test_arr_watchlist_status(){
     ctx.nav.push(std::make_unique<screens::LibraryScreen>(ctx,plex::Library{"","Watchlist","movie"},screens::LibraryScreen::SharedGroup::Watchlist));
     for(int i=0;i<6;++i)t.tick();
     CHECK(t.shows("Saved show")&&t.shows("Downloading 75%"),"Watchlist poster shows matching download status");
+    t.http.on("GET","/sonarr/api/v5/series",200,R"([{"id":1,"tvdbId":42,"statistics":{"episodeCount":10,"episodeFileCount":10}}])");
+    t.http.on("GET","/sonarr/api/v5/queue?",200,R"({"totalRecords":0,"records":[]})");
+    for(int i=0;i<31;++i)t.tick(1000);
+    for(int i=0;i<5;++i)t.tick();
+    CHECK(t.shows("Saved show")&&!t.shows("10/10 episodes"),"completed series hidden by default in Watchlist");
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);
+    for(int i=0;i<5;++i)t.key(Key::Down);
+    t.key(Key::Right);for(int i=0;i<20;++i)t.key(Key::Down);
+    t.frame();const int hide_y=t.r.text_y("Hide completed Sonarr/Radarr progress");
+    CHECK(hide_y>=0,"administrator can navigate to completed Arr visibility setting");
+    if(hide_y>=0)t.app->on_pointer_click(700,hide_y+8);
+    t.tick();CHECK(!ctx.settings.hide_completed_arr&&!ctx.stored_settings().hide_completed_arr,"completed progress toggle persists from Account settings");
+    t.key(Key::Back);for(int i=0;i<6;++i)t.tick();
+    CHECK(t.shows("10/10 episodes"),"completed series shown after disabling hide setting");
+}
+
+void test_arr_episode_details(){
+    const arr::Connection sonarr{"https://arr.example/sonarr","test-key"};
+    constexpr auto inventory=R"([{"id":1,"tvdbId":42,"statistics":{"episodeCount":4,"episodeFileCount":1},"seasons":[{"seasonNumber":1,"statistics":{"episodeCount":3,"episodeFileCount":1}}]}])";
+    constexpr auto queue=R"({"totalRecords":1,"records":[{"id":1,"seriesId":1,"episodeIds":[13],"seasons":[{"seasonNumber":1}],"size":100,"sizeLeft":25,"status":"downloading"}]})";
+    constexpr auto episodes=R"([{"id":11,"seriesId":1,"seasonNumber":1,"episodeNumber":1,"title":"Already here","hasFile":true},{"id":12,"seriesId":1,"seasonNumber":1,"episodeNumber":2,"title":"Not grabbed yet","overview":"Missing episode synopsis","hasFile":false,"monitored":true,"airDateUtc":"2020-01-02T00:00:00Z"},{"id":13,"seriesId":1,"seasonNumber":1,"episodeNumber":3,"title":"Active download","hasFile":false,"monitored":true,"airDateUtc":"2020-01-03T00:00:00Z"},{"id":14,"seriesId":1,"seasonNumber":2,"episodeNumber":1,"title":"New season debut","hasFile":false,"monitored":true,"airDateUtc":"2020-01-04T00:00:00Z"},{"id":15,"seriesId":1,"seasonNumber":2,"episodeNumber":2,"title":"Future episode","hasFile":false,"monitored":true,"airDateUtc":"9999-12-31T23:59:59Z"}])";
+    auto install=[&](FakeHttp& http){http.on("GET","/sonarr/api/v5/series",200,inventory);http.on("GET","/sonarr/api/v5/queue?",200,queue);http.on("GET","/sonarr/api/v5/episode?seriesId=1",200,episodes);};
+    FakeHttp http;install(http);plex::MediaItem show;show.type="show";show.guids={"tvdb://42"};show.rating_key="9700";show.title="Tracked show";
+    auto snapshot=arr::fetch(http,arr::Service::Sonarr,sonarr,{},show);const auto* entry=snapshot.find(show);
+    CHECK(entry&&entry->episodes_available&&entry->episodes.size()==4,"Sonarr v5 includes aired missing episodes but not future episodes");
+    CHECK(entry&&entry->episodes.size()==4&&entry->episodes[1].status.fraction==0.0&&entry->episodes[2].status.fraction==0.75&&entry->episodes[2].status.label=="Downloading 75%"&&entry->seasons.at(1).fraction==0.75,"episodeIds and seasons map exact queue byte progress");
+    plex::MediaItem season;season.type="season";season.rating_key="9701";season.index=1;season.index_known=true;
+    plex::MediaItem local;local.type="episode";local.rating_key="9702";local.title="Already here";local.index=1;local.index_known=true;local.parent_index=1;local.parent_index_known=true;local.parent_rating_key="9701";
+    auto merged=arr::merge_episodes({local},show,season,entry);
+    CHECK(merged.size()==3&&merged[0].rating_key=="9702"&&merged[1].index==2&&merged[2].index==3&&merged[1].arr_placeholder&&!merged[1].playable()&&!merged[1].ref().valid(),"missing entries interleave with local episodes and have no playable provider identity");
+    auto imported=local;imported.rating_key="9703";imported.index=2;merged.push_back(imported);merged=arr::merge_episodes(std::move(merged),show,season,entry);
+    CHECK(merged.size()==3&&merged[1].rating_key=="9703"&&!merged[1].arr_placeholder,"real library episode replaces placeholder by number");
+    http.on("GET","/sonarr/api/v5/episode?seriesId=1",200,R"([{"id":12,"seriesId":99,"seasonNumber":1,"episodeNumber":2,"hasFile":false}])");
+    auto invalid=arr::fetch(http,arr::Service::Sonarr,sonarr,{},show);const auto* bad=invalid.find(show);CHECK(bad&&!bad->episodes_available,"mismatched episode series rejected");
+    Rig t;t.sign_in();auto& ctx=t.app->context();install(t.http);
+    CHECK(arr::save(t.storage,ctx.selected_settings_profile(),arr::Service::Sonarr,sonarr),"Arr details configured");
+    t.http.on("GET","/library/metadata/9700?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"9700","type":"show","title":"Tracked show","Guid":[{"id":"tvdb://42"}]}]}})");
+    t.http.on("GET","/library/metadata/9700/children",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"9701","type":"season","title":"Season 1","index":1}]}})");
+    t.http.on("GET","/library/metadata/9700/allLeaves",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"9702","type":"episode","title":"Already here","index":1,"parentIndex":1,"parentRatingKey":"9701","grandparentRatingKey":"9700"}]}})");
+    t.http.on("GET","/library/metadata/9701?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"9701","type":"season","title":"Season 1","index":1,"parentRatingKey":"9700"}]}})");
+    t.http.on("GET","/library/metadata/9702?",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"9702","type":"episode","title":"Already here","index":1,"parentIndex":1,"parentRatingKey":"9701","grandparentRatingKey":"9700"}]}})");
+    ctx.nav.push(std::make_unique<screens::DetailScreen>(ctx,show));for(int i=0;i<8;++i)t.tick();
+    CHECK(t.shows("Downloading 75%")&&t.shows("Season 2"),"show details report download status and a season not yet in Plex");
+    t.frame();CHECK(std::any_of(t.r.rounded.begin(),t.r.rounded.end(),[](const auto& pair){const auto& [r,c]=pair;return r.h==8&&r.w==186&&c.r==ui::theme::kAccent.r&&c.g==ui::theme::kAccent.g;}),"show details render filled acquisition bar");
+    t.key(Key::Ok);for(int i=0;i<8;++i)t.tick();
+    CHECK(t.shows("E2  Not grabbed yet")&&t.shows("E3  Active download")&&t.shows("Missing · not grabbed"),"existing season shows missing and downloading cards in correct slots");
+    t.frame();CHECK(std::count(t.r.texts.begin(),t.r.texts.end(),"Not available")==2&&std::count_if(t.r.rounded.begin(),t.r.rounded.end(),[](const auto& pair){const auto& c=pair.second;return c.r==ui::theme::kUnavailableCard.r&&c.g==ui::theme::kUnavailableCard.g&&c.b==ui::theme::kUnavailableCard.b&&c.a==ui::theme::kUnavailableCard.a;})==2,"only the two non-playable episode cards receive greyed-out styling and explicit availability labels");
+    CHECK(!t.shows("Imported"),"completed episode status hidden by default");
+    ctx.settings.hide_completed_arr=false;t.frame();CHECK(t.r.has("Imported"),"completed local episode status shown when opted in");ctx.settings.hide_completed_arr=true;
+    t.key(Key::Right);CHECK(t.shows("Missing episode synopsis")&&!t.shows("Play"),"missing episode selection displays synopsis without playback controls");
+    const auto requests=t.http.log.size();const int loads=t.player.loads;t.key(Key::Ok);t.tick();CHECK(t.player.loads==loads&&t.http.log.size()==requests,"missing episode OK never queries a fabricated Plex key or starts playback");
+    t.key(Key::Back);for(int i=0;i<6;++i)t.tick();t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
+    CHECK(t.shows("E1  New season debut")&&!t.shows("Future episode"),"new season placeholder opens its actual aired episode");
 }
 
 void test_new_detail_shelves(){
@@ -4088,6 +4150,7 @@ void run_app_tests() {
     test_home_layout_and_profiles();
     test_desktop_instance();
     test_arr_watchlist_status();
+    test_arr_episode_details();
     test_new_detail_shelves();
     test_episode_secondary_shelves();
     test_show_resume_selection();

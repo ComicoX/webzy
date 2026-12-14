@@ -240,6 +240,22 @@ private:
     int row_ = 1, cw_col_ = 0, tile_col_ = 0, shelf_first_=0;
 };
 
+// A single selected title's scoped status. Only the worker fetches remote data.
+class ArrDetailState {
+public:
+    ~ArrDetailState(){cancel_->store(true);}
+    void update(ui::AppContext&,const plex::MediaItem&,int,const util::Lifetime&,std::function<void()> changed={});
+    const arr::Entry* entry(const ui::AppContext&,const plex::MediaItem&)const;
+    void refresh(){remaining_=0;}
+private:
+    std::shared_ptr<std::atomic_bool> cancel_=std::make_shared<std::atomic_bool>(false);
+    arr::Connection connection_;
+    arr::Snapshot snapshot_;
+    std::string scope_,target_,token_;
+    int remaining_=0;
+    bool pending_=false;
+};
+
 // Cloud titles must never be passed to a local server as rating keys.
 class CatalogScreen final : public ui::Screen {
 public:
@@ -283,6 +299,7 @@ private:
     int row_=0,col_=0,offset_=0,action_=0;
     std::vector<plex::Hub> hubs_;
     std::string status_;
+    ArrDetailState arr_detail_;
 };
 
 class LibraryScreen final : public ui::Screen {
@@ -353,6 +370,7 @@ private:
     unsigned arr_generation_[2]={0,0};
     int arr_refresh_ms_[2]={0,0};
     std::string arr_scope_;
+    void configure_arr();
     void refresh_arr(int dt_ms);
     const arr::Status* arr_status(const plex::MediaItem&) const;
     void load_merged();
@@ -369,7 +387,8 @@ public:
     DetailScreen(AppContext& c, plex::Person person):Screen(c),kids_(1000,0),person_(std::move(person)){}
     void on_enter() override { load(); }
     void cancel_input() override { ++trailer_generation_;trailer_loading_=false; }
-    void on_resume() override { if(tv_view_){select_episode(shelf_indices_[0]);refresh_seasons();} else load(); }
+    void on_resume() override { arr_detail_.refresh();if(tv_view_){select_episode(shelf_indices_[0]);refresh_seasons();} else load(); }
+    void update(int dt_ms) override;
     void on_key(Key k) override;
     void draw(ui::IRenderer& r) override;
     void focus_hit(int id) override;
@@ -457,6 +476,12 @@ private:
     std::string cloud_key_;
     plex::MediaItem item_;
     std::vector<plex::MediaItem> children_, seasons_, episodes_;
+    ArrDetailState arr_detail_;
+    const arr::Entry* arr_entry()const;
+    std::optional<arr::Status> acquisition(const plex::MediaItem&)const;
+    void reconcile_arr();
+    void merge_arr_season_children();
+    bool arr_opened_from_overview_=false;
     plex::MediaItem series_;
     bool tv_view_=false, tv_pending_=false, season_focus_=false;
     int season_index_=0;
@@ -1018,6 +1043,7 @@ private:
     int emby_preferences_row() const {return marker_row()+29;}
     int media_servers_row() const {return marker_row()+30;}
     int arr_first_row() const {return marker_row()+31;}
+    int arr_hide_completed_row() const {return arr_first_row()+4;}
     arr::Connection arr_connections_[2];
     int arr_edit_=-1;
     int shelf_setting_=-1;

@@ -65,6 +65,7 @@ static PlaybackSettings decode_settings(const util::Json* j) {
             s.show_home_server = j->get("showHomeServer").as_bool(false);
             s.show_collections = j->get("showCollections").as_bool(s.show_collections);
             s.show_playlists = j->get("showPlaylists").as_bool(s.show_playlists);
+            s.hide_completed_arr = j->get("hideCompletedArr").as_bool(s.hide_completed_arr);
             s.desktop_fullscreen = j->get("desktopFullscreen").as_bool(false);
             s.allow_direct_play = j->get("allowDirectPlay").as_bool(true);
             s.allow_direct_stream = j->get("allowDirectStream").as_bool(true);
@@ -134,6 +135,7 @@ static util::Json encode_settings(const PlaybackSettings& s) {
     j.set("showHomeServer", util::Json::boolean(s.show_home_server));
     j.set("showCollections", util::Json::boolean(s.show_collections));
     j.set("showPlaylists", util::Json::boolean(s.show_playlists));
+    j.set("hideCompletedArr", util::Json::boolean(s.hide_completed_arr));
     j.set("desktopFullscreen", util::Json::boolean(s.desktop_fullscreen));
     j.set("allowDirectPlay", util::Json::boolean(s.allow_direct_play));
     j.set("allowDirectStream", util::Json::boolean(s.allow_direct_stream));

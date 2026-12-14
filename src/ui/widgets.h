@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -24,10 +25,11 @@ void draw_startup(IRenderer& r, int logo, std::string_view status);
 
 // Poster card: image (or placeholder), watch-progress bar, badges, focus ring, text below.
 void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
-               bool focused, double progress = -1.0, CardBadge badge = {}, int image_radius = 0);
+               bool focused, double progress = -1.0, CardBadge badge = {}, int image_radius = 0, bool acquisition_space = false, bool unavailable = false);
 // 16:9 card with the title laid over a gradient at the bottom (Continue Watching, Live TV).
 void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
-                    bool focused, double progress = -1.0, CardBadge badge = {});
+                    bool focused, double progress = -1.0, CardBadge badge = {}, bool unavailable = false);
+void draw_acquisition_bar(IRenderer&, Rect, std::optional<double> fraction, bool downloading);
 void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused);   // pill
 void draw_chip(IRenderer& r, Rect rc, const std::string& label, bool focused, bool selected);  // tab
 void draw_header(IRenderer& r, const std::string& left, const std::string& right = {});

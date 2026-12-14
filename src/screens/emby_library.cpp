@@ -62,6 +62,7 @@ void DetailScreen::load_emby(){
             children_=seasons_.empty()?std::move(direct):seasons_;
             if(shelf_==0){kids_.set_count(int(children_.size()));if(!shelf_interacted_&&!children_.empty())in_children_=true;
                 auto it=std::find_if(children_.begin(),children_.end(),[&](const auto& m){return m.rating_key==selected;});if(it!=children_.end())kids_.set_index(int(it-children_.begin()));}
+            if(arr_entry())reconcile_arr();
             return;
         }
         const auto season_id=item_.type=="season"?item_.rating_key:item_.parent_rating_key;
@@ -86,6 +87,7 @@ void DetailScreen::load_emby_season(int index,const std::string& preferred){
         kids_loaded_=true;
         if(!result){error_=result.error;loaded_=true;return;}
         for(auto& e:*result)if(e.type=="episode"&&catalog->owns(e.ref(),provider::Resource::Item))children_.push_back(std::move(e));
+        merge_arr_season_children();
         kids_.set_count(int(children_.size()));if(children_.empty()){loaded_=true;in_children_=false;hint_="No episodes in this season";return;}
         int best=plex::preferred_episode_index(children_);
         for(int i=0;i<int(children_.size());++i)if(children_[i].rating_key==preferred){best=i;break;}

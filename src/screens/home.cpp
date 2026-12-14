@@ -596,6 +596,7 @@ void CatalogScreen::on_resume(){
     if(watchlist_)load(offset_);
 }
 void CatalogScreen::update(int dt_ms){
+    if(details_&&!busy_&&!hubs_.empty()){arr_detail_.update(ctx_,hubs_[row_].items[col_],dt_ms,life_);return;}
     if(single_||busy_||details_||catalog_filters_.is_open())return;
     if(catalog_dirty_)refresh_catalog_results();
     if(!watchlist_&&(!catalog_filtered()||hubs_.empty()||row_+2>=int(hubs_.size())))more_catalog();
@@ -628,6 +629,7 @@ void CatalogScreen::load(int offset){
 }
 void CatalogScreen::open_title(){
     if(busy_||hubs_.empty())return;
+    arr_detail_.refresh();
     auto item=hubs_[row_].items[col_];auto srv=ctx_.server;auto tv=ctx_.tv;auto token=ctx_.auth.token;
     busy_=true;resolving_=true;action_=0;status_="Loading title details...";
     struct Resolved {plex::MediaItem cloud;std::optional<plex::MediaItem> local;std::string error;};
@@ -836,6 +838,7 @@ void CatalogScreen::draw(IRenderer& r){
             r.draw_text(item.pretty_title(),500,185,56,theme::kText,Align::Left,1300);
             r.draw_text(cloud_meta(item),500,265,32,theme::kTextDim,Align::Left,1300);
             std::string tags;for(const auto& g:item.genres){if(!tags.empty())tags+="  ·  ";tags+=g;}int y=310;for(const auto& line:wrap_text(r,tags,26,1230,3)){r.draw_text(line,500,y,26,theme::kTextDim,Align::Left,1230);y+=32;}const auto ratings=item_ratings(item);if(!ratings.empty()){r.draw_text(ratings,500,y,25,theme::kAccent,Align::Left,1230);y+=34;}y+=12;for(const auto& line:wrap_text(r,item.summary,32,1230,std::max(1,(580-y)/42))){r.draw_text(line,500,y,32,theme::kText);y+=42;}
+            if(const auto* arr=arr_detail_.entry(ctx_,item)){r.draw_text(arr->status.label,500,730,26,theme::kTextDim,Align::Left,1000);draw_acquisition_bar(r,{500,768,500,12},arr->status.fraction,arr->status.downloading);}
             r.draw_text("Not available for playback",500,585,25,theme::kTextDim);Rect rc{500,620,500,80};draw_button(r,rc,!item.watchlist_known?"Watchlist status unavailable":item.watchlisted?"Remove from Watchlist":"Add to Watchlist",true);add_hit(rc,9000);
         }else if(catalog_filtered()&&!watchlist_&&!single_){
             constexpr int w=220,h=330,gap=24, pitch=420, left=(kScreenW-7*w-6*gap)/2;
