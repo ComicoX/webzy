@@ -23,6 +23,7 @@ public:
     void start();                 // shows the first screen (sign-in or reconnect)
     void on_key(ui::Key k, bool repeat = false);
     void on_key_down(ui::Key k, bool repeat);
+    void on_text(const std::string& text);
     void on_text_enter(bool repeat); // desktop Enter while editing text
     void on_key_up(ui::Key k);
     void cancel_input();
@@ -51,6 +52,27 @@ private:
     void update_emby_remote(int dt_ms);
     void retire_emby_remote();
     void handle_emby_remote(const util::Json& message);
+    struct SaverArtwork {
+        provider::Ref ref;
+        std::string path;
+        bool portrait=false;
+    };
+    bool screensaver_eligible() const;
+    void reset_screensaver();
+    bool consume_screensaver_input(ui::Key key=ui::Key::None,bool repeat=false);
+    void update_screensaver(int dt_ms);
+    void draw_screensaver();
+    void load_screensaver_artwork();
+    bool screensaver_active_=false, screensaver_loading_=false;
+    int screensaver_idle_ms_=0, screensaver_slide_ms_=0, screensaver_wait_ms_=0;
+    int screensaver_timeout_=0;
+    size_t screensaver_next_=0;
+    std::optional<size_t> screensaver_visible_;
+    std::optional<ui::Key> screensaver_wake_key_;
+    std::shared_ptr<std::atomic_bool> screensaver_cancel_;
+    std::shared_ptr<provider::Catalog> screensaver_plex_,screensaver_emby_;
+    std::vector<SaverArtwork> screensaver_artwork_;
+    std::string screensaver_profile_;
     void apply_nav();
     void begin_reset();
     void finish_reset();

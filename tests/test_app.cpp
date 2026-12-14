@@ -1465,6 +1465,68 @@ void test_desktop_instance(){
 #endif
 }
 
+// A browsing probe makes wake input and underlying frame preservation observable.
+class SaverProbe final : public ui::Screen {
+public:
+    explicit SaverProbe(ui::AppContext& c,bool allowed=true):Screen(c),allowed_(allowed){}
+    bool allows_screensaver()const override{return allowed_;}
+    bool wants_text_input()const override{return true;}
+    void on_key(Key)override{++keys;}
+    void on_key_up(Key)override{++releases;}
+    void on_text(const std::string&)override{++texts;}
+    void on_pointer_move(int,int)override{++moves;}
+    bool on_pointer_click(int,int)override{++clicks;return true;}
+    void on_scroll(int)override{++scrolls;}
+    void draw(ui::IRenderer& r)override{r.clear(ui::theme::kBg);r.draw_text("Browsing probe",80,80,40,ui::theme::kText);}
+    int keys=0,releases=0,texts=0,moves=0,clicks=0,scrolls=0;
+private:
+    bool allowed_;
+};
+void test_library_screensaver(){
+    app::MemoryStorage storage;
+    CHECK(app::load_settings(storage).screensaver_minutes==5,"screensaver defaults to five minutes for existing/new installs");
+    for(int value:{0,1,3,5,10,15}){auto settings=app::PlaybackSettings{};settings.screensaver_minutes=value;app::save_profile_settings(storage,"a",settings,false);CHECK(app::load_profile_settings(storage,"a").screensaver_minutes==value&&app::load_profile_settings(storage,"b").screensaver_minutes==5,"screensaver timeout persists independently per profile");}
+    storage.write("settings.json",R"({"screensaverMinutes":1.5})");CHECK(app::load_settings(storage).screensaver_minutes==5,"invalid fractional saver timeout defaults to five minutes");
+    storage.write("settings.json",R"({"screensaverMinutes":7})");CHECK(app::load_settings(storage).screensaver_minutes==5,"unknown saver timeout defaults to five minutes");
+
+    Rig t;t.sign_in();auto& c=t.app->context();
+    t.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"301","type":"movie","title":"Saver movie","art":"/library/metadata/301/art/1"}]}})");
+    t.http.on("GET","/library/sections/2/all",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"302","type":"show","title":"Saver show","thumb":"/library/metadata/302/thumb/1"}]}})");
+    auto probe=std::make_unique<SaverProbe>(c);auto* p=probe.get();c.nav.push(std::move(probe));t.tick();
+    CHECK(t.shows("Browsing probe"),"normal browsing is shown before inactivity");
+    t.tick(299999);CHECK(t.shows("Browsing probe"),"default saver does not start before five minutes");
+    t.tick(1);CHECK(!t.shows("Browsing probe")&&t.app->top()==p,"saver starts at five minutes without replacing browsing screen");
+    t.tick();t.frame();t.tick();t.frame();
+    CHECK(t.r.drawn_textures.size()==1,"saver draws an asynchronously acquired library image");
+    const int first_width=t.r.drawn_textures.empty()?0:t.r.drawn_textures.front().w;
+    t.tick(20000);t.frame();t.tick();t.frame();
+    CHECK(t.r.drawn_textures.size()==1&&t.r.drawn_textures.front().w!=first_width,"slideshow rotates between movie backdrop and show poster without stretching");
+    t.app->on_key_down(Key::Ok,false);t.app->on_key_down(Key::Ok,true);t.app->on_key_up(Key::Ok);
+    CHECK(t.shows("Browsing probe")&&p->keys==0&&p->releases==0&&t.app->top()==p,"wake key, repeat and release do not activate underlying card");
+    t.app->on_key_down(Key::Ok,false);CHECK(p->keys==1,"next deliberate input reaches restored screen");
+    c.settings.screensaver_minutes=1;t.tick();t.tick(59000);t.app->on_pointer_move(10,10);t.tick(59000);
+    CHECK(t.shows("Browsing probe")&&p->moves==1,"pointer movement resets idle timeout");t.tick(1000);
+    t.app->on_pointer_click(10,10);CHECK(t.shows("Browsing probe")&&p->clicks==0,"pointer click dismisses without activating underlying card");
+    t.tick(60000);t.app->on_scroll(1);CHECK(t.shows("Browsing probe")&&p->scrolls==0,"wheel dismisses saver without scrolling underlying page");
+    t.tick(60000);t.app->on_text("a");CHECK(t.shows("Browsing probe")&&p->texts==0,"first text event dismisses without modifying search");
+    t.app->on_text("b");CHECK(p->texts==1,"subsequent text reaches editor");
+    c.settings.screensaver_minutes=0;t.tick(900000);CHECK(t.shows("Browsing probe"),"Off prevents saver even after fifteen minutes");
+    c.settings.screensaver_minutes=1;webzy::PlaybackSource playing;playing.url="http://media/file";t.player.load(playing);t.player.play();t.tick(900000);
+    CHECK(t.shows("Browsing probe"),"active playback suppresses the saver");t.player.pause();t.tick(900000);CHECK(t.shows("Browsing probe"),"paused playback remains protected");t.player.stop();
+    t.tick(60000);c.providers.disconnect(provider::Kind::Plex);t.tick();CHECK(t.shows("Browsing probe"),"disconnect cancels saver and discards late artwork");
+    c.nav.push(std::make_unique<SaverProbe>(c,false));t.tick(900000);CHECK(t.shows("Browsing probe"),"non-browsing screen is not covered");
+}
+void test_screensaver_settings_menu(){
+    Rig t;t.sign_in();auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+    t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
+    for(int i=0;i<12;++i)t.key(Key::Down);
+    CHECK(t.shows("Screensaver")&&t.shows("5 minutes"),"Interface exposes five-minute saver default");
+    t.key(Key::Ok);CHECK(t.shows("Off")&&t.shows("1 minute")&&t.shows("3 minutes")&&t.shows("5 minutes")&&t.shows("10 minutes")&&t.shows("15 minutes"),"all requested screensaver choices are in a selection menu");
+    t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.screensaver_minutes==3&&c.stored_settings().screensaver_minutes==3,"selecting a timeout persists it");
+    t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Back);CHECK(c.settings.screensaver_minutes==3,"Back cancels screensaver choice");
+    t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.screensaver_minutes==0&&c.stored_settings().screensaver_minutes==0,"Off persists through existing profile settings");
+}
+
 void test_settings_contextual_help(){
     Rig t;t.sign_in();auto& ctx=t.app->context();
     ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
@@ -1866,6 +1928,26 @@ void open_home_destination(Rig& t,const std::string& title){
 void open_emby_account(Rig& t){
     open_home_destination(t,"Settings");t.frame();t.app->on_pointer_click(200,710);t.tick();t.frame();
     const int y=t.r.text_y("Emby account");CHECK(y>=0,"Emby account settings visible");if(y>=0)t.app->on_pointer_click(700,y+8);t.tick();t.tick();
+}
+void test_emby_screensaver(){
+    Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
+    auto session=emby::Session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    c.emby_profiles.put(session,true);c.emby_profiles.standalone_selected=session.scope().key();c.emby_profiles.save(t.storage);
+    t.http.on("GET","ParentId=1&",200,R"({"Items":[{"Id":"401","Type":"Movie","Name":"Emby saver movie","BackdropImageTags":["bg"]}],"TotalRecordCount":1})");
+    t.http.on("GET","ParentId=2&",200,R"({"Items":[],"TotalRecordCount":0})");
+    t.http.on("GET","/emby/Items/401/Images/Backdrop/0",200,"IMG");
+    t.app->start();for(int i=0;i<8;++i)t.tick();
+    CHECK(c.catalog(provider::Kind::Emby)&&!c.catalog(),"standalone Emby is independent of Plex");
+    c.settings.screensaver_minutes=1;c.nav.push(std::make_unique<SaverProbe>(c));t.tick();t.tick(60000);t.tick();t.frame();t.tick();t.frame();
+    CHECK(!t.r.has("Browsing probe")&&t.r.drawn_textures.size()==1&&t.r.drawn_textures.front().w==1920,"Emby-only library backdrop fills the saver");
+    bool scoped=false;for(const auto& req:t.http.log)if(req.url.find("/emby/Items/401/Images/Backdrop/0?")!=std::string::npos&&req.url.find("MaxWidth=1920")!=std::string::npos)scoped=FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects;
+    CHECK(scoped,"saver uses the scoped Emby artwork token without redirects");
+    t.tick(20000);t.frame();CHECK(t.r.drawn_textures.empty()&&!t.r.has("Browsing probe"),"one artwork alternates with black rather than remaining static");
+    t.tick(10000);t.frame();CHECK(t.r.drawn_textures.size()==1,"single artwork returns after black interval");
+    t.app->on_key(Key::Back);CHECK(t.shows("Browsing probe"),"Emby saver dismisses without navigating back");
+    t.http.on("GET","ParentId=1&",200,R"({"Items":[],"TotalRecordCount":0})");
+    t.tick(60000);t.tick();t.frame();CHECK(t.r.drawn_textures.empty()&&!t.r.has("Browsing probe"),"empty library falls back to black without external images");
+    t.app->on_pointer_move(10,10);CHECK(t.shows("Browsing probe"),"pointer motion dismisses black fallback");
 }
 void test_emby_library(){
     Rig t;emby_fixture(t);emby_library_fixture(t);auto& c=t.app->context();
@@ -4233,6 +4315,9 @@ void test_internal_containers() {
 }  // namespace
 
 void run_app_tests() {
+    test_library_screensaver();
+    test_emby_screensaver();
+    test_screensaver_settings_menu();
     test_server_speed_test_flow();
     test_internal_containers();
     test_app_information_and_reset();

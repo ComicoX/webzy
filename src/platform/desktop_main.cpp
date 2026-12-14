@@ -403,27 +403,27 @@ int main(int argc,char** argv) {
                     }
                     else if (e.type == SDL_MOUSEWHEEL) { if (e.wheel.y != 0) application.on_scroll(e.wheel.y > 0 ? 1 : -1); }
 #ifndef WEBZY_WEBOS
-                    else if(e.type==SDL_TEXTINPUT && application.top()&&application.top()->wants_text_input())application.top()->on_text(e.text.text);
+                    else if(e.type==SDL_TEXTINPUT && application.top()&&application.top()->wants_text_input())application.on_text(e.text.text);
 #endif
                     else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
 #ifdef WEBZY_WEBOS
                         const auto remote = platform::decode_remote_key(&e,sizeof e,layout);
                         WLOG_D("remote scancode=%u sym=%u repeat=%d",remote.scancode,remote.sym,remote.repeat);
                         if(remote.exit) running=false;
-                        else if(remote.key!=ui::Key::None) { if(remote.released) application.on_key_up(remote.key); else application.on_key_down(remote.key,remote.repeat); }
+                        else if(remote.released) application.on_key_up(remote.key); else application.on_key_down(remote.key,remote.repeat);
 #else
                         if(application.top()&&application.top()->wants_text_input()){
                             const auto sym=e.key.keysym.sym;
-                            if(e.type==SDL_KEYDOWN&&sym==SDLK_BACKSPACE){application.top()->on_text("\b");continue;}
-                            if(e.type==SDL_KEYDOWN&&sym==SDLK_a&&(e.key.keysym.mod&KMOD_CTRL)){application.top()->on_text("\x01");continue;}
+                            if(e.type==SDL_KEYDOWN&&sym==SDLK_BACKSPACE){application.on_text("\b");continue;}
+                            if(e.type==SDL_KEYDOWN&&sym==SDLK_a&&(e.key.keysym.mod&KMOD_CTRL)){application.on_text("\x01");continue;}
                             if(e.type==SDL_KEYDOWN&&sym==SDLK_v&&(e.key.keysym.mod&KMOD_CTRL)){
-                                if(char* clip=SDL_GetClipboardText()){application.top()->on_text(clip);SDL_free(clip);}continue;
+                                if(char* clip=SDL_GetClipboardText()){application.on_text(clip);SDL_free(clip);}continue;
                             }
                             if(e.type==SDL_KEYDOWN&&(sym==SDLK_RETURN||sym==SDLK_KP_ENTER)){application.on_text_enter(e.key.repeat != 0);continue;}
                             if(sym>=32&&sym<127)continue;
                         }
                         const ui::Key k = map_key(e.key.keysym.sym);
-                        if (k != ui::Key::None) { if(e.type==SDL_KEYUP) application.on_key_up(k); else application.on_key_down(k,e.key.repeat != 0); }
+                        if(e.type==SDL_KEYUP) application.on_key_up(k); else application.on_key_down(k,e.key.repeat != 0);
 #endif
                     }
                 }

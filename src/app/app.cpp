@@ -6,6 +6,9 @@
 
 #include <typeinfo>
 #include <algorithm>
+#include <chrono>
+#include <random>
+#include <set>
 
 #include "screens/screens.h"
 #include "util/log.h"
@@ -38,6 +41,7 @@ App::App(util::Executor& exec, net::IHttpClient& http, ui::IRenderer& renderer, 
 }
 
 App::~App(){
+    reset_screensaver();
 #ifdef WEBZY_TV_LAUNCHER
     if(ctx_.launcher_bridge)ctx_.storage.remove("glasshouse-status.json");
 #endif
@@ -85,7 +89,7 @@ void App::start() {
 void App::begin_reset(){
     ctx_.reset_app_requested=false;
     if(!ctx_.settings_admin()||ctx_.update_install_submitted)return;
-    resetting_=true;reset_failed_=false;
+    resetting_=true;reset_failed_=false;reset_screensaver();
     // Destroy the screens first, invalidating their lifetime tokens. Pending player
     // cleanup is allowed to finish, but no old account may reattach or navigate.
     stack_.clear();ctx_.nav.queue().clear();ctx_.live_reminders.clear();ctx_.live_reminder_notice_ms=0;
@@ -130,6 +134,7 @@ void App::apply_nav() {
     if(resetting_){ctx_.nav.queue().clear();return;}
     // Screens may enqueue more requests from on_enter (e.g. Boot -> Login), so loop until empty.
     while (!ctx_.nav.queue().empty()) {
+        reset_screensaver();
         auto req = std::move(ctx_.nav.queue().front());
         ctx_.nav.queue().erase(ctx_.nav.queue().begin());
         using Op = ui::Navigator::Op;
@@ -167,6 +172,7 @@ bool App::exit_key(ui::Key k){if(!exit_confirm_)return false;
     return true;
 }
 void App::on_key(ui::Key k, bool repeat) {
+    if(consume_screensaver_input(k,repeat)||k==ui::Key::None)return;
     if(resetting_){if(!repeat&&reset_failed_&&k==ui::Key::Ok)reset_failed_=false;return;}
     if(exit_confirm_){if(!repeat)exit_key(k);return;}
     if(emby_message_ms_<0){if(!repeat&&(k==ui::Key::Ok||k==ui::Key::Back))emby_message_ms_=0;return;}
@@ -174,20 +180,32 @@ void App::on_key(ui::Key k, bool repeat) {
     apply_nav();intercept_quit();
 }
 
-void App::on_key_down(ui::Key k, bool repeat) { if(resetting_||emby_message_ms_<0){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
+void App::on_key_down(ui::Key k, bool repeat) { if(consume_screensaver_input(k,repeat)||k==ui::Key::None)return; if(resetting_||emby_message_ms_<0){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
+void App::on_text(const std::string& text) {
+    if(consume_screensaver_input())return;
+    if(auto* s=top();s&&s->wants_text_input())s->on_text(text);
+}
 void App::on_text_enter(bool repeat) {
     auto* s=top();
     on_key_down(s&&s->wants_text_input()?s->text_enter_key():ui::Key::Ok,repeat);
 }
-void App::on_key_up(ui::Key k) { if(exit_confirm_||emby_message_ms_<0)return;if(auto* s=top()) s->on_key_up(k); apply_nav(); }
-void App::cancel_input() { if(auto* s=top()) s->cancel_input(); }
+void App::on_key_up(ui::Key k) {
+    if(screensaver_wake_key_&&*screensaver_wake_key_==k){screensaver_wake_key_.reset();return;}
+    if(consume_screensaver_input()||k==ui::Key::None)return;
+    if(exit_confirm_||emby_message_ms_<0)return;
+    if(auto* s=top())s->on_key_up(k);
+    apply_nav();
+}
+void App::cancel_input() { reset_screensaver();screensaver_wake_key_.reset();if(auto* s=top()) s->cancel_input(); }
 
 void App::on_pointer_move(int x, int y) {
+    if(consume_screensaver_input())return;
     if(emby_message_ms_<0)return;
     if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270)exit_yes_=x>=970;return;}
     if (ui::Screen* s = top()) s->on_pointer_move(x, y);
 }
 void App::on_pointer_click(int x, int y) {
+    if(consume_screensaver_input())return;
     if(resetting_){if(reset_failed_&&x>=720&&x<1200&&y>=635&&y<715)reset_failed_=false;return;}
     if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270){exit_yes_=x>=970;exit_key(ui::Key::Ok);}return;}
     if(emby_message_ms_<0){if(x>=810&&x<1110&&y>=745&&y<825)emby_message_ms_=0;return;}
@@ -195,6 +213,7 @@ void App::on_pointer_click(int x, int y) {
     apply_nav();
 }
 void App::on_scroll(int dy) {
+    if(consume_screensaver_input())return;
     if(exit_confirm_||emby_message_ms_<0)return;
     if (ui::Screen* s = top()) s->on_scroll(dy);
     apply_nav();
@@ -219,6 +238,7 @@ void App::poll_launcher(){
     }
     if(!launcher_pending_)return;
     const auto& cmd=*launcher_pending_;
+    reset_screensaver();
     auto complete=[&](const char* result){launcher_last_id_=cmd.request_id;launcher_last_result_=result;launcher_pending_.reset();};
     if(cmd.expires<now){complete("expired");return;}
     if(dynamic_cast<screens::BootScreen*>(top()))return;
@@ -312,6 +332,7 @@ void App::handle_emby_remote(const util::Json& message){
         auto text=clean(args.get("Text").as_string(),1600);if(text.empty())return;
         emby_message_header_=clean(args.get("Header").as_string(),160);if(emby_message_header_.empty())emby_message_header_="Message from your server";
         emby_message_=std::move(text);auto timeout=emby::command_integer(args.get("TimeoutMs"));emby_message_ms_=timeout&&*timeout>0?int(std::clamp<int64_t>(*timeout,2000,60000)):-1;
+        reset_screensaver();
         if(emby_message_ms_<0)top()->cancel_input();
         return;
     }
@@ -355,6 +376,152 @@ void App::update_emby_remote(int dt_ms){
     if(!emby_remote_registered_)return;
     for(const auto& text:messages)if(auto j=util::parse_json(text);j&&j->is_object()){handle_emby_remote(*j);apply_nav();if(!ctx_.providers.current(catalog))break;}
 }
+// The saver is an owner-thread overlay, never a playback source or navigation entry.
+bool App::screensaver_eligible() const {
+    const auto minutes=ctx_.settings.screensaver_minutes;
+    if(minutes!=1&&minutes!=3&&minutes!=5&&minutes!=10&&minutes!=15)return false;
+    return !resetting_&&!exit_confirm_&&!ctx_.quit&&!ctx_.update_install_submitted&&
+        !ctx_.startup_update_prompt&&emby_message_ms_==0&&ctx_.live_reminder_notice_ms<=0&&
+        !stack_.empty()&&stack_.back()->allows_screensaver()&&
+        ctx_.player.state()==webzy::PlaybackState::Idle&&(!ctx_.watch||!ctx_.watch->active())&&
+        (ctx_.catalog()||ctx_.catalog(provider::Kind::Emby));
+}
+void App::reset_screensaver(){
+    if(screensaver_cancel_)screensaver_cancel_->store(true);
+    screensaver_active_=false;screensaver_idle_ms_=0;screensaver_slide_ms_=0;screensaver_wait_ms_=0;
+    screensaver_artwork_.clear();screensaver_visible_.reset();screensaver_next_=0;
+    screensaver_plex_.reset();screensaver_emby_.reset();screensaver_profile_.clear();
+}
+bool App::consume_screensaver_input(ui::Key key,bool repeat){
+    if(screensaver_wake_key_&&key!=ui::Key::None){
+        if(repeat&&key==*screensaver_wake_key_){screensaver_idle_ms_=0;return true;}
+        if(!repeat)screensaver_wake_key_.reset();
+    }
+    if(!screensaver_active_){screensaver_idle_ms_=0;return false;}
+    reset_screensaver();
+    if(key!=ui::Key::None)screensaver_wake_key_=key;
+    if(auto* s=top())s->cancel_input();
+    return true;
+}
+void App::load_screensaver_artwork(){
+    if(screensaver_loading_)return;
+    screensaver_loading_=true;
+    auto cancel=std::make_shared<std::atomic_bool>(false);screensaver_cancel_=cancel;
+    auto plex=screensaver_plex_,emby=screensaver_emby_;
+    ctx_.exec.async<std::vector<SaverArtwork>>([plex,emby,cancel]{
+        std::vector<SaverArtwork> result;
+        std::set<std::pair<std::string,std::string>> seen;
+        const auto start=std::chrono::steady_clock::now();
+        const auto deadline=start+std::chrono::seconds(15);
+        std::mt19937 random(static_cast<unsigned>(start.time_since_epoch().count()));
+        auto stopped=[&]{return cancel->load()||std::chrono::steady_clock::now()>=deadline;};
+        // Sample both providers independently; cap the inventory and request count.
+        for(const auto& catalog:{plex,emby}){
+            if(!catalog||stopped())continue;
+            auto libraries=catalog->libraries();if(!libraries)continue;
+            auto& libs=*libraries;
+            std::erase_if(libs,[&](const auto& lib){return (lib.type!="movie"&&lib.type!="show"&&lib.type!="mixed")||!catalog->owns(lib.ref(),provider::Resource::Library);});
+            std::shuffle(libs.begin(),libs.end(),random);
+            size_t count=0;
+            const size_t limit=std::min<size_t>(256,result.size()+((plex&&emby)?128:256));
+            auto append=[&](const provider::Page& page){
+                size_t added=0;
+                for(const auto& item:page.items){
+                    if(added>=32||result.size()>=limit||stopped())break;
+                    if((item.type!="movie"&&item.type!="show")||item.arr_placeholder||!catalog->owns(item.ref(),provider::Resource::Item))continue;
+                    const bool portrait=item.art.empty();const auto& path=portrait?item.thumb:item.art;
+                    if(path.empty()||path.size()>4096||!seen.emplace(item.source.key(),path).second)continue;
+                    result.push_back({item.ref(),path,portrait});++added;
+                }
+            };
+            for(const auto& library:libs){
+                if(count++>=8||result.size()>=limit||stopped())break;
+                constexpr int page_size=32;
+                auto first=catalog->library_page(library.ref(),0,page_size);
+                if(!first)continue;
+                append(*first);
+                if(first->total>page_size&&result.size()<limit&&!stopped()){
+                    const int last=std::max(1,(first->total-1)/page_size);
+                    const int page=std::uniform_int_distribution<int>(1,last)(random);
+                    auto sample=catalog->library_page(library.ref(),page*page_size,page_size);
+                    if(sample)append(*sample);
+                }
+            }
+        }
+        std::shuffle(result.begin(),result.end(),random);return result;
+    },[this,cancel,plex,emby](auto result){
+        screensaver_loading_=false;
+        if(cancel->load()||!screensaver_active_||!screensaver_eligible()||
+            plex!=ctx_.catalog()||emby!=ctx_.catalog(provider::Kind::Emby)||
+            screensaver_profile_!=ctx_.selected_settings_profile())return;
+        screensaver_artwork_=std::move(result);screensaver_wait_ms_=0;screensaver_next_=0;
+    },life_);
+}
+void App::update_screensaver(int dt_ms){
+    const int elapsed=std::clamp(dt_ms,0,15*60*1000);
+    if(!screensaver_eligible()){reset_screensaver();return;}
+    const auto minutes=ctx_.settings.screensaver_minutes;
+    if(screensaver_timeout_!=minutes){reset_screensaver();screensaver_timeout_=minutes;}
+    if(screensaver_active_&&(screensaver_plex_!=ctx_.catalog()||screensaver_emby_!=ctx_.catalog(provider::Kind::Emby)||screensaver_profile_!=ctx_.selected_settings_profile())){
+        reset_screensaver();return;
+    }
+    if(!screensaver_active_){
+        screensaver_idle_ms_+=elapsed;
+        if(screensaver_idle_ms_<minutes*60*1000)return;
+        screensaver_active_=true;
+        screensaver_profile_=ctx_.selected_settings_profile();screensaver_plex_=ctx_.catalog();screensaver_emby_=ctx_.catalog(provider::Kind::Emby);
+        if(auto* s=top())s->cancel_input();
+        load_screensaver_artwork();return;
+    }
+    // An empty pool falls back to black; retry occasionally, never per frame.
+    if(screensaver_artwork_.empty()){
+        if(!screensaver_loading_){screensaver_wait_ms_+=elapsed;if(screensaver_wait_ms_>=30000){screensaver_wait_ms_=0;load_screensaver_artwork();}}
+        return;
+    }
+    if(screensaver_visible_&&*screensaver_visible_==screensaver_next_){
+        screensaver_slide_ms_+=elapsed;
+        if(screensaver_slide_ms_>=20000){
+            screensaver_slide_ms_=0;screensaver_wait_ms_=0;
+            screensaver_next_=(screensaver_next_+1)%screensaver_artwork_.size();
+            // A single usable image must not remain static indefinitely.
+            if(screensaver_next_==*screensaver_visible_){screensaver_visible_.reset();screensaver_wait_ms_=-10000;}
+        }
+    }else{
+        screensaver_wait_ms_+=elapsed;
+        if(screensaver_wait_ms_>=5000){
+            screensaver_visible_.reset();screensaver_next_=(screensaver_next_+1)%screensaver_artwork_.size();
+            screensaver_wait_ms_=-1000;
+        }
+    }
+}
+void App::draw_screensaver(){
+    auto& r=ctx_.renderer;
+    r.set_clip(nullptr);r.clear({0,0,0,255});
+    auto texture=[&](size_t i){
+        const auto& a=screensaver_artwork_[i];
+        const auto catalog=ctx_.providers.find(a.ref.scope);if(!catalog)return 0;
+        const int w=a.portrait?720:1920,h=1080;
+        return images_.get_scoped(a.ref.scope,catalog->artwork_url(a.ref,a.path,w,h),a.portrait?1080:1920,catalog->artwork_headers());
+    };
+    int tex=0;
+    if(!screensaver_artwork_.empty()&&screensaver_wait_ms_>=0){
+        tex=texture(screensaver_next_);
+        if(tex&&(!screensaver_visible_||*screensaver_visible_!=screensaver_next_)){
+            screensaver_visible_=screensaver_next_;screensaver_slide_ms_=0;screensaver_wait_ms_=0;
+        }
+    }
+    if(screensaver_visible_){
+        if(!tex)tex=texture(*screensaver_visible_);
+        if(tex){
+            const bool portrait=screensaver_artwork_[*screensaver_visible_].portrait;
+            const ui::Rect dst=portrait?ui::Rect{600,0,720,1080}:ui::Rect{0,0,ui::kScreenW,ui::kScreenH};
+            r.draw_texture_cover(tex,dst);
+            r.fill_rect({0,0,ui::kScreenW,ui::kScreenH},{0,0,0,100});
+        }
+    }
+    r.present();
+}
+
 void App::tick(int dt_ms) {
     ctx_.exec.drain_main();
     if(resetting_){retire_emby_remote();finish_reset();return;}
@@ -385,6 +552,7 @@ void App::tick(int dt_ms) {
     }
     if(ctx_.launcher_bridge){launcher_poll_ms_+=std::clamp(dt_ms,0,250);if(launcher_poll_ms_>=250){launcher_poll_ms_=0;poll_launcher();apply_nav();publish_launcher_status();}images_.pump_disk_prefetch();}
 #endif
+    update_screensaver(dt_ms);
 }
 
 void App::draw() {
@@ -394,6 +562,10 @@ void App::draw() {
         r.draw_text(reset_failed_?"Some local data could not be removed. Check storage permissions and retry.":"Clearing local accounts, settings and cache.",960,495,30,theme::kTextDim,Align::Center);
         if(reset_failed_){r.fill_round_rect({720,635,480,80},14,theme::kAccent);r.draw_text("Retry",960,655,32,theme::kAccentText,Align::Center);}
         r.present();return;
+    }
+    if(screensaver_active_){
+        if(screensaver_eligible()&&screensaver_plex_==ctx_.catalog()&&screensaver_emby_==ctx_.catalog(provider::Kind::Emby)&&screensaver_profile_==ctx_.selected_settings_profile()){draw_screensaver();return;}
+        reset_screensaver();
     }
     if (ui::Screen* s = top()) { s->begin_frame(); s->draw(ctx_.renderer); }
     if(!exit_confirm_&&ctx_.live_reminder_notice_ms>0&&ctx_.server&&!ctx_.auth.token.empty()&&!ctx_.standalone_emby()){

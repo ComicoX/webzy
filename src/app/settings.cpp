@@ -94,6 +94,9 @@ static PlaybackSettings decode_settings(const util::Json* j) {
             if(j->get("cinemaMode").is_bool())s.cinema_trailers=j->get("cinemaMode").as_bool();
             else if(!s.cinema_trailers&&s.cinema_prerolls){s.cinema_trailers=true;s.cinema_trailer_count=0;}
             s.post_play_recommendations=j->get("postPlayRecommendations").as_bool(true);
+            const auto& saver_value=j->get("screensaverMinutes");
+            const auto saver=saver_value.is_integer()?saver_value.as_int(5):5;
+            if(saver==0||saver==1||saver==3||saver==5||saver==10||saver==15)s.screensaver_minutes=int(saver);
             s.allow_sleep_timer=j->get("allowSleepTimer").as_bool(false);
             s.autoplay_next = j->get("autoplayNext").as_bool(true);
             const auto countdown = j->get("autoplayCountdown").as_int(10);
@@ -128,6 +131,7 @@ static util::Json encode_settings(const PlaybackSettings& s) {
     for(const auto& v:s.hidden_home_hubs) hidden.push(util::Json::string(v));
     j.set("hiddenHomeHubs", std::move(hidden));
     j.set("homeRows",util::Json::integer(s.home_rows));
+    j.set("screensaverMinutes",util::Json::integer(s.screensaver_minutes));
     auto profiles=util::Json::array();for(const auto& v:s.hidden_profiles)profiles.push(util::Json::string(v));
     j.set("hiddenProfiles",std::move(profiles));
     j.set("adminProfile",util::Json::string(s.admin_profile));
@@ -177,7 +181,7 @@ namespace {
 // settings in a profile file cannot override device policy.
 constexpr const char* personal_keys[] = {
     "audioLang", "subtitlesOn", "subtitleLang", "desktopOnscreenKeyboard", "pictureMode", "audioDelayMs", "nightMode", "forcedSubtitles", "embyAccountPreferences",
-    "hiddenHomeHubs", "homeRows", "showHomeServer", "showCollections", "showPlaylists",
+    "hiddenHomeHubs", "homeRows", "screensaverMinutes", "showHomeServer", "showCollections", "showPlaylists",
     "subtitleSize", "subtitleStyleFont", "subtitleStyleColor", "subtitleStyleBackground",
     "subtitleStyleOpacity", "subtitleStyleOutline", "subtitleStyleShadow", "subtitleStylePosition",
     "subtitleStyleOffset", "subtitleStyleBold", "subtitleStyleRespectAss", "sharedContentPreference",

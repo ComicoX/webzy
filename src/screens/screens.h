@@ -179,6 +179,7 @@ private:
 
 class HomeScreen final : public ui::Screen {
 public:
+    bool allows_screensaver() const override {return true;}
     ~HomeScreen() override;
 #ifdef WEBZY_TV_LAUNCHER
     std::optional<plex::MediaItem> launcher_item(const std::string& id) const;
@@ -264,6 +265,7 @@ private:
 // Cloud titles must never be passed to a local server as rating keys.
 class CatalogScreen final : public ui::Screen {
 public:
+    bool allows_screensaver() const override {return true;}
     CatalogScreen(AppContext& c,bool watchlist):Screen(c),watchlist_(watchlist){}
     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
     void on_enter() override { if(single_)open_title();else load(); }
@@ -309,6 +311,7 @@ private:
 
 class LibraryScreen final : public ui::Screen {
 public:
+    bool allows_screensaver() const override {return true;}
     LibraryScreen(AppContext& c, plex::Library lib) : Screen(c), lib_(std::move(lib)), grid_(kCols, 0) {}
     LibraryScreen(AppContext& c,plex::Library lib,bool merged):Screen(c),lib_(std::move(lib)),grid_(kCols,0),merged_(merged),merged_plex_(c.catalog()),merged_emby_(c.catalog(provider::Kind::Emby)){}
     LibraryScreen(AppContext& c,plex::Library lib,plex::PlexServer::Group group):Screen(c),lib_(std::move(lib)),grid_(kCols,0),group_(group){}
@@ -398,6 +401,7 @@ private:
 
 class DetailScreen final : public ui::Screen {
 public:
+    bool allows_screensaver() const override {return true;}
     DetailScreen(AppContext& c, plex::MediaItem preview,std::optional<plex::MediaItem> cloud={},std::string preferred_episode={},bool from_continue=false,std::optional<provider::Ref> alternate={}) : Screen(c), item_(std::move(preview)), kids_(1000, 0),preferred_episode_(std::move(preferred_episode)) {
         if(item_.type=="episode"&&alternate){episode_alternate_=std::move(alternate);episode_alternate_key_=item_.rating_key;}else alternate_=std::move(alternate);from_continue_=from_continue;if(from_continue_){continue_key_=item_.rating_key;continue_series_key_=item_.grandparent_rating_key;}
         if(cloud){cloud_key_=cloud->rating_key;watchlist_known_=cloud->watchlist_known;watchlisted_=cloud->watchlisted;}
@@ -964,6 +968,7 @@ private:
 #endif
 class WatchHistoryScreen final : public ui::Screen {
 public:
+    bool allows_screensaver() const override {return true;}
     using Screen::Screen;
     void on_enter() override;
     void on_key(Key k) override;
@@ -1028,6 +1033,7 @@ private:
 
 class SettingsScreen final : public ui::Screen {
 public:
+    bool allows_screensaver() const override {return !connection_only_&&!editing_relay_&&reset_choice_<0&&signout_choice_<0;}
     explicit SettingsScreen(AppContext& c,bool connection_only=false):Screen(c),connection_only_(connection_only){if(connection_only_){group_=5;row_=marker_row()+14;}}
     void on_enter() override;
     void on_resume() override;
@@ -1063,6 +1069,7 @@ private:
     int arr_first_row() const {return marker_row()+31;}
     int arr_hide_completed_row() const {return arr_first_row()+4;}
     int seerr_first_row() const {return arr_first_row()+5;}
+    int screensaver_row() const {return seerr_first_row()+2;}
     arr::Connection arr_connections_[3];
     int arr_edit_=-1;
     int shelf_setting_=-1;
@@ -1084,6 +1091,7 @@ private:
 
 class SearchScreen final : public ui::Screen {
 public:
+    bool allows_screensaver() const override {return true;}
     explicit SearchScreen(AppContext& c) : Screen(c), keys_(kCols, kKeyCount) {}
     ~SearchScreen() override { if(search_cancel_)search_cancel_->store(true); }
     bool wants_text_input() const override { return true; }

@@ -11,6 +11,7 @@ namespace uc=provider::upcoming;
 class UpcomingScreen final:public Screen {
 public:
     explicit UpcomingScreen(AppContext& ctx):Screen(ctx){}
+    bool allows_screensaver() const override {return true;}
     ~UpcomingScreen() override{cancel_->store(true);}
     void on_enter() override{load();}
     void on_resume() override{if(!current()||from_!=uc::today())load();}

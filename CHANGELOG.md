@@ -9,6 +9,7 @@
 - Add optional Seerr movie and season requests from Discover, Watchlist and title Details, with availability checks and explicit confirmation.
 - Add Watchlist availability and acquisition filters, status-based sorting and poster/list views for Plex and Emby.
 - Add an Upcoming release and episode calendar using Plex and Emby.
+- Add an optional library-artwork screensaver with adjustable inactivity timeout, enabled after five minutes by default.
 
 ## 1.0.12
 

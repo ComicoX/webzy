@@ -150,3 +150,8 @@ From Watchlist, Up from the first poster row focuses Filters / sort; OK opens it
 ### Upcoming calendar
 
 Open Upcoming from the Home navigation drawer, just above Settings. Left/Right moves between the range, type and Refresh controls; OK cycles the selected range/type or refreshes. Down enters the date-grouped agenda; Up/Down browses, rewind/fast-forward jumps seven entries, and Up from the first entry returns to the controls. OK opens a verified title's Details when available; schedule-only entries display information without a playback action. Green/F2 refreshes, Yellow/F3 changes type, and Back returns. Pointer controls mirror the focused actions.
+
+
+### Screensaver
+
+Choose Off, 1, 3, 5, 10 or 15 minutes in Settings → Interface → Screensaver (default 5 minutes). While the artwork screensaver is visible, the first remote key, keyboard input, pointer motion, click or scroll dismisses it without activating the underlying focused card. The normal controls then resume. The screensaver never covers an active or paused player or Watch Together room.
