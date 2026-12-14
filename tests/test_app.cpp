@@ -22,6 +22,7 @@
 #include "platform/desktop_instance.h"
 #include "platform/internal_containers.h"
 #include "screens/screens.h"
+#include "seerr/client.h"
 #include "check.h"
 #include "fake_http.h"
 #include "fixtures.h"
@@ -533,6 +534,39 @@ void test_arr_watchlist_status(){
     CHECK(t.shows("10/10 episodes"),"completed series shown after disabling hide setting");
 }
 
+void test_seerr_requests(){
+    const arr::Connection connection{"https://seerr.example/proxy","secret-test"};
+    app::MemoryStorage storage;
+    CHECK(arr::save(storage,"admin",arr::Service::Seerr,connection)&&arr::load(storage,"admin",arr::Service::Seerr)==connection&&!arr::load(storage,"guest",arr::Service::Seerr).configured()&&!arr::load(storage,"admin",arr::Service::Radarr).configured(),"Seerr credentials independently scoped and stored");
+    FakeHttp http;plex::MediaItem movie;movie.type="movie";movie.title="A movie";movie.guids={"tmdb://123","imdb://tt1234567"};
+    constexpr auto unknown=R"({"id":123,"externalIds":{"imdbId":"tt1234567"},"mediaInfo":null})";
+    http.on("GET","/proxy/api/v1/movie/123",200,unknown);
+    http.on("POST","/proxy/api/v1/request",201,R"({"id":44,"status":1})");
+    auto d=seerr::fetch(http,connection,movie);CHECK(d.valid()&&d.requestable&&d.id==123,"movie matched by exact TMDB identity");
+    CHECK(seerr::submit(http,connection,movie,123,{}).accepted,"Seerr submits confirmed movie request");
+    const auto& post=http.log.back();auto body=util::parse_json(post.body);
+    CHECK(post.method=="POST"&&post.url=="https://seerr.example/proxy/api/v1/request"&&FakeHttp::header(post,"X-Api-Key")==connection.key&&!post.follow_redirects&&post.https_only&&body&&body->get("mediaId").as_int()==123&&body->get("mediaType").as_string()=="movie"&&!body->get("is4k").as_bool()&&!body->find("userId")&&!body->find("ignoreQuota"),"request uses scoped origin and server defaults without permission overrides");
+    http.on("GET","/proxy/api/v1/movie/123",200,R"({"id":123,"mediaInfo":{"tmdbId":123,"status":3}})");
+    int posts=http.count("/api/v1/request");CHECK(!seerr::submit(http,connection,movie,123,{}).accepted&&http.count("/api/v1/request")==posts,"fresh processing status blocks duplicate POST");
+    http.on("GET","/proxy/api/v1/movie/123",200,R"({"id":123,"mediaInfo":{"tmdbId":123,"status":1,"requests":[{"status":4,"is4k":false}]}})");
+    auto failed=seerr::fetch(http,connection,movie);CHECK(failed.valid()&&failed.status==8&&!failed.requestable,"failed request visible and not retried automatically");
+    http.on("GET","/proxy/api/v1/movie/123",200,R"({"id":123,"externalIds":{"imdbId":"tt999"}})");CHECK(!seerr::fetch(http,connection,movie).valid(),"conflicting catalog IDs rejected");
+    http.on("GET","/proxy/api/v1/movie/123",200,unknown);movie.guids={"imdb://tt1234567"};
+    http.on("GET","/search?query=imdb%3Att1234567",200,R"({"totalPages":1,"results":[{"id":123,"mediaType":"movie"}]})");CHECK(seerr::fetch(http,connection,movie).id==123,"IMDb fallback verifies external ID with exact details");
+    plex::MediaItem show;show.type="show";show.guids={"tmdb://321"};show.title="A series";
+    http.on("GET","/tv/321",200,R"({"id":321,"seasons":[{"seasonNumber":0},{"seasonNumber":1},{"seasonNumber":2},{"seasonNumber":3}],"mediaInfo":{"tmdbId":321,"status":4,"seasons":[{"seasonNumber":1,"status":5},{"seasonNumber":2,"status":3}]}})");
+    auto tv=seerr::fetch(http,connection,show);CHECK(tv.valid()&&tv.seasons.size()==3&&!tv.seasons[0].requestable&&!tv.seasons[1].requestable&&tv.seasons[2].requestable,"only missing regular season is selectable");
+    CHECK(!seerr::submit(http,connection,show,321,{1,3}).accepted&&http.count("/api/v1/request")==posts,"existing seasons cannot be requested again");
+    CHECK(seerr::submit(http,connection,show,321,{3}).accepted,"single missing season request accepted");
+    body=util::parse_json(http.log.back().body);CHECK(body&&body->get("mediaType").as_string()=="tv"&&body->get("seasons").size()==1&&body->get("seasons")[0].as_int()==3,"TV request serializes only confirmed season numbers");
+    CHECK(!seerr::fetch(http,connection,show,[]{return true;}).valid(),"cancelled Seerr fetch discarded");
+    Rig t;t.sign_in();auto& ctx=t.app->context();CHECK(arr::save(t.storage,ctx.selected_settings_profile(),arr::Service::Seerr,connection),"Seerr configured for admin");
+    t.http.on("GET","/proxy/api/v1/movie/123",200,unknown);t.http.on("POST","/proxy/api/v1/request",201,R"({"id":44,"status":1})");movie.guids={"tmdb://123"};
+    ctx.nav.push(screens::seerr_request_screen(ctx,movie));t.tick();t.tick();CHECK(t.shows("Request movie"),"Seerr screen exposes request action");
+    t.key(Key::Ok);CHECK(t.shows("Confirm Seerr request"),"explicit confirmation shown");t.key(Key::Ok);CHECK(t.http.count("/api/v1/request")==0,"Cancel is focused by default");
+    t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);t.tick();CHECK(t.shows("Request submitted · pending approval")&&t.shows("Refresh to check the latest request status")&&t.http.count("/api/v1/request")==1,"confirmed action submits once and reports pending approval");
+    t.key(Key::Back);
+}
 void test_arr_episode_details(){
     const arr::Connection sonarr{"https://arr.example/sonarr","test-key"};
     constexpr auto inventory=R"([{"id":1,"tvdbId":42,"statistics":{"episodeCount":4,"episodeFileCount":1},"seasons":[{"seasonNumber":1,"statistics":{"episodeCount":3,"episodeFileCount":1}}]}])";
@@ -4151,6 +4185,7 @@ void run_app_tests() {
     test_desktop_instance();
     test_arr_watchlist_status();
     test_arr_episode_details();
+    test_seerr_requests();
     test_new_detail_shelves();
     test_episode_secondary_shelves();
     test_show_resume_selection();

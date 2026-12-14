@@ -2,6 +2,7 @@
 
 ## 1.0.13
 
+- Add optional Seerr movie and season requests from Discover, Watchlist and title Details, with availability checks and explicit confirmation.
 - Show aired missing episodes and their sonarr status
 - Stabilize movie and TV Details artwork, including poster and Extras metadata during refresh and same-image texture size changes.
 - Synchronize local external subtitle overlays with the presented playback clock and retain newly read native subtitle cues after backward seeks.

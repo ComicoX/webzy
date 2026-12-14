@@ -23,6 +23,8 @@ Pointer and mouse controls are also supported.
 - The watched checkmark applies to the selected movie, episode or highlighted season. Confirm before marking watched; Back cancels. Marking unwatched is immediate.
 - **More** contains ratings, Watchlist and Continue Watching actions when available. Left/Right edits a draft half-star rating; select Save rating to commit, Remove rating to clear, or Back to cancel.
 
+- With Seerr configured, choose **Request / Seerr status** on cloud Details or in local More. OK toggles an eligible season; Select all requestable seasons selects missing regular seasons. Green/F2 or Review request opens confirmation with Cancel focused. Back returns to Details; Refresh status checks Seerr without resubmitting.
+
 Back from the main screen opens the exit confirmation.
 
 ## Libraries and search

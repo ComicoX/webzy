@@ -202,6 +202,8 @@ std::vector<DetailScreen::Button> DetailScreen::buttons() const {
 
 std::vector<std::pair<std::string,int>> DetailScreen::more_actions() const {
     std::vector<std::pair<std::string,int>> actions;
+    const auto& seerr_title=tv_view_?series_:item_;
+    if((seerr_title.type=="show"||seerr_title.type=="movie")&&seerr_enabled(ctx_))actions.emplace_back("Request / Seerr status",15);
     if(emby_detail()){
         if(item_.watchlist_known)actions.emplace_back(item_.watchlisted?"Remove from Watchlist":"Add to Watchlist",8);
         if(from_continue_&&item_.rating_key==continue_key_)actions.emplace_back("Remove from Continue Watching",2);
@@ -238,6 +240,7 @@ void DetailScreen::activate_more(){
     more_menu_=false;
     if(more_focus_<0||more_focus_>=int(actions.size()))return;
     const int action=actions[more_focus_].second;
+    if(action==15){if(seerr_enabled(ctx_)&&accepts_detail())ctx_.nav.push(seerr_request_screen(ctx_,tv_view_?series_:item_));return;}
     if(emby_detail()&&action==12){auto it=std::find_if(item_.extras.begin(),item_.extras.end(),[](const auto& e){return e.subtype=="trailer";});if(it!=item_.extras.end()&&ctx_.providers.find(it->source)&&(!ctx_.watch||!ctx_.watch->active()))ctx_.nav.push(emby_player(ctx_,it->ref(),false));return;}
     if(emby_detail()&&action>=8&&action<=11){
         auto catalog=ctx_.providers.find(item_.source);if(!catalog||rating_busy_)return;

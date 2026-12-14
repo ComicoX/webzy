@@ -45,6 +45,9 @@ void draw_network_advice(ui::IRenderer&,const app::NetworkAdvisor&);
 void draw_room_panel(AppContext&,ui::IRenderer&,int& focus,const std::vector<RoomAction>&,const std::function<void(ui::Rect,int)>& hit);
 
 
+bool seerr_enabled(AppContext&);
+std::unique_ptr<ui::Screen> seerr_request_screen(AppContext&,provider::MediaItem);
+
 // Shared text helpers for cards and lists.
 std::string item_title(const plex::MediaItem& it);
 std::string item_subtitle(const plex::MediaItem& it);
@@ -1044,7 +1047,8 @@ private:
     int media_servers_row() const {return marker_row()+30;}
     int arr_first_row() const {return marker_row()+31;}
     int arr_hide_completed_row() const {return arr_first_row()+4;}
-    arr::Connection arr_connections_[2];
+    int seerr_first_row() const {return arr_first_row()+5;}
+    arr::Connection arr_connections_[3];
     int arr_edit_=-1;
     int shelf_setting_=-1;
     bool group_focus_=false;

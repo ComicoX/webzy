@@ -8,7 +8,7 @@
 #include "provider/models.h"
 
 namespace arr {
-enum class Service { Sonarr, Radarr };
+enum class Service { Sonarr, Radarr, Seerr };
 struct Connection {
     std::string url, key;
     bool operator==(const Connection&) const = default;

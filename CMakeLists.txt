@@ -49,7 +49,7 @@ add_library(webzy_core STATIC
   src/util/json.cpp src/util/log.cpp src/platform/internal_containers.cpp src/media/ass_overlay.cpp
   src/plex/parse.cpp src/plex/connectivity.cpp src/plex/plex_tv.cpp src/plex/plex_server.cpp src/plex/plex_server_livetv.cpp src/plex/plex_server_vod.cpp src/plex/livetv_parse.cpp
   src/emby/auth.cpp src/emby/catalog.cpp src/screens/emby_library.cpp src/screens/emby_player.cpp src/screens/emby_account.cpp src/app/app.cpp src/app/storage.cpp src/app/settings.cpp src/app/update.cpp
-  src/arr/status.cpp src/ui/image_cache.cpp src/ui/widgets.cpp src/ui/options_menu.cpp
+  src/arr/status.cpp src/seerr/client.cpp src/screens/seerr.cpp src/ui/image_cache.cpp src/ui/widgets.cpp src/ui/options_menu.cpp
   src/screens/common.cpp src/screens/boot_login.cpp src/screens/profile.cpp src/screens/home.cpp src/screens/library.cpp
   src/screens/detail.cpp src/screens/player.cpp src/screens/search.cpp src/screens/live_tv.cpp src/screens/live_player.cpp src/screens/settings.cpp src/screens/update.cpp)
 if(WEBZY_TARGET_WEBOS OR WEBZY_WEBOS_HOST_TESTS)

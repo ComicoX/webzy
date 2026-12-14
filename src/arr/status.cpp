@@ -13,7 +13,7 @@ namespace arr {
 namespace {
 constexpr size_t kMaxEntries=10000,kMaxQueuePages=20,kPageSize=100;
 constexpr auto kFile="arr-integrations.json";
-const char* name(Service s){return s==Service::Sonarr?"sonarr":"radarr";}
+const char* name(Service s){return s==Service::Sonarr?"sonarr":s==Service::Radarr?"radarr":"seerr";}
 std::optional<util::Json> read_config(app::Storage& storage){
     auto raw=storage.read(kFile);if(!raw)return util::Json::object();
     if(raw->size()>65536)return {};
@@ -115,7 +115,7 @@ const Entry* Snapshot::find(const provider::MediaItem& item) const {
 }
 const Status* Snapshot::match(const provider::MediaItem& item)const{const auto* e=find(item);return e?&e->status:nullptr;}
 Snapshot fetch(net::IHttpClient& http,Service service,const Connection& c,net::Cancelled cancel,const std::optional<provider::MediaItem>& focus){
-    Snapshot out;if(!c.configured()||normalize_url(c.url)!=std::optional<std::string>(c.url)||!valid_key(c.key))return out;
+    Snapshot out;if(service==Service::Seerr||!c.configured()||normalize_url(c.url)!=std::optional<std::string>(c.url)||!valid_key(c.key))return out;
     // Bound a complete polling operation, not just each individual request.
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
     net::Cancelled bounded=[cancel,deadline]{return (cancel&&cancel())||std::chrono::steady_clock::now()>=deadline;};
