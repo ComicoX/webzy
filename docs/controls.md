@@ -140,4 +140,13 @@ In Media servers, choose a connected server’s Video quality row to set a serve
 
 ### Watchlist download status
 
-For the administrator, open Settings → Account and enter each optional Sonarr/Radarr server URL and API key using the existing remote keyboard or physical keyboard. Keys are masked. Clear the key to disable; changing the URL also clears the key. Back cancels editing. Open Watchlist from the drawer to see acquisition status below matching posters; normal OK/Back navigation still applies.
+For the administrator, open Settings → Account and enter each optional Sonarr/Radarr server URL and API key using the existing remote keyboard or physical keyboard. Addresses without a scheme receive `http://`; explicit HTTPS is preserved. Keys are masked. Clear the key to disable; changing the URL also clears the key. Back cancels editing. Open Watchlist or a movie/TV library to see acquisition status below matching posters. Details also display progress, and a tracked series includes aired missing episode cards in the normal season browser. Missing episode cards are greyed out and marked Not available; focus one to read its synopsis and status, but OK cannot play it. Hide completed Sonarr/Radarr progress in Account defaults On; turn it Off to show completed bars. Enter a missing season to browse its aired entries, and Back returns to the series overview. Reopen the series after Plex or Emby imports a new episode to refresh the local playable inventory.
+
+
+### Watchlist filters and sorting
+
+From Watchlist, Up from the first poster row focuses Filters / sort; OK opens it, or use Yellow/F3. Choose Availability or Sort with Up/Down, Right to choose a value, OK to select it, then Green/F2 or Apply filters. Back cancels unapplied changes; Red/F1 resets the draft. Poster grid and List are available under View. Status filters remain active when returning from Details, including when there are temporarily no results. Arr and Seerr statuses refresh independently from the local inventory; Unknown does not mean missing.
+
+### Upcoming calendar
+
+Open Upcoming from the Home navigation drawer, just above Settings. Left/Right moves between the range, type and Refresh controls; OK cycles the selected range/type or refreshes. Down enters the date-grouped agenda; Up/Down browses, rewind/fast-forward jumps seven entries, and Up from the first entry returns to the controls. OK opens a verified title's Details when available; schedule-only entries display information without a playback action. Green/F2 refreshes, Yellow/F3 changes type, and Back returns. Pointer controls mirror the focused actions.

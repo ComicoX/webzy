@@ -177,6 +177,17 @@ util::Result<MediaItem> PlexTv::cloud_metadata(const std::string& token,const st
     for(auto& item:parse_page(*j).items)if(item.rating_key==key)return R::ok(std::move(item));
     return R::fail("Missing cloud metadata");
 }
+util::Result<Page> PlexTv::cloud_children(const std::string& token,const std::string& key,int offset,net::Cancelled cancelled){
+    using R=util::Result<Page>;
+    if(token.empty()||key.size()!=24||key.find_first_not_of("0123456789abcdefABCDEF")!=key.npos||offset<0||offset>=5000)return R::fail("Invalid catalog identity");
+    net::HttpRequest req;req.url="https://metadata.provider.plex.tv/library/metadata/"+key+"/children";
+    req.headers=common_headers(id_,token);req.headers.emplace_back("X-Plex-Container-Start",std::to_string(offset));req.headers.emplace_back("X-Plex-Container-Size","100");
+    req.follow_redirects=false;req.https_only=true;req.timeout_ms=5000;req.max_body_bytes=4*1024*1024;req.cancelled=std::move(cancelled);
+    auto response=http_.send(req);if(!response.ok())return http_fail<Page>(response);
+    auto j=util::parse_json(response.body);if(!j||!j->get("MediaContainer").is_object())return R::fail("Invalid catalog children");
+    auto p=parse_page(*j);if(p.items.size()>100||p.total<0||offset+int(p.items.size())>p.total||(p.items.empty()&&offset<p.total))return R::fail("Incomplete catalog children");
+    return R::ok(std::move(p));
+}
 util::Result<Page> PlexTv::watchlist(const std::string& token,int offset,const std::string& sort){
     util::Params q{{"X-Plex-Container-Start",std::to_string(std::max(0,offset))},{"X-Plex-Container-Size","25"},{"includeGuids","1"},{"includeMeta","1"},{"includeUserState","1"}};
     if(!sort.empty())q.emplace_back("sort",sort);

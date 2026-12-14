@@ -411,6 +411,7 @@ std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     if(ctx_.settings.show_playlists&&(ctx_.supports(provider::Capability::Playlists)||(emby&&emby->supports(provider::Capability::Playlists))))t.push_back({"Playlists", 9, {}});
     if ((ctx_.supports(provider::Capability::WatchTogether)||ctx_.supports(provider::Capability::WatchTogether,provider::Kind::Emby))&&ctx_.party_transport && !ctx_.party_relay.empty()) t.push_back({"Watch Together", 6, {}});
     if ((ctx_.supports(provider::Capability::Profiles)&&!ctx_.auth.account_token.empty())||!ctx_.server) t.push_back({"Switch profile", 3, {}});
+    if(ctx_.catalog()||emby)t.push_back({"Upcoming", 14, {}});
     t.push_back({"Settings", 5, {}});
 
     return t;
@@ -449,6 +450,7 @@ void HomeScreen::on_key(Key k) {
             } else if (row_ == 1 && tile_col_ < static_cast<int>(tl.size())) {
                 const Tile& t = tl[tile_col_];
                 if (t.kind == 0) ctx_.nav.push(std::make_unique<SearchScreen>(ctx_));
+                else if(t.kind==14)ctx_.nav.push(upcoming_screen(ctx_));
                 else if(t.kind==13)ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Collections","collection"},LibraryScreen::SharedGroup::Collections));
                 else if (t.kind == 10) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,t.lib,true));
                 else if (t.kind == 4) { if(ctx_.watch)ctx_.watch->leave(); auto live=has_dvr_&&ctx_.server?std::make_shared<provider::LiveTv>(ctx_.server):std::make_shared<provider::LiveTv>(ctx_.catalog(provider::Kind::Emby));ctx_.nav.push(std::make_unique<LiveTvScreen>(ctx_,false,false,false,live,has_dvr_&&has_emby_dvr_)); }

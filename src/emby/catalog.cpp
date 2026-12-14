@@ -919,6 +919,21 @@ public:
                 return a.index_known&&a.index<b.index;
             });return util::Result<std::vector<MediaItem>>::ok(std::move(out));}}return util::Result<std::vector<MediaItem>>::fail("Incomplete Emby children.");
     }
+    util::Result<std::vector<MediaItem>> upcoming_episodes(net::Cancelled cancel){
+        using R=util::Result<std::vector<MediaItem>>;
+        std::vector<MediaItem> out;std::unordered_set<std::string> seen;
+        for(int page=0;page<20;++page){
+            if(cancel&&cancel())return R::fail("Cancelled");
+            auto j=get("/Shows/Upcoming",{{"UserId",session_.user_id},{"StartIndex",std::to_string(out.size())},{"Limit","100"},{"Fields","Overview,ProviderIds"},{"EnableUserData","false"},{"EnableTotalRecordCount","true"}},cancel);
+            if(!j)return R::fail(j.error,j.http_status);
+            const auto& rows=j->get("Items");if(!rows.is_array()||rows.size()>100)return R::fail("Invalid upcoming episodes");
+            for(const auto& row:rows.items()){auto ep=parse_item(row,scope_);if(!ep||ep->type!="episode"||!seen.insert(ep->rating_key).second)return R::fail("Invalid upcoming episode identity");out.push_back(std::move(*ep));}
+            const auto& total=j->get("TotalRecordCount");
+            if(total.is_integer()&&total.as_int()>=0){if(int64_t(out.size())>total.as_int())return R::fail("Invalid upcoming count");if(int64_t(out.size())==total.as_int())return R::ok(std::move(out));if(rows.size()<100)return R::fail("Incomplete upcoming episodes");}
+            else if(rows.size()<100)return R::ok(std::move(out));
+        }
+        return R::fail("Upcoming episodes exceed limit");
+    }
     util::Result<std::vector<Hub>> home_hubs(int count)override{
         using R=util::Result<std::vector<Hub>>;
         std::vector<Hub> out;std::string error;
@@ -1002,6 +1017,7 @@ void queue_checkin(std::shared_ptr<provider::Catalog> c,util::Executor& exec,Che
 std::optional<plex::BifIndex> preview_index(provider::Catalog& c,const provider::Ref& ref,const std::string& source,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->preview(ref,source,std::move(cancel));return {};}
 util::Result<bool> report_playback(provider::Catalog& c,CheckIn k,const PlaybackReport& r){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->report(k,r);return util::Result<bool>::fail("Not an Emby connection.");}
 util::Result<std::vector<provider::MediaItem>> browse(provider::Catalog& c,Browse mode,const std::string& id,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->browse_items(mode,id,std::move(cancel));return util::Result<std::vector<provider::MediaItem>>::fail("Not an Emby connection.");}
+util::Result<std::vector<provider::MediaItem>> upcoming(provider::Catalog& c,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->upcoming_episodes(std::move(cancel));return util::Result<std::vector<provider::MediaItem>>::fail("Not an Emby connection.");}
 std::string remote_socket_url(provider::Catalog& c){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->remote_url();return {};}
 bool register_remote(provider::Catalog& c){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->register_remote();return false;}
 std::optional<int64_t> command_integer(const util::Json& v){

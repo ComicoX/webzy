@@ -46,6 +46,7 @@ void draw_network_advice(ui::IRenderer&,const app::NetworkAdvisor&);
 void draw_room_panel(AppContext&,ui::IRenderer&,int& focus,const std::vector<RoomAction>&,const std::function<void(ui::Rect,int)>& hit);
 
 
+std::unique_ptr<ui::Screen> upcoming_screen(AppContext&);
 bool seerr_enabled(AppContext&);
 std::unique_ptr<ui::Screen> seerr_request_screen(AppContext&,provider::MediaItem);
 

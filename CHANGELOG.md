@@ -6,9 +6,9 @@
 - Synchronize local external subtitle overlays with the presented playback clock and retain newly read native subtitle cues after backward seeks.
 - Add optional Sonarr v5 and Radarr v7 download and availability bars in Watchlist, libraries and Details, with aired missing episodes in their correct season/episode positions and bounded refreshes.
 - Accept bare Sonarr/Radarr server addresses, hide completed acquisition progress by default, and distinguish missing episodes with greyed-out cards.
-
 - Add optional Seerr movie and season requests from Discover, Watchlist and title Details, with availability checks and explicit confirmation.
 - Add Watchlist availability and acquisition filters, status-based sorting and poster/list views for Plex and Emby.
+- Add an Upcoming release and episode calendar using Plex and Emby.
 
 ## 1.0.12
 

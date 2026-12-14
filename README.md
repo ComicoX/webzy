@@ -47,6 +47,7 @@ Webzy brings your personal movie, TV and live television libraries together in a
 
 - Plex Home and managed profiles, independent Emby sessions, Emby Connect and unified profile management. Select the active Plex server and manage saved Emby connections from Settings, with separate server quality preferences. One active server of each provider is supported.
 - Continue Watching, Recently Added, Plex Discover and Watchlist, search and personal star ratings.
+- Upcoming release and episode calendar with Plex/Emby metadata and optional Seerr, Sonarr and Radarr sources.
 - Poster and list views, A–Z navigation, saved sort/filter preferences, advanced provider-specific library filters, Plex and Emby collections and video playlists.
 - Detailed movie and show pages with cast, extras, related titles, edition labels and media-version selection where supported.
 - Dedicated season/episode browser, watched indicators, next/previous episode, play queues and configurable Up Next.

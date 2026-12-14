@@ -34,6 +34,8 @@ public:
     util::Result<std::string> switch_user(const std::string& account_token, const std::string& uuid, const std::string& pin = {});
     util::Result<std::vector<MediaItem>> cloud_search(const std::string& token,const std::string& query,net::Cancelled cancelled={});
     util::Result<MediaItem> cloud_metadata(const std::string& token,const std::string& key);
+    // Bounded metadata-provider season/episode reads; cloud IDs only.
+    util::Result<Page> cloud_children(const std::string& token,const std::string& key,int offset,net::Cancelled cancelled={});
     util::Result<bool> watchlist_contains(const std::string& token,const std::string& key);
     util::Result<Page> watchlist(const std::string& token,int offset=0,const std::string& sort={});
     util::Result<std::vector<Hub>> discover(const std::string& token,bool eager=true);

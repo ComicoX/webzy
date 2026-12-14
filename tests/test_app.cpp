@@ -16,6 +16,7 @@
 #include "app/preferred_provider.h"
 #include "plex/parse.h"
 #include "provider/merged.h"
+#include "provider/upcoming.h"
 #include "emby/live_tv.h"
 #include "plex/media_versions.h"
 #include "plex/preplay_tracks.h"
@@ -532,6 +533,46 @@ void test_arr_watchlist_status(){
     t.tick();CHECK(!ctx.settings.hide_completed_arr&&!ctx.stored_settings().hide_completed_arr,"completed progress toggle persists from Account settings");
     t.key(Key::Back);for(int i=0;i<6;++i)t.tick();
     CHECK(t.shows("10/10 episodes"),"completed series shown after disabling hide setting");
+}
+
+void test_upcoming_calendar(){
+    namespace cal=provider::upcoming;
+    const auto today=cal::today(),tomorrow=cal::plus_days(today,1),later=cal::plus_days(today,45),end=cal::plus_days(today,89);
+    CHECK(cal::plus_days("2024-02-28",1)=="2024-02-29"&&cal::plus_days("2026-12-31",1)=="2027-01-01"&&!cal::in_range("2026-02-30",today,end),"calendar uses actual calendar days and validates dates");
+    provider::MediaItem film;film.type="movie";film.title="Film";film.guids={"tmdb://123"};film.release_date=tomorrow;
+    cal::Result merged;cal::add(merged,cal::release(film,"Plex"),today,end);auto digital=cal::release(film,"Radarr");digital.kind=cal::Kind::Digital;cal::add(merged,digital,today,end);
+    auto cinema=cal::release(film,"Radarr");cinema.kind=cal::Kind::Theatrical;cal::add(merged,cinema,today,end);
+    auto wrong=film;wrong.guids={"tmdb://456"};cal::add(merged,cal::release(wrong,"Seerr"),today,end);
+    CHECK(merged.events.size()==3&&merged.events.front().sources.size()==2,"calendar merges exact release identity but keeps separate digital dates and same-name different titles");
+    FakeHttp arr_http;const arr::Connection sonarr{"https://sonarr.example","key"};
+    arr_http.on("GET","/api/v5/calendar?",200,"[{\"id\":7,\"seriesId\":1,\"seasonNumber\":2,\"episodeNumber\":3,\"title\":\"Airing soon\",\"airDate\":\""+tomorrow+"\",\"series\":{\"id\":1,\"title\":\"Series\",\"tvdbId\":42}}]");
+    auto ar=cal::arr_dates(arr_http,arr::Service::Sonarr,sonarr,today,end,{});
+    CHECK(ar.events.size()==1&&ar.events[0].season==2&&ar.events[0].episode==3&&!ar.events[0].media.ref().valid()&&arr_http.log.back().url.find("includeSubresources=Series")!=std::string::npos&&!arr_http.log.back().follow_redirects,"Sonarr v5 calendar requests correct subresources and never creates a playable reference");
+    // Plex metadata provides upcoming episodes independently, even without any Arr or Seerr configuration.
+    Rig t;t.sign_in();auto& ctx=t.app->context();const std::string show="0123456789abcdef01234567",season="0123456789abcdef01234568",ep="0123456789abcdef01234569";
+    t.http.on("GET","discover.provider.plex.tv/library/sections/watchlist/all",200,"{\"MediaContainer\":{\"totalSize\":2,\"Metadata\":[{\"ratingKey\":\"future-movie\",\"type\":\"movie\",\"title\":\"Future movie\",\"originallyAvailableAt\":\""+tomorrow+"\"},{\"ratingKey\":\""+show+"\",\"type\":\"show\",\"title\":\"Saved upcoming series\",\"Guid\":[{\"id\":\"tvdb://42\"}]}]}}");
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,"{\"MediaContainer\":{\"Hub\":[{\"title\":\"Coming soon\",\"Metadata\":[{\"ratingKey\":\"distant-movie\",\"type\":\"movie\",\"title\":\"Later movie\",\"originallyAvailableAt\":\""+later+"\"}]}]}}");
+    t.http.on("GET","metadata.provider.plex.tv/library/metadata/"+show+"/children",200,"{\"MediaContainer\":{\"totalSize\":1,\"Metadata\":[{\"ratingKey\":\""+season+"\",\"parentRatingKey\":\""+show+"\",\"type\":\"season\",\"index\":2}]}}");
+    t.http.on("GET","metadata.provider.plex.tv/library/metadata/"+season+"/children",200,"{\"MediaContainer\":{\"totalSize\":1,\"Metadata\":[{\"ratingKey\":\""+ep+"\",\"type\":\"episode\",\"index\":3,\"title\":\"Future episode\",\"originallyAvailableAt\":\""+tomorrow+"\"}]}}");
+    ctx.nav.push(screens::upcoming_screen(ctx));for(int i=0;i<5;++i)t.tick();
+    CHECK(t.shows("Upcoming")&&t.shows("Future movie")&&t.shows("Saved upcoming series")&&!t.shows("Later movie"),"Plex-only calendar shows future films and actual episode dates within default 30-day window");
+    bool secure=false;for(const auto& rq:t.http.log)if(rq.url.find("metadata.provider.plex.tv/library/metadata/"+season+"/children")!=std::string::npos)secure=!rq.follow_redirects&&rq.https_only&&FakeHttp::header(rq,"X-Plex-Token")==ctx.auth.token;
+    CHECK(secure&&t.http.count("/api/v5/calendar")==0&&t.http.count("/api/v3/calendar")==0,"Plex metadata calendar uses fixed HTTPS provider and no optional services");
+    t.key(Key::Ok);CHECK(t.shows("Next 90 days")&&t.shows("Later movie"),"date range changes without another fetch");t.key(Key::Yellow);CHECK(t.shows("Future movie")&&!t.shows("Saved upcoming series"),"calendar movie filter excludes episodes");t.key(Key::Yellow);CHECK(t.shows("Saved upcoming series")&&!t.shows("Future movie"),"calendar TV filter excludes films");
+    t.key(Key::Back);CHECK(t.player.loads==0,"calendar browsing does not start playback");
+    FakeHttp eh;plex::ClientIdentity identity;emby::Session session{"https://emby.example.com/emby","srv","Emby","user","Viewer","token"};
+    auto catalog=emby::connection(eh,identity,session);CHECK(bool(catalog),"calendar Emby connection created");if(catalog){
+        eh.on("GET","/Shows/Upcoming?",200,"{\"TotalRecordCount\":1,\"Items\":[{\"Id\":\"ep3\",\"Type\":\"Episode\",\"Name\":\"Future Emby episode\",\"SeriesId\":\"series\",\"SeriesName\":\"Future Emby show\",\"IndexNumber\":3,\"ParentIndexNumber\":2,\"PremiereDate\":\""+tomorrow+"T00:00:00Z\"}]}");
+        eh.on("GET","/Users/user/Items/series?",200,R"({"Id":"series","Type":"Series","Name":"Future Emby show","ProviderIds":{"Tvdb":"42"}})");
+        eh.on("GET","/Users/user/Items?",200,R"({"TotalRecordCount":0,"Items":[]})");
+        auto dates=cal::emby_dates(catalog,today,end,{});CHECK(dates.events.size()==1&&dates.events[0].media.ref().valid()&&dates.events[0].episode==3,"Emby upcoming episodes work independently with verified series navigation");
+        if(!dates.events.empty()&&!ar.events.empty()){cal::Result both;cal::add(both,dates.events.front(),today,end);cal::add(both,ar.events.front(),today,end);CHECK(both.events.size()==1&&both.events.front().sources.size()==2&&both.events.front().media.ref().valid(),"Emby and Sonarr dates merge by exact series IDs and episode numbers");}
+    }
+    FakeHttp sh;const arr::Connection seerr{"https://seerr.example","key"};
+    sh.on("GET","/discover/movies/upcoming?page=1",200,"{\"totalPages\":1,\"results\":[{\"id\":123,\"title\":\"Seerr upcoming film\",\"releaseDate\":\""+tomorrow+"\"}]}");
+    sh.on("GET","/discover/tv/upcoming?page=1",200,R"({"totalPages":1,"results":[]})");sh.on("GET","/api/v1/media?",200,R"({"pageInfo":{"results":1},"results":[{"mediaType":"tv","tmdbId":42,"status":2}]})");
+    sh.on("GET","/api/v1/tv/42",200,"{\"id\":42,\"name\":\"Seerr series\",\"nextEpisodeToAir\":{\"name\":\"Next episode\",\"seasonNumber\":2,\"episodeNumber\":4,\"airDate\":\""+tomorrow+"\"}}");
+    auto dates=cal::seerr_dates(sh,seerr,today,end,{});CHECK(dates.events.size()==2&&!dates.incomplete,"Seerr supplies catalog movies and next episodes without Arr");
 }
 
 void test_watchlist_filters(){
@@ -3431,7 +3472,7 @@ void test_software_transcode(){
 void test_settings_and_quality() {
     Rig t;
     t.sign_in();
-    t.key(Key::Ok); for (int i = 0; i < 7; ++i) t.key(Key::Down);    // Settings
+    t.key(Key::Ok); for (int i = 0; i < 8; ++i) t.key(Key::Down);    // Settings (after Upcoming)
     t.key(Key::Ok);
     CHECK(t.shows("Settings") && t.shows("Video quality") && t.shows_part("Original (Direct Play)"), "settings screen");
     t.key(Key::Right);CHECK(t.shows("80 Mbps (4K)")&&t.shows("70 Mbps (4K)"),"highest 4K qualities visible immediately");
@@ -4229,6 +4270,7 @@ void run_app_tests() {
     test_desktop_instance();
     test_arr_watchlist_status();
     test_watchlist_filters();
+    test_upcoming_calendar();
     test_arr_episode_details();
     test_seerr_requests();
     test_new_detail_shelves();

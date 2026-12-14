@@ -89,6 +89,7 @@ void queue_checkin(std::shared_ptr<provider::Catalog>,util::Executor&,CheckIn,Pl
 std::optional<plex::BifIndex> preview_index(provider::Catalog&,const provider::Ref&,const std::string& media_source,net::Cancelled={});
 enum class Browse { Favorites, Collections, CollectionItems, Playlists, PlaylistItems, RecentlyWatched, Person };
 util::Result<std::vector<provider::MediaItem>> browse(provider::Catalog&,Browse,const std::string& id={},net::Cancelled={});
+util::Result<std::vector<provider::MediaItem>> upcoming(provider::Catalog&,net::Cancelled={});
 std::string remote_socket_url(provider::Catalog&);
 bool register_remote(provider::Catalog&);
 std::optional<int64_t> command_integer(const util::Json&);
