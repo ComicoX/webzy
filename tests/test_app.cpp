@@ -9,6 +9,7 @@
 
 #include "app/app.h"
 #include "app/quality_display.h"
+#include "app/home_shelves.h"
 #ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_management.h"
 #endif
@@ -465,7 +466,42 @@ void test_home_discovery(){
     t.key(Key::Yellow);CHECK(!t.shows("Hide this shelf"),"home no longer opens shelf management");
     auto& ctx=t.app->context();ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();
     t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
-    CHECK(t.shows("Home recommendations"),"home recommendations managed in interface settings");
+    CHECK(t.shows("Home shelves"),"home recommendations managed in interface settings");
+}
+
+void test_dynamic_home_shelves(){
+    using namespace app::home;
+    app::MemoryStorage storage;
+    app::PlaybackSettings prefs;
+    const provider::Scope scope{provider::Kind::Plex,"server","profile"},other{provider::Kind::Plex,"other","profile"};
+    const auto christmas=hub_key(scope.key(),"season.christmas"),autumn=hub_key(scope.key(),"season.autumn"),regular=hub_key(scope.key(),"regular");
+    prefs.hidden_home_hubs={"season.christmas"};
+    CHECK(!visible(prefs,christmas)&&visible(prefs,autumn),"legacy hidden seasonal row migrates without hiding new rows");
+    set_visible(prefs,christmas,false);prefs.home_shelf_order={regular,christmas,autumn};
+    prefs.home_shelf_order=merge_order(prefs.home_shelf_order,{autumn,regular});
+    CHECK(prefs.home_shelf_order==std::vector<std::string>({autumn,christmas,regular}),"absent seasonal row retains ordering slot");
+    const auto library=custom_key({scope,provider::Resource::Library,"1"},false),collection=custom_key({scope,provider::Resource::Item,"7"},true);
+    CHECK(!visible(prefs,library)&&custom_ref(library,scope).valid()&&!custom_ref(library,other).valid()&&custom_ref(collection,scope).resource==provider::Resource::Item,"custom shelves opt in and use scoped identities");
+    set_visible(prefs,library,true);app::save_profile_settings(storage,"a",prefs,false);
+    auto saved=app::load_profile_settings(storage,"a");CHECK(visible(saved,library)&&!visible(saved,christmas)&&visible(app::load_profile_settings(storage,"b"),christmas),"shelf preferences persist per profile");
+    Rig t;
+    t.http.on("GET","/hubs/promoted",200,R"({"MediaContainer":{"Hub":[{"title":"Christmas movies","hubIdentifier":"season.christmas","Metadata":[{"ratingKey":"901","type":"movie","title":"Holiday film"}]},{"title":"Popular films","hubIdentifier":"regular","Metadata":[{"ratingKey":"902","type":"movie","title":"Popular film"}]}]}})");
+    t.http.on("GET","/library/sections/1/collections",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"601","type":"collection","title":"Movie Night"}]}})");
+    t.http.on("GET","/library/sections/2/collections",200,R"({"MediaContainer":{"totalSize":0,"Metadata":[]}})");
+    t.sign_in();auto& ctx=t.app->context();auto* home=dynamic_cast<screens::HomeScreen*>(t.app->top());
+    CHECK(home!=nullptr,"Home loads before shelf editor");if(!home)return;
+    auto find=[&](const std::string& title){return std::find_if(ctx.home_shelves.begin(),ctx.home_shelves.end(),[&](const auto& entry){return entry.second==title;});};
+    auto seasonal=find("Christmas movies");CHECK(seasonal!=ctx.home_shelves.end(),"Home inventory discovers provider seasonal shelf");if(seasonal==ctx.home_shelves.end())return;
+    const auto key=seasonal->first;auto open_editor=[&]{ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<3;++i)t.tick();};
+    open_editor();CHECK(t.shows("Home shelves")&&t.shows("Christmas movies")&&t.shows("Movie Night"),"editor lists actual recommendations and collection choices");
+    auto toggle=[&](const std::string& title){t.frame();const int y=t.r.text_y(title);CHECK(y>=0,"visible editor row: "+title);if(y>=0){t.app->on_pointer_click(1250,y+20);t.tick();}};
+    toggle("Christmas movies");t.key(Key::Back);CHECK(visible(ctx.settings,key),"Back discards draft hide");t.key(Key::Back);
+    open_editor();toggle("Christmas movies");t.key(Key::Green);CHECK(!visible(ctx.settings,key),"Apply saves exact seasonal shelf visibility");t.key(Key::Back);
+    t.http.on("GET","/hubs/promoted",200,R"({"MediaContainer":{"Hub":[{"title":"Autumn movies","hubIdentifier":"season.autumn","Metadata":[{"ratingKey":"903","type":"movie","title":"Autumn film"}]}]}})");
+    home->refresh_home_media();for(int i=0;i<4;++i)t.tick();CHECK(find("Christmas movies")==ctx.home_shelves.end()&&find("Autumn movies")!=ctx.home_shelves.end(),"current shelf inventory drops departed seasonal rows and discovers new ones");
+    CHECK(!visible(ctx.settings,key),"seasonal hide preference survives disappearance");
+    t.http.on("GET","/hubs/promoted",200,R"({"MediaContainer":{"Hub":[{"title":"Christmas favourites","hubIdentifier":"season.christmas","Metadata":[{"ratingKey":"901","type":"movie","title":"Holiday film"}]}]}})");
+    home->refresh_home_media();for(int i=0;i<4;++i)t.tick();auto returned=find("Christmas favourites");CHECK(returned!=ctx.home_shelves.end()&&returned->first==key&&!visible(ctx.settings,key),"renamed returning shelf retains stable hidden preference");
 }
 
 void test_arr_watchlist_status(){
@@ -4408,6 +4444,7 @@ void run_app_tests() {
     test_live_service_mode();
 #endif
     test_home_discovery();
+    test_dynamic_home_shelves();
     test_home_recent_dedup_and_drawer();
     test_home_layout_and_profiles();
     test_desktop_instance();

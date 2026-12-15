@@ -211,6 +211,10 @@ private:
     void load_plex_recent_fallback();
     void apply_plex_hubs(std::vector<plex::Hub> hubs,bool complete);
     void load_cloud_shelves();
+    void load_custom_shelves();
+    std::string shelf_key(const plex::Hub&) const;
+    std::map<int,std::vector<std::pair<std::string,std::string>>> shelf_inventory_;
+    unsigned custom_generation_=0;
     void refresh_continue();
     void refresh_local_shelves();
     std::optional<provider::Ref> alternative(const plex::MediaItem& item,bool continuing) const;
@@ -1042,7 +1046,7 @@ public:
     bool wants_text_input() const override { return editing_relay_; }
     void on_text(const std::string& text) override;
     void focus_hit(int id) override;
-    bool on_pointer_click(int x,int y) override {if(subtitle_appearance_.is_open()){if(subtitle_appearance_.click(hit_at(x,y),ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}return true;}if(shelf_setting_>=0&&hit_at(x,y)<500)return true;if(reset_choice_>=0){int id=hit_at(x,y);if(id!=700&&id!=701)return true;}if(signout_choice_>=0&&hit_at(x,y)<400)return true;if(language_choice_>=0&&hit_at(x,y)<300)return true;if(editing_relay_&&hit_at(x,y)<100)return true;return Screen::on_pointer_click(x,y);}
+    bool on_pointer_click(int x,int y) override {if(subtitle_appearance_.is_open()){if(subtitle_appearance_.click(hit_at(x,y),ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}return true;}if(reset_choice_>=0){int id=hit_at(x,y);if(id!=700&&id!=701)return true;}if(signout_choice_>=0&&hit_at(x,y)<400)return true;if(language_choice_>=0&&hit_at(x,y)<300)return true;if(editing_relay_&&hit_at(x,y)<100)return true;return Screen::on_pointer_click(x,y);}
 private:
     ui::SubtitleAppearance subtitle_appearance_;
     int row_count() const { return 11 + bool(ctx_.set_desktop_fullscreen) + bool(ctx_.set_desktop_hwdec) + bool(ctx_.set_desktop_fullscreen); }
@@ -1073,7 +1077,6 @@ private:
     int clock_format_row() const {return screensaver_row()+1;}
     arr::Connection arr_connections_[3];
     int arr_edit_=-1;
-    int shelf_setting_=-1;
     bool group_focus_=false;
     bool editing_relay_=false,editing_pms_=false;
     bool connection_only_=false;

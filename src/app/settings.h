@@ -26,7 +26,7 @@ struct PlaybackSettings {
     bool desktop_hwdec = true;
     bool transcode_software = false;
     bool desktop_onscreen_keyboard=true;
-    std::vector<std::string> hidden_home_hubs;
+    std::vector<std::string> hidden_home_hubs,home_shelf_order;
     int home_rows = 1;
     int clock_format = 24; // 0 Off, 12 or 24; shared personal wall-clock preference
     int screensaver_minutes = 5; // 0 = Off; personal interface preference

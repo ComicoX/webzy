@@ -7,6 +7,7 @@
 #include <set>
 
 #include "screens/screens.h"
+#include "app/home_shelves.h"
 #ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_management.h"
 #include "app/launcher_bridge.h"
@@ -77,6 +78,130 @@ size_t lang_index(const std::string& code) {
     return 0;
 }
 }  // namespace
+
+namespace {
+class HomeShelvesEditor final : public Screen {
+    struct Entry {std::string key,title,category;bool shown=false;};
+    std::vector<Entry> rows_;
+    app::PlaybackSettings draft_;
+    std::shared_ptr<provider::Catalog> plex_,emby_;
+    std::string profile_;
+    int row_=0,action_=0,first_=0;
+    bool loading_=true,partial_=false,edited_=false;
+    std::string notice_;
+    bool current()const{return plex_==ctx_.catalog()&&emby_==ctx_.catalog(provider::Kind::Emby)&&profile_==ctx_.settings_profile;}
+    void add(std::string key,std::string title,std::string category){
+        if(key.empty()||rows_.size()>=512||std::any_of(rows_.begin(),rows_.end(),[&](const auto& r){return r.key==key;}))return;
+        const bool shown=app::home::visible(draft_,key);rows_.push_back({std::move(key),std::move(title),std::move(category),shown});
+    }
+    void apply(){
+        if(!current()){ctx_.nav.pop();return;}
+        auto& settings=ctx_.settings;
+        // Retain unavailable seasonal shelves and other server scopes. Only edit known entries.
+        if(!edited_){ctx_.nav.pop();return;}
+        const auto saved=settings.home_shelf_order;
+        std::vector<std::string> order;
+        for(const auto& row:rows_){
+            if(app::home::custom(row.key)&&!row.shown&&!app::home::contains(saved,row.key))continue;
+            app::home::set_visible(settings,row.key,row.shown);order.push_back(row.key);
+        }
+        settings.home_shelf_order=app::home::merge_order(saved,order);ctx_.save_settings();ctx_.nav.pop();
+    }
+    void activate(){
+        notice_.clear();
+        if(row_==int(rows_.size())){if(action_==0)apply();else if(action_==1)ctx_.nav.pop();else {edited_=true;for(auto& r:rows_)r.shown=!app::home::custom(r.key);std::stable_partition(rows_.begin(),rows_.end(),[](const auto& r){return !app::home::custom(r.key);});}return;}
+        if(row_<0||row_>=int(rows_.size()))return;
+        if(action_==0){
+            if(!rows_[row_].shown&&app::home::custom(rows_[row_].key)&&std::count_if(rows_.begin(),rows_.end(),[](const auto& r){return r.shown&&app::home::custom(r.key);})>=32){notice_="Up to 32 library and collection shelves can be visible.";return;}
+            rows_[row_].shown=!rows_[row_].shown;edited_=true;
+        }
+        else {int next=row_+(action_==1?-1:1);if(next>=0&&next<int(rows_.size())){std::swap(rows_[row_],rows_[next]);row_=next;edited_=true;}}
+    }
+public:
+    using Screen::Screen;
+    void on_enter()override{
+        draft_=ctx_.settings;profile_=ctx_.settings_profile;plex_=ctx_.catalog();emby_=ctx_.catalog(provider::Kind::Emby);
+        for(const auto& [key,title]:ctx_.home_shelves)add(key,title,"Recommendation");
+        std::stable_sort(rows_.begin(),rows_.end(),[&](const auto& a,const auto& b){return app::home::rank(draft_,a.key)<app::home::rank(draft_,b.key);});
+        auto p=plex_,e=emby_;
+        using Choices=std::pair<std::vector<Entry>,bool>;
+        ctx_.exec.async<Choices>([p,e]{
+            Choices result;auto& out=result.first;
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(25);
+            auto stopped=[deadline]{return std::chrono::steady_clock::now()>=deadline;};
+            for(const auto& cat:{p,e}){
+                if(!cat)continue;
+                auto libs=cat->libraries();if(!libs){result.second=true;continue;}
+                int scanned=0;
+                for(const auto& lib:*libs){
+                    if(lib.type!="movie"&&lib.type!="show"&&lib.type!="mixed")continue;
+                    if(scanned++>=32||stopped()||out.size()>=256){result.second=true;break;}
+                    out.push_back({app::home::custom_key(lib.ref(),false),lib.title,cat->scope().kind==provider::Kind::Plex?"Plex library":"Emby library",false});
+                    if(!cat->supports(provider::Capability::Collections))continue;
+                    util::Result<std::vector<plex::MediaItem>> collections;
+                    if(auto srv=std::dynamic_pointer_cast<plex::PlexServer>(cat))collections=srv->group_items(plex::PlexServer::Group::Collections,lib.id,stopped);
+                    else collections=emby::browse(*cat,emby::Browse::Collections,lib.id,stopped);
+                    if(!collections){result.second=true;continue;}
+                    for(const auto& item:*collections){if(out.size()>=256){result.second=true;break;}if(item.type=="collection"&&item.source==cat->scope())out.push_back({app::home::custom_key(item.ref(),true),item.pretty_title(),cat->scope().kind==provider::Kind::Plex?"Plex collection":"Emby collection",false});}
+                }
+            }return result;
+        },[this](auto result){
+            if(!current())return;
+            loading_=false;partial_=result.second;const bool footer=row_==int(rows_.size());
+            // Include rows received while the editor was loading, without changing existing draft choices.
+            for(const auto& [key,title]:ctx_.home_shelves)add(key,title,"Recommendation");
+            for(auto& row:result.first)add(std::move(row.key),std::move(row.title),std::move(row.category));
+            if(!edited_){
+                const auto selected=footer||rows_.empty()?std::string{}:rows_[row_].key;
+                std::stable_sort(rows_.begin(),rows_.end(),[&](const auto& a,const auto& b){return app::home::rank(draft_,a.key)<app::home::rank(draft_,b.key);});
+                if(!selected.empty())for(size_t i=0;i<rows_.size();++i)if(rows_[i].key==selected){row_=int(i);break;}
+            }
+            if(footer)row_=int(rows_.size());
+        },life_);
+    }
+    void on_key(Key k)override{
+        if(!current()||k==Key::Back){ctx_.nav.pop();return;}
+        if(k==Key::Green){apply();return;}
+        if(k==Key::Up)row_=std::max(0,row_-1);
+        else if(k==Key::Down)row_=std::min(int(rows_.size()),row_+1);
+        else if(k==Key::Left)action_=std::max(0,action_-1);
+        else if(k==Key::Right)action_=std::min(2,action_+1);
+        else if(k==Key::Ok)activate();
+        if(row_<int(rows_.size())){
+            if(action_==1&&row_==0)action_=rows_.size()>1&&k==Key::Right?2:0;
+            if(action_==2&&row_+1==int(rows_.size()))action_=row_>0?1:0;
+        }
+    }
+    void focus_hit(int id)override{if(id>=0&&id<3*(int(rows_.size())+1)){row_=id/3;action_=id%3;}}
+    void draw(IRenderer& r)override{
+        r.fill_rect({0,0,kScreenW,kScreenH},theme::kBg);
+        r.draw_text("Home shelves",90,64,48,theme::kText);
+        r.draw_text("Choose what appears on Home and arrange it in your preferred order.",90,130,27,theme::kTextDim);
+        r.draw_text("Continue Watching stays at the top. New recommendation shelves appear automatically.",90,174,25,theme::kTextDim);
+        const int shown=int(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return row.shown;}));
+        std::string count=std::to_string(shown);count+=" visible shelves";r.draw_text(count,90,232,26,theme::kAccent);
+        r.draw_text("Visibility",1255,232,25,theme::kTextDim,Align::Center);r.draw_text("Order",1630,232,25,theme::kTextDim,Align::Center);
+        constexpr int page=7;first_=std::clamp(first_,0,std::max(0,int(rows_.size())-page));if(row_<first_)first_=row_;if(row_<int(rows_.size())&&row_>=first_+page)first_=row_-page+1;
+        for(int i=first_;i<int(rows_.size())&&i<first_+page;++i){const auto& entry=rows_[i];const int y=276+(i-first_)*87;const bool focus=row_==i;
+            r.fill_round_rect({90,y,1740,78},12,focus?theme::kPanelLight:theme::kPanel);
+            if(focus)r.fill_round_rect({90,y+8,5,62},2,theme::kAccent);
+            r.draw_text(std::to_string(i+1),122,y+24,25,theme::kTextDim);
+            r.draw_text(entry.title,190,y+7,30,entry.shown?theme::kText:theme::kTextDim,Align::Left,880);
+            r.draw_text(entry.category,190,y+45,21,theme::kTextDim,Align::Left,880);
+            const Rect toggle{1140,y+10,230,58},up{1510,y+10,115,58},down{1640,y+10,115,58};
+            if(focus&&action_==0)draw_button(r,toggle,entry.shown?"Visible":"Hidden",true);
+            else {r.fill_round_rect({toggle.x+14,y+33,12,12},6,entry.shown?theme::kGreen:theme::kTextDim);r.draw_text(entry.shown?"Visible":"Hidden",toggle.x+43,y+23,26,entry.shown?theme::kText:theme::kTextDim);}
+            if(i>0){if(focus&&action_==1)draw_button(r,up,"Up",true);else r.draw_text("Up",up.x+up.w/2,y+23,26,theme::kTextDim,Align::Center);}
+            if(i+1<int(rows_.size())){if(focus&&action_==2)draw_button(r,down,"Down",true);else r.draw_text("Down",down.x+down.w/2,y+23,26,theme::kTextDim,Align::Center);}
+            add_hit({90,y,1040,78},i*3);add_hit(toggle,i*3);if(i>0)add_hit(up,i*3+1);if(i+1<int(rows_.size()))add_hit(down,i*3+2);
+        }
+        if(rows_.size()>page){const int track=page*87-9;const int thumb=std::max(30,track*page/int(rows_.size()));r.fill_round_rect({1850,276,5,track},2,theme::kPanelLight);r.fill_round_rect({1850,276+(track-thumb)*first_/int(rows_.size()-page),5,thumb},2,theme::kTextDim);}
+        if(rows_.empty())r.draw_text(loading_?"Loading shelves…":"No shelves available",960,470,34,theme::kTextDim,Align::Center);
+        r.draw_text(!notice_.empty()?notice_:loading_?"Loading libraries and collections…":partial_?"Some libraries or collections could not be loaded.":"OK toggles visibility or moves a shelf. Green applies changes.",90,906,24,theme::kTextDim);
+        const char* labels[]={"Apply","Cancel","Restore visibility"};for(int i=0;i<3;++i){Rect rc{90+585*i,954,565,70};draw_button(r,rc,labels[i],row_==int(rows_.size())&&action_==i);add_hit(rc,int(rows_.size())*3+i);}
+    }
+};
+} // namespace
 
 void NetworkTestScreen::on_enter(){
     for(auto kind:{provider::Kind::Plex,provider::Kind::Emby})if(auto c=ctx_.catalog(kind))servers_.push_back(std::move(c));
@@ -301,7 +426,7 @@ void SettingsScreen::change(int dir) {
         else if(extra==2)st.subtitle_size=std::clamp(st.subtitle_size+dir*25,50,200);
         else if(extra==3){language_choice_=boost_index(st.audio_boost);return;}
         else if(extra==4&&ctx_.set_desktop_fullscreen)st.desktop_onscreen_keyboard=!st.desktop_onscreen_keyboard;
-        else if(extra==4+bool(ctx_.set_desktop_fullscreen)){shelf_setting_=0;return;}
+        else if(extra==4+bool(ctx_.set_desktop_fullscreen)){ctx_.nav.push(std::make_unique<HomeShelvesEditor>(ctx_));return;}
         else if(extra==7+bool(ctx_.set_desktop_fullscreen))st.transcode_software=!st.transcode_software;
         ctx_.save_settings();return;
     }
@@ -423,7 +548,6 @@ int SettingsScreen::choice_count() const {
 void SettingsScreen::select_group(int group){if(connection_only_)return;group=std::clamp(group,0,6);if(group==group_||group_rows(group).empty())return;group_=group;setting_first_=0;auto rows=group_rows();row_=rows.empty()?-1:rows.front();}
 void SettingsScreen::focus_hit(int id){
     if(subtitle_appearance_.is_open()){subtitle_appearance_.hover(id);return;}
-    if(shelf_setting_>=0){if(id>=500&&id<=500+int(ctx_.home_shelves.size()))shelf_setting_=id-500;return;}
     if(editing_relay_){if(id>=100&&id<=145)relay_key_=id-100;return;}
     if(reset_choice_>=0){if(id==700||id==701)reset_choice_=id-700;return;}
     if(signout_choice_>=0){if(id==400||id==401)signout_choice_=id-400;return;}
@@ -434,7 +558,6 @@ void SettingsScreen::focus_hit(int id){
 void SettingsScreen::on_key(Key k) {
     if(subtitle_appearance_.is_open()){if(subtitle_appearance_.key(k,ctx_.settings)){ctx_.save_settings();ctx_.player.set_subtitle_style(ctx_.settings.subtitle_style,ctx_.settings.subtitle_size);}return;}
 
-    if(shelf_setting_>=0){auto& hidden=ctx_.settings.hidden_home_hubs;int n=int(ctx_.home_shelves.size());if(k==Key::Back){shelf_setting_=-1;return;}if(k==Key::Up)shelf_setting_=std::max(0,shelf_setting_-1);if(k==Key::Down)shelf_setting_=std::min(n,shelf_setting_+1);if(k==Key::Ok){if(shelf_setting_==n)hidden.clear();else {auto id=ctx_.home_shelves[shelf_setting_].first;auto it=std::find(hidden.begin(),hidden.end(),id);if(it==hidden.end())hidden.push_back(id);else hidden.erase(it);}ctx_.save_settings();}return;}
 
     if(reset_choice_>=0){
         if(k==Key::Back){reset_choice_=-1;return;}
@@ -590,7 +713,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Subtitle size",std::to_string(st.subtitle_size)+"%","Desktop subtitle scale and server-rendered VOD subtitle size."});
     rows.push_back({"Audio boost",std::to_string(st.audio_boost)+"%",ctx_.identity.platform=="webOS"?"100% applies 200% PCM gain on TV. Requires app audio downmix.":"Adjust software PCM volume amplification."});
     if(ctx_.set_desktop_fullscreen)rows.push_back({"On-screen keyboard",st.desktop_onscreen_keyboard?"On":"Off","Show the virtual keyboard in search and address or account editors."});
-    rows.push_back({"Home recommendations",st.hidden_home_hubs.empty()?"All visible":std::to_string(st.hidden_home_hubs.size())+" hidden","Choose which recommendation shelves appear on Home."});
+    rows.push_back({"Home shelves","Customize","Choose, hide and reorder recommendations, libraries and collections."});
     rows.push_back({"Sign out of Plex", "", "Disconnect this device from your Plex account."});
     rows.push_back({}); // reserved legacy row index
     rows.push_back({"Transcode when software decoding",st.transcode_software?"On":"Off","Request server video conversion if desktop hardware decoding is unavailable."});
@@ -780,7 +903,6 @@ void SettingsScreen::draw(IRenderer& r) {
         r.draw_text("OK: Select   ·   Back: Cancel",590,top+height-46,24,theme::kTextDim);
     }
 
-    if(shelf_setting_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({440,120,1040,840},22,theme::kPanel);r.draw_text("Home recommendations",960,155,40,theme::kText,Align::Center);int n=int(ctx_.home_shelves.size());int first=std::max(0,shelf_setting_-7);for(int i=first;i<=n&&i<first+8;++i){std::string label="Restore all shelves";if(i<n){auto& entry=ctx_.home_shelves[i];bool hidden=std::find(st.hidden_home_hubs.begin(),st.hidden_home_hubs.end(),entry.first)!=st.hidden_home_hubs.end();label=(hidden?"Off   ":"On   ")+entry.second;}Rect rc{490,230+(i-first)*86,940,72};draw_button(r,rc,label,i==shelf_setting_);add_hit(rc,500+i);}}
     if(signout_choice_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,190});r.fill_round_rect({520,330,880,360},22,theme::kPanel);r.draw_text("Sign out of Plex?",960,380,44,theme::kText,Align::Center);r.draw_text("You will need to sign in again.",960,455,30,theme::kTextDim,Align::Center);for(int i=0;i<2;++i){Rect rc{570+i*400,560,380,80};draw_button(r,rc,i?"Sign out":"Cancel",i==signout_choice_);add_hit(rc,400+i);}}
 }
 

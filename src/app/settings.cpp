@@ -57,7 +57,8 @@ static PlaybackSettings decode_settings(const util::Json* j) {
             s.desktop_onscreen_keyboard=j->get("desktopOnscreenKeyboard").as_bool(true);
             s.transcode_software=j->get("transcodeSoftware").as_bool(false);
             s.desktop_hwdec = j->get("desktopHwdec").as_bool(true);
-            for (const auto& v : j->get("hiddenHomeHubs").items()) s.hidden_home_hubs.push_back(v.as_string());
+            for (const auto& v : j->get("hiddenHomeHubs").items()) if(v.is_string()&&!v.as_string().empty()&&v.as_string().size()<=10000&&s.hidden_home_hubs.size()<512)s.hidden_home_hubs.push_back(v.as_string());
+            for(const auto& v:j->get("homeShelfOrder").items())if(v.is_string()&&!v.as_string().empty()&&v.as_string().size()<=10000&&s.home_shelf_order.size()<512&&std::find(s.home_shelf_order.begin(),s.home_shelf_order.end(),v.as_string())==s.home_shelf_order.end())s.home_shelf_order.push_back(v.as_string());
             s.home_rows = int(std::clamp<int64_t>(j->get("homeRows").as_int(1),1,3));
             for(const auto& v:j->get("hiddenProfiles").items()) s.hidden_profiles.push_back(v.as_string());
             s.admin_profile=j->get("adminProfile").as_string();
@@ -133,6 +134,7 @@ static util::Json encode_settings(const PlaybackSettings& s) {
     auto hidden=util::Json::array();
     for(const auto& v:s.hidden_home_hubs) hidden.push(util::Json::string(v));
     j.set("hiddenHomeHubs", std::move(hidden));
+    auto order=util::Json::array();for(const auto& v:s.home_shelf_order)order.push(util::Json::string(v));j.set("homeShelfOrder",std::move(order));
     j.set("homeRows",util::Json::integer(s.home_rows));
     j.set("clockFormat",util::Json::integer(s.clock_format));
     j.set("screensaverMinutes",util::Json::integer(s.screensaver_minutes));
@@ -185,7 +187,7 @@ namespace {
 // settings in a profile file cannot override device policy.
 constexpr const char* personal_keys[] = {
     "audioLang", "subtitlesOn", "subtitleLang", "desktopOnscreenKeyboard", "pictureMode", "audioDelayMs", "nightMode", "forcedSubtitles", "embyAccountPreferences",
-    "hiddenHomeHubs", "homeRows", "screensaverMinutes", "clockFormat", "showHomeServer", "showCollections", "showPlaylists",
+    "hiddenHomeHubs", "homeShelfOrder", "homeRows", "screensaverMinutes", "clockFormat", "showHomeServer", "showCollections", "showPlaylists",
     "subtitleSize", "subtitleStyleFont", "subtitleStyleColor", "subtitleStyleBackground",
     "subtitleStyleOpacity", "subtitleStyleOutline", "subtitleStyleShadow", "subtitleStylePosition",
     "subtitleStyleOffset", "subtitleStyleBold", "subtitleStyleRespectAss", "sharedContentPreference",
