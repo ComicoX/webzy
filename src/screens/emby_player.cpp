@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "screens/screens.h"
 #include "util/strutil.h"
+#include "ui/wall_clock.h"
 #include "watch_together/emby_resolver.h"
 
 namespace screens {
@@ -265,6 +266,8 @@ public:
         if(appearance_.is_open()){appearance_.draw(r,ctx_.settings,[this](Rect rc,int id){add_hit(rc,id);});return;}
         if(show&&!timing_open_){
             const std::string mode=playback_.source.hls?(playback_.remux_requested?"HLS (stream copy allowed)":quality_?std::string("HLS  ")+app::quality_options()[quality_].label:std::string("HLS (transcode)")):"Direct Play";
+            if(!menu_.is_open()&&!queue_open_&&!chapters_open_)
+                draw_playback_wall_clock(r,ctx_.now_epoch(),ctx_.settings.clock_format,party_playback_?115:48);
             draw_vod_header(r,item_title(item_),part_total_>1?"Part "+std::to_string(part_number_)+" / "+std::to_string(part_total_):item_subtitle(item_),preview_.target()?"SEEK PREVIEW":ctx_.player.buffering()?"BUFFERING":paused?"PAUSED":"PLAYING",mode,lift());
             auto at=preview_.target().value_or(position()),dur=duration();
             draw_vod_bar(r,at,dur,lift());

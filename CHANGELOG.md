@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.14
+
+- Add a lock to screensaver and playback overlay.
+
 ## 1.0.13
 
 - Stabilize movie and TV Details artwork, including poster and Extras metadata during refresh and same-image texture size changes.

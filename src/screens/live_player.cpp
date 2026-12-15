@@ -9,6 +9,7 @@
 #include "app/launcher_bridge.h"
 #endif
 #include "ui/widgets.h"
+#include "ui/wall_clock.h"
 #include "util/log.h"
 #include "util/strutil.h"
 
@@ -543,6 +544,7 @@ void LivePlayerScreen::draw(IRenderer& r) {
     }
     if(auto text=ctx_.player.subtitle_text();!text.empty())draw_styled_subtitle(r,text,ctx_.settings.subtitle_style,ctx_.settings.subtitle_size,{80,100,1760,(!controls_.hidden&&(paused||overlay_ms_>0||controls_.focus>=0))?610:880});
     if (committed_seek_ || menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
+        if(!menu_.is_open())draw_playback_wall_clock(r,ctx_.now_epoch(),ctx_.settings.clock_format,(!channel_digits_.empty()||channel_notice_ms_>0)?190:48);
         r.fill_gradient({0, kScreenH - 440, kScreenW, 440}, {0, 0, 0, 0}, {0, 0, 0, 220});
         r.draw_text(chan_.number + "  " + chan_.title, kMargin, kScreenH - 360, 30, theme::kAccent);
         r.draw_text(prog_.display_title(), kMargin, kScreenH - 310, 50, theme::kText, Align::Left, 1300);

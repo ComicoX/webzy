@@ -38,6 +38,7 @@ inline std::string label(const Event& e){
     case Kind::Physical:return "Physical release";
     case Kind::Premiere:return "Series premiere";
     case Kind::Episode:{
+        // Avoid GCC 12 ARM's overlapping-copy diagnostic for literal + temporary string.
         std::string result{"S"};
         result.append(std::to_string(e.season));
         result.append(" E");

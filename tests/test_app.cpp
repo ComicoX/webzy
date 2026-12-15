@@ -28,6 +28,7 @@
 #include "fake_http.h"
 #include "fixtures.h"
 #include "null_renderer.h"
+#include "ui/wall_clock.h"
 #include "playback/mock_engine.h"
 #include "util/log.h"
 #include <fstream>
@@ -1488,6 +1489,30 @@ public:
 private:
     bool allowed_;
 };
+void test_wall_clock(){
+    std::tm local{};local.tm_min=5;
+    CHECK(ui::wall_clock_text(local,24)=="00:05"&&ui::wall_clock_text(local,12)=="12:05 AM","midnight formats correctly");
+    local.tm_hour=12;
+    CHECK(ui::wall_clock_text(local,24)=="12:05"&&ui::wall_clock_text(local,12)=="12:05 PM","noon formats correctly");
+    local.tm_hour=23;
+    CHECK(ui::wall_clock_text(local,24)=="23:05"&&ui::wall_clock_text(local,12)=="11:05 PM"&&ui::wall_clock_text(local,0).empty(),"evening and Off formats");
+    app::MemoryStorage storage;
+    CHECK(app::load_settings(storage).clock_format==24,"clock defaults to 24-hour");
+    for(int value:{0,12,24}){auto settings=app::PlaybackSettings{};settings.clock_format=value;app::save_profile_settings(storage,"a",settings,false);CHECK(app::load_profile_settings(storage,"a").clock_format==value&&app::load_profile_settings(storage,"b").clock_format==24,"clock format is personal");}
+    for(const auto* raw:{R"({"clockFormat":1})",R"({"clockFormat":12.5})",R"({"clockFormat":"12"})"}){storage.write("settings.json",raw);CHECK(app::load_settings(storage).clock_format==24,"invalid clock format falls back to default");}
+    NullRenderer r;std::vector<ui::Rect> positions;
+    for(unsigned corner=0;corner<4;++corner){
+        r.clear(ui::theme::kBg);ui::draw_saver_caption(r,"23:05","Movie",corner);
+        CHECK(r.has("23:05")&&r.has("Movie")&&r.rounded.empty(),"caption is text-only without a floating box");
+        const auto rc=r.last_text_box("23:05"),title=r.last_text_box("Movie");
+        CHECK(rc.x>=ui::kMargin&&rc.x<=ui::kScreenW-ui::kMargin&&rc.y>=ui::kMargin&&title.y+title.h<=ui::kScreenH-ui::kMargin,"caption is within safe canvas");
+        CHECK(rc.h==64&&title.h==28&&title.y>rc.y+rc.h,"clock and title have a clear compact hierarchy");positions.push_back(rc);
+    }
+    CHECK(positions.size()==4&&positions[0].x!=positions[1].x&&positions[0].y!=positions[2].y&&positions[2].x!=positions[3].x,"caption visits all four corners");
+    r.clear(ui::theme::kBg);ui::draw_saver_caption(r,"","Movie",0);CHECK(r.has("Movie")&&!r.has("23:05"),"Off keeps title");
+    r.clear(ui::theme::kBg);ui::draw_playback_wall_clock(r,1700000000,24);CHECK(r.has(ui::wall_clock_text(1700000000,24))&&r.last_text_box(ui::wall_clock_text(1700000000,24)).y==48&&r.last_text_box(ui::wall_clock_text(1700000000,24)).h==24&&r.last_text_box(ui::wall_clock_text(1700000000,24)).x==ui::kScreenW-ui::kMargin&&r.rounded.empty(),"playback clock is at upper right");
+    r.clear(ui::theme::kBg);ui::draw_playback_wall_clock(r,1700000000,0);CHECK(r.texts.empty()&&r.rounded.empty(),"Off hides playback clock completely");
+}
 void test_library_screensaver(){
     app::MemoryStorage storage;
     CHECK(app::load_settings(storage).screensaver_minutes==5,"screensaver defaults to five minutes for existing/new installs");
@@ -1496,17 +1521,24 @@ void test_library_screensaver(){
     storage.write("settings.json",R"({"screensaverMinutes":7})");CHECK(app::load_settings(storage).screensaver_minutes==5,"unknown saver timeout defaults to five minutes");
 
     Rig t;t.sign_in();auto& c=t.app->context();
+    c.now_epoch=[] {return int64_t(1700000000);};
     t.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"301","type":"movie","title":"Saver movie","art":"/library/metadata/301/art/1"}]}})");
     t.http.on("GET","/library/sections/2/all",200,R"({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"302","type":"show","title":"Saver show","thumb":"/library/metadata/302/thumb/1"}]}})");
     auto probe=std::make_unique<SaverProbe>(c);auto* p=probe.get();c.nav.push(std::move(probe));t.tick();
     CHECK(t.shows("Browsing probe"),"normal browsing is shown before inactivity");
     t.tick(299999);CHECK(t.shows("Browsing probe"),"default saver does not start before five minutes");
     t.tick(1);CHECK(!t.shows("Browsing probe")&&t.app->top()==p,"saver starts at five minutes without replacing browsing screen");
+    CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty()&&t.r.rounded.empty(),"initial artwork loading displays pure black, including clock");
     t.tick();t.frame();t.tick();t.frame();
     CHECK(t.r.drawn_textures.size()==1,"saver draws an asynchronously acquired library image");
     const int first_width=t.r.drawn_textures.empty()?0:t.r.drawn_textures.front().w;
+    const auto clock=ui::wall_clock_text(c.now_epoch(),24);
+    CHECK(t.r.has(first_width==1920?"Saver movie":"Saver show")&&t.r.has(clock),"caption describes the displayed image and shows local time");
+    const int first_caption_x=t.r.last_text_box(clock).x;
     t.tick(20000);t.frame();t.tick();t.frame();
     CHECK(t.r.drawn_textures.size()==1&&t.r.drawn_textures.front().w!=first_width,"slideshow rotates between movie backdrop and show poster without stretching");
+    CHECK(t.r.has(first_width==1920?"Saver show":"Saver movie")&&t.r.last_text_box(clock).x!=first_caption_x,"caption follows new artwork and moves to another corner");
+    c.settings.clock_format=0;t.frame();CHECK(!t.r.has(clock)&&t.r.has(first_width==1920?"Saver show":"Saver movie"),"clock Off preserves artwork title");
     t.app->on_key_down(Key::Ok,false);t.app->on_key_down(Key::Ok,true);t.app->on_key_up(Key::Ok);
     CHECK(t.shows("Browsing probe")&&p->keys==0&&p->releases==0&&t.app->top()==p,"wake key, repeat and release do not activate underlying card");
     t.app->on_key_down(Key::Ok,false);CHECK(p->keys==1,"next deliberate input reaches restored screen");
@@ -1526,11 +1558,17 @@ void test_screensaver_settings_menu(){
     Rig t;t.sign_in();auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
     t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
     for(int i=0;i<12;++i)t.key(Key::Down);
+    t.key(Key::Up); // Clock format is now the last Interface row, immediately after Screensaver.
     CHECK(t.shows("Screensaver")&&t.shows("5 minutes"),"Interface exposes five-minute saver default");
     t.key(Key::Ok);CHECK(t.shows("Off")&&t.shows("1 minute")&&t.shows("3 minutes")&&t.shows("5 minutes")&&t.shows("10 minutes")&&t.shows("15 minutes"),"all requested screensaver choices are in a selection menu");
     t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.screensaver_minutes==3&&c.stored_settings().screensaver_minutes==3,"selecting a timeout persists it");
     t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Back);CHECK(c.settings.screensaver_minutes==3,"Back cancels screensaver choice");
     t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.screensaver_minutes==0&&c.stored_settings().screensaver_minutes==0,"Off persists through existing profile settings");
+    t.key(Key::Down);CHECK(t.shows("Clock format")&&t.shows("24-hour"),"clock setting follows saver timeout");
+    t.key(Key::Ok);CHECK(t.shows("Off")&&t.shows("12-hour")&&t.shows("24-hour"),"all clock choices are available");
+    t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.clock_format==12&&c.stored_settings().clock_format==12,"12-hour setting persists");
+    t.key(Key::Ok);t.key(Key::Up);t.key(Key::Back);CHECK(c.settings.clock_format==12,"Back cancels clock format selection");
+    t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.clock_format==0&&c.stored_settings().clock_format==0,"Off persists for both clocks");
 }
 
 void test_settings_contextual_help(){
@@ -1751,6 +1789,13 @@ void test_detail_and_playback() {
     t.tick(1000);
     CHECK(t.player.position_ms() == 121000, "mock clock advances with ticks");
     CHECK(t.shows("PLAYING"), "overlay visible on start");
+    auto& clock_context=t.app->context();clock_context.now_epoch=[] {return int64_t(1700000000);};
+    t.frame();CHECK(t.shows(ui::wall_clock_text(1700000000,24)),"Plex player shows current device wall time");
+    clock_context.settings.clock_format=12;t.frame();CHECK(t.shows(ui::wall_clock_text(1700000000,12)),"player uses shared 12-hour setting");
+    clock_context.settings.clock_format=0;t.frame();CHECK(!t.shows(ui::wall_clock_text(1700000000,12))&&!t.shows(ui::wall_clock_text(1700000000,24)),"player clock Off respected");
+    clock_context.settings.clock_format=24;
+    t.key(Key::Up);CHECK(!t.shows(ui::wall_clock_text(1700000000,24)),"hiding Plex controls hides wall clock");
+    t.key(Key::Up);CHECK(t.shows(ui::wall_clock_text(1700000000,24)),"revealing Plex controls restores wall clock");
     CHECK(t.http.count("/:/timeline") >= 1, "progress reported");
     bool saw_playing = false;
     for (auto& rq : t.http.log) if (rq.url.find("/:/timeline") != std::string::npos && rq.url.find("state=playing") != std::string::npos && rq.url.find("ratingKey=101") != std::string::npos) saw_playing = true;
@@ -1946,13 +1991,14 @@ void test_emby_screensaver(){
     CHECK(c.catalog(provider::Kind::Emby)&&!c.catalog(),"standalone Emby is independent of Plex");
     c.settings.screensaver_minutes=1;c.nav.push(std::make_unique<SaverProbe>(c));t.tick();t.tick(60000);t.tick();t.frame();t.tick();t.frame();
     CHECK(!t.r.has("Browsing probe")&&t.r.drawn_textures.size()==1&&t.r.drawn_textures.front().w==1920,"Emby-only library backdrop fills the saver");
+    CHECK(t.r.has("Emby saver movie"),"Emby-only artwork caption uses actual title");
     bool scoped=false;for(const auto& req:t.http.log)if(req.url.find("/emby/Items/401/Images/Backdrop/0?")!=std::string::npos&&req.url.find("MaxWidth=1920")!=std::string::npos)scoped=FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects;
     CHECK(scoped,"saver uses the scoped Emby artwork token without redirects");
-    t.tick(20000);t.frame();CHECK(t.r.drawn_textures.empty()&&!t.r.has("Browsing probe"),"one artwork alternates with black rather than remaining static");
-    t.tick(10000);t.frame();CHECK(t.r.drawn_textures.size()==1,"single artwork returns after black interval");
+    t.tick(20000);t.frame();CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty()&&t.r.rounded.empty(),"one artwork alternates with fully black frames without caption or clock");
+    t.tick(10000);t.frame();CHECK(t.r.drawn_textures.size()==1&&t.r.has("Emby saver movie")&&t.r.has(ui::wall_clock_text(c.now_epoch(),24)),"single artwork and caption return after black interval");
     t.app->on_key(Key::Back);CHECK(t.shows("Browsing probe"),"Emby saver dismisses without navigating back");
     t.http.on("GET","ParentId=1&",200,R"({"Items":[],"TotalRecordCount":0})");
-    t.tick(60000);t.tick();t.frame();CHECK(t.r.drawn_textures.empty()&&!t.r.has("Browsing probe"),"empty library falls back to black without external images");
+    t.tick(60000);t.tick();t.frame();CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty()&&t.r.rounded.empty(),"empty library falls back to pure black without clock or external images");
     t.app->on_pointer_move(10,10);CHECK(t.shows("Browsing probe"),"pointer motion dismisses black fallback");
 }
 void test_emby_library(){
@@ -2197,6 +2243,9 @@ void test_emby_lifecycle_chapters(){
     c.nav.push(screens::emby_player(c,ref,true));for(int i=0;i<3;++i)t.tick();
     auto reports=[&](const std::string& path){std::vector<util::Json> out;for(const auto& req:t.http.log)if(req.url.ends_with(path)){auto j=util::parse_json(req.body);if(j)out.push_back(*j);CHECK(req.method=="POST"&&FakeHttp::header(req,"X-Emby-Token")==session.token&&!req.follow_redirects,"scoped lifecycle request");}return out;};
     auto starts=reports("/Sessions/Playing");CHECK(starts.size()==1&&starts[0].get("PositionTicks").as_int()==1200000000&&starts[0].get("PlaySessionId").as_string()=="play-movie","Emby start uses actual resume and session identity");
+    c.now_epoch=[] {return int64_t(1700000000);};
+    t.frame();CHECK(t.r.last_text_box(ui::wall_clock_text(1700000000,24)).y==48,"Emby VOD uses the same upper-right clock");
+    c.settings.clock_format=0;t.frame();CHECK(!t.r.has(ui::wall_clock_text(1700000000,24)),"Emby clock respects Off");c.settings.clock_format=24;
     t.tick(10000);auto progress=reports("/Sessions/Playing/Progress");CHECK(!progress.empty()&&progress.back().get("PositionTicks").as_int()==1300000000,"Emby heartbeat reports elapsed position");
     t.key(Key::PlayPause);progress=reports("/Sessions/Playing/Progress");CHECK(!progress.empty()&&progress.back().get("IsPaused").as_bool(),"Emby pause reported immediately");
     t.key(Key::Up);t.app->on_key_down(Key::Right,false);for(int i=0;i<4;++i){t.frame();t.tick();}t.frame();
@@ -3183,6 +3232,8 @@ void test_live_tv_flow() {
     CHECK(!t.shows_part("-16:"), "overlay hides itself after a few seconds");
     t.app->on_pointer_move(500, 500);    // moving the pointer reveals the controls
     CHECK(t.shows_part("-16:"), "overlay shows how far behind live");
+    t.frame();CHECK(t.r.last_text_box(ui::wall_clock_text(1700000000,24)).y==48,"Live TV overlay has current wall time at upper right");
+    t.app->context().settings.clock_format=0;t.frame();CHECK(t.r.last_text_box(ui::wall_clock_text(1700000000,24)).y!=48,"Live TV respects clock Off");t.app->context().settings.clock_format=24;
     // --- live quality from the in-player menu: keeps the time-shifted position, persists as the default
     t.key(Key::Up);
     CHECK(!t.shows_part("-16:"), "live Up hides visible timeline controls");
@@ -4321,6 +4372,7 @@ void test_internal_containers() {
 }  // namespace
 
 void run_app_tests() {
+    test_wall_clock();
     test_library_screensaver();
     test_emby_screensaver();
     test_screensaver_settings_menu();

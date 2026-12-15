@@ -14,6 +14,7 @@
 #include "util/log.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
+#include "ui/wall_clock.h"
 
 namespace app {
 
@@ -389,6 +390,7 @@ bool App::screensaver_eligible() const {
 void App::reset_screensaver(){
     if(screensaver_cancel_)screensaver_cancel_->store(true);
     screensaver_active_=false;screensaver_idle_ms_=0;screensaver_slide_ms_=0;screensaver_wait_ms_=0;
+    screensaver_caption_ms_=0;screensaver_caption_corner_=0;
     screensaver_artwork_.clear();screensaver_visible_.reset();screensaver_next_=0;
     screensaver_plex_.reset();screensaver_emby_.reset();screensaver_profile_.clear();
 }
@@ -431,7 +433,7 @@ void App::load_screensaver_artwork(){
                     if((item.type!="movie"&&item.type!="show")||item.arr_placeholder||!catalog->owns(item.ref(),provider::Resource::Item))continue;
                     const bool portrait=item.art.empty();const auto& path=portrait?item.thumb:item.art;
                     if(path.empty()||path.size()>4096||!seen.emplace(item.source.key(),path).second)continue;
-                    result.push_back({item.ref(),path,portrait});++added;
+                    result.push_back({item.ref(),path,item.pretty_title(),portrait});++added;
                 }
             };
             for(const auto& library:libs){
@@ -473,6 +475,10 @@ void App::update_screensaver(int dt_ms){
         if(auto* s=top())s->cancel_input();
         load_screensaver_artwork();return;
     }
+    // Advance the caption position even while artwork is loading; black frames remain unadorned.
+    screensaver_caption_ms_+=elapsed;
+    screensaver_caption_corner_=(screensaver_caption_corner_+static_cast<unsigned>(screensaver_caption_ms_/20000))%4;
+    screensaver_caption_ms_%=20000;
     // An empty pool falls back to black; retry occasionally, never per frame.
     if(screensaver_artwork_.empty()){
         if(!screensaver_loading_){screensaver_wait_ms_+=elapsed;if(screensaver_wait_ms_>=30000){screensaver_wait_ms_=0;load_screensaver_artwork();}}
@@ -516,7 +522,10 @@ void App::draw_screensaver(){
             const bool portrait=screensaver_artwork_[*screensaver_visible_].portrait;
             const ui::Rect dst=portrait?ui::Rect{600,0,720,1080}:ui::Rect{0,0,ui::kScreenW,ui::kScreenH};
             r.draw_texture_cover(tex,dst);
-            r.fill_rect({0,0,ui::kScreenW,ui::kScreenH},{0,0,0,100});
+            r.fill_rect({0,0,ui::kScreenW,ui::kScreenH},{0,0,0,65});
+            // No text, clock, or scrim on the black fallback or black intervals.
+            ui::draw_saver_caption(r,ui::wall_clock_text(ctx_.now_epoch(),ctx_.settings.clock_format),
+                screensaver_artwork_[*screensaver_visible_].title,screensaver_caption_corner_);
         }
     }
     r.present();

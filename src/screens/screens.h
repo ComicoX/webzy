@@ -1070,6 +1070,7 @@ private:
     int arr_hide_completed_row() const {return arr_first_row()+4;}
     int seerr_first_row() const {return arr_first_row()+5;}
     int screensaver_row() const {return seerr_first_row()+2;}
+    int clock_format_row() const {return screensaver_row()+1;}
     arr::Connection arr_connections_[3];
     int arr_edit_=-1;
     int shelf_setting_=-1;

@@ -10,6 +10,7 @@
 struct NullRenderer : ui::IRenderer {
     std::vector<std::string> texts;
     std::vector<int> text_positions_y;
+    std::vector<ui::Rect> text_boxes; // anchor, top, max width, font size
     std::vector<std::pair<ui::Rect,ui::Color>> scanlines,rounded;
     std::vector<ui::Rect> drawn_textures;
     std::vector<ui::Rect> clipped_rows;
@@ -20,6 +21,10 @@ struct NullRenderer : ui::IRenderer {
     int text_y(const std::string& s) const {
         for (size_t i=0;i<texts.size();++i) if(texts[i]==s) return text_positions_y[i];
         return -1;
+    }
+    ui::Rect last_text_box(const std::string& s) const {
+        for(size_t i=texts.size();i>0;--i)if(texts[i-1]==s)return text_boxes[i-1];
+        return {-1,-1,0,0};
     }
     ui::Rect last_video{};
     int green_badges=0;
@@ -35,7 +40,7 @@ struct NullRenderer : ui::IRenderer {
         for (auto& t : texts) if (t.find(s) != std::string::npos) return true;
         return false;
     }
-    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); scanlines.clear(); rounded.clear(); drawn_textures.clear(); clipped_rows.clear(); glass_prompt=false;green_badges=0; }
+    void clear(ui::Color) override { texts.clear(); text_positions_y.clear(); text_boxes.clear(); scanlines.clear(); rounded.clear(); drawn_textures.clear(); clipped_rows.clear(); glass_prompt=false;green_badges=0; }
     void fill_rect(ui::Rect rc, ui::Color c) override { ++fills; if(rc.h==1)scanlines.emplace_back(rc,c); }
     void stroke_rect(ui::Rect, ui::Color, int) override {}
     void fill_round_rect(ui::Rect rc, int, ui::Color c) override {
@@ -48,7 +53,7 @@ struct NullRenderer : ui::IRenderer {
         if(rc.w==330&&rc.h==72&&c.r==34&&c.g==40&&c.b==48&&c.a>0&&c.a<255)glass_prompt=true;
     }
     void fill_gradient(ui::Rect, ui::Color, ui::Color) override { ++fills; }
-    void draw_text(std::string_view t, int, int y, int px, ui::Color, ui::Align, int) override { if(clipping&&(y+px<=clip.y||y>=clip.y+clip.h))return; texts.emplace_back(t); text_positions_y.push_back(y); }
+    void draw_text(std::string_view t, int x, int y, int px, ui::Color, ui::Align, int max_w) override { if(clipping&&(y+px<=clip.y||y>=clip.y+clip.h))return; texts.emplace_back(t); text_positions_y.push_back(y); text_boxes.push_back({x,y,max_w,px}); }
     int text_width(std::string_view t, int px) override { return static_cast<int>(t.size()) * px / 2; }
     int create_texture(const uint8_t* d, size_t n) override { if (!d || n == 0) return 0; ++created; return next_id++; }
     void draw_texture(int, ui::Rect rc) override {drawn_textures.push_back(rc);}

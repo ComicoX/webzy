@@ -28,6 +28,7 @@ struct PlaybackSettings {
     bool desktop_onscreen_keyboard=true;
     std::vector<std::string> hidden_home_hubs;
     int home_rows = 1;
+    int clock_format = 24; // 0 Off, 12 or 24; shared personal wall-clock preference
     int screensaver_minutes = 5; // 0 = Off; personal interface preference
     std::vector<std::string> hidden_profiles; // scoped Plex profile keys (legacy UUIDs migrate in management)
     int profile_setup_mode=0; // 1 Plex, 2 Emby, 3 both, 4 pending profile selection

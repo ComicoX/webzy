@@ -13,6 +13,7 @@
 #include "app/preferred_versions.h"
 #include "plex/preplay_tracks.h"
 #include "ui/widgets.h"
+#include "ui/wall_clock.h"
 #include "util/log.h"
 #include "util/strutil.h"
 
@@ -1493,6 +1494,8 @@ void PlayerScreen::draw(IRenderer& r) {
     if(!show_preview)last_seek_preview_key_.clear();
     if (menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
         const std::string mode = mode_ == Mode::Direct ? "Direct Play" : (server_decision_.mode.empty()||server_decision_.mode=="Server decision unavailable"?std::string("HLS  "):server_decision_.mode+"  ") + app::quality_options()[quality_].label;
+        if(!menu_.is_open()&&!subtitle_timing_open_&&!queue_open_&&!chapters_open_)
+            draw_playback_wall_clock(r,ctx_.now_epoch(),ctx_.settings.clock_format,!subtitle_notice_.empty()?150:party_playback_?115:48);
         draw_vod_header(r,item_title(item_),item_subtitle(item_),preview_.target()?"SEEK PREVIEW":(committed_seek_||ctx_.player.buffering())?"BUFFERING":paused?"PAUSED":"PLAYING",mode,lift);
         const int64_t p = preview_.target().value_or(committed_seek_.value_or(pos())), dur = std::max<int64_t>(duration(), 1);
         draw_vod_bar(r,p,dur,lift);

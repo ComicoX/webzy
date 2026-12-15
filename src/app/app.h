@@ -55,6 +55,7 @@ private:
     struct SaverArtwork {
         provider::Ref ref;
         std::string path;
+        std::string title;
         bool portrait=false;
     };
     bool screensaver_eligible() const;
@@ -66,6 +67,8 @@ private:
     bool screensaver_active_=false, screensaver_loading_=false;
     int screensaver_idle_ms_=0, screensaver_slide_ms_=0, screensaver_wait_ms_=0;
     int screensaver_timeout_=0;
+    int screensaver_caption_ms_=0;
+    unsigned screensaver_caption_corner_=0;
     size_t screensaver_next_=0;
     std::optional<size_t> screensaver_visible_;
     std::optional<ui::Key> screensaver_wake_key_;
