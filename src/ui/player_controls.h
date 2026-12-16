@@ -10,9 +10,10 @@ namespace ui {
 // Timeline is focus -1; Down moves to actions, Up returns to timeline.
 class PlayerControls {
 public:
-    enum Action { Play=0, Subtitles, Audio, Quality, Info, Room, Guide, Previous, Next, Queue, Record, Chapters, Timer, LastChannel };
+    enum Action { Play=0, Subtitles, Audio, Quality, Info, Room, Guide, Previous, Next, Queue, Record, Chapters, Timer, LastChannel, Bookmark };
     static constexpr int HitBase=3000;
     int focus=-1;
+    bool bookmarks=false;
     std::vector<int> actions(bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool chapters=false,bool timer=false) const {
         std::vector<int> a{Play,Subtitles,Audio,Quality};
         if(guide)a.push_back(Guide);
@@ -23,6 +24,7 @@ public:
         if(queue)a.push_back(Queue);
         if(chapters)a.push_back(Chapters);
         if(guide){a.push_back(Record);a.push_back(LastChannel);}
+        if(bookmarks&&!room&&!guide)a.push_back(Bookmark);
         return a;
     }
     int selected_action(bool guide=false,bool timer=false) const {auto a=actions(false,guide,false,false,false,false,timer);return focus>=0&&focus<int(a.size())?a[focus]:-1;}
@@ -34,7 +36,7 @@ public:
     void move(int dir,bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool chapters=false,bool timer=false){focus=std::clamp(focus+dir,0,int(actions(room,guide,previous,next,queue,chapters,timer).size())-1);}
     bool hit(int id,bool room,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool chapters=false,bool timer=false){if(id<HitBase||id>=HitBase+int(actions(room,guide,previous,next,queue,chapters,timer).size()))return false;focus=id-HitBase;hidden=false;return true;}
     void draw(IRenderer& r,bool paused,bool room,const std::function<void(Rect,int)>& hit,bool guide=false,bool previous=false,bool next=false,bool queue=false,bool playlist=false,bool chapters=false,int y=985,bool timer=false,bool basic=false) const {
-        const char* labels[]={paused?"Play":"Pause","Subtitles","Audio","Quality","Info","Room","Guide",playlist?"Previous item":"Previous episode",playlist?"Next item":"Next episode","Play queue","Record","Chapters","Sleep timer","Last channel"};
+        const char* labels[]={paused?"Play":"Pause","Subtitles","Audio","Quality","Info","Room","Guide",playlist?"Previous item":"Previous episode",playlist?"Next item":"Next episode","Play queue","Record","Chapters","Sleep timer","Last channel","Bookmarks"};
         auto a=basic?std::vector<int>{Play,Info}:actions(room,guide,previous,next,queue,chapters,timer);int count=int(a.size()), gap=14;
         int expanded=focus>=0&&focus<count&&(a[focus]==Previous||a[focus]==Next||a[focus]==Queue||a[focus]==Timer||a[focus]==LastChannel)?320:212;
         int x=(kScreenW-count*72-(count-1)*gap-(focus>=0?expanded-72:0))/2;
@@ -56,6 +58,7 @@ public:
             else if(action==LastChannel){r.fill_rect({ix+6,iy+5,23,3},ink);r.fill_rect({ix+1,iy+17,23,3},ink);for(int j=0;j<7;++j){r.fill_rect({ix+j,iy+7-j,2,2},ink);r.fill_rect({ix+j,iy+7+j,2,2},ink);r.fill_rect({ix+24-j,iy+19-j,2,2},ink);r.fill_rect({ix+24-j,iy+19+j,2,2},ink);}}
             else if(action==Record){r.fill_round_rect({ix,iy,26,26},13,ink);}
             else if(action==Chapters){r.stroke_rect({ix,iy,30,26},ink,2);for(int j=1;j<3;++j)r.fill_rect({ix+j*10,iy,2,26},ink);}
+            else if(action==Bookmark){r.stroke_rect({ix+4,iy-2,22,22},ink,2);r.fill_rect({ix+4,iy+20,2,7},ink);r.fill_rect({ix+24,iy+20,2,7},ink);for(int j=0;j<10;++j){r.fill_rect({ix+5+j,iy+26-j/2,2,2},ink);r.fill_rect({ix+15+j,iy+22+j/2,2,2},ink);}}
             else if(action==Queue){for(int j=0;j<3;++j){r.fill_rect({ix,iy+8*j,4,4},ink);r.fill_rect({ix+8,iy+8*j,23,3},ink);}}
             else if(action==Previous||action==Next){int bar=action==Previous?ix:ix+23; r.fill_rect({bar,iy,4,26},ink);for(int j=0;j<20;++j){int h=action==Previous?j:19-j;r.fill_rect({ix+(action==Previous?5:0)+j,iy+13-h/2,1,h+1},ink);}}
             else {r.fill_round_rect({ix,iy,13,13},6,ink);r.fill_round_rect({ix+16,iy,13,13},6,ink);r.fill_round_rect({ix,iy+17,29,9},4,ink);}

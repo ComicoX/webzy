@@ -8,6 +8,8 @@
 
 Runs Linux/shared core and app-flow tests, Open Watch Party protocol vectors and release-note validation. Windows and webOS tooling are excluded from ordinary Linux builds. The internal container cases check stable fixture ordering, empty inputs, median cache eviction with ties, and exact transfer of retired opaque texture handles. No graphical dependencies or TV are required.
 
+Clock/saver regression coverage exercises 12/24-hour formatting, midnight/noon, Off, personal preference persistence, caption movement and image/title association, text-free black frames during loading, empty libraries and single-image rest intervals, compact clock typography, wake input and the VOD overlay. On a real TV verify caption contrast and safe margins in all four corners, clock updates, the title tracking the displayed backdrop, playback clock visibility, and no collision with room or channel controls.
+
 For sanitizer builds, set `WEBZY_SANITIZER=address` (ASan/UBSan) or `WEBZY_SANITIZER=thread` (TSan).
 
 ## Optional diagnostics

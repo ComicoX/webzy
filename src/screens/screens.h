@@ -9,6 +9,7 @@
 #include "media/ass_overlay.h"
 #include "ui/seek_preview.h"
 #include "ui/player_controls.h"
+#include "ui/bookmark_panel.h"
 #include "app/channel_favorites.h"
 #ifdef WEBZY_TV_LAUNCHER
 #include "app/launcher_management.h"
@@ -769,10 +770,13 @@ public:
     ~PlayerScreen() override;
     void on_enter() override;
     void on_key(Key k) override;
+    bool wants_text_input() const override {return bookmarks_.editing();}
+    Key text_enter_key() const override {return bookmarks_.enter_key();}
+    void on_text(const std::string& text) override {bookmarks_.text(text);}
     void on_key_down(Key k, bool repeat) override;
     void on_key_up(Key k) override;
     void cancel_input() override { preview_.cancel(); hover_preview_.reset(); released_preview_.reset(); last_seek_preview_key_.clear(); }
-    bool accepts_repeat(Key k) const override { return (menu_.is_open() || party_panel_ || controls_.focus>=0) && Screen::accepts_repeat(k); }
+    bool accepts_repeat(Key k) const override { return (bookmarks_.is_open() || menu_.is_open() || party_panel_ || controls_.focus>=0) && Screen::accepts_repeat(k); }
     void update(int dt_ms) override;
     void draw(ui::IRenderer& r) override;
     void focus_hit(int id) override;
@@ -853,6 +857,10 @@ private:
     void open_menu(int column = -1);
     void activate_control();
     ui::PlayerControls controls_;
+    ui::BookmarkPanel bookmarks_;
+    std::string bookmark_key() const;
+    std::optional<int64_t> bookmark_position() const;
+    void bookmark_keypress(Key k);
     std::vector<std::string> diagnostic_lines_;
     int diagnostic_ms_=0;
     void menu_select(int col, int value);
@@ -1079,6 +1087,7 @@ private:
     int seerr_first_row() const {return arr_first_row()+5;}
     int screensaver_row() const {return seerr_first_row()+2;}
     int clock_format_row() const {return screensaver_row()+1;}
+    int playback_bookmarks_row() const {return clock_format_row()+1;}
     arr::Connection arr_connections_[3];
     int arr_edit_=-1;
     bool group_focus_=false;

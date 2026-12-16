@@ -3578,6 +3578,90 @@ void open_alpha_player(Rig& t) {
     t.key(Key::Ok);                                                // Resume from 2:00
 }
 
+void test_playback_bookmarks(){
+    using app::Bookmarks;
+    app::MemoryStorage storage;
+    CHECK(!app::load_settings(storage).playback_bookmarks,"bookmarks default Off");
+    storage.write("settings.json",R"({"playbackBookmarks":"true"})");
+    CHECK(!app::load_settings(storage).playback_bookmarks,"invalid bookmark preference defaults Off");
+    auto preferences=app::PlaybackSettings{};preferences.playback_bookmarks=true;
+    app::save_profile_settings(storage,"profile",preferences,true);
+    CHECK(app::load_profile_settings(storage,"profile").playback_bookmarks&&!app::load_profile_settings(storage,"other").playback_bookmarks,"bookmark preference is isolated by profile");
+    preferences.playback_bookmarks=false;app::save_profile_settings(storage,"profile",preferences,true);
+    CHECK(!app::load_profile_settings(storage,"profile").playback_bookmarks,"bookmark Off persists");
+    provider::Ref ref{{provider::Kind::Plex,"server","profile"},provider::Resource::Item,"101"};
+    const auto key=Bookmarks::key(ref,"movie");
+    auto foreign=ref;foreign.scope.user="other";auto emby=ref;emby.scope.kind=provider::Kind::Emby;auto server=ref;server.scope.server="other";auto episode=ref;episode.id="102";
+    CHECK(!key.empty()&&Bookmarks::key(ref,"show").empty()&&Bookmarks::key({},"movie").empty(),"only scoped movies and episodes can be bookmarked");
+    CHECK(Bookmarks::save(storage,key,{{12345,"Scene"},{900,"Opening"}}),"persist bookmark positions and titles");
+    auto saved=Bookmarks::load(storage,key);CHECK(saved.size()==2&&saved.front().position==900&&saved.back().title=="Scene","bookmarks sorted by exact positions");
+    CHECK(Bookmarks::load(storage,Bookmarks::key(foreign,"movie")).empty()&&Bookmarks::load(storage,Bookmarks::key(emby,"movie")).empty()&&Bookmarks::load(storage,Bookmarks::key(server,"movie")).empty()&&Bookmarks::load(storage,Bookmarks::key(episode,"episode")).empty(),"bookmark scope isolates provider, server, profile and item");
+    CHECK(!Bookmarks::save(storage,key,{{0,"a"},{0,"b"}})&&!Bookmarks::save(storage,key,{{-1,"a"}})&&!Bookmarks::save(storage,key,{{10,""}}),"reject invalid and duplicate bookmark entries");
+    ui::BookmarkPanel panel;int calls=0;int64_t target=-1;auto seek=[&](int64_t pos){++calls;target=pos;};
+    auto press=[&](Key k,std::optional<int64_t> position=5000,int64_t dur=100000){panel.key(k,storage,key,position,dur,seek);};
+    panel.open(storage,key,false);press(Key::Ok,{});CHECK(Bookmarks::load(storage,key).size()==2,"unconfirmed playback cannot create bookmarks");
+    press(Key::Ok);CHECK(Bookmarks::load(storage,key).size()==3&&calls==0,"save actual position without seeking");
+    press(Key::Ok);press(Key::Down);press(Key::Ok);CHECK(panel.editing(),"bookmark rename editor");panel.text("\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\bMy scene");press(Key::Green);saved=Bookmarks::load(storage,key);CHECK(saved.size()==3&&saved[1].title=="My scene","bookmark rename persists");
+    press(Key::Ok);press(Key::Down);press(Key::Down);press(Key::Ok);press(Key::Ok);CHECK(Bookmarks::load(storage,key).size()==3,"removal confirmation defaults to cancel");
+    press(Key::Ok);press(Key::Ok);CHECK(calls==1&&target==5000&&!panel.is_open(),"jump closes panel and seeks exactly once to saved position");
+    panel.open(storage,key,true);press(Key::Down);press(Key::Down);press(Key::Ok);press(Key::Ok,5000,4000);CHECK(calls==1&&panel.is_open(),"out-of-range bookmark not clamped or played");
+    press(Key::Ok);press(Key::Down);press(Key::Down);press(Key::Ok);press(Key::Right);press(Key::Ok);CHECK(Bookmarks::load(storage,key).size()==2,"confirmed removal persists");
+    panel.key(Key::Ok,storage,Bookmarks::key(foreign,"movie"),5000,100000,seek);CHECK(!panel.is_open(),"changed profile closes stale bookmark panel");
+    const auto original=storage.read(Bookmarks::filename);
+    panel.open(storage,key,false);press(Key::Back);CHECK(!panel.is_open(),"Back closes bookmark list");
+    panel.open(storage,key,false);press(Key::Down);press(Key::Ok);press(Key::Back);CHECK(!panel.is_open(),"Back closes bookmark actions in one press");
+    panel.open(storage,key,false);press(Key::Down);press(Key::Ok);press(Key::Down);press(Key::Ok);panel.text(" unsaved");press(Key::Back);CHECK(!panel.is_open()&&!panel.editing()&&storage.read(Bookmarks::filename)==original,"Back cancels rename and closes the modal without saving");
+    panel.open(storage,key,true);press(Key::Down);press(Key::Ok);press(Key::Down);press(Key::Down);press(Key::Ok);press(Key::Right);press(Key::Back);CHECK(!panel.is_open()&&storage.read(Bookmarks::filename)==original,"Back cancels even a focused Remove confirmation without deleting");
+    storage.write(Bookmarks::filename,"malformed");CHECK(Bookmarks::load(storage,key).empty()&&!Bookmarks::save(storage,key,{{1,"a"}})&&storage.read(Bookmarks::filename)=="malformed","corrupt bookmark data is not silently overwritten");
+    {
+        Rig settings;settings.sign_in();auto& sc=settings.app->context();
+        CHECK(!sc.settings.playback_bookmarks,"bookmarks are opt-in for existing profiles");
+        sc.nav.push(std::make_unique<screens::SettingsScreen>(sc));settings.tick();
+        for(int i=0;i<35&&!settings.shows("Playback bookmarks");++i)settings.key(Key::Down);
+        const int y=settings.r.text_y("Playback bookmarks");CHECK(y>=0,"Playback settings exposes bookmark toggle");
+        if(y>=0){settings.app->on_pointer_click(700,y+15);settings.tick();}
+        CHECK(sc.settings.playback_bookmarks&&sc.stored_settings().playback_bookmarks,"bookmark setting On persists through the UI");
+        settings.frame();if(y>=0){settings.app->on_pointer_click(700,y+15);settings.tick();}
+        CHECK(!sc.settings.playback_bookmarks&&!sc.stored_settings().playback_bookmarks,"bookmark setting Off persists through the UI");
+    }
+    Rig t;t.sign_in();open_alpha_player(t);for(int i=0;i<5;++i)t.tick();auto& c=t.app->context();
+    const auto actual=t.player.position_ms();const auto seeks=t.player.seek_calls;
+    t.key(Key::Down);for(int i=0;i<12;++i)t.key(Key::Right);
+    CHECK(!t.shows("Bookmarks"),"Plex bookmark control hidden by default");
+    c.settings.playback_bookmarks=true;t.tick();t.key(Key::Right);
+    CHECK(t.shows("Bookmarks"),"Plex bookmark control reachable by remote when enabled");t.key(Key::Ok);CHECK(t.shows("+ Save current position"),"Plex opens in-player bookmark panel");t.key(Key::Ok);
+    auto item_key=Bookmarks::key({c.server->scope(),provider::Resource::Item,"101"},"movie");saved=Bookmarks::load(t.storage,item_key);CHECK(saved.size()==1&&saved.front().position==actual&&t.player.seek_calls==seeks,"Plex bookmark captures real position");
+    t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);CHECK(t.shows("Rename bookmark"),"Plex rename open");
+    t.app->on_text(" unsaved");auto* plex_player=t.app->top();
+    t.app->on_key_down(Key::Back,false);t.app->on_key_up(Key::Back);t.tick();
+    CHECK(t.app->top()==plex_player&&!t.shows("Rename bookmark")&&!t.shows("+ Save current position")&&Bookmarks::load(t.storage,item_key).front().title==saved.front().title,"Plex Escape dismisses nested editor without stopping playback or saving");
+    t.key(Key::Ok);CHECK(t.shows("+ Save current position"),"Plex reopens bookmark modal");
+    c.settings.playback_bookmarks=false;t.tick();CHECK(!t.shows("+ Save current position")&&Bookmarks::load(t.storage,item_key).size()==1,"disabling bookmarks closes modal and preserves saved positions");
+    c.settings.playback_bookmarks=true;t.tick();
+    t.app->on_key_down(Key::Right,false);t.app->on_key_up(Key::Right);t.tick();
+    CHECK(t.player.position_ms()!=actual,"seek away before returning to bookmark");
+    t.key(Key::Down);for(int i=0;i<12;++i)t.key(Key::Right);t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);t.key(Key::Ok);t.tick();
+    CHECK(t.player.position_ms()==actual&&t.player.seek_calls==seeks+2,"Plex bookmark jump reuses existing seek path");
+    c.nav.pop();t.tick();c.nav.push(std::make_unique<screens::PlayerScreen>(c,plex::parse_item(*util::parse_json(R"({"ratingKey":"101","type":"movie","title":"Alpha","duration":7200000,"Media":[{"id":555,"Part":[{"id":55,"key":"/library/parts/55/1/file.mkv"}]}]})")),0));for(int i=0;i<5;++i)t.tick();
+    t.key(Key::Down);for(int i=0;i<12;++i)t.key(Key::Right);t.key(Key::Ok);CHECK(t.shows_part("Bookmark at "+util::format_clock(actual)),"saved Plex bookmark returns when reopening movie");
+
+    Rig e;emby_fixture(e);emby_library_fixture(e);auto& ec=e.app->context();
+    const emby::Session session{"https://emby.example.com/emby","emby-srv","Emby test","emby-user","Viewer","emby-token"};
+    ec.emby_profiles.put(session,true);ec.emby_profiles.standalone_selected=session.scope().key();ec.emby_profiles.save(e.storage);
+    e.http.on("POST","/Sessions/Playing",204,"");e.app->start();for(int i=0;i<5;++i)e.tick();
+    const provider::Ref eref{session.scope(),provider::Resource::Item,"101"};ec.nav.push(screens::emby_player(ec,eref,true));for(int i=0;i<5;++i)e.tick();
+    auto epos=e.player.position_ms();auto eseeks=e.player.seek_calls;
+    e.key(Key::Down);for(int i=0;i<12;++i)e.key(Key::Right);CHECK(!e.shows("Bookmarks"),"Emby bookmark action hidden by default");
+    ec.settings.playback_bookmarks=true;e.tick();e.key(Key::Right);CHECK(e.shows("Bookmarks"),"Emby bookmark action reachable when enabled");e.key(Key::Ok);e.frame();e.app->on_pointer_click(950,255);e.tick();
+    auto ekey=Bookmarks::key(eref,"movie");saved=Bookmarks::load(e.storage,ekey);CHECK(saved.size()==1&&saved.front().position==epos&&e.player.seek_calls==eseeks,"Emby saves actual position by pointer");
+    e.key(Key::Ok);e.key(Key::Down);e.key(Key::Down);e.key(Key::Ok);CHECK(e.shows("Remove this bookmark?"),"Emby removal confirmation open");
+    auto* emby_player=e.app->top();e.app->on_key_down(Key::Back,false);e.app->on_key_up(Key::Back);e.tick();
+    CHECK(e.app->top()==emby_player&&!e.shows("Remove this bookmark?")&&!e.shows("+ Save current position")&&Bookmarks::load(e.storage,ekey).size()==1,"Emby Escape closes confirmation without deleting or exiting playback");
+    e.key(Key::Up);e.app->on_key_down(Key::Right,false);e.app->on_key_up(Key::Right);e.tick();CHECK(e.player.position_ms()!=epos,"Emby seeks away from bookmark");
+    e.key(Key::Down);for(int i=0;i<12;++i)e.key(Key::Right);e.key(Key::Ok);e.frame();e.app->on_pointer_click(950,350);e.frame();e.app->on_pointer_click(950,370);e.tick();
+    CHECK(e.player.position_ms()==epos&&e.player.seek_calls==eseeks+2,"Emby bookmark pointer jump uses existing seek path");
+}
+
 void test_server_speed_test_flow(){
     Rig t;t.sign_in();auto& c=t.app->context();
     t.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"101","type":"movie","Media":[{"Part":[{"key":"/library/parts/55/1/file.mkv","size":999999999}]}]}]}})");
@@ -4482,10 +4566,10 @@ void test_reset_waits_for_artwork(){
 void test_file_storage_reset(){
     auto root=std::filesystem::temp_directory_path()/("webzy-reset-files-"+app::random_client_id());
     app::FileStorage storage(root.string());
-    for(auto name:{"auth.json","emby-auth.json","settings.json","profile-settings.json","library-preferences.json","preferred-versions.json","channel-favorites.json","last-live-channel.json","glasshouse-home.json","glasshouse-status.json","glasshouse-command.json","party-relay","auth.json.tmp","glasshouse-command.json.reading"})storage.write(name,"test");
+    for(auto name:{"auth.json","emby-auth.json","settings.json","profile-settings.json","playback-bookmarks.json","library-preferences.json","preferred-versions.json","channel-favorites.json","last-live-channel.json","glasshouse-home.json","glasshouse-status.json","glasshouse-command.json","party-relay","auth.json.tmp","glasshouse-command.json.reading"})storage.write(name,"test");
     storage.write("unrelated.txt","old");
     CHECK(storage.write("unrelated.txt","keep")&&storage.read("unrelated.txt")=="keep","file storage atomically replaces an existing preference");
-    CHECK(storage.reset_app_data()&&!storage.read("auth.json")&&!storage.read("emby-auth.json")&&!storage.read("profile-settings.json")&&!storage.read("auth.json.tmp")&&!storage.read("glasshouse-command.json.reading")&&storage.read("unrelated.txt")=="keep","file reset removes known app files and temporary credentials without touching unrelated files");
+    CHECK(storage.reset_app_data()&&!storage.read("auth.json")&&!storage.read("emby-auth.json")&&!storage.read("profile-settings.json")&&!storage.read("playback-bookmarks.json")&&!storage.read("auth.json.tmp")&&!storage.read("glasshouse-command.json.reading")&&storage.read("unrelated.txt")=="keep","file reset removes known app files and temporary credentials without touching unrelated files");
     std::filesystem::remove_all(root);
 }
 
@@ -4521,6 +4605,7 @@ void test_internal_containers() {
 }  // namespace
 
 void run_app_tests() {
+    test_playback_bookmarks();
     test_wall_clock();
     test_library_screensaver();
     test_emby_screensaver();

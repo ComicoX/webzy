@@ -161,3 +161,7 @@ Choose Off, 1, 3, 5, 10 or 15 minutes in Settings → Interface → Screensaver 
 ### Home shelf editor
 
 In Settings → Interface → Home shelves, Up/Down selects a shelf, Left/Right selects Visibility / Up / Down, and OK performs the selected action. Green applies, Back cancels; Apply, Cancel and Restore visibility are also reachable at the bottom. Pointer clicks activate the same controls. Continue Watching stays pinned.
+
+### Playback bookmarks
+
+With **Playback bookmarks** enabled in Settings → Playback (default Off), Down reveals the player action row; move Right to **Bookmarks**, then OK. Up/Down browses the list. OK on **Save current position** records the current confirmed time; OK on an existing bookmark opens Jump, Rename or Remove. Escape / Back closes the entire bookmark menu in one press and cancels any unfinished rename or removal without stopping playback. Rename uses the remote-compatible keyboard (or desktop text input with Green/Enter to save when the on-screen keyboard is disabled). Pointer and wheel navigation are supported. Removal defaults to Cancel. Bookmarks are only offered for eligible standalone movies and episodes.

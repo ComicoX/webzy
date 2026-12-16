@@ -102,6 +102,7 @@ static PlaybackSettings decode_settings(const util::Json* j) {
             const auto saver=saver_value.is_integer()?saver_value.as_int(5):5;
             if(saver==0||saver==1||saver==3||saver==5||saver==10||saver==15)s.screensaver_minutes=int(saver);
             s.allow_sleep_timer=j->get("allowSleepTimer").as_bool(false);
+            s.playback_bookmarks=j->get("playbackBookmarks").as_bool(false);
             s.autoplay_next = j->get("autoplayNext").as_bool(true);
             const auto countdown = j->get("autoplayCountdown").as_int(10);
             if(countdown==0||countdown==5||countdown==10||countdown==15||countdown==30)s.autoplay_countdown=int(countdown);
@@ -173,6 +174,7 @@ static util::Json encode_settings(const PlaybackSettings& s) {
     j.set("cinemaPrerolls",util::Json::boolean(s.cinema_prerolls));
     j.set("postPlayRecommendations",util::Json::boolean(s.post_play_recommendations));
     j.set("allowSleepTimer",util::Json::boolean(s.allow_sleep_timer));
+    j.set("playbackBookmarks",util::Json::boolean(s.playback_bookmarks));
     j.set("autoplayNext",util::Json::boolean(s.autoplay_next));
     j.set("autoplayCountdown",util::Json::integer(s.autoplay_countdown));
     j.set("skipIntro", util::Json::integer(s.skip_intro));
@@ -192,7 +194,7 @@ constexpr const char* personal_keys[] = {
     "subtitleStyleOpacity", "subtitleStyleOutline", "subtitleStyleShadow", "subtitleStylePosition",
     "subtitleStyleOffset", "subtitleStyleBold", "subtitleStyleRespectAss", "sharedContentPreference",
     "cinemaMode", "cinemaTrailers", "cinemaTrailerCount", "cinemaPrerolls", "postPlayRecommendations",
-    "allowSleepTimer", "autoplayNext", "autoplayCountdown", "skipIntro", "skipCredits", "skipCommercials"
+    "allowSleepTimer", "playbackBookmarks", "autoplayNext", "autoplayCountdown", "skipIntro", "skipCredits", "skipCommercials"
 };
 util::Json read_object(Storage& st, const char* name) {
     auto raw=st.read(name);

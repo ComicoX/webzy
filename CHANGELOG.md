@@ -2,6 +2,7 @@
 
 ## 1.0.14
 
+- Add bookmarks
 - Create, rename, delete and manage Playlists
 - Improve home customization
 - Add a lock to screensaver and playback overlay.
