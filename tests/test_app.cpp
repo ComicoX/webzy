@@ -1,3 +1,4 @@
+#include <limits>
 #include "preview_fixture.h"
 // End-to-end flows: the real App, real screens, real Plex client; fake network and renderer.
 #include <algorithm>
@@ -30,6 +31,7 @@
 #include "fixtures.h"
 #include "null_renderer.h"
 #include "ui/wall_clock.h"
+#include "ui/saver_animation.h"
 #include "playback/mock_engine.h"
 #include "util/log.h"
 #include <fstream>
@@ -1536,6 +1538,36 @@ void test_wall_clock(){
     CHECK(app::load_settings(storage).clock_format==24,"clock defaults to 24-hour");
     for(int value:{0,12,24}){auto settings=app::PlaybackSettings{};settings.clock_format=value;app::save_profile_settings(storage,"a",settings,false);CHECK(app::load_profile_settings(storage,"a").clock_format==value&&app::load_profile_settings(storage,"b").clock_format==24,"clock format is personal");}
     for(const auto* raw:{R"({"clockFormat":1})",R"({"clockFormat":12.5})",R"({"clockFormat":"12"})"}){storage.write("settings.json",raw);CHECK(app::load_settings(storage).clock_format==24,"invalid clock format falls back to default");}
+    CHECK(ui::saver::image_opacity(0)==0&&ui::saver::image_opacity(750)==0.5&&ui::saver::image_opacity(1500)==1&&ui::saver::image_opacity(19250)==0.5&&ui::saver::image_opacity(20000)==0,"artwork easing reaches exact black and full endpoints");
+    CHECK(ui::saver::caption_opacity(1000)==0&&ui::saver::caption_opacity(1750)==128&&ui::saver::caption_opacity(2500)==255&&ui::saver::caption_opacity(19000)==0,"caption easing is delayed and ends before artwork");
+    CHECK(ui::saver::artwork_zoom(0)==1.0&&ui::saver::artwork_zoom(750)==1.0&&ui::saver::artwork_zoom(1500)==1.0&&ui::saver::artwork_zoom(11500)==1.05&&ui::saver::artwork_zoom(20000)>1.05&&ui::saver::artwork_zoom(40000)>ui::saver::artwork_zoom(20000),"zoom holds during fade-in and continues at a steady rate past 105 percent without a target");
+    for(bool portrait:{false,true}){
+        const auto dst=ui::saver::artwork_viewport(portrait);
+        const int tw=portrait?801:1920,th=portrait?1201:1080;
+        auto previous=ui::saver::artwork_fractional_crop(tw,th,dst,1.0);
+        auto previous_blend=ui::saver::artwork_crop_blend(tw,th,dst,1.0);
+        auto mixed=[](int a,int b,double f){return a+(b-a)*f;};
+        double last_zoom=1.0;bool monotonic=true,legacy=true,subpixel=false;
+        for(int elapsed=0;elapsed<=2*ui::saver::slide_ms;elapsed+=16){
+            const double zoom=ui::saver::artwork_zoom(elapsed);
+            const auto crop=ui::saver::artwork_fractional_crop(tw,th,dst,zoom);
+            const auto blend=ui::saver::artwork_crop_blend(tw,th,dst,zoom);
+            monotonic=monotonic&&zoom>=last_zoom&&crop.w<=previous.w&&crop.h<=previous.h&&crop.w>0&&crop.h>0&&crop.x>=0&&crop.y>=0&&crop.x+crop.w<=tw+1e-9&&crop.y+crop.h<=th+1e-9&&std::abs(2*crop.x+crop.w-tw)<1e-9&&std::abs(2*crop.y+crop.h-th)<1e-9;
+            if(elapsed>ui::saver::fade_ms){
+                monotonic=monotonic&&crop.w<previous.w&&crop.h<previous.h;
+                subpixel=subpixel||(previous.w-crop.w>0&&previous.w-crop.w<1);
+            }
+            for(const auto rc:{blend.first,blend.second})legacy=legacy&&rc.w>0&&rc.h>0&&rc.x>=0&&rc.y>=0&&2*rc.x+rc.w==tw&&2*rc.y+rc.h==th;
+            const double width=mixed(blend.first.w,blend.second.w,blend.fraction),height=mixed(blend.first.h,blend.second.h,blend.fraction);
+            const double prev_width=mixed(previous_blend.first.w,previous_blend.second.w,previous_blend.fraction),prev_height=mixed(previous_blend.first.h,previous_blend.second.h,previous_blend.fraction);
+            legacy=legacy&&blend.fraction>=0&&blend.fraction<1&&std::abs(width-crop.w)<=1.01&&std::abs(height-crop.h)<=1.01&&prev_width-width>=-1e-9&&prev_width-width<0.5&&prev_height-height>=-1e-9&&prev_height-height<0.5;
+            previous=crop;previous_blend=blend;last_zoom=zoom;
+        }
+        const auto old_limit=ui::saver::artwork_fractional_crop(tw,th,dst,1.05);
+        CHECK(monotonic&&subpixel&&last_zoom>1.05&&previous.w<old_limit.w&&previous.h<old_limit.h&&dst.x>=0&&dst.y==0&&dst.x+dst.w<=ui::kScreenW&&dst.h==ui::kScreenH,"every animated frame advances a fractional centered crop without integer stalls in a fixed viewport");
+        CHECK(legacy,"legacy SDL interpolates bounded symmetric crops continuously without pixel-sized jumps");
+        CHECK(ui::saver::artwork_fractional_crop(tw,th,dst,std::numeric_limits<double>::quiet_NaN()).w==ui::saver::artwork_fractional_crop(tw,th,dst,1.0).w,"invalid zoom falls back to original scale");
+    }
     NullRenderer r;std::vector<ui::Rect> positions;
     for(unsigned corner=0;corner<4;++corner){
         r.clear(ui::theme::kBg);ui::draw_saver_caption(r,"23:05","Movie",corner);
@@ -1566,15 +1598,41 @@ void test_library_screensaver(){
     t.tick(1);CHECK(!t.shows("Browsing probe")&&t.app->top()==p,"saver starts at five minutes without replacing browsing screen");
     CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty()&&t.r.rounded.empty(),"initial artwork loading displays pure black, including clock");
     t.tick();t.frame();t.tick();t.frame();
-    CHECK(t.r.drawn_textures.size()==1,"saver draws an asynchronously acquired library image");
+    CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty(),"loaded image starts at fully black before fading in");
+    t.tick(750);t.frame();
+    CHECK(t.r.drawn_textures.size()==1&&!t.r.fullscreen_fills.empty()&&t.r.fullscreen_fills.back().a==160&&t.r.texts.empty(),"artwork fades in before caption");
     const int first_width=t.r.drawn_textures.empty()?0:t.r.drawn_textures.front().w;
+    const bool movie=first_width>1000;
+    CHECK(t.r.drawn_zooms.size()==1&&t.r.drawn_zooms.front()==1.0&&first_width==(movie?1920:720),"fade-in holds the original artwork scale");
     const auto clock=ui::wall_clock_text(c.now_epoch(),24);
-    CHECK(t.r.has(first_width==1920?"Saver movie":"Saver show")&&t.r.has(clock),"caption describes the displayed image and shows local time");
+    t.tick(1000);t.frame();
+    CHECK(t.r.last_text_alpha(clock)==128&&t.r.last_text_alpha(movie?"Saver movie":"Saver show")==128,"clock and actual artwork title fade in together");
+    t.tick(750);t.frame();
+    CHECK(t.r.has(movie?"Saver movie":"Saver show")&&t.r.last_text_alpha(clock)==255,"caption describes displayed image and shows full-opacity local time");
     const int first_caption_x=t.r.last_text_box(clock).x;
-    t.tick(20000);t.frame();t.tick();t.frame();
-    CHECK(t.r.drawn_textures.size()==1&&t.r.drawn_textures.front().w!=first_width,"slideshow rotates between movie backdrop and show poster without stretching");
-    CHECK(t.r.has(first_width==1920?"Saver show":"Saver movie")&&t.r.last_text_box(clock).x!=first_caption_x,"caption follows new artwork and moves to another corner");
-    c.settings.clock_format=0;t.frame();CHECK(!t.r.has(clock)&&t.r.has(first_width==1920?"Saver show":"Saver movie"),"clock Off preserves artwork title");
+    double last_zoom=ui::saver::artwork_zoom(2500);bool smooth=true;
+    // Sample consecutive rendered frames across the hold and fade-out phases,
+    // not only the midpoint and endpoint where a repeated jump can be missed.
+    for(int elapsed=2500;elapsed<18250;){
+        const int step=std::min(17,18250-elapsed);elapsed+=step;t.tick(step);t.frame();
+        if(t.r.drawn_textures.size()!=1||t.r.drawn_zooms.size()!=1){smooth=false;continue;}
+        const auto rect=t.r.drawn_textures.front();const double zoom=t.r.drawn_zooms.front();
+        smooth=smooth&&rect.w==first_width&&rect.h==1080&&rect.x==(ui::kScreenW-rect.w)/2&&zoom>last_zoom&&std::abs((zoom-last_zoom)-ui::saver::zoom_per_second*step/1000.0)<1e-12&&zoom==ui::saver::artwork_zoom(elapsed);
+        last_zoom=zoom;
+    }
+    CHECK(smooth&&last_zoom>1.05,"consecutive frames advance one slow zoom without destination jumps or restarts");
+    CHECK(t.r.last_text_alpha(clock)==128&&t.r.drawn_textures.size()==1,"clock fades out before artwork");
+    t.tick(1000);t.frame();
+    CHECK(t.r.texts.empty()&&!t.r.fullscreen_fills.empty()&&t.r.fullscreen_fills.back().a==160&&t.r.drawn_textures.size()==1&&t.r.drawn_zooms.size()==1&&t.r.drawn_zooms.front()>last_zoom,"artwork continues zooming through fade-out with no caption");
+    t.tick(750);t.frame();
+    CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty()&&t.r.fullscreen_fills.empty(),"transition starts completely black");
+    t.tick(999);t.frame();
+    CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty(),"black gap cannot show prefetched artwork early");
+    t.tick(1);t.frame();t.tick();t.frame();
+    t.tick(2500);t.frame();
+    CHECK(t.r.drawn_textures.size()==1&&(t.r.drawn_textures.front().w>1000)!=movie&&t.r.drawn_zooms.size()==1&&t.r.drawn_zooms.front()==ui::saver::artwork_zoom(2500),"next artwork starts its own zoom only after black");
+    CHECK(t.r.has(movie?"Saver show":"Saver movie")&&t.r.last_text_box(clock).x!=first_caption_x,"caption follows new artwork and moves to another corner while hidden");
+    c.settings.clock_format=0;t.frame();CHECK(!t.r.has(clock)&&t.r.has(movie?"Saver show":"Saver movie"),"clock Off preserves artwork title");
     t.app->on_key_down(Key::Ok,false);t.app->on_key_down(Key::Ok,true);t.app->on_key_up(Key::Ok);
     CHECK(t.shows("Browsing probe")&&p->keys==0&&p->releases==0&&t.app->top()==p,"wake key, repeat and release do not activate underlying card");
     t.app->on_key_down(Key::Ok,false);CHECK(p->keys==1,"next deliberate input reaches restored screen");
@@ -2026,12 +2084,14 @@ void test_emby_screensaver(){
     t.app->start();for(int i=0;i<8;++i)t.tick();
     CHECK(c.catalog(provider::Kind::Emby)&&!c.catalog(),"standalone Emby is independent of Plex");
     c.settings.screensaver_minutes=1;c.nav.push(std::make_unique<SaverProbe>(c));t.tick();t.tick(60000);t.tick();t.frame();t.tick();t.frame();
-    CHECK(!t.r.has("Browsing probe")&&t.r.drawn_textures.size()==1&&t.r.drawn_textures.front().w==1920,"Emby-only library backdrop fills the saver");
+    t.tick(2500);t.frame();
+    CHECK(!t.r.has("Browsing probe")&&t.r.drawn_textures.size()==1&&t.r.drawn_textures.front().w==1920&&t.r.drawn_zooms.size()==1&&t.r.drawn_zooms.front()>1.0,"Emby-only library backdrop fills and slowly zooms the saver");
     CHECK(t.r.has("Emby saver movie"),"Emby-only artwork caption uses actual title");
     bool scoped=false;for(const auto& req:t.http.log)if(req.url.find("/emby/Items/401/Images/Backdrop/0?")!=std::string::npos&&req.url.find("MaxWidth=1920")!=std::string::npos)scoped=FakeHttp::header(req,"X-Emby-Token")=="emby-token"&&!req.follow_redirects;
     CHECK(scoped,"saver uses the scoped Emby artwork token without redirects");
-    t.tick(20000);t.frame();CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty()&&t.r.rounded.empty(),"one artwork alternates with fully black frames without caption or clock");
-    t.tick(10000);t.frame();CHECK(t.r.drawn_textures.size()==1&&t.r.has("Emby saver movie")&&t.r.has(ui::wall_clock_text(c.now_epoch(),24)),"single artwork and caption return after black interval");
+    t.tick(17500);t.frame();CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty()&&t.r.rounded.empty(),"one artwork alternates with fully black frames without caption or clock");
+    t.tick(9999);t.frame();CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty(),"single-image rest interval remains entirely black");
+    t.tick(1);t.frame();t.tick(2500);t.frame();CHECK(t.r.drawn_textures.size()==1&&t.r.has("Emby saver movie")&&t.r.has(ui::wall_clock_text(c.now_epoch(),24)),"single artwork and caption return after black interval");
     t.app->on_key(Key::Back);CHECK(t.shows("Browsing probe"),"Emby saver dismisses without navigating back");
     t.http.on("GET","ParentId=1&",200,R"({"Items":[],"TotalRecordCount":0})");
     t.tick(60000);t.tick();t.frame();CHECK(t.r.drawn_textures.empty()&&t.r.texts.empty()&&t.r.rounded.empty(),"empty library falls back to pure black without clock or external images");

@@ -39,6 +39,7 @@ public:
     int upload_image(const PreparedImage&) override;
     void draw_texture(int id, ui::Rect dst) override;
     void draw_texture_cover(int id, ui::Rect dst) override;
+    void draw_texture_cover_zoom(int id, ui::Rect dst, double zoom) override;
     void draw_texture_rounded(int id, ui::Rect dst, int radius) override;
     size_t texture_bytes(int id) const override;
     void destroy_texture(int id) override;
@@ -70,6 +71,9 @@ private:
     std::unordered_map<std::string,int> width_cache_;
     std::unordered_map<std::string,std::string> fit_cache_;
     std::unordered_map<int, SDL_Texture*> textures_;
+    SDL_Texture* saver_gradient_ = nullptr;
+    bool saver_gradient_unavailable_ = false;
+    bool saver_geometry_rejected_ = false;
     SDL_Texture* video_ = nullptr;
     SDL_Texture* subtitle_overlay_ = nullptr;
     int subtitle_w_=0,subtitle_h_=0;

@@ -1,5 +1,6 @@
 #include "platform/sdl_renderer.h"
 #include "platform/system_font.h"
+#include "ui/saver_animation.h"
 
 #include <SDL.h>
 #include <SDL_image.h>
@@ -22,6 +23,21 @@ namespace platform {
 namespace {
 SDL_Color to_sdl(ui::Color c) { return SDL_Color{c.r, c.g, c.b, c.a}; }
 constexpr size_t kTextCacheMax = 512;
+// Raw geometry avoids a new mandatory SDL symbol on older webOS firmware.
+using GeometryRaw = int (SDLCALL *)(SDL_Renderer*,SDL_Texture*,const float*,int,
+    const SDL_Color*,int,const float*,int,int,const void*,int,int);
+GeometryRaw geometry_raw(){
+#ifdef _WIN32
+#if SDL_VERSION_ATLEAST(2,0,18)
+    return &SDL_RenderGeometryRaw;
+#else
+    return nullptr;
+#endif
+#else
+    static const auto fn=reinterpret_cast<GeometryRaw>(dlsym(RTLD_DEFAULT,"SDL_RenderGeometryRaw"));
+    return fn;
+#endif
+}
 }  // namespace
 
 std::string SdlRenderer::find_font() {
@@ -80,6 +96,7 @@ SdlRenderer::~SdlRenderer() {
     for (auto& kv : text_cache_) SDL_DestroyTexture(kv.second.tex);
     for (auto& kv : textures_) SDL_DestroyTexture(kv.second);
     for (auto& kv : fonts_) if(kv.second)TTF_CloseFont(kv.second);
+    if (saver_gradient_) SDL_DestroyTexture(saver_gradient_);
     if (video_) SDL_DestroyTexture(video_);
     if (subtitle_overlay_) SDL_DestroyTexture(subtitle_overlay_);
 }
@@ -87,6 +104,8 @@ SdlRenderer::~SdlRenderer() {
 void SdlRenderer::clear_cached_rendering() {
     for(auto& kv:text_cache_)SDL_DestroyTexture(kv.second.tex);
     text_cache_.clear();width_cache_.clear();fit_cache_.clear();
+    if(saver_gradient_){SDL_DestroyTexture(saver_gradient_);saver_gradient_=nullptr;}
+    saver_gradient_unavailable_=false;saver_geometry_rejected_=false;
     if(video_)SDL_DestroyTexture(video_);
     if(subtitle_overlay_)SDL_DestroyTexture(subtitle_overlay_);
     video_=nullptr;subtitle_overlay_=nullptr;
@@ -188,6 +207,25 @@ void SdlRenderer::fill_round_rect(ui::Rect rc, int radius, ui::Color c) {
 }
 
 void SdlRenderer::fill_gradient(ui::Rect rc, ui::Color top, ui::Color bottom) {
+    // The animated caption uses a black-to-transparent gradient. One cached
+    // alpha ramp replaces dozens of tiny SDL calls on each animation frame.
+    if(rc.w>0&&rc.h>0&&top.r==0&&top.g==0&&top.b==0&&bottom.r==0&&bottom.g==0&&bottom.b==0&&(!top.a||!bottom.a)){
+        const auto opacity=std::max(top.a,bottom.a);
+        if(!opacity)return;
+        if(!saver_gradient_&&!saver_gradient_unavailable_){
+            if(auto* surface=SDL_CreateRGBSurfaceWithFormat(0,1,256,32,SDL_PIXELFORMAT_RGBA32)){
+                for(int y=0;y<256;++y){const SDL_Rect row{0,y,1,1};SDL_FillRect(surface,&row,SDL_MapRGBA(surface->format,0,0,0,static_cast<Uint8>(255-y)));}
+                saver_gradient_=SDL_CreateTextureFromSurface(r_,surface);SDL_FreeSurface(surface);
+                if(saver_gradient_&&SDL_SetTextureBlendMode(saver_gradient_,SDL_BLENDMODE_BLEND)!=0){SDL_DestroyTexture(saver_gradient_);saver_gradient_=nullptr;}
+            }
+            saver_gradient_unavailable_=!saver_gradient_;
+        }
+        if(saver_gradient_&&!saver_gradient_unavailable_){
+            const SDL_Rect dst{rc.x,rc.y,rc.w,rc.h};
+            if(SDL_SetTextureAlphaMod(saver_gradient_,opacity)==0&&SDL_RenderCopyEx(r_,saver_gradient_,nullptr,&dst,0.0,nullptr,top.a?SDL_FLIP_NONE:SDL_FLIP_VERTICAL)==0)return;
+            saver_gradient_unavailable_=true;
+        }
+    }
     const int step = 4;  // strips of 4 px keep this cheap and visually smooth
     for (int y = 0; y < rc.h; y += step) {
         const double t = rc.h > 1 ? static_cast<double>(y) / (rc.h - 1) : 0.0;
@@ -225,7 +263,10 @@ std::string SdlRenderer::fit(std::string_view text, int px, int max_w) {
 }
 
 void SdlRenderer::draw_text(std::string_view text, int x, int y, int px, ui::Color c, ui::Align a, int max_w) {
-    if (text.empty()) return;
+    if (text.empty() || c.a==0) return;
+    // Cache opaque glyphs, not a separate texture for every animation alpha.
+    const uint8_t opacity=c.a;
+    c.a=255;
     TTF_Font* f = font(px);
     if (!f) return;
     const std::string shown = fit(text, px, max_w);
@@ -260,6 +301,7 @@ void SdlRenderer::draw_text(std::string_view text, int x, int y, int px, ui::Col
     if (a == ui::Align::Center) dx = x - it->second.w / 2;
     else if (a == ui::Align::Right) dx = x - it->second.w;
     SDL_Rect dst{dx, y, it->second.w, it->second.h};
+    SDL_SetTextureAlphaMod(it->second.tex,opacity);
     SDL_RenderCopy(r_, it->second.tex, nullptr, &dst);
 }
 
@@ -319,6 +361,42 @@ void SdlRenderer::draw_texture_cover(int id, ui::Rect dst) {
     if(int64_t(w)*dst.h>int64_t(h)*dst.w){src.w=std::max(1,int(int64_t(h)*dst.w/dst.h));src.x=(w-src.w)/2;}
     else{src.h=std::max(1,int(int64_t(w)*dst.h/dst.w));src.y=(h-src.h)/2;}
     SDL_Rect d{dst.x,dst.y,dst.w,dst.h};SDL_RenderCopy(r_,it->second,&src,&d);
+}
+
+void SdlRenderer::draw_texture_cover_zoom(int id,ui::Rect dst,double zoom){
+    auto it=textures_.find(id);int w=0,h=0;
+    if(it==textures_.end()||SDL_QueryTexture(it->second,nullptr,nullptr,&w,&h)!=0)return;
+    const auto crop=ui::saver::artwork_fractional_crop(w,h,dst,zoom);
+    if(crop.w<=0||crop.h<=0)return;
+    auto* texture=it->second;
+    if(const auto geometry=saver_geometry_rejected_?nullptr:geometry_raw()){
+        const float left=static_cast<float>(crop.x/w),right=static_cast<float>((crop.x+crop.w)/w);
+        const float top=static_cast<float>(crop.y/h),bottom=static_cast<float>((crop.y+crop.h)/h);
+        const float x=static_cast<float>(dst.x),y=static_cast<float>(dst.y);
+        const float x2=x+dst.w,y2=y+dst.h;
+        const float xy[]{x,y,x2,y,x2,y2,x,y2};
+        const float uv[]{left,top,right,top,right,bottom,left,bottom};
+        const SDL_Color colors[]{{255,255,255,255},{255,255,255,255},{255,255,255,255},{255,255,255,255}};
+        const int indices[]{0,1,2,0,2,3};
+        if(geometry(r_,texture,xy,2*static_cast<int>(sizeof(float)),colors,sizeof(SDL_Color),uv,2*static_cast<int>(sizeof(float)),4,indices,6,sizeof(int))==0)return;
+        saver_geometry_rejected_=true;
+        SDL_Log("Screensaver: fractional SDL geometry rejected; using interpolated crop fallback");
+    }
+    // SDL 2.0.8-era firmware has no geometry API. Interpolate between two
+    // symmetric crops using its existing accelerated texture alpha blending.
+    const auto blend=ui::saver::artwork_crop_blend(w,h,dst,zoom);
+    const SDL_Rect first{blend.first.x,blend.first.y,blend.first.w,blend.first.h};
+    const SDL_Rect second{blend.second.x,blend.second.y,blend.second.w,blend.second.h};
+    const SDL_Rect d{dst.x,dst.y,dst.w,dst.h};
+    if(SDL_RenderCopy(r_,texture,&first,&d)!=0)return;
+    const auto fraction=static_cast<Uint8>(std::lround(255.0*blend.fraction));
+    if(!fraction||(first.x==second.x&&first.y==second.y&&first.w==second.w&&first.h==second.h))return;
+    SDL_BlendMode previous_mode{};Uint8 previous_alpha=255;
+    if(SDL_GetTextureBlendMode(texture,&previous_mode)!=0||SDL_GetTextureAlphaMod(texture,&previous_alpha)!=0)return;
+    if(SDL_SetTextureBlendMode(texture,SDL_BLENDMODE_BLEND)==0&&SDL_SetTextureAlphaMod(texture,static_cast<Uint8>((unsigned(previous_alpha)*fraction+127)/255))==0)
+        SDL_RenderCopy(r_,texture,&second,&d);
+    SDL_SetTextureAlphaMod(texture,previous_alpha);
+    SDL_SetTextureBlendMode(texture,previous_mode);
 }
 
 void SdlRenderer::draw_texture_rounded(int id,ui::Rect dst,int radius){

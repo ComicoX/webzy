@@ -25,8 +25,9 @@ inline std::string wall_clock_text(int64_t epoch,int format){
 }
 // A restrained text-only caption. A soft edge scrim preserves contrast on
 // bright artwork without a floating panel or obscuring the center of the image.
-inline void draw_saver_caption(IRenderer& r,std::string_view clock,std::string_view title,unsigned corner){
-    if(clock.empty()&&title.empty())return;
+inline void draw_saver_caption(IRenderer& r,std::string_view clock,std::string_view title,unsigned corner,uint8_t opacity=255){
+    if(opacity==0||(clock.empty()&&title.empty()))return;
+    auto fade=[opacity](Color c){c.a=static_cast<uint8_t>((unsigned(c.a)*opacity+127)/255);return c;};
     const bool right=corner%2!=0,bottom=corner%4>=2;
     constexpr int margin=kMargin+24,width=900,clock_px=64,title_px=28;
     const int height=(clock.empty()?0:78)+(title.empty()?0:36);
@@ -35,11 +36,11 @@ inline void draw_saver_caption(IRenderer& r,std::string_view clock,std::string_v
     const Align align=right?Align::Right:Align::Left;
     constexpr int gradient_height=340;
     const Color dark{0,0,0,175},clear{0,0,0,0};
-    r.fill_gradient({0,bottom?kScreenH-gradient_height:0,kScreenW,gradient_height},bottom?clear:dark,bottom?dark:clear);
+    r.fill_gradient({0,bottom?kScreenH-gradient_height:0,kScreenW,gradient_height},bottom?clear:fade(dark),bottom?fade(dark):clear);
     auto line=[&](std::string_view text,int top,int px,Color color){
         if(text.empty())return;
-        r.draw_text(text,x+2,top+2,px,{0,0,0,200},align,width);
-        r.draw_text(text,x,top,px,color,align,width);
+        r.draw_text(text,x+2,top+2,px,fade({0,0,0,200}),align,width);
+        r.draw_text(text,x,top,px,fade(color),align,width);
     };
     line(clock,y,clock_px,theme::kText);
     line(title,y+(clock.empty()?0:78),title_px,{218,223,232,255});

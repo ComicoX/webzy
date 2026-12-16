@@ -4,6 +4,7 @@
 
 - Improve home customization
 - Add a lock to screensaver and playback overlay.
+- Add screensaver animations
 
 ## 1.0.13
 

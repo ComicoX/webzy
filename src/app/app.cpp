@@ -15,6 +15,7 @@
 #include "ui/theme.h"
 #include "ui/widgets.h"
 #include "ui/wall_clock.h"
+#include "ui/saver_animation.h"
 
 namespace app {
 
@@ -390,7 +391,7 @@ bool App::screensaver_eligible() const {
 void App::reset_screensaver(){
     if(screensaver_cancel_)screensaver_cancel_->store(true);
     screensaver_active_=false;screensaver_idle_ms_=0;screensaver_slide_ms_=0;screensaver_wait_ms_=0;
-    screensaver_caption_ms_=0;screensaver_caption_corner_=0;
+    screensaver_caption_corner_=0;
     screensaver_artwork_.clear();screensaver_visible_.reset();screensaver_next_=0;
     screensaver_plex_.reset();screensaver_emby_.reset();screensaver_profile_.clear();
 }
@@ -475,57 +476,51 @@ void App::update_screensaver(int dt_ms){
         if(auto* s=top())s->cancel_input();
         load_screensaver_artwork();return;
     }
-    // Advance the caption position even while artwork is loading; black frames remain unadorned.
-    screensaver_caption_ms_+=elapsed;
-    screensaver_caption_corner_=(screensaver_caption_corner_+static_cast<unsigned>(screensaver_caption_ms_/20000))%4;
-    screensaver_caption_ms_%=20000;
     // An empty pool falls back to black; retry occasionally, never per frame.
     if(screensaver_artwork_.empty()){
         if(!screensaver_loading_){screensaver_wait_ms_+=elapsed;if(screensaver_wait_ms_>=30000){screensaver_wait_ms_=0;load_screensaver_artwork();}}
         return;
     }
-    if(screensaver_visible_&&*screensaver_visible_==screensaver_next_){
+    if(screensaver_visible_){
         screensaver_slide_ms_+=elapsed;
-        if(screensaver_slide_ms_>=20000){
-            screensaver_slide_ms_=0;screensaver_wait_ms_=0;
+        if(screensaver_slide_ms_>=ui::saver::slide_ms){
+            screensaver_visible_.reset();screensaver_slide_ms_=0;
             screensaver_next_=(screensaver_next_+1)%screensaver_artwork_.size();
-            // A single usable image must not remain static indefinitely.
-            if(screensaver_next_==*screensaver_visible_){screensaver_visible_.reset();screensaver_wait_ms_=-10000;}
+            screensaver_caption_corner_=(screensaver_caption_corner_+1)%4;
+            screensaver_wait_ms_=-(screensaver_artwork_.size()==1?ui::saver::single_black_ms:ui::saver::black_ms);
         }
     }else{
         screensaver_wait_ms_+=elapsed;
         if(screensaver_wait_ms_>=5000){
-            screensaver_visible_.reset();screensaver_next_=(screensaver_next_+1)%screensaver_artwork_.size();
-            screensaver_wait_ms_=-1000;
+            screensaver_next_=(screensaver_next_+1)%screensaver_artwork_.size();
+            screensaver_wait_ms_=-ui::saver::black_ms;
         }
     }
 }
 void App::draw_screensaver(){
     auto& r=ctx_.renderer;
     r.set_clip(nullptr);r.clear({0,0,0,255});
-    auto texture=[&](size_t i){
-        const auto& a=screensaver_artwork_[i];
-        const auto catalog=ctx_.providers.find(a.ref.scope);if(!catalog)return 0;
+    if(!screensaver_artwork_.empty()){
+        const auto& a=screensaver_artwork_[screensaver_next_];
+        const auto catalog=ctx_.providers.find(a.ref.scope);
         const int w=a.portrait?720:1920,h=1080;
-        return images_.get_scoped(a.ref.scope,catalog->artwork_url(a.ref,a.path,w,h),a.portrait?1080:1920,catalog->artwork_headers());
-    };
-    int tex=0;
-    if(!screensaver_artwork_.empty()&&screensaver_wait_ms_>=0){
-        tex=texture(screensaver_next_);
-        if(tex&&(!screensaver_visible_||*screensaver_visible_!=screensaver_next_)){
-            screensaver_visible_=screensaver_next_;screensaver_slide_ms_=0;screensaver_wait_ms_=0;
+        const int tex=catalog?images_.get_scoped(a.ref.scope,catalog->artwork_url(a.ref,a.path,w,h),a.portrait?1080:1920,catalog->artwork_headers()):0;
+        if(!tex&&screensaver_visible_){
+            screensaver_slide_ms_=ui::saver::slide_ms;
         }
-    }
-    if(screensaver_visible_){
-        if(!tex)tex=texture(*screensaver_visible_);
-        if(tex){
-            const bool portrait=screensaver_artwork_[*screensaver_visible_].portrait;
-            const ui::Rect dst=portrait?ui::Rect{600,0,720,1080}:ui::Rect{0,0,ui::kScreenW,ui::kScreenH};
-            r.draw_texture_cover(tex,dst);
-            r.fill_rect({0,0,ui::kScreenW,ui::kScreenH},{0,0,0,65});
-            // No text, clock, or scrim on the black fallback or black intervals.
-            ui::draw_saver_caption(r,ui::wall_clock_text(ctx_.now_epoch(),ctx_.settings.clock_format),
-                screensaver_artwork_[*screensaver_visible_].title,screensaver_caption_corner_);
+        if(tex&&screensaver_wait_ms_>=0){
+            if(!screensaver_visible_){
+                screensaver_visible_=screensaver_next_;screensaver_slide_ms_=0;screensaver_wait_ms_=0;
+            }
+            const int elapsed=screensaver_slide_ms_;
+            const double opacity=ui::saver::image_opacity(elapsed);
+            if(opacity>0.0){
+                r.draw_texture_cover_zoom(tex,ui::saver::artwork_viewport(a.portrait),ui::saver::artwork_zoom(elapsed));
+                const auto dim=static_cast<uint8_t>(255.0-190.0*opacity+0.5);
+                r.fill_rect({0,0,ui::kScreenW,ui::kScreenH},{0,0,0,dim});
+                if(dim<255)ui::draw_saver_caption(r,ui::wall_clock_text(ctx_.now_epoch(),ctx_.settings.clock_format),
+                    a.title,screensaver_caption_corner_,ui::saver::caption_opacity(elapsed));
+            }
         }
     }
     r.present();

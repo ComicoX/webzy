@@ -43,6 +43,8 @@ public:
     virtual int upload_image(const PreparedImage&) {return 0;}
     virtual void draw_texture(int id, Rect dst) = 0;
     virtual void draw_texture_cover(int id, Rect dst) { draw_texture(id,dst); }
+    // Centered source zoom in a fixed destination; callers own the animation clock.
+    virtual void draw_texture_cover_zoom(int id, Rect dst, double zoom) { (void)zoom; draw_texture_cover(id,dst); }
     virtual void draw_texture_rounded(int id, Rect dst, int radius) { (void)radius; draw_texture_cover(id,dst); }
     virtual size_t texture_bytes(int id) const { (void)id; return 0; }
     virtual void destroy_texture(int id) = 0;
