@@ -34,6 +34,9 @@ static MediaItem parse_item_impl(const Json& m,bool include_extras) {
     it.type = m.get("type").as_string();
     it.subtype=m.get("subtype").as_string();it.extra_type=int(flex_int(m.get("extraType")));
     it.playlist_type=m.get("playlistType").as_string();
+    // A missing/malformed flag is not proof of a manually editable playlist.
+    const auto& smart=m.get("smart");
+    it.playlist_smart=it.type=="playlist"&&(it.playlist_type!="video"||(smart.is_bool()?smart.as_bool():flex_int(smart,-1)!=0));
     it.playlist_item_id=flex_string(m.get("playlistItemID"));
     it.title = m.get("title").as_string();
     it.edition_title = m.get("editionTitle").as_string();

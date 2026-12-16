@@ -90,6 +90,7 @@ struct MediaItem {
     bool episode_numbers_known = false;
     bool index_known = false, parent_index_known = false;
     bool explicit_version = false;
+    bool playlist_smart = false;
     bool arr_placeholder = false; // presentation-only; never a provider resource
     int emby_part_count = 1;
     size_t part_index = 0; // active file index within the selected Media entry

@@ -484,6 +484,7 @@ void App::update_screensaver(int dt_ms){
     if(screensaver_visible_){
         screensaver_slide_ms_+=elapsed;
         if(screensaver_slide_ms_>=ui::saver::slide_ms){
+            // Fade all the way to black before switching the image and caption.
             screensaver_visible_.reset();screensaver_slide_ms_=0;
             screensaver_next_=(screensaver_next_+1)%screensaver_artwork_.size();
             screensaver_caption_corner_=(screensaver_caption_corner_+1)%4;
@@ -504,8 +505,12 @@ void App::draw_screensaver(){
         const auto& a=screensaver_artwork_[screensaver_next_];
         const auto catalog=ctx_.providers.find(a.ref.scope);
         const int w=a.portrait?720:1920,h=1080;
+        // Request the next texture during black, but start its animation only
+        // after both the rest interval and the asynchronous load have finished.
         const int tex=catalog?images_.get_scoped(a.ref.scope,catalog->artwork_url(a.ref,a.path,w,h),a.portrait?1080:1920,catalog->artwork_headers()):0;
         if(!tex&&screensaver_visible_){
+            // Retire this slide on the next tick rather than restarting its zoom
+            // if a cache eviction interrupts it. Stay completely black meanwhile.
             screensaver_slide_ms_=ui::saver::slide_ms;
         }
         if(tex&&screensaver_wait_ms_>=0){
@@ -516,6 +521,8 @@ void App::draw_screensaver(){
             const double opacity=ui::saver::image_opacity(elapsed);
             if(opacity>0.0){
                 r.draw_texture_cover_zoom(tex,ui::saver::artwork_viewport(a.portrait),ui::saver::artwork_zoom(elapsed));
+                // A black overlay is equivalent to image alpha over the black
+                // canvas; retain the established dimming at full visibility.
                 const auto dim=static_cast<uint8_t>(255.0-190.0*opacity+0.5);
                 r.fill_rect({0,0,ui::kScreenW,ui::kScreenH},{0,0,0,dim});
                 if(dim<255)ui::draw_saver_caption(r,ui::wall_clock_text(ctx_.now_epoch(),ctx_.settings.clock_format),

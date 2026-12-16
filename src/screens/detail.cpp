@@ -213,6 +213,7 @@ std::vector<std::pair<std::string,int>> DetailScreen::more_actions() const {
             if(std::any_of(v->parts.front().streams.begin(),v->parts.front().streams.end(),[](const auto& t){return t.type==2&&t.index>=0;}))actions.emplace_back("Audio",5);
             actions.emplace_back("Subtitles",6);
         }
+        if(loaded_&&provider::playlist::eligible(item_)&&ctx_.supports(provider::Capability::Playlists,item_.source.kind))actions.emplace_back("Add to playlist",16);
         return actions;
     }
     actions.emplace_back("Rate",0);
@@ -232,6 +233,7 @@ std::vector<std::pair<std::string,int>> DetailScreen::more_actions() const {
         actions.emplace_back("Preferred playback source",13);
         if(item_.type=="movie"||(!alternate_&&item_.type=="episode"))actions.emplace_back("Copy watched status",14);
     }
+    if(loaded_&&provider::playlist::eligible(item_)&&ctx_.supports(provider::Capability::Playlists,item_.source.kind))actions.emplace_back("Add to playlist",16);
     return actions;
 }
 void DetailScreen::open_more(){more_focus_=0;more_menu_=true;}
@@ -240,6 +242,7 @@ void DetailScreen::activate_more(){
     more_menu_=false;
     if(more_focus_<0||more_focus_>=int(actions.size()))return;
     const int action=actions[more_focus_].second;
+    if(action==16){if(accepts_detail()&&provider::playlist::eligible(item_))ctx_.nav.push(playlist_editor(ctx_,item_,true));return;}
     if(action==15){if(seerr_enabled(ctx_)&&accepts_detail())ctx_.nav.push(seerr_request_screen(ctx_,tv_view_?series_:item_));return;}
     if(emby_detail()&&action==12){auto it=std::find_if(item_.extras.begin(),item_.extras.end(),[](const auto& e){return e.subtype=="trailer";});if(it!=item_.extras.end()&&ctx_.providers.find(it->source)&&(!ctx_.watch||!ctx_.watch->active()))ctx_.nav.push(emby_player(ctx_,it->ref(),false));return;}
     if(emby_detail()&&action>=8&&action<=11){

@@ -1,4 +1,5 @@
 #pragma once
+#include "provider/playlist_edit.h"
 #include "provider/catalog.h"
 #include "plex/models.h"
 #include "playback/playback_engine.h"
@@ -87,6 +88,7 @@ util::Result<bool> report_playback(provider::Catalog&,CheckIn,const PlaybackRepo
 // Queue check-ins and encoding retirement in order for this authenticated connection.
 void queue_checkin(std::shared_ptr<provider::Catalog>,util::Executor&,CheckIn,PlaybackReport,bool retire_encoding=false,std::function<void()> done={},std::function<void(bool)> after_report={});
 std::optional<plex::BifIndex> preview_index(provider::Catalog&,const provider::Ref&,const std::string& media_source,net::Cancelled={});
+util::Result<bool> edit_playlist(provider::Catalog&,const provider::playlist::Edit&,net::Cancelled={});
 enum class Browse { Favorites, Collections, CollectionItems, Playlists, PlaylistItems, RecentlyWatched, Person };
 util::Result<std::vector<provider::MediaItem>> browse(provider::Catalog&,Browse,const std::string& id={},net::Cancelled={});
 util::Result<std::vector<provider::MediaItem>> upcoming(provider::Catalog&,net::Cancelled={});

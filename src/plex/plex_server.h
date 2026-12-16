@@ -1,6 +1,7 @@
 // A connected Plex Media Server. All calls are synchronous: run them via util::Executor.
 // Reference: Plezy lib/services/plex_client.dart (endpoint paths and parameters).
 #pragma once
+#include "provider/playlist_edit.h"
 #include <string>
 #include <vector>
 
@@ -66,6 +67,7 @@ public:
     util::Result<std::vector<std::pair<std::string,std::string>>> library_filter_choices(const std::string& section_id,const std::string& field,net::Cancelled cancelled={});
     std::optional<Page> cached_library_page(const std::string& section_id, int size, const util::Params& filters = {}) const;
     util::Result<Page> library_items(const std::string& section_id, int start, int size, const util::Params& filters = {});
+    util::Result<bool> edit_playlist(const provider::playlist::Edit&,net::Cancelled cancelled={});
     enum class Group { Collections, CollectionItems, Playlists, PlaylistItems };
     util::Result<std::vector<MediaItem>> group_items(Group group,const std::string& id={},net::Cancelled cancelled={});
     util::Result<std::vector<Hub>> home_hubs(int count = 12) override;

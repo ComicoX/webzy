@@ -510,9 +510,31 @@ void LibraryScreen::update(int dt_ms) {
     if (!filters_open_ && !items_.empty() && grid_.row() >= loaded_rows - 6 && error_.empty()) load_more();
 }
 
+bool LibraryScreen::playlist_edit_available() const {
+    if(loading_||group_play_pending_)return false;
+    if(group_==plex::PlexServer::Group::PlaylistItems)return lib_.source.valid()&&ctx_.providers.find(lib_.source)!=nullptr;
+    if(group_==plex::PlexServer::Group::Playlists||shared_group_==SharedGroup::Playlists){const int i=grid_.index();return i>=0&&i<int(items_.size())&&items_[i].type=="playlist"&&items_[i].ref().valid();}
+    return false;
+}
+void LibraryScreen::open_playlist_editor(){
+    if(!playlist_edit_available())return;
+    const bool contents=group_==plex::PlexServer::Group::PlaylistItems;
+    plex::MediaItem target;if(contents){target.type="playlist";target.rating_key=lib_.id;target.title=lib_.title;target.source=lib_.source;}else target=items_[grid_.index()];
+    ctx_.nav.push(playlist_editor(ctx_,std::move(target),false,contents));
+}
+
 void LibraryScreen::on_key(Key k) {
     if(!accepts_library()){if(k==Key::Back)ctx_.nav.pop();return;}
     if(filters_open_){filter_key(k);return;}
+    if(k==Key::Yellow&&playlist_edit_available()){open_playlist_editor();return;}
+    if(playlist_edit_focus_&&!playlist_edit_available())playlist_edit_focus_=false;
+    if(filter_focus_&&playlist_edit_focus_){
+        if(k==Key::Ok){open_playlist_editor();return;}
+        if(k==Key::Back){ctx_.nav.pop();return;}
+        if(k==Key::Down){filter_focus_=false;playlist_edit_focus_=false;return;}
+        if(k==Key::Right&&group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()){playlist_edit_focus_=false;return;}
+        return;
+    }
     if(!group_&&(merged_||lib_.source.kind==provider::Kind::Emby)&&k==Key::Ok&&items_.empty()&&!loading_&&!error_.empty()){error_.clear();if(merged_)load_merged();else load_more();return;}
     if(group_play_pending_){if(k==Key::Back)ctx_.nav.pop();return;}
     const bool playlist=group_==plex::PlexServer::Group::PlaylistItems;
@@ -522,7 +544,7 @@ void LibraryScreen::on_key(Key k) {
     if(filter_focus_){
         if(k==Key::Back)ctx_.nav.pop();
         else if(k==Key::Down){if(!items_.empty())filter_focus_=false;}
-        else if(playlist){if(k==Key::Ok){grid_.set_index(0);ensure_visible();activate_item();}}
+        else if(playlist){if(k==Key::Left&&playlist_edit_available()){playlist_edit_focus_=true;return;}if(k==Key::Ok){grid_.set_index(0);ensure_visible();activate_item();}}
         else if(k==Key::Left)collections_focus_=(collections_available());
         else if(k==Key::Right)collections_focus_=false;
         else if(k==Key::Ok){
@@ -531,7 +553,7 @@ void LibraryScreen::on_key(Key k) {
         }
         return;
     }
-    if(k==Key::Up&&grid_.row()==0&&(!group_||is_watchlist()||(playlist&&!items_.empty()))){filter_focus_=true;return;}
+    if(k==Key::Up&&grid_.row()==0&&(!group_||is_watchlist()||(playlist&&!items_.empty())||playlist_edit_available())){filter_focus_=true;playlist_edit_focus_=playlist_edit_available()&&(!playlist||items_.empty());return;}
     if(k==Key::Ok&&group_&&!loading_&&!error_.empty()&&items_.empty()){on_enter();return;}
     switch (k) {
         case Key::Left: grid_.move(Dir::Left); break;
@@ -580,15 +602,16 @@ void LibraryScreen::ensure_visible() {
     if (row >= first_row_ + visible_rows()) first_row_ = row - visible_rows() + 1;
 }
 
-bool LibraryScreen::on_pointer_click(int x,int y){if(!accepts_library())return false;if(filters_open_){filter_hit(hit_at(x,y),true);return true;}if(hit_at(x,y)==99999){open_filters();return true;}if(hit_at(x,y)==99998&&!(collections_available()))return true;if(hit_at(x,y)==99998||hit_at(x,y)==99997){focus_hit(hit_at(x,y));on_key(Key::Ok);return true;}return Screen::on_pointer_click(x,y);}
+bool LibraryScreen::on_pointer_click(int x,int y){if(!accepts_library())return false;if(filters_open_){filter_hit(hit_at(x,y),true);return true;}if(hit_at(x,y)==99996){open_playlist_editor();return true;}if(hit_at(x,y)==99999){open_filters();return true;}if(hit_at(x,y)==99998&&!(collections_available()))return true;if(hit_at(x,y)==99998||hit_at(x,y)==99997){focus_hit(hit_at(x,y));on_key(Key::Ok);return true;}return Screen::on_pointer_click(x,y);}
 
 void LibraryScreen::focus_hit(int id) {
     if(!accepts_library())return;
     if(filters_open_){filter_hit(id,false);return;}
     if(group_play_pending_)return;
     if(id==99998&&!(collections_available()))return;
-    if(id==99999||id==99998||id==99997){filter_focus_=true;collections_focus_=id==99998;return;}
-    if (id >= 0 && id < static_cast<int>(items_.size())) {filter_focus_=false;grid_.set_index(id);}
+    if(id==99996&&playlist_edit_available()){filter_focus_=true;playlist_edit_focus_=true;return;}
+    if(id==99999||id==99998||id==99997){filter_focus_=true;playlist_edit_focus_=false;collections_focus_=id==99998;return;}
+    if (id >= 0 && id < static_cast<int>(items_.size())) {filter_focus_=false;playlist_edit_focus_=false;grid_.set_index(id);}
 }
 
 void LibraryScreen::draw(IRenderer& r) {
@@ -600,7 +623,8 @@ void LibraryScreen::draw(IRenderer& r) {
         draw_button(r,{1470,100,370,60},(active_filters()?"Filters / sort ("+std::to_string(active_filters())+")":"Filters / sort"),filter_focus_&&!collections_focus_);add_hit({1470,100,370,60},99999);
         if((collections_available())){draw_button(r,{1080,100,370,60},"Collections",filter_focus_&&collections_focus_);add_hit({1080,100,370,60},99998);}
     }
-    if(group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()){draw_button(r,{1470,100,370,60},"Play all",filter_focus_);add_hit({1470,100,370,60},99997);}
+    if(group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()){draw_button(r,{1470,100,370,60},"Play all",filter_focus_&&!playlist_edit_focus_);add_hit({1470,100,370,60},99997);}
+    if(playlist_edit_available()){Rect edit{group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()?1080:1470,100,370,60};draw_button(r,edit,"Edit playlist",filter_focus_&&playlist_edit_focus_);add_hit(edit,99996);}
     if(group_play_pending_)r.draw_text("Loading playlist item…",960,115,26,theme::kTextDim,Align::Center);
     else if(!error_.empty()&&!items_.empty())r.draw_text(error_,960,115,26,theme::kAccent,Align::Center,1000);
     if(error_.empty()&&!arr_scope_.empty()&&ctx_.settings_admin()&&ctx_.selected_settings_profile()==arr_scope_){

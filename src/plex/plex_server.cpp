@@ -550,6 +550,41 @@ Result<PlexServer::TimelineReply> PlexServer::report_timeline(const std::string&
     return Result<TimelineReply>::ok({});
 }
 
+Result<bool> PlexServer::edit_playlist(const provider::playlist::Edit& e,net::Cancelled cancel){
+    using namespace provider::playlist;
+    using A=Action;
+    auto valid_ref=[this](const provider::Ref& ref){return owns(ref,provider::Resource::Item)&&safe_id(ref.id);};
+    if((e.action==A::Create||e.action==A::Rename)&&!valid_name(e.name))return Result<bool>::fail("Invalid playlist name");
+    std::string uri;
+    if(e.action==A::Create||e.action==A::Add){
+        if(!valid_ref(e.media)||!safe_id(scope_.server))return Result<bool>::fail("Invalid playlist media identity");
+        auto m=item(e.media,cancel);if(!m||!eligible(*m))return Result<bool>::fail("Movie or episode is unavailable");
+        uri="server://";uri+=scope_.server;uri+="/com.plexapp.plugins.library/library/metadata/";uri+=e.media.id;
+    }
+    std::string path="/playlists",method="PUT";util::Params q;
+    if(e.action==A::Create){method="POST";q={{"type","video"},{"smart","0"},{"title",e.name},{"uri",uri}};}
+    else{
+        if(!valid_ref(e.playlist))return Result<bool>::fail("Invalid playlist identity");
+        auto lists=group_items(Group::Playlists,{},cancel);if(!lists)return Result<bool>::fail("Could not verify playlist",lists.http_status);
+        auto it=std::find_if(lists->begin(),lists->end(),[&](const auto& m){return m.ref()==e.playlist&&m.type=="playlist";});
+        if(it==lists->end()||it->playlist_smart)return Result<bool>::fail("Playlist is unavailable, smart or not confirmed editable");
+        path+="/";path+=e.playlist.id;
+        if(e.action==A::Add){path+="/items";q={{"uri",uri}};}
+        else if(e.action==A::Rename)q={{"title.value",e.name},{"title.locked","1"}};
+        else if(e.action==A::Delete)method="DELETE";
+        else if(entry_action(e.action)){
+            auto entries=group_items(Group::PlaylistItems,e.playlist.id,cancel);
+            if(!entries||!valid_index(e)||!matches(*entries,e.expected))return Result<bool>::fail("Playlist changed. Refresh and try again.");
+            path+="/items/";path+=(*entries)[e.index].playlist_item_id;
+            if(e.action==A::Remove)method="DELETE";
+            else {path+="/move";if(e.action==A::MoveDown)q={{"after",(*entries)[e.index+1].playlist_item_id}};else if(e.index>1)q={{"after",(*entries)[e.index-2].playlist_item_id}};}
+        }else return Result<bool>::fail("Unsupported playlist action");
+    }
+    if(cancel&&cancel())return Result<bool>::fail("Cancelled");
+    net::HttpRequest rq;rq.method=method;rq.url=util::with_query(base_+path,q);rq.headers=common_headers(id_,token_);rq.follow_redirects=false;rq.timeout_ms=10000;rq.max_body_bytes=1024*1024;rq.cancelled=cancel;
+    auto res=http_.send(rq);return res.ok()?Result<bool>::ok(true):Result<bool>::fail("Playlist update not confirmed. Refresh before retrying.",res.status);
+}
+
 Result<bool> PlexServer::rate_item(const std::string& key,int rating){
     if(key.empty()||rating< -1||rating>10)return Result<bool>::fail("Invalid rating");
     net::HttpRequest rq;rq.method="PUT";rq.follow_redirects=false;rq.headers=common_headers(id_,token_);

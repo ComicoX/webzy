@@ -21,6 +21,8 @@ Pointer and mouse controls are also supported.
 - Select a season to open the episode browser. Continue Watching opens it at the relevant episode. Use the top season tabs to switch seasons. Moving across episodes updates the preview; OK or click plays the selected episode.
 - Down from Episodes reaches Cast & Crew, Extras and Related when available. Selecting a person opens matching local titles.
 - The watched checkmark applies to the selected movie, episode or highlighted season. Confirm before marking watched; Back cancels. Marking unwatched is immediate.
+- **More → Add to playlist** on a local movie or episode opens the provider’s regular video playlists. Choose Create new playlist to name a playlist with this first item, or choose an existing playlist and confirm. Use the on-screen keyboard or physical keyboard; Back cancels and Green/F2 saves the name.
+- In **Playlists**, select a playlist and use Yellow/F3 or the Edit playlist button (also inside playlist contents). Choose Rename playlist, Delete playlist, or select an entry for Move up, Move down and Remove from playlist. Delete/removal require confirmation with Cancel focused; Green/F2 refreshes the editor. Back returns without a mutation.
 - **More** contains ratings, Watchlist and Continue Watching actions when available. Left/Right edits a draft half-star rating; select Save rating to commit, Remove rating to clear, or Back to cancel.
 
 - With Seerr configured, choose **Request / Seerr status** on cloud Details or in local More. OK toggles an eligible season; Select all requestable seasons selects missing regular seasons. Green/F2 or Review request opens confirmation with Cancel focused. Back returns to Details; Refresh status checks Seerr without resubmitting.
@@ -154,4 +156,8 @@ Open Upcoming from the Home navigation drawer, just above Settings. Left/Right m
 
 ### Screensaver
 
-Choose Off, 1, 3, 5, 10 or 15 minutes in Settings → Interface → Screensaver (default 5 minutes). While the artwork screensaver is visible, the first remote key, keyboard input, pointer motion, click or scroll dismisses it without activating the underlying focused card. The normal controls then resume. The screensaver never covers an active or paused player or Watch Together room.
+Choose Off, 1, 3, 5, 10 or 15 minutes in Settings → Interface → Screensaver (default 5 minutes). While the artwork screensaver is visible, the first remote key, keyboard input, pointer motion, click or scroll dismisses it without activating the underlying focused card. The normal controls then resume. The screensaver never covers an active or paused player or Watch Together room. Settings → Interface → Clock format selects 24-hour (default), 12-hour or Off for both the moving screensaver clock and the upper-right playback clock. The artwork title remains visible with the clock disabled; both fade in and out together in a clean text-only caption and move to another corner while hidden between slides. Artwork holds at 100% through fade-in, then zooms steadily without a fixed end-scale target until it fades to black. Black screensaver frames contain no text. The player clock is smaller and unboxed.
+
+### Home shelf editor
+
+In Settings → Interface → Home shelves, Up/Down selects a shelf, Left/Right selects Visibility / Up / Down, and OK performs the selected action. Green applies, Back cancels; Apply, Cancel and Restore visibility are also reachable at the bottom. Pointer clicks activate the same controls. Continue Watching stays pinned.

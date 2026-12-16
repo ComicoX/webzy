@@ -2,6 +2,7 @@
 
 ## 1.0.14
 
+- Create, rename, delete and manage Playlists
 - Improve home customization
 - Add a lock to screensaver and playback overlay.
 - Add screensaver animations

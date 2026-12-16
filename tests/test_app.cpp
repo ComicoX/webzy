@@ -1248,6 +1248,59 @@ void test_collections_and_playlists(){
     }
 }
 
+void test_playlist_management(){
+    namespace pl=provider::playlist;using A=pl::Action;using Group=plex::PlexServer::Group;
+    auto page=[](const std::string& items,int n){return std::string(R"({"MediaContainer":{"offset":0,"totalSize":)")+std::to_string(n)+",\"Metadata\":["+items+"]}}";};
+    const std::string list=R"({"type":"playlist","ratingKey":"701","title":"Weekend","playlistType":"video","smart":0})";
+    const std::string item=R"({"type":"movie","ratingKey":"801","title":"Movie","playlistItemID":"100"})";
+    const std::string repeated=R"({"type":"movie","ratingKey":"801","title":"Movie","playlistItemID":"101"})";
+    const provider::Scope scope{provider::Kind::Plex,"pms","viewer"};
+    FakeHttp http;plex::PlexServer server(http,plex::ClientIdentity{},"https://pms.example","server-token","Plex",scope);
+    http.on("GET","/playlists?",200,page(list,1));http.on("GET","/playlists/701/items?",200,page(item+","+repeated,2));
+    http.on("GET","/library/metadata/801",200,page(item,1));
+    http.on("POST","/playlists?",200,"{}");http.on("PUT","/playlists/701",200,"{}");http.on("DELETE","/playlists/701",200,"{}");
+    pl::Edit e;e.media={scope,provider::Resource::Item,"801"};e.playlist={scope,provider::Resource::Item,"701"};e.name="Movie night & friends";
+    e.action=A::Create;CHECK(server.edit_playlist(e)&&http.log.back().method=="POST"&&http.log.back().url.find("smart=0")!=std::string::npos&&http.log.back().url.find("%26")!=std::string::npos&&http.log.back().url.find("metadata%2F801")!=std::string::npos,"Plex creates a regular video playlist with the exact source item and escaped title");
+    e.action=A::Add;CHECK(server.edit_playlist(e)&&http.log.back().url.find("/playlists/701/items?uri=")!=std::string::npos,"Plex append uses playlist items endpoint");
+    e.action=A::Rename;CHECK(server.edit_playlist(e)&&http.log.back().url.find("/playlists/701?title.value=")!=std::string::npos&&http.log.back().url.find("title.locked=1")!=std::string::npos,"Plex renames exact playlist");
+    auto entries=server.group_items(Group::PlaylistItems,"701");CHECK(entries&&entries->size()==2,"Plex edit snapshot contains repeated media");if(!entries)return;
+    e.expected=*entries;e.index=1;e.action=A::MoveUp;CHECK(server.edit_playlist(e)&&http.log.back().url.ends_with("/items/101/move"),"Plex moves exact second entry to beginning");
+    e.index=0;e.action=A::MoveDown;CHECK(server.edit_playlist(e)&&http.log.back().url.ends_with("/items/100/move?after=101"),"Plex moves entry after its successor");
+    e.index=1;e.action=A::Remove;CHECK(server.edit_playlist(e)&&http.log.back().method=="DELETE"&&http.log.back().url.ends_with("/items/101"),"Plex removal uses entry identity rather than media key");
+    http.on("GET","/playlists/701/items?",200,page(repeated+","+item,2));CHECK(!server.edit_playlist(e)&&http.log.back().method=="GET","changed playlist snapshot prevents stale mutation");
+    http.on("GET","/playlists?",200,page(R"({"type":"playlist","ratingKey":"701","title":"Smart","playlistType":"video","smart":true})",1));e.action=A::Delete;CHECK(!server.edit_playlist(e)&&http.log.back().method=="GET","smart playlist is read-only");
+    http.on("GET","/playlists?",200,page(R"({"type":"playlist","ratingKey":"701","playlistType":"video"})",1));CHECK(!server.edit_playlist(e)&&http.log.back().method=="GET","unknown smart status refuses mutation");
+    http.on("GET","/playlists?",200,page(list,1));CHECK(server.edit_playlist(e)&&http.log.back().method=="DELETE"&&http.log.back().url.ends_with("/playlists/701"),"Plex deletes playlist without deleting media");
+    e.playlist.scope.user="other";auto n=http.log.size();CHECK(!server.edit_playlist(e)&&http.log.size()==n,"foreign playlist scope refused before network");
+    e.action=A::Create;e.name=" ";CHECK(!server.edit_playlist(e)&&http.log.size()==n,"blank playlist name refused");
+    // Emby uses the separate playlist entry identity and zero-based destination index.
+    FakeHttp eh;emby::Session session{"https://emby.example/emby","emby-srv","Emby","viewer","Viewer","token",true};auto cat=emby::connection(eh,plex::ClientIdentity{},session);
+    CHECK(cat,"Emby playlist test connection");if(!cat)return;
+    eh.on("GET","IncludeItemTypes=Playlist",200,R"({"Items":[{"Id":"list","Type":"Playlist","MediaType":"Video","Name":"Weekend"}],"TotalRecordCount":1})");
+    eh.on("GET","/Users/viewer/Items/801",200,R"({"Id":"801","Type":"Movie","Name":"Movie"})");
+    eh.on("GET","/Users/viewer/Items/list",200,R"({"Id":"list","Type":"Playlist","MediaType":"Video","Name":"Weekend","Overview":"Preserve"})");
+    eh.on("GET","/Playlists/list/Items",200,R"({"Items":[{"Id":"801","Type":"Movie","PlaylistItemId":"entry-a"},{"Id":"801","Type":"Movie","PlaylistItemId":"entry-b"}],"TotalRecordCount":2})");
+    eh.on("POST","/Playlists",200,"{}");eh.on("DELETE","/Playlists",204,"");eh.on("POST","/Items/list",204,"");eh.on("DELETE","/Items/list",204,"");
+    e={};e.media={session.scope(),provider::Resource::Item,"801"};e.playlist={session.scope(),provider::Resource::Item,"list"};e.name="New name";e.action=A::Create;
+    CHECK(emby::edit_playlist(*cat,e)&&eh.log.back().url.find("MediaType=Video")!=std::string::npos,"Emby creates video playlist with seed item");
+    e.action=A::Add;CHECK(emby::edit_playlist(*cat,e)&&eh.log.back().url.find("/Playlists/list/Items?")!=std::string::npos,"Emby append uses scoped playlist");
+    auto emby_entries=emby::browse(*cat,emby::Browse::PlaylistItems,"list");CHECK(emby_entries&&emby_entries->size()==2,"Emby edit snapshot preserves duplicates");if(!emby_entries)return;
+    e.expected=*emby_entries;e.index=1;e.action=A::MoveUp;CHECK(emby::edit_playlist(*cat,e)&&eh.log.back().url.ends_with("/Items/entry-b/Move/0"),"Emby move uses entry ID and index");
+    e.action=A::Remove;CHECK(emby::edit_playlist(*cat,e)&&eh.log.back().method=="DELETE"&&eh.log.back().url.ends_with("EntryIds=entry-b"),"Emby removes only selected duplicate occurrence");
+    e.action=A::Rename;CHECK(emby::edit_playlist(*cat,e)&&eh.log.back().body.find("Preserve")!=std::string::npos&&eh.log.back().body.find("New name")!=std::string::npos,"Emby rename preserves existing metadata");
+    eh.on("GET","/Users/viewer/Items/list",200,R"({"Id":"list","Type":"Movie","Name":"Wrong type"})");e.action=A::Delete;CHECK(!emby::edit_playlist(*cat,e)&&eh.log.back().method=="GET","Emby refuses generic deletion if fresh type is not a video playlist");
+    eh.on("GET","/Users/viewer/Items/list",200,R"({"Id":"list","Type":"Playlist","MediaType":"Video"})");CHECK(emby::edit_playlist(*cat,e)&&eh.log.back().method=="DELETE"&&eh.log.back().url.ends_with("/Items/list"),"Emby deletes verified playlist only");
+    // Real screen flow: choose a seed, enter a name, cancel a removal, then confirm.
+    Rig rig;rig.sign_in();auto& c=rig.app->context();
+    rig.http.on("GET","/playlists?",200,page(list,1));rig.http.on("GET","/playlists/701/items?",200,page(item+","+repeated,2));rig.http.on("GET","/library/metadata/801",200,page(item,1));rig.http.on("POST","/playlists?",200,"{}");rig.http.on("DELETE","/playlists/701/items/101",200,"{}");
+    auto seed=plex::parse_item(*util::parse_json(item));seed.source=c.server->scope();c.nav.push(screens::playlist_editor(c,seed,true));rig.tick();rig.tick();
+    CHECK(rig.shows("Create new playlist")||rig.shows("+  Create new playlist"),"playlist chooser offers creation");rig.key(Key::Ok);rig.app->top()->on_text("Weekend favorites");rig.key(Key::Green);for(int i=0;i<4;++i)rig.tick();CHECK(rig.shows("Playlist created"),"playlist name editor submits and refreshes");rig.key(Key::Back);
+    auto target=plex::parse_item(*util::parse_json(list));target.source=c.server->scope();c.nav.push(screens::playlist_editor(c,target,false));rig.tick();rig.tick();
+    rig.key(Key::Down);rig.key(Key::Down);rig.key(Key::Down);rig.key(Key::Ok);rig.key(Key::Down);rig.key(Key::Ok);CHECK(rig.shows("Remove this entry from the playlist?"),"entry removal opens confirmation");
+    auto deletes=[&]{return std::count_if(rig.http.log.begin(),rig.http.log.end(),[](const auto& req){return req.method=="DELETE"&&req.url.find("/playlists/701/items/101")!=std::string::npos;});};
+    rig.key(Key::Ok);CHECK(deletes()==0,"Cancel is focused by default and sends no mutation");rig.key(Key::Ok);rig.key(Key::Down);rig.key(Key::Ok);rig.key(Key::Right);rig.key(Key::Ok);for(int i=0;i<4;++i)rig.tick();CHECK(deletes()==1,"confirmed removal sends exactly one entry DELETE");
+}
+
 void test_stop_notice_layout(){
     NullRenderer r;
     auto lines=ui::wrap_server_notice(r,"Întreținere\nReveniți mâine",32,1400,7);
@@ -4521,6 +4574,7 @@ void run_app_tests() {
     test_cinema_experience();
     test_sleep_timer();
     test_collections_and_playlists();
+    test_playlist_management();
     test_collection_playlist_visibility();
     test_plex_skip_markers();
     test_stop_notice_layout();

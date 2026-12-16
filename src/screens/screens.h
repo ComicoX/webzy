@@ -47,6 +47,7 @@ void draw_room_panel(AppContext&,ui::IRenderer&,int& focus,const std::vector<Roo
 
 
 std::unique_ptr<ui::Screen> upcoming_screen(AppContext&);
+std::unique_ptr<ui::Screen> playlist_editor(AppContext&,provider::MediaItem,bool adding,bool from_contents=false);
 bool seerr_enabled(AppContext&);
 std::unique_ptr<ui::Screen> seerr_request_screen(AppContext&,provider::MediaItem);
 
@@ -370,6 +371,9 @@ private:
     bool group_play_pending_=false;
     std::shared_ptr<std::atomic_bool> group_cancel_=std::make_shared<std::atomic_bool>(false);
     void activate_item();
+    bool playlist_edit_available() const;
+    void open_playlist_editor();
+    bool playlist_edit_focus_=false;
     bool merged_=false;
     std::shared_ptr<std::atomic_bool> merged_cancel_;
     std::shared_ptr<provider::Catalog> merged_plex_,merged_emby_;

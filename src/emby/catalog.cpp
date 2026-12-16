@@ -768,6 +768,41 @@ public:
         if(action=="rate")return mutate("POST",base+(value<0?"/Rating/Delete":value?"/Rating?Likes=true":"/Rating?Likes=false"));
         return util::Result<bool>::fail("Unknown Emby action.");
     }
+    util::Result<bool> edit_playlist(const provider::playlist::Edit& e,net::Cancelled cancel){
+        namespace pl=provider::playlist;using A=pl::Action;using R=util::Result<bool>;
+        auto valid_ref=[this](const Ref& ref){return owns(ref,Resource::Item)&&safe_id(ref.id);};
+        if((e.action==A::Create||e.action==A::Rename)&&!pl::valid_name(e.name))return R::fail("Invalid playlist name");
+        if(e.action==A::Create||e.action==A::Add){
+            if(!valid_ref(e.media))return R::fail("Invalid playlist media identity");
+            auto m=item(e.media,cancel);if(!m||!pl::eligible(*m))return R::fail("Movie or episode is unavailable");
+        }
+        std::string path="/Playlists",method="POST",body;util::Params q;
+        if(e.action==A::Create)q={{"UserId",session_.user_id},{"Name",e.name},{"MediaType","Video"},{"Ids",e.media.id}};
+        else{
+            if(!valid_ref(e.playlist))return R::fail("Invalid playlist identity");
+            auto lists=browse_items(Browse::Playlists,{},cancel);if(!lists)return R::fail("Could not verify playlist",lists.http_status);
+            if(std::none_of(lists->begin(),lists->end(),[&](const auto& m){return m.ref()==e.playlist&&m.type=="playlist";}))return R::fail("Playlist is unavailable");
+            path+="/";path+=e.playlist.id;
+            if(e.action==A::Add){path+="/Items";q={{"UserId",session_.user_id},{"Ids",e.media.id}};}
+            else if(e.action==A::Rename||e.action==A::Delete){
+                // The general item API may affect files: verify the exact video playlist again.
+                auto j=get(user_path()+"/Items/"+e.playlist.id,{},cancel);
+                if(!j||text(*j,"Id")!=e.playlist.id||text(*j,"Type")!="Playlist"||text(*j,"MediaType")!="Video")return R::fail("Playlist identity could not be verified");
+                path="/Items/";path+=e.playlist.id;
+                if(e.action==A::Rename){j->set("Name",util::Json::string(e.name));body=j->dump();}else method="DELETE";
+            }else if(pl::entry_action(e.action)){
+                auto entries=browse_items(Browse::PlaylistItems,e.playlist.id,cancel);
+                if(!entries||!pl::valid_index(e)||!pl::matches(*entries,e.expected))return R::fail("Playlist changed. Refresh and try again.");
+                const auto& id=(*entries)[e.index].playlist_item_id;
+                path+="/Items";
+                if(e.action==A::Remove){method="DELETE";q={{"EntryIds",id}};}
+                else {path+="/";path+=id;path+="/Move/";path+=std::to_string(e.action==A::MoveUp?e.index-1:e.index+1);}
+            }else return R::fail("Unsupported playlist action");
+        }
+        if(cancel&&cancel())return R::fail("Cancelled");
+        net::HttpRequest req;req.method=method;req.url=util::with_query(session_.endpoint+path,q);req.headers=artwork_headers();req.headers.emplace_back("Accept","application/json");if(!body.empty()){req.headers.emplace_back("Content-Type","application/json");req.body=std::move(body);}req.follow_redirects=false;req.https_only=session_.endpoint.starts_with("https://");req.timeout_ms=10000;req.max_body_bytes=1024*1024;req.cancelled=cancel;
+        auto res=http_.send(req);return res.ok()?R::ok(true):R::fail("Emby playlist update not confirmed. Refresh before retrying.",res.status);
+    }
     util::Result<std::vector<MediaItem>> browse_items(Browse mode,const std::string& id,net::Cancelled cancel){
         using R=util::Result<std::vector<MediaItem>>;
         const bool entries=mode==Browse::PlaylistItems, group=mode==Browse::Collections||mode==Browse::Playlists;
@@ -1016,6 +1051,7 @@ void stop_encoding(provider::Catalog& catalog,const std::string& sid){if(auto* e
 void queue_checkin(std::shared_ptr<provider::Catalog> c,util::Executor& exec,CheckIn k,PlaybackReport r,bool retire,std::function<void()> done,std::function<void(bool)> after_report){if(auto* e=dynamic_cast<EmbyCatalog*>(c.get()))e->enqueue(std::move(c),exec,k,std::move(r),retire,std::move(done),std::move(after_report));else if(done)done();}
 std::optional<plex::BifIndex> preview_index(provider::Catalog& c,const provider::Ref& ref,const std::string& source,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->preview(ref,source,std::move(cancel));return {};}
 util::Result<bool> report_playback(provider::Catalog& c,CheckIn k,const PlaybackReport& r){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->report(k,r);return util::Result<bool>::fail("Not an Emby connection.");}
+util::Result<bool> edit_playlist(provider::Catalog& c,const provider::playlist::Edit& e,net::Cancelled cancel){if(auto* p=dynamic_cast<EmbyCatalog*>(&c))return p->edit_playlist(e,std::move(cancel));return util::Result<bool>::fail("Not an Emby connection.");}
 util::Result<std::vector<provider::MediaItem>> browse(provider::Catalog& c,Browse mode,const std::string& id,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->browse_items(mode,id,std::move(cancel));return util::Result<std::vector<provider::MediaItem>>::fail("Not an Emby connection.");}
 util::Result<std::vector<provider::MediaItem>> upcoming(provider::Catalog& c,net::Cancelled cancel){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->upcoming_episodes(std::move(cancel));return util::Result<std::vector<provider::MediaItem>>::fail("Not an Emby connection.");}
 std::string remote_socket_url(provider::Catalog& c){if(auto* e=dynamic_cast<EmbyCatalog*>(&c))return e->remote_url();return {};}
