@@ -50,6 +50,8 @@ public:
     bool try_play() override;
     bool video_frame(webzy::VideoFrame& out) override;
     std::vector<std::string> playback_details() override;
+    webzy::PlaybackStatistics playback_statistics() const override;
+    std::string subtitle_rendering_method() override;
     std::vector<webzy::Track> tracks() override;
     void select_track(const std::string& type, int id) override;
     void set_picture_mode(int mode) override;

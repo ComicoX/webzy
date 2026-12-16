@@ -6,6 +6,7 @@
 #include "playback/playback_engine.h"
 #include <algorithm>
 #include <functional>
+#include <cmath>
 namespace ui {
 // Timeline is focus -1; Down moves to actions, Up returns to timeline.
 class PlayerControls {
@@ -108,12 +109,32 @@ inline void draw_subtitle_timing(IRenderer& r,int delay,int focus,bool unavailab
     Rect close{1170,240,240,64};draw_button(r,close,"Done",focus==3||unavailable);hit(close,2113);
 }
 inline void info_field(std::vector<std::string>& lines,const std::string& name,const std::string& value){if(!value.empty())lines.push_back(name+": "+value);}
+struct PlaybackInfoSample {
+    std::vector<std::string> details;
+    std::vector<webzy::Track> tracks;
+    webzy::PlaybackStatistics stats;
+    std::string subtitle_method;
+    int remaining_ms=0;
+    webzy::PlaybackState state=webzy::PlaybackState::Idle;
+    bool seeking=false,buffering=false,valid=false,advanced=false;
+    void reset(){*this=PlaybackInfoSample{};}
+    void tick(int dt){remaining_ms=std::max(0,remaining_ms-std::max(0,dt));}
+    void refresh(webzy::IPlaybackEngine& player,bool active,bool enable_advanced){
+        if(!active||player.state()==webzy::PlaybackState::Idle||player.state()==webzy::PlaybackState::Error||player.state()==webzy::PlaybackState::Ended){reset();return;}
+        const auto next=player.state();const bool seek=player.seek_pending(),buffer=player.buffering();
+        if(valid&&remaining_ms>0&&state==next&&seeking==seek&&buffering==buffer&&advanced==enable_advanced)return;
+        state=next;seeking=seek;buffering=buffer;valid=true;remaining_ms=1000;
+        details=player.playback_details();tracks=player.tracks();advanced=enable_advanced;
+        stats=advanced?player.playback_statistics():webzy::PlaybackStatistics{};
+        subtitle_method=advanced?player.subtitle_rendering_method():std::string{};
+    }
+};
 inline void append_playing_media(std::vector<std::string>& lines,const std::vector<std::string>& details,const provider::MediaItem* source=nullptr,bool original=false,int audio_id=0){
     // The engine reports the stream actually being decoded, independent of source metadata.
-    bool video=false,range=false;
+    bool video=false;
     for(const auto& line:details){
-        if(line.starts_with("Audio volume:")||line.starts_with("Audio channels reduced"))continue;
-        video|=line.starts_with("Video:");range|=line.starts_with("Dynamic range:");
+        if(line.starts_with("Audio volume:")||line.starts_with("Audio channels reduced")||line.starts_with("Network buffer:"))continue;
+        video|=line.starts_with("Video:");
         if(line.starts_with("Audio source:"))lines.push_back("Audio:"+line.substr(13));else lines.push_back(line);
     }
     if(!source)return;
@@ -123,7 +144,7 @@ inline void append_playing_media(std::vector<std::string>& lines,const std::vect
     }
     // A desktop decoder may expose only the PQ base transfer of a DV source.
     // Keep source metadata separate from decoded stream data, never assert display output.
-    if(original&&video&&!source->hdr.empty()&&(!range||source->hdr=="Dolby Vision")){
+    if(original&&video&&!source->hdr.empty()){
         const bool same=std::any_of(details.begin(),details.end(),[&](const auto& l){return l.starts_with("Dynamic range: "+source->hdr);});
         if(!same)info_field(lines,"Source dynamic range",source->hdr);
     }
@@ -139,13 +160,61 @@ inline std::string stream_conversion(const std::string& value){
     if(value=="copy"||value=="directplay"||value=="directPlay"||value=="directstream"||value=="directStream")return "Original";
     return {};
 }
+inline std::string diagnostic_bytes(std::optional<int64_t> value){
+    if(!value||*value<0)return "Unavailable";
+    auto result=util::media_decimal(double(*value)/1048576.0,1);result.append(" MiB");return result;
+}
+inline std::string diagnostic_count(std::optional<int64_t> value){return value&&*value>=0?std::to_string(*value):"Unavailable";}
+inline std::string diagnostic_rate(std::optional<int64_t> value){
+    if(!value||*value<0)return "Unavailable";
+    if(*value==0)return "0 kbps";
+    auto result=util::media_bitrate(double(*value)*8.0/1000.0);return result.empty()?"Unavailable":result;
+}
+inline std::string diagnostic_ms(double seconds){
+    if(!std::isfinite(seconds)||std::abs(seconds)>3600)return "Unavailable";
+    const auto ms=std::llround(seconds*1000);std::string result=ms>0?"+":"";result.append(std::to_string(ms));result.append(" ms");return result;
+}
+inline void draw_live_statistics(IRenderer& r,const PlaybackInfoSample& sample,const char* backend,const std::string& subtitle_method,std::optional<int> subtitle_offset){
+    const auto& stats=sample.stats;
+    constexpr int x=1280,y=96,w=560;
+    const bool capacity=stats.buffer_capacity_bytes&&*stats.buffer_capacity_bytes>0&&stats.buffered_bytes&&*stats.buffered_bytes>=0;
+    r.fill_round_rect({x,y,w,550},22,{13,15,19,248});
+    r.draw_text("Live statistics",x+24,y+22,29,theme::kText);
+    r.draw_text("Updates every second",x+24,y+61,19,theme::kTextDim);
+    int row_y=y+103;
+    auto row=[&](const std::string& label,const std::string& value){
+        r.draw_text(label,x+24,row_y,20,theme::kTextDim,Align::Left,228);
+        r.draw_text(value,x+w-24,row_y,20,theme::kText,Align::Right,266);row_y+=41;
+    };
+    row("Engine",backend);
+    row("State",!sample.valid?"Waiting for stream":sample.seeking?"Seeking":sample.buffering?"Buffering":sample.state==webzy::PlaybackState::Paused?"Paused":sample.state==webzy::PlaybackState::Playing?"Playing":"Loading");
+    auto buffered=diagnostic_bytes(stats.buffered_bytes);
+    if(capacity){buffered.append(" / ");buffered.append(diagnostic_bytes(stats.buffer_capacity_bytes));}
+    row(capacity?"Network read-ahead":"Forward cache",buffered);
+    if(capacity){
+        const double fraction=std::clamp(double(*stats.buffered_bytes)/double(*stats.buffer_capacity_bytes),0.0,1.0);
+        r.fill_round_rect({x+24,row_y-5,w-48,6},3,{255,255,255,36});
+        const int filled=static_cast<int>(std::lround((w-48)*fraction));
+        if(filled>0)r.fill_round_rect({x+24,row_y-5,filled,6},3,theme::kAccent);
+        row_y+=17;
+    }
+    std::string duration="Unavailable";
+    if(stats.buffered_seconds&&std::isfinite(*stats.buffered_seconds)&&*stats.buffered_seconds>=0&&*stats.buffered_seconds<=604800){duration=util::media_decimal(*stats.buffered_seconds,1);duration.append(" s (est.)");}
+    row("Buffered duration",duration);
+    row("Cache input (est.)",diagnostic_rate(stats.input_bytes_per_second));
+    row("Dropped frames",diagnostic_count(stats.output_dropped_frames));
+    row("Decoder drops",diagnostic_count(stats.decoder_dropped_frames));
+    row("A/V sync",stats.av_sync_seconds?diagnostic_ms(*stats.av_sync_seconds):"Unavailable");
+    row("Subtitle rendering",subtitle_method.empty()?"Unavailable":subtitle_method);
+    row("Subtitle offset",subtitle_offset?diagnostic_ms(double(*subtitle_offset)/1000.0):"Not applicable");
+}
 inline void draw_playback_info(IRenderer& r,const std::vector<std::string>& lines){
     std::vector<std::string> rows;
     for(const auto& line:lines){auto wrapped=wrap_text(r,line,20,1100,4);rows.insert(rows.end(),wrapped.begin(),wrapped.end());}
     const size_t visible=std::min<size_t>(rows.size(),23);
     r.fill_round_rect({80,65,1180,94+int(visible)*29},22,{13,15,19,248});
     r.draw_text("Playback information",112,89,29,theme::kText);
-    r.draw_text("Green / I: close",1220,100,18,theme::kTextDim,Align::Right);
+    r.draw_text("Green / I / Back: close",1220,100,18,theme::kTextDim,Align::Right);
     int y=150;for(size_t i=0;i<visible;++i){
         if(i%2==0)r.fill_round_rect({100,y-3,1140,29},5,{255,255,255,12});
         const auto split=rows[i].find(": ");

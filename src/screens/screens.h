@@ -708,8 +708,7 @@ private:
     void open_menu(int column = -1);
     void activate_control();
     ui::PlayerControls controls_;
-    std::vector<std::string> diagnostic_lines_;
-    int diagnostic_ms_=0;
+    ui::PlaybackInfoSample diagnostics_;
     void menu_select(int col, int value);
     void heartbeat(const char* state, bool terminal=false);
     void server_stop(std::string reason);
@@ -861,8 +860,7 @@ private:
     std::string bookmark_key() const;
     std::optional<int64_t> bookmark_position() const;
     void bookmark_keypress(Key k);
-    std::vector<std::string> diagnostic_lines_;
-    int diagnostic_ms_=0;
+    ui::PlaybackInfoSample diagnostics_;
     void menu_select(int col, int value);
     std::pair<int,int> timeline_streams();
     void report(const char* state, bool terminal=false);
@@ -1088,6 +1086,7 @@ private:
     int screensaver_row() const {return seerr_first_row()+2;}
     int clock_format_row() const {return screensaver_row()+1;}
     int playback_bookmarks_row() const {return clock_format_row()+1;}
+    int advanced_statistics_row() const {return playback_bookmarks_row()+1;}
     arr::Connection arr_connections_[3];
     int arr_edit_=-1;
     bool group_focus_=false;

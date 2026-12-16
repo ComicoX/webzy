@@ -203,6 +203,7 @@ const StreamInfo& PacketDemux::info() const{return p_->info;}
 const std::string& PacketDemux::error() const{return p_->error;}
 bool PacketDemux::transient_network_failure() const{return p_->network_transient;}
 size_t PacketDemux::buffered_bytes() const{return p_->ahead?p_->ahead->buffered():0;}
+std::optional<ReadAheadSnapshot> PacketDemux::read_ahead_snapshot() const{if(!p_->ahead)return {};return p_->ahead->snapshot();}
 bool PacketDemux::open(const std::string& path,std::function<bool()> cancelled){return open_impl(path,std::move(cancelled),false);}
 bool PacketDemux::open_http(const std::string& url,std::function<bool()> cancelled){return open_impl(url,std::move(cancelled),true);}
 bool PacketDemux::open_hls(const std::string& url,std::function<bool()> cancelled,int64_t sequence){return open_impl(url,std::move(cancelled),true,true,sequence);}

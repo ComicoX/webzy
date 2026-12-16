@@ -50,6 +50,13 @@ inline bool pgs_codec(const std::string& codec) { return codec=="hdmv_pgs_subtit
 inline bool native_bitmap_codec(const std::string& codec) { return codec=="hdmv_pgs_subtitle"||codec=="dvd_subtitle"||codec=="pgs"||codec=="pgssub"||codec=="hdmv_pgs"||codec=="vobsub"||codec=="dvb_subtitle"||codec=="dvbsub"||codec=="xsub"||codec=="sup"; }
 inline bool native_text_codec(const std::string& codec) { return codec=="subrip"||codec=="srt"||codec=="text"||codec=="webvtt"||codec=="mov_text"||codec=="tx3g"||codec=="ass"||codec=="ssa"; }
 inline bool native_ass_codec(const std::string& codec) { return codec=="ass"||codec=="ssa"; }
+// Diagnostic snapshots are independent of playback control. A missing measurement is
+// not zero; byte counts are unread/forward cache data, not decoder occupancy.
+struct PlaybackStatistics {
+    std::optional<int64_t> buffered_bytes, buffer_capacity_bytes, input_bytes_per_second;
+    std::optional<double> buffered_seconds, av_sync_seconds;
+    std::optional<int64_t> output_dropped_frames, decoder_dropped_frames;
+};
 class IPlaybackEngine {
 public:
     virtual ~IPlaybackEngine() = default;
@@ -99,6 +106,7 @@ public:
     // Track selection inside the playing file. Engines that cannot do this return no tracks, and the
     // app falls back to asking the server for a different stream.
     virtual std::vector<std::string> playback_details() { return {}; }
+    virtual PlaybackStatistics playback_statistics() const { return {}; }
     // Fit=0, Fill=1 (center crop), Stretch=2. Applies to the next load.
     virtual void set_picture_mode(int) {}
     virtual void set_audio_processing(int /*delay_ms*/,bool /*night_mode*/) {}

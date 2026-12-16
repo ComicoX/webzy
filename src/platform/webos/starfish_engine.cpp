@@ -92,10 +92,12 @@ struct Session {
     int source_audio_channels=0;
     double frame_rate=0,video_bitrate_kbps=0,audio_bitrate_kbps=0;
     bool allow_audio_downmix=true, force_pcm=false, initial_audio_hint=false, prefer_atmos=false;
-    std::string dynamic_range;
+    std::string dynamic_range,color_primaries;
     bool audio_atmos=false;
     std::atomic<bool> native_candidate{false}, retry_audio{false}, network_failure{false};
     std::atomic<size_t> buffered_bytes{0};
+    std::atomic<bool> buffer_sampled{false};
+    std::atomic<int64_t> buffer_sample_time_ms{0},input_rate{-1};
     int audio_track_id=0, subtitle_id=0, audio_boost=100;
     bool subtitles_on=false;
     std::string subtitle_language;
@@ -207,6 +209,11 @@ void playback(Session& s,const Api& api){
         if(vision||legacy_dovi)s.dynamic_range="Dolby Vision (Profile "+std::to_string(info.dovi_profile)+")";
         else if(info.transfer==16)s.dynamic_range="HDR (PQ)";
         else if(info.transfer==18)s.dynamic_range="HLG";
+        else if(info.transfer==1||info.transfer==4||info.transfer==5||info.transfer==6||info.transfer==7||info.transfer==13||info.transfer==14||info.transfer==15)s.dynamic_range="SDR";
+        if(info.primaries==1)s.color_primaries="BT.709";
+        else if(info.primaries==9)s.color_primaries="BT.2020";
+        else if(info.primaries==11)s.color_primaries="DCI-P3";
+        else if(info.primaries==12)s.color_primaries="Display P3";
         s.audio_atmos=info.audio_atmos;
     }
     if(info.width<=0||info.height<=0||info.width>3840||info.height>2160){fail(s,"unsupported video dimensions");return;}
@@ -260,11 +267,14 @@ void playback(Session& s,const Api& api){
     unsigned seek_frames=0,last_frames=s.frames.load();
     bool seek_video=false, presentation_logged=false;
     auto last_progress=Clock::now(),seek_deadline=last_progress+10s,eos_deadline=last_progress;
+    auto rate_sample_at=last_progress;
+    std::optional<uint64_t> rate_baseline;
     while(healthy(s)){
         uint64_t generation;int64_t requested;
         {std::lock_guard<std::mutex> lock(s.control);generation=s.seek_generation;requested=s.seek_target;}
         if(generation!=active_seek && s.first_frame){
             active_seek=generation;target=requested;pending=at_end=eos_sent=false;landing=true;seek_video=false;
+            s.buffer_sampled=false;s.input_rate=-1;rate_baseline.reset();
             s.state=PlaybackState::Loading;s.eos=false;
             {std::lock_guard<std::mutex> lock(s.control);s.cues.clear();s.bitmaps.clear();}
             if(!demux.seek_ms(target)){s.network_failure=demux.transient_network_failure();fail(s,"demux seek failed");break;}
@@ -292,7 +302,21 @@ void playback(Session& s,const Api& api){
             playing=should_play;last_progress=now;
         }
         set_muted(!s.want_play&&preroll);
-        s.buffered_bytes=demux.buffered_bytes();
+        // Observe the existing read-ahead producer without changing read, feed or cache policy.
+        if(const auto snapshot=demux.read_ahead_snapshot()){
+            s.buffered_bytes=snapshot->buffered;
+            s.buffer_sample_time_ms=std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+            s.buffer_sampled=true;
+            const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(now-rate_sample_at).count();
+            if(!rate_baseline||snapshot->received<*rate_baseline||landing){
+                rate_baseline=snapshot->received;rate_sample_at=now;s.input_rate=-1;
+            }else if(elapsed>=1000){
+                // Bytes accepted into the forward cache, not socket or link throughput.
+                const double rate=double(snapshot->received-*rate_baseline)*1000.0/double(elapsed);
+                s.input_rate=elapsed<=5000&&rate<=1e12?static_cast<int64_t>(rate):-1;
+                rate_baseline=snapshot->received;rate_sample_at=now;
+            }
+        }else{s.buffered_bytes=0;s.buffer_sampled=false;s.input_rate=-1;}
         if(!playing){s.state=PlaybackState::Paused;std::this_thread::sleep_for(20ms);continue;}
         if(preroll||now-last_progress>1500ms)s.state=PlaybackState::Loading;
         else s.state=PlaybackState::Playing;
@@ -493,11 +517,24 @@ bool StarfishEngine::paused_for_sync()const{return !p_->s||p_->s->done||p_->s->f
 bool StarfishEngine::buffering()const{return seek_pending()||state()==PlaybackState::Loading;}
 bool StarfishEngine::first_frame_shown()const{return p_->s&&p_->s->first_frame&&!p_->s->failed;}
 bool StarfishEngine::seek_pending()const{return p_->s&&p_->s->seeking&&!p_->s->failed&&!p_->s->done;}
+webzy::PlaybackStatistics StarfishEngine::playback_statistics() const {
+    webzy::PlaybackStatistics out;
+    if(!p_->s)return out;
+    const auto& s=*p_->s;
+    if(s.done||s.failed||s.cancel||s.seeking||s.retry_audio||!s.buffer_sampled)return out;
+    const auto now_ms=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    const auto age=now_ms-s.buffer_sample_time_ms.load();
+    if(age<0||age>3000)return out;
+    out.buffered_bytes=static_cast<int64_t>(s.buffered_bytes.load());
+    if(const auto rate=s.input_rate.load();rate>=0)out.input_bytes_per_second=rate;
+    out.buffer_capacity_bytes=static_cast<int64_t>(s.source.low_latency?media::live_read_ahead_bytes:media::vod_read_ahead_bytes);
+    return out;
+}
 std::vector<std::string> StarfishEngine::playback_details(){
     if(!p_->s)return {};
     auto& s=*p_->s;
-    std::string video,audio,source,range;int channels=0;bool atmos=false;double fps=0,video_kbps=0,audio_kbps=0;
-    {std::lock_guard<std::mutex> lk(s.control);video=s.video_format;audio=s.audio_format;source=s.source_audio_codec;channels=s.source_audio_channels;range=s.dynamic_range;atmos=s.audio_atmos;fps=s.frame_rate;video_kbps=s.video_bitrate_kbps;audio_kbps=s.audio_bitrate_kbps;}
+    std::string video,audio,source,range,primaries;int channels=0;bool atmos=false;double fps=0,video_kbps=0,audio_kbps=0;
+    {std::lock_guard<std::mutex> lk(s.control);video=s.video_format;audio=s.audio_format;source=s.source_audio_codec;channels=s.source_audio_channels;range=s.dynamic_range;primaries=s.color_primaries;atmos=s.audio_atmos;fps=s.frame_rate;video_kbps=s.video_bitrate_kbps;audio_kbps=s.audio_bitrate_kbps;}
     std::vector<std::string> lines;
     if(!video.empty()){
         if(video=="H265")video="HEVC";
@@ -506,6 +543,7 @@ std::vector<std::string> StarfishEngine::playback_details(){
     }
     if(s.width>0&&s.height>0)lines.push_back("Video dimensions: "+std::to_string(s.width.load())+" x "+std::to_string(s.height.load()));
     if(!range.empty())lines.push_back("Dynamic range: "+range);
+    if(!primaries.empty())lines.push_back("Color primaries: "+primaries);
     if(auto value=util::media_fps(fps);!value.empty())lines.push_back("Frame rate: "+value);
     if(auto value=util::media_bitrate(video_kbps);!value.empty())lines.push_back("Video bitrate: "+value);
     if(!source.empty()){

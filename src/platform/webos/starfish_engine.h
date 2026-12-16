@@ -48,6 +48,7 @@ public:
     std::vector<webzy::Track> tracks() override;
     void select_track(const std::string&,int) override;
     std::vector<std::string> playback_details() override;
+    webzy::PlaybackStatistics playback_statistics() const override;
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;

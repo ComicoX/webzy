@@ -311,6 +311,42 @@ std::string get_prop(mpv_handle* h, const std::string& name) {
 }
 }  // namespace
 
+webzy::PlaybackStatistics MpvPlaybackEngine::playback_statistics() const {
+    webzy::PlaybackStatistics out;
+    if(!ok()||!loaded_||ended_||errored_)return out;
+    auto count=[&](const char* name)->std::optional<int64_t>{
+        int64_t value=0;
+        if(mpv_get_property(h_,name,MPV_FORMAT_INT64,&value)<0||value<0)return {};
+        return value;
+    };
+    auto seconds=[&](const char* name,double min,double max)->std::optional<double>{
+        double value=0;
+        if(mpv_get_property(h_,name,MPV_FORMAT_DOUBLE,&value)<0||!std::isfinite(value)||value<min||value>max)return {};
+        return value;
+    };
+    if(!seeking_){
+        out.buffered_seconds=seconds("demuxer-cache-duration",0,604800);
+        out.input_bytes_per_second=count("cache-speed");
+        mpv_node root{};
+        if(mpv_get_property(h_,"demuxer-cache-state",MPV_FORMAT_NODE,&root)>=0){
+            if(root.format==MPV_FORMAT_NODE_MAP&&root.u.list){
+                for(int i=0;i<root.u.list->num;++i){
+                    const auto& value=root.u.list->values[i];
+                    if(std::strcmp(root.u.list->keys[i],"fw-bytes")==0&&value.format==MPV_FORMAT_INT64&&value.u.int64>=0){out.buffered_bytes=value.u.int64;break;}
+                }
+            }
+            mpv_free_node_contents(&root);
+        }
+        if(have_frame_&&!cache_paused_)out.av_sync_seconds=seconds("avsync",-3600,3600);
+    }
+    if(have_frame_){
+        out.output_dropped_frames=count("frame-drop-count");
+        out.decoder_dropped_frames=count("decoder-frame-drop-count");
+    }
+    return out;
+}
+std::string MpvPlaybackEngine::subtitle_rendering_method(){return loaded_?"Local libmpv":std::string{};}
+
 std::vector<std::string> MpvPlaybackEngine::playback_details() {
     std::vector<std::string> out;
     if(!ok()||!loaded_)return out;
@@ -321,14 +357,15 @@ std::vector<std::string> MpvPlaybackEngine::playback_details() {
     add("Frame rate: ",util::media_fps(util::media_number(prop("container-fps"))));
     const auto gamma=prop("video-params/gamma");
     if(gamma=="pq")add("Dynamic range: ","HDR (PQ)");else if(gamma=="hlg")add("Dynamic range: ","HLG");
+    else if(gamma=="bt.1886"||gamma=="srgb"||gamma=="gamma2.2"||gamma=="gamma2.4"||gamma=="gamma2.6"||gamma=="gamma2.8")add("Dynamic range: ","SDR");
+    add("Color primaries: ",util::media_codec(prop("video-params/primaries")));
+    add("Decoded pixel format: ",util::media_codec(prop("video-params/pixelformat")));
     add("Video bitrate: ",util::media_bitrate(util::media_number(prop("video-bitrate"))/1000));
     for(const auto& t:tracks())if(t.type=="audio"&&t.selected){auto value=util::media_codec(t.codec);if(t.channels>0)value+=(value.empty()?"":" / ")+std::to_string(t.channels)+" ch";add("Audio source: ",value);add("Audio language: ",t.lang);break;}
     add("Audio bitrate: ",util::media_bitrate(util::media_number(prop("audio-bitrate"))/1000));
     const auto fmt=prop("audio-out-params/format"),output=prop("audio-out-params/channel-count");
     if(!fmt.empty())add("Audio path: ",(fmt.find("spdif")!=std::string::npos?std::string("Compressed passthrough"):std::string("PCM"))+(output.empty()?"":" / "+output+" ch"));
     const auto hw=prop("hwdec-current");if(!hw.empty())add("Video decoding: ",hw=="no"?"Software":"Hardware");
-    const auto buffer=prop("demuxer-cache-duration");if(!buffer.empty())add("Buffered media: ",util::media_decimal(util::media_number(buffer),1)+" s");
-    add("Dropped frames: ",prop("frame-drop-count"));
     return out;
 }
 

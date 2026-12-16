@@ -2,6 +2,7 @@
 
 ## 1.0.14
 
+- Add Advanced playback statistics
 - Add bookmarks
 - Create, rename, delete and manage Playlists
 - Improve home customization

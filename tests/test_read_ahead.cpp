@@ -15,10 +15,12 @@ void run_read_ahead_tests(){
     ahead.start([&](unsigned char* d,int n){auto count=static_cast<int>(std::min<int64_t>(n,length-source));for(int i=0;i<count;++i)d[i]=static_cast<unsigned char>((source+i)%251);source+=count;return count;},
         [&](int64_t at){++seeks;source=at;return true;},[]{return std::make_pair(std::string{},false);},[&]{return cancel.load();});
     CHECK(until([&]{return ahead.buffered()==1024;})&&ahead.tell()==0,"read-ahead fills independently while playback is paused");
+    const auto initial=ahead.snapshot();CHECK(initial.buffered==1024&&initial.received==1024,"read-ahead snapshot reports accepted bytes separately from occupancy");
     CHECK(ahead.seek(23)&&seeks==0,"seek within unread cache does not contact source");
     std::array<unsigned char,50> bytes{};
     CHECK(ahead.read(bytes.data(),static_cast<int>(bytes.size()))==50&&bytes.front()==23&&bytes.back()==72&&ahead.tell()==73,"cached data and actual read offset remain exact");
     CHECK(ahead.seek(9000)&&until([&]{return ahead.buffered()==1000;}),"out-of-window seek discards old bytes and refills from new location");
+    CHECK(ahead.snapshot().received>=initial.received+1000,"new reads after seek increase accepted byte count without counting consumed bytes");
     CHECK(ahead.read(bytes.data(),50)==50&&bytes.front()==9000%251&&bytes.back()==9049%251,"read after seek has no stale bytes");
     CHECK(ahead.seek(length)&&ahead.read(bytes.data(),1)==0,"end of resource remains EOF after seeking");
     CHECK(ahead.seek(2)&&until([&]{return ahead.buffered()==1024;}),"seek backwards after EOF resumes read-ahead");

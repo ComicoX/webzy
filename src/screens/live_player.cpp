@@ -43,7 +43,7 @@ void LivePlayerScreen::on_enter() {
 
 // Where the stream's own clock starts, so the overlay can show the wall-clock time being watched.
 void LivePlayerScreen::request_stream(std::optional<int> off, bool paused, bool seek_reload) {
-    network_advisor_.reset();diagnostic_ms_=0;diagnostic_lines_.clear();
+    network_advisor_.reset();diagnostics_.reset();
     const auto generation=++stream_generation_;
     const auto session=seek_reload?server_decision_.transcode_session:std::string{};
     seek_request_pending_=seek_reload;
@@ -92,6 +92,7 @@ void LivePlayerScreen::request_stream(std::optional<int> off, bool paused, bool 
             server_decision_=std::move(*r);
             if(live_->is_emby()&&server_decision_.live_origin_epoch){stream_start_epoch_=*server_decision_.live_origin_epoch;stream_origin_confirmed_=true;tune_.buffer=server_decision_.live_window;if(seek_reload)committed_seek_=static_cast<int64_t>(stream_start_epoch_*1000);}
             webzy::PlaybackSource src{std::move(server_decision_.url),0,0,true};src.low_latency=true;src.live_offset=offset_.has_value()&&!live_->is_emby();src.hls_sequence=server_decision_.hls_sequence;
+            diagnostics_.reset();
             if(!ctx_.player.load(src)){committed_seek_.reset();error_=ctx_.player.error_message();if(error_.empty())error_="Playback failed (backend supplied no reason)";release_tuner();return;}
             if(pause_intent_)ctx_.player.pause();else ctx_.player.play();
             started_=true;beat_ms_=2000;update_live_clock();
@@ -224,7 +225,7 @@ void LivePlayerScreen::update(int dt_ms) {
             committed_seek_.reset();
         }else{committed_seek_ms_=std::min(60000,committed_seek_ms_+std::max(0,dt_ms));overlay_ms_=5000;}
     }
-    diagnostic_ms_=std::max(0,diagnostic_ms_-std::max(0,dt_ms));
+    diagnostics_.tick(dt_ms);
     if (overlay_ms_ > 0 && !menu_.is_open() && controls_.focus<0) overlay_ms_ -= dt_ms;
     beat_ms_=std::min(2000,beat_ms_+std::max(0,dt_ms));
     seek_heartbeat_grace_ms_=std::max(0,seek_heartbeat_grace_ms_-std::max(0,dt_ms));
@@ -442,7 +443,7 @@ void LivePlayerScreen::on_key(Key k) {
         case Key::Forward: seek_relative(30000); break;
         case Key::Up: controls_.timeline(); break;
         case Key::Down: controls_.down(); break;
-        case Key::Green: controls_.info=!controls_.info; diagnostic_ms_=0; break;
+        case Key::Green: controls_.info=!controls_.info; diagnostics_.reset(); break;
         case Key::Yellow: open_menu(); break;
         case Key::Red: switch_channel(-1); break;
         case Key::Blue: switch_channel(1); break;
@@ -461,7 +462,7 @@ void LivePlayerScreen::activate_control() {
         case PlayerControls::Record: open_guide(true);break;
         case PlayerControls::LastChannel: last_channel();break;
         case PlayerControls::Timer: if(sleep_timer_allowed(ctx_)){sleep_menu_=true;controls_.info=false;open_sleep_timer(menu_,ctx_,false);}break;
-        case PlayerControls::Info: controls_.info=!controls_.info;diagnostic_ms_=0;break;
+        case PlayerControls::Info: controls_.info=!controls_.info;diagnostics_.reset();break;
         default:break;
     }
 }
@@ -544,7 +545,7 @@ void LivePlayerScreen::draw(IRenderer& r) {
     }
     if(auto text=ctx_.player.subtitle_text();!text.empty())draw_styled_subtitle(r,text,ctx_.settings.subtitle_style,ctx_.settings.subtitle_size,{80,100,1760,(!controls_.hidden&&(paused||overlay_ms_>0||controls_.focus>=0))?610:880});
     if (committed_seek_ || menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
-        if(!menu_.is_open())draw_playback_wall_clock(r,ctx_.now_epoch(),ctx_.settings.clock_format,(!channel_digits_.empty()||channel_notice_ms_>0)?190:48);
+        if(!menu_.is_open()&&(!controls_.info||(channel_digits_.empty()&&channel_notice_ms_<=0)))draw_playback_wall_clock(r,ctx_.now_epoch(),ctx_.settings.clock_format,(!channel_digits_.empty()||channel_notice_ms_>0)?190:48);
         r.fill_gradient({0, kScreenH - 440, kScreenW, 440}, {0, 0, 0, 0}, {0, 0, 0, 220});
         r.draw_text(chan_.number + "  " + chan_.title, kMargin, kScreenH - 360, 30, theme::kAccent);
         r.draw_text(prog_.display_title(), kMargin, kScreenH - 310, 50, theme::kText, Align::Left, 1300);
@@ -579,15 +580,19 @@ void LivePlayerScreen::draw(IRenderer& r) {
     }
     if(committed_seek_ || menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_>0 || controls_.focus>=0))) controls_.draw(r,paused,false,[this](Rect rc,int id){add_hit(rc,id);},true,false,false,false,false,false,985,sleep_timer_allowed(ctx_));
     if(controls_.info&&!menu_.is_open()) {
-        if(diagnostic_ms_<=0){diagnostic_lines_=started_?ctx_.player.playback_details():std::vector<std::string>{};diagnostic_ms_=1000;}
+        diagnostics_.refresh(ctx_.player,started_,ctx_.settings.advanced_playback_statistics);
         const auto method=server_decision_.mode=="Transcoding"||server_decision_.mode=="Direct Stream"?server_decision_.mode:std::string("HLS");
         std::vector<std::string> lines{"Playback: "+method,live_->is_emby()?"Server: Emby":"Server: Plex","Channel: "+chan_.title};
-        append_playing_media(lines,diagnostic_lines_);
+        append_playing_media(lines,diagnostics_.details);
         info_field(lines,"Quality limit",app::quality_options()[quality_].label);
         info_field(lines,"Video conversion",stream_conversion(server_decision_.video));
         info_field(lines,"Audio conversion",stream_conversion(server_decision_.audio));
         info_field(lines,"Reason",util::redact_secrets(server_decision_.reason));
+        const auto sub=selected_subtitle(diagnostics_.tracks);
+        info_field(lines,"Local subtitles",sub);
         draw_playback_info(r,lines);
+        const auto sub_method=sub=="Off"?std::string("Off"):diagnostics_.subtitle_method.empty()?std::string("Local playback"):diagnostics_.subtitle_method;
+        if(ctx_.settings.advanced_playback_statistics)draw_live_statistics(r,diagnostics_,ctx_.player.backend_name(),sub_method,std::nullopt);
     }
     if(!menu_.is_open()&&!controls_.info)draw_network_advice(r,network_advisor_);
     if(!channel_digits_.empty()||channel_notice_ms_>0){

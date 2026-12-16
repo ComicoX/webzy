@@ -19,6 +19,7 @@ namespace media {
 // A seek outside the unread window invalidates in-flight results by generation.
 inline constexpr size_t vod_read_ahead_bytes=128u*1024*1024;
 inline constexpr size_t live_read_ahead_bytes=4u*1024*1024;
+struct ReadAheadSnapshot { size_t buffered=0;uint64_t received=0; };
 class ReadAhead {
 public:
     using Reader=std::function<int(unsigned char*,int)>;
@@ -54,6 +55,7 @@ public:
     }
     int64_t tell()const{std::lock_guard lock(m_);return position_;}
     size_t buffered()const{std::lock_guard lock(m_);return used_;}
+    ReadAheadSnapshot snapshot()const{std::lock_guard lock(m_);return {used_,received_};}
     std::pair<std::string,bool> failure()const{std::lock_guard lock(m_);return {error_,recoverable_};}
 private:
     static constexpr size_t chunk=512u*1024,max_blocks=1024;
@@ -65,6 +67,7 @@ private:
     std::function<bool()> cancel_;
     std::deque<std::vector<unsigned char>> queue_;
     size_t front_=0,used_=0;
+    uint64_t received_=0; // accepted bytes, including new data after a seek
     int64_t position_=0;
     std::atomic<uint64_t> generation_{0},active_generation_{0};
     int terminal_=0; // 0 active, 1 EOF, -1 error
@@ -88,7 +91,7 @@ private:
             lock.unlock();int n=read(scratch.data(),static_cast<int>(count));lock.lock();
             if(cancelled())break;
             if(gen!=generation_)continue;
-            if(n>0&&static_cast<size_t>(n)<=count){queue_.emplace_back(scratch.begin(),scratch.begin()+n);used_+=static_cast<size_t>(n);}
+            if(n>0&&static_cast<size_t>(n)<=count){queue_.emplace_back(scratch.begin(),scratch.begin()+n);used_+=static_cast<size_t>(n);received_+=static_cast<uint64_t>(n);}
             else if(n==0)terminal_=1;
             else {terminal_=-1;auto e=failure();error_=std::move(e.first);recoverable_=e.second;}
             cv_.notify_all();

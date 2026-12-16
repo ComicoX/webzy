@@ -306,7 +306,7 @@ void PlayerScreen::change_part(int64_t at){
 void PlayerScreen::start(int64_t start_ms) {
     bookmarks_.close();
     if(server_stopped_||finished_||sleep_stop_.active()||up_next_||completion_pending_||completion_waiting_for_queue_)return;
-    network_advisor_.reset();diagnostic_ms_=0;diagnostic_lines_.clear();
+    network_advisor_.reset();diagnostics_.reset();
     start_ms_=start_ms;stream_started_=false;last_timeline_state_.clear();
     if(external_sub_pending_id_){initial_external_sub_=external_sub_pending_id_;external_sub_pending_id_=0;subtitle_busy_=false;}
     offset_ms_ = 0;
@@ -683,7 +683,7 @@ void PlayerScreen::update(int dt_ms) {
     }else if(!marker && !ctx_.player.seek_pending() && !ctx_.player.buffering() && !committed_seek_ && !preview_.target()){
         shown_marker_.reset();skip_remaining_ms_=0;skip_focus_=false;
     }
-    diagnostic_ms_=std::max(0,diagnostic_ms_-std::max(0,dt_ms));
+    diagnostics_.tick(dt_ms);
     session_poll_ms_=std::max(0,session_poll_ms_-dt_ms);
     if(controls_.info && !session_poll_pending_ && session_poll_ms_==0 && stream_started_) {
         session_poll_pending_=true; session_poll_ms_=5000;
@@ -1240,7 +1240,7 @@ void PlayerScreen::on_key(Key k) {
         case Key::Forward: seek_to(pos() + 30000); break;
         case Key::Up: controls_.timeline(); break;
         case Key::Down: if(controls_.focus>=0&&has_chapters()&&!controls_.info)open_chapters();else controls_.down(); break;
-        case Key::Green: controls_.info=!controls_.info; diagnostic_ms_=0; break;
+        case Key::Green: controls_.info=!controls_.info; diagnostics_.reset(); break;
         case Key::Yellow: open_menu(); break;
         default: break;
     }
@@ -1268,7 +1268,7 @@ void PlayerScreen::activate_control() {
         case PlayerControls::Audio: open_menu(1);break;
         case PlayerControls::Quality: open_menu(0);break;
         case PlayerControls::Timer: if(sleep_timer_allowed(ctx_,party_playback_)){sleep_menu_=true;controls_.info=false;open_sleep_timer(menu_,ctx_,item_.type=="movie"||item_.type=="episode"||!cinema_remaining_.empty());}break;
-        case PlayerControls::Info: controls_.info=!controls_.info;diagnostic_ms_=0;break;
+        case PlayerControls::Info: controls_.info=!controls_.info;diagnostics_.reset();break;
         case PlayerControls::Room: on_key(Key::Blue);break;
         case PlayerControls::Previous: switch_episode(previous_episode_,playlist_position_-1);break;
         case PlayerControls::Next: switch_episode(next_episode_);break;
@@ -1525,7 +1525,7 @@ void PlayerScreen::draw(IRenderer& r) {
     if(!show_preview)last_seek_preview_key_.clear();
     if (menu_.is_open() || (!controls_.hidden && (paused || overlay_ms_ > 0 || controls_.focus>=0))) {
         const std::string mode = mode_ == Mode::Direct ? "Direct Play" : (server_decision_.mode.empty()||server_decision_.mode=="Server decision unavailable"?std::string("HLS  "):server_decision_.mode+"  ") + app::quality_options()[quality_].label;
-        if(!menu_.is_open()&&!subtitle_timing_open_&&!queue_open_&&!chapters_open_)
+        if(!menu_.is_open()&&!subtitle_timing_open_&&!queue_open_&&!chapters_open_&&(!controls_.info||(!party_playback_&&subtitle_notice_.empty())))
             draw_playback_wall_clock(r,ctx_.now_epoch(),ctx_.settings.clock_format,!subtitle_notice_.empty()?150:party_playback_?115:48);
         draw_vod_header(r,item_title(item_),item_subtitle(item_),preview_.target()?"SEEK PREVIEW":(committed_seek_||ctx_.player.buffering())?"BUFFERING":paused?"PAUSED":"PLAYING",mode,lift);
         const int64_t p = preview_.target().value_or(committed_seek_.value_or(pos())), dur = std::max<int64_t>(duration(), 1);
@@ -1574,16 +1574,17 @@ void PlayerScreen::draw(IRenderer& r) {
     }
     if(!episode_notice_.empty()&&overlay_ms_>0)r.draw_text(episode_notice_,kScreenW/2,850-lift,28,theme::kText,Align::Center);
     if(controls_.info&&!menu_.is_open()) {
-        if(diagnostic_ms_<=0){diagnostic_lines_=stream_started_?ctx_.player.playback_details():std::vector<std::string>{};diagnostic_ms_=1000;}
+        diagnostics_.refresh(ctx_.player,stream_started_,ctx_.settings.advanced_playback_statistics);
         const bool original=mode_==Mode::Direct;
         const auto method=original?std::string("Direct Play"):(server_decision_.mode=="Transcoding"||server_decision_.mode=="Direct Stream"?server_decision_.mode:"HLS");
         std::vector<std::string> lines{"Playback: "+method,"Server: Plex"};
-        append_playing_media(lines,diagnostic_lines_,&item_,original,audio_id_);
-        std::string sub=selected_subtitle(ctx_.player.tracks());
+        append_playing_media(lines,diagnostics_.details,&item_,original,audio_id_);
+        std::string sub=selected_subtitle(diagnostics_.tracks);
         if(external_sub_id_){for(auto* t:item_.subtitle_streams())if(t->id==external_sub_id_){sub=util::media_codec(t->codec);util::append_media_field(sub,t->language);util::append_media_field(sub,"External");}}
         else if(!original&&sub_id_){for(auto* t:item_.subtitle_streams())if(t->id==sub_id_){sub=util::media_codec(t->codec);util::append_media_field(sub,t->language);util::append_media_field(sub,"Server-rendered");}}
         info_field(lines,"Subtitles",sub);
-        if(sub!="Off"&&(original||external_sub_id_)&&subtitle_delay_ms_!=0)info_field(lines,"Subtitle delay",std::to_string(subtitle_delay_ms_)+" ms");
+        const bool local_sub=sub!="Off"&&(original||external_sub_id_);
+        const auto sub_method=sub=="Off"?std::string("Off"):external_sub_id_?std::string("Local external"):!original?std::string("Server-rendered"):diagnostics_.subtitle_method.empty()?std::string("Local playback"):diagnostics_.subtitle_method;
         if(!original){
             info_field(lines,"Quality limit",app::quality_options()[quality_].label);
             info_field(lines,"Video conversion",stream_conversion(server_decision_.video));
@@ -1591,6 +1592,7 @@ void PlayerScreen::draw(IRenderer& r) {
             info_field(lines,"Reason",util::redact_secrets(server_decision_.reason));
         }
         draw_playback_info(r,lines);
+        if(ctx_.settings.advanced_playback_statistics)draw_live_statistics(r,diagnostics_,ctx_.player.backend_name(),sub_method,local_sub?std::optional<int>{subtitle_delay_ms_}:std::nullopt);
     }
     if(subtitle_timing_open_){
         draw_subtitle_timing(r,subtitle_delay_ms_,subtitle_timing_focus_,mode_==Mode::Transcode&&!external_sub_id_,[this](Rect rc,int id){add_hit(rc,id);});return;

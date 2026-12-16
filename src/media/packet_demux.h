@@ -61,6 +61,7 @@ public:
     const std::string& error() const;
     bool transient_network_failure() const;
     size_t buffered_bytes() const;
+    std::optional<ReadAheadSnapshot> read_ahead_snapshot() const;
     void set_read_ahead_limit(size_t bytes){read_ahead_limit_=bytes;}
 private:
     bool open_impl(const std::string& path,std::function<bool()> cancelled,bool network,bool hls=false,int64_t sequence=-1);

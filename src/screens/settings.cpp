@@ -370,6 +370,7 @@ void SettingsScreen::change(int dir) {
         relay_replace_=!relay_edit_.empty();relay_cursor_=relay_edit_.size();relay_shift_=false;relay_input_rejected_=false;relay_key_=relay_keyboard_visible()?10:45;relay_error_.clear();return;
     }
     arr_edit_=-1;
+    if(row_==advanced_statistics_row()){st.advanced_playback_statistics=!st.advanced_playback_statistics;ctx_.save_settings();return;}
     if(row_==playback_bookmarks_row()){st.playback_bookmarks=!st.playback_bookmarks;ctx_.save_settings();return;}
     if(row_==clock_format_row()){language_choice_=clock_index(st.clock_format);return;}
     if(row_==screensaver_row()){language_choice_=screensaver_index(st.screensaver_minutes);return;}
@@ -487,14 +488,14 @@ bool SettingsScreen::personal_row(int row) const {
     const int rr=relay_row(), m=marker_row();
     if(row==1||row==2||row==3||row==rr+5+bool(ctx_.set_desktop_fullscreen)||row==rr+9+bool(ctx_.set_desktop_fullscreen)||row==rr+10+bool(ctx_.set_desktop_fullscreen))return true;
     if(ctx_.set_desktop_fullscreen&&row==rr+5)return true;
-    return row==playback_bookmarks_row()||row==clock_format_row()||row==screensaver_row()||(row>=m&&row<=m+13)||row==m+19||row==network_row()||row==picture_mode_row()||row==audio_delay_row()||row==night_mode_row()||row==forced_subtitles_row()||row==emby_preferences_row();
+    return row==advanced_statistics_row()||row==playback_bookmarks_row()||row==clock_format_row()||row==screensaver_row()||(row>=m&&row<=m+13)||row==m+19||row==network_row()||row==picture_mode_row()||row==audio_delay_row()||row==night_mode_row()||row==forced_subtitles_row()||row==emby_preferences_row();
 }
 std::vector<int> SettingsScreen::group_rows(int group) const {
     const auto raw=[&]() -> std::vector<int> {
     const int rr=relay_row();
     if(connection_only_)return {marker_row()+14,marker_row()+15,marker_row()+16,rr+6+bool(ctx_.set_desktop_fullscreen),marker_row()+17,marker_row()+18};
     switch(group){
-        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+12);rows.push_back(playback_bookmarks_row());rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);if(ctx_.catalog()&&ctx_.catalog(provider::Kind::Emby))rows.insert(rows.begin()+1,marker_row()+19);if(!ctx_.auth.token.empty()&&!ctx_.standalone_emby())rows.insert(rows.begin()+1,live_quality_row());return rows;}
+        case 0:{std::vector<int> rows={0,marker_row(),marker_row()+1,rr+1,rr+2,4};if(ctx_.set_desktop_hwdec)rows.push_back(rr+8+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+13+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater()));if(ctx_.set_desktop_hwdec)rows.push_back(5+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+2);rows.push_back(marker_row()+3);rows.push_back(marker_row()+6);rows.push_back(marker_row()+12);rows.push_back(playback_bookmarks_row());rows.push_back(advanced_statistics_row());rows.push_back(marker_row()+8);if(ctx_.settings.cinema_trailers){rows.push_back(marker_row()+9);rows.push_back(marker_row()+10);}rows.push_back(marker_row()+11);if(ctx_.catalog()&&ctx_.catalog(provider::Kind::Emby))rows.insert(rows.begin()+1,marker_row()+19);if(!ctx_.auth.token.empty()&&!ctx_.standalone_emby())rows.insert(rows.begin()+1,live_quality_row());return rows;}
         case 1:return {1,rr+4,rr+12+bool(ctx_.set_desktop_fullscreen)+bool(ctx_.has_updater())};
         case 2:return {2,3,marker_row()+13};
         case 3:{std::vector<int> rows;if(ctx_.set_desktop_fullscreen){rows.push_back(5);rows.push_back(rr+5);}rows.push_back(rr+5+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+9+bool(ctx_.set_desktop_fullscreen));rows.push_back(rr+10+bool(ctx_.set_desktop_fullscreen));rows.push_back(marker_row()+4);rows.push_back(marker_row()+5);rows.push_back(screensaver_row());rows.push_back(clock_format_row());return rows;}
@@ -769,6 +770,7 @@ void SettingsScreen::draw(IRenderer& r) {
     rows.push_back({"Screensaver",screensaver_labels[screensaver_index(st.screensaver_minutes)],"Show dimmed movie and TV library artwork after inactivity. Off disables it; playback is not interrupted."});
     rows.push_back({"Clock format",clock_labels[clock_index(st.clock_format)],"Show device-local time on the moving screensaver caption and playback controls. Off hides the clock only."});
     rows.push_back({"Playback bookmarks",st.playback_bookmarks?"On":"Off","Show the Bookmarks action during eligible movie and episode playback. Off hides the action without deleting saved bookmarks."});
+    rows.push_back({"Advanced playback statistics",st.advanced_playback_statistics?"On":"Off","Show live cache, input rate, frame-drop and timing diagnostics in playback Info when available."});
     const char* groups[]={"Playback","Audio","Subtitles","Interface","Watch Together","Account","App information"};
     const char* descriptions[]={"Quality, playback behavior and cinema","Language, volume and channel layout","Language and text appearance","Home, display and navigation","Connect to a trusted room relay","Profiles, connections and watch history","Version, updates, storage and reset"};
     const auto visible_groups=available_groups();

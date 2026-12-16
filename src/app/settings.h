@@ -61,6 +61,7 @@ struct PlaybackSettings {
     bool cinema_prerolls = false;
     bool post_play_recommendations = true;
     bool allow_sleep_timer = false;
+    bool advanced_playback_statistics = false; // personal, opt-in Info panel
     bool playback_bookmarks = false; // personal, opt-in player action
     bool autoplay_next = true;
     int autoplay_countdown = 10;

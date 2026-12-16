@@ -64,6 +64,10 @@ struct FrameEngine : webzy::MockPlaybackEngine {
     bool supports_client_subtitles() const override {return client_subtitles;}
     std::vector<std::string> details;
     std::vector<std::string> playback_details() override {return details;}
+    webzy::PlaybackStatistics statistics;
+    mutable int statistics_queries=0;
+    webzy::PlaybackStatistics playback_statistics() const override {++statistics_queries;return statistics;}
+    std::string subtitle_rendering_method() override {return "Local test renderer";}
     bool handles_transcoded_audio_gain() const override {return local_gain;}
     void set_presentation_preferences(int,int value) override {boost=value;}
     webzy::SubtitleStyle appearance;int appearance_size=100,appearance_calls=0,loads=0;
@@ -2301,6 +2305,11 @@ void test_emby_stream_controls(){
     c.settings.allow_sleep_timer=true;c.settings.quality=0;
     c.nav.push(screens::emby_player(c,ref,true));t.tick();t.tick();
     CHECK(t.player.state()==webzy::PlaybackState::Playing&&t.shows("Direct Play")&&t.shows("PLAYING"),"Emby uses shared playback header and mode label");
+    t.key(Key::Green);CHECK(t.shows("Playback information")&&!t.shows("Live statistics")&&t.player.statistics_queries==0,"Emby ordinary Info remains with advanced statistics Off");t.key(Key::Back);
+    c.settings.advanced_playback_statistics=true;
+    t.player.statistics.buffered_seconds=12.5;t.player.statistics.decoder_dropped_frames=2;
+    t.key(Key::Green);CHECK(t.shows("Live statistics")&&t.shows("12.5 s (est.)")&&t.shows("Decoder drops"),"Emby uses the shared diagnostics panel");
+    t.key(Key::Back);CHECK(!t.shows("Live statistics")&&t.player.state()==webzy::PlaybackState::Playing,"Emby Back dismisses Info without closing the stream");
     t.key(Key::Down);for(int i=0;i<4;++i)t.key(Key::Right);
     CHECK(t.shows("Sleep timer"),"Emby timer follows Quality in the shared action row");t.key(Key::Ok);
     CHECK(t.shows_part("End of current movie or episode")&&t.shows_part("15 minutes"),"Emby uses the shared sleep menu");t.key(Key::Down);t.key(Key::Ok);
@@ -3371,6 +3380,11 @@ void test_live_tv_flow() {
     t.key(Key::Ok);                    // from start
     t.tick(); t.tick();
     CHECK(t.player.state() == webzy::PlaybackState::Playing, "live stream playing");
+    t.key(Key::Green);CHECK(t.shows("Playback information")&&!t.shows("Live statistics")&&t.player.statistics_queries==0,"Live TV ordinary Info remains with advanced statistics Off");t.key(Key::Back);
+    t.app->context().settings.advanced_playback_statistics=true;
+    t.player.statistics.buffered_bytes=2*1048576;t.player.statistics.buffer_capacity_bytes=4*1048576;
+    t.key(Key::Green);CHECK(t.shows("Live statistics")&&t.shows("2 MiB / 4 MiB"),"Live TV uses actual small-cache diagnostics");
+    t.key(Key::Back);CHECK(!t.shows("Live statistics")&&t.player.state()==webzy::PlaybackState::Playing,"Live TV Back closes Info without releasing tuner");
     CHECK(t.player.last_url.find("maxVideoBitrate=8000")!=std::string::npos&&t.app->context().settings.quality==0,"Live TV starts at its independent preferred quality");
     CHECK(t.player.boost==350&&t.player.last_url.find("audioBoost=100")!=std::string::npos,"native live gain applied once locally, no double server boost");
     CHECK(t.player.last_url.find("start.m3u8") != std::string::npos && t.player.last_url.find("offset=1000") != std::string::npos, "stream started at the program start offset");
@@ -4195,6 +4209,68 @@ void test_bitmap_platform_policy(){
         }
     }
 }
+void test_advanced_playback_statistics(){
+    app::MemoryStorage storage;
+    CHECK(!app::load_settings(storage).advanced_playback_statistics,"advanced statistics default Off");
+    storage.write("settings.json",R"({"advancedPlaybackStatistics":"true"})");
+    CHECK(!app::load_settings(storage).advanced_playback_statistics,"invalid advanced preference defaults Off");
+    auto preferences=app::PlaybackSettings{};preferences.advanced_playback_statistics=true;
+    app::save_profile_settings(storage,"profile",preferences,true);
+    CHECK(app::load_profile_settings(storage,"profile").advanced_playback_statistics&&!app::load_profile_settings(storage,"other").advanced_playback_statistics,"advanced preference is isolated by profile");
+    preferences.advanced_playback_statistics=false;app::save_profile_settings(storage,"profile",preferences,true);
+    CHECK(!app::load_profile_settings(storage,"profile").advanced_playback_statistics,"advanced preference Off persists");
+    {
+        Rig settings;settings.sign_in();auto& sc=settings.app->context();
+        sc.nav.push(std::make_unique<screens::SettingsScreen>(sc));settings.tick();
+        for(int i=0;i<35&&!settings.shows("Advanced playback statistics");++i)settings.key(Key::Down);
+        const int y=settings.r.text_y("Advanced playback statistics");CHECK(y>=0,"Playback settings exposes advanced statistics toggle");
+        if(y>=0){settings.app->on_pointer_click(700,y+15);settings.tick();}
+        CHECK(sc.settings.advanced_playback_statistics&&sc.stored_settings().advanced_playback_statistics,"advanced setting On persists through the UI");
+        settings.frame();if(y>=0){settings.app->on_pointer_click(700,y+15);settings.tick();}
+        CHECK(!sc.settings.advanced_playback_statistics&&!sc.stored_settings().advanced_playback_statistics,"advanced setting Off persists through the UI");
+    }
+    CHECK(ui::diagnostic_count(0)=="0"&&ui::diagnostic_count({})=="Unavailable"&&ui::diagnostic_count(-1)=="Unavailable","unknown frame counts are not reported as zero");
+    CHECK(ui::diagnostic_bytes(0)=="0 MiB"&&ui::diagnostic_bytes(32*1048576)=="32 MiB"&&ui::diagnostic_bytes(-1)=="Unavailable","buffer statistics use explicit binary units");
+    CHECK(ui::diagnostic_rate(0)=="0 kbps"&&ui::diagnostic_rate(2500000)=="20 Mbps"&&ui::diagnostic_rate({})=="Unavailable","input rate converted from bytes per second to bits per second");
+    CHECK(ui::diagnostic_ms(0.034)=="+34 ms"&&ui::diagnostic_ms(-0.02)=="-20 ms"&&ui::diagnostic_ms(std::numeric_limits<double>::quiet_NaN())=="Unavailable","signed engine sync and invalid values are handled");
+    provider::MediaItem hdr_source;hdr_source.hdr="HDR10+";std::vector<std::string> hdr_lines;
+    ui::append_playing_media(hdr_lines,{"Video: HEVC","Dynamic range: HDR (PQ)"},&hdr_source,true);
+    CHECK(std::find(hdr_lines.begin(),hdr_lines.end(),"Source dynamic range: HDR10+")!=hdr_lines.end(),"keep source HDR variant separate from reported PQ stream");
+    FrameEngine engine(0);ui::PlaybackInfoSample sample;
+    engine.statistics.buffered_bytes=32*1048576;engine.statistics.buffer_capacity_bytes=128*1048576;
+    engine.statistics.buffered_seconds=12.5;engine.statistics.input_bytes_per_second=2500000;
+    engine.statistics.output_dropped_frames=0;engine.statistics.decoder_dropped_frames=7;engine.statistics.av_sync_seconds=-0.02;
+    sample.refresh(engine,true,true);CHECK(engine.statistics_queries==0&&!sample.valid,"idle engine does not expose stale diagnostics");
+    engine.load({"http://test.invalid/movie",0,120000});engine.play();sample.refresh(engine,true,true);
+    CHECK(sample.valid&&engine.statistics_queries==1,"first diagnostic snapshot is sampled immediately");
+    for(int i=0;i<60;++i){sample.tick(10);sample.refresh(engine,true,true);}
+    CHECK(engine.statistics_queries==1,"diagnostic polling is not tied to render frame rate");
+    engine.statistics.output_dropped_frames=4;sample.tick(400);sample.refresh(engine,true,true);
+    CHECK(engine.statistics_queries==2&&sample.stats.output_dropped_frames==4,"statistics refresh at one second");
+    NullRenderer r;ui::draw_live_statistics(r,sample,"Test engine","Local external",0);
+    CHECK(r.has("Live statistics")&&r.has("32 MiB / 128 MiB")&&r.has("12.5 s (est.)")&&r.has("20 Mbps")&&r.has("-20 ms")&&r.has("0 ms"),"statistics display occupancy, rate, signed sync and zero configured subtitle delay");
+    CHECK(!r.has("Engine-reported, not measured display output"),"advanced panel has no engine-reported footer");
+    CHECK(std::any_of(r.rounded.begin(),r.rounded.end(),[](const auto& entry){return entry.first.w==128&&entry.first.h==6;}),"native cache occupancy bar reflects real byte fraction");
+    engine.pending_seek=true;engine.statistics={};sample.refresh(engine,true,true);CHECK(sample.seeking&&engine.statistics_queries==3&&!sample.stats.buffered_bytes,"seek transition refreshes rather than keeping old cached measurements");
+    engine.stop();sample.refresh(engine,true,true);CHECK(!sample.valid&&!sample.stats.buffered_bytes&&!sample.stats.output_dropped_frames,"retired engine clears the previous snapshot");
+    r.clear({0,0,0,255});ui::draw_live_statistics(r,sample,"Test engine","Server-rendered",std::nullopt);
+    CHECK(r.has("Unavailable")&&r.has("Not applicable")&&r.has("Server-rendered")&&!r.has("0 ms"),"missing diagnostics and server subtitle timing are explicit");
+    Rig t;t.sign_in();open_alpha_player(t);for(int i=0;i<5;++i)t.tick();
+    t.player.statistics.buffered_bytes=16*1048576;t.player.statistics.buffer_capacity_bytes=128*1048576;
+    t.player.statistics.output_dropped_frames=0;t.player.statistics.input_bytes_per_second=1250000;
+    t.player.details={"Dynamic range: Dolby Vision (Profile 8)","Video bitrate: 45 Mbps"};
+    const int loads=t.player.loads,seeks=t.player.seek_calls;auto* screen=t.app->top();
+    t.key(Key::Green);CHECK(t.shows("Playback information")&&!t.shows("Live statistics")&&t.player.statistics_queries==0,"Plex ordinary Info remains with advanced statistics Off");
+    t.app->context().settings.advanced_playback_statistics=true;t.frame();CHECK(t.player.statistics_queries==1,"enabling diagnostics refreshes immediately");
+    CHECK(t.shows("Live statistics")&&t.shows("16 MiB / 128 MiB")&&t.shows("10 Mbps")&&t.shows("Dolby Vision (Profile 8)")&&t.shows("45 Mbps"),"Plex Info combines current stream metadata and live cache statistics");
+    const auto queries=t.player.statistics_queries;t.frame();t.frame();CHECK(t.player.statistics_queries==queries,"multiple draw calls reuse statistics snapshot");
+    t.player.statistics.buffered_bytes=24*1048576;t.tick(1000);CHECK(t.shows("24 MiB / 128 MiB"),"open Info displays updated cache sample");
+    t.app->context().settings.advanced_playback_statistics=false;t.frame();
+    const auto disabled_queries=t.player.statistics_queries;t.tick(1000);t.frame();
+    CHECK(t.shows("Playback information")&&!t.shows("Live statistics")&&t.player.statistics_queries==disabled_queries,"disabling advanced statistics hides the panel and stops advanced queries immediately");
+    t.key(Key::Back);CHECK(!t.shows("Live statistics")&&t.app->top()==screen&&t.player.loads==loads&&t.player.seek_calls==seeks,"Back closes diagnostics without restarting or seeking playback");
+    const auto hidden_queries=t.player.statistics_queries;t.tick(1000);t.frame();CHECK(t.player.statistics_queries==hidden_queries,"closed Info does not poll backend diagnostics");
+}
 void test_player_menu() {
     {   // Direct Play: audio/subtitle switching happens inside the file, quality change restarts as transcode.
         Rig t;
@@ -4700,6 +4776,7 @@ void run_app_tests() {
     test_redaction();
     test_settings_and_quality();
     test_software_transcode();
+    test_advanced_playback_statistics();
     test_player_menu();
     test_bitmap_platform_policy();
     test_saved_tracks_and_subtitle_timing();
