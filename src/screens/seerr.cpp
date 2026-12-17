@@ -46,12 +46,13 @@ public:
         if(!busy_){
             const auto rows=actions();focus_=std::clamp(focus_,0,int(rows.size())-1);constexpr int shown=8;
             first_=std::clamp(first_,std::max(0,focus_-shown+1),focus_);first_=std::min(first_,std::max(0,int(rows.size())-shown));
-            for(int i=first_;i<std::min(first_+shown,int(rows.size()));++i){const auto& row=rows[i];Rect rc{kMargin,354+(i-first_)*75,1740,66};const bool f=i==focus_;r.fill_round_rect(rc,12,f?theme::kAccent:theme::kPanelLight);r.draw_text(row.title,rc.x+24,rc.y+15,29,f?theme::kAccentText:row.enabled?theme::kText:theme::kTextDim,Align::Left,1080);if(!row.status.empty())r.draw_text(row.status,rc.x+rc.w-24,rc.y+19,25,f?theme::kAccentText:theme::kTextDim,Align::Right,550);add_hit(rc,i);}
+            for(int i=first_;i<std::min(first_+shown,int(rows.size()));++i){const auto& row=rows[i];Rect rc{kMargin,354+(i-first_)*75,1740,66};const bool f=i==focus_;draw_list_surface(r,rc,f,row.id>=0&&selected_.contains(row.id));r.draw_text(row.title,rc.x+24,rc.y+15,29,f?theme::kAccentText:row.enabled?theme::kText:theme::kTextDim,Align::Left,1080);if(!row.status.empty())r.draw_text(row.status,rc.x+rc.w-24,rc.y+19,25,f?theme::kAccentText:theme::kTextDim,Align::Right,550);add_hit(rc,i);}
+            draw_scrollbar(r,{1832,354,5,shown*75-9},int(rows.size()),shown,first_);
             if(int(rows.size())>shown)r.draw_text(std::to_string(focus_+1)+" / "+std::to_string(rows.size()),1830,972,23,theme::kTextDim,Align::Right);
         }
         r.draw_text(details_.tv&&!selected_.empty()&&!needs_refresh_?"Green / F2: Review selected seasons   ·   Back: title details":"Seerr availability is not a guarantee of playback. Back returns to title details.",kMargin,1020,24,theme::kTextDim,Align::Left,1720);
         if(confirm_){
-            hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);Rect panel{435,325,1050,390};r.fill_round_rect(panel,24,theme::kPanel);
+            hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);Rect panel{435,325,1050,390};draw_panel(r,panel);
             r.draw_text("Confirm Seerr request",panel.x+44,panel.y+35,40,theme::kText);
             std::string label="Request ";if(details_.tv){label+=std::to_string(selected_.size());label+=" selected season(s) of ";}label+=item_.pretty_title();
             int y=panel.y+100;for(const auto& line:wrap_text(r,label,30,panel.w-88,3)){r.draw_text(line,panel.x+44,y,30,theme::kText);y+=40;}

@@ -41,7 +41,7 @@ void UpdateScreen::on_key(Key k){
 }
 void UpdateScreen::draw(IRenderer& r){
     draw_background(r);draw_header(r,"Software update","Webzy "+ctx_.installed_version());
-    r.fill_round_rect({80,170,1760,740},24,theme::kPanel);
+    draw_panel(r,{80,170,1760,740});
     r.draw_text(status_,120,215,40,theme::kText,Align::Left,1680);
     if(ctx_.update_repository.empty()){r.draw_text("Updates are disabled until the GitHub repository is configured in the build.",120,300,30,theme::kTextDim,Align::Left,1680);return;}
     r.draw_text("Repository: "+ctx_.update_repository,120,285,27,theme::kTextDim,Align::Left,1680);

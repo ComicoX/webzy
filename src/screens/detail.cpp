@@ -279,7 +279,7 @@ void DetailScreen::draw_more(IRenderer& r){
     const auto actions=more_actions();
     const int height=128+actions.size()*78,y=(kScreenH-height)/2;
     hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
-    r.fill_round_rect({530,y,860,height},22,theme::kPanel);
+    draw_panel(r,{530,y,860,height});
     r.draw_text("More actions",570,y+28,37,theme::kText);
     for(int i=0;i<int(actions.size());++i){
         Rect rc{560,y+92+i*78,800,68};const bool focus=i==more_focus_;
@@ -298,7 +298,7 @@ void DetailScreen::open_rating(bool season){
 }
 void DetailScreen::draw_rating(IRenderer& r){
     hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
-    r.fill_round_rect({450,315,1020,450},24,theme::kPanel);
+    draw_panel(r,{450,315,1020,450});
     r.draw_text("Your rating — "+rating_target_->type,960,352,40,theme::kText,Align::Center);
     r.draw_text(rating_target_->pretty_title(),960,409,28,theme::kTextDim,Align::Center,900);
     const int value=rating_value_;
@@ -1094,7 +1094,7 @@ void DetailScreen::draw_shelf(IRenderer& r,int section,int y){
     const int count=section==0?int(children_.size()):section==1?int(shelf_people().size()):section==2?int(shelf_extras().size()):int(related_.size());
     if(count<=0)return;
     const int selected=std::clamp(section==shelf_?kids_.index():shelf_indices_[section],0,count-1);
-    r.draw_text(label,kMargin,y-50,32,theme::kText);
+    r.draw_text(label,kMargin,y-50,32,theme::kText,Align::Left,1300);
     r.draw_text(std::to_string(selected+1)+" / "+std::to_string(count),kScreenW-kMargin,y-44,22,theme::kTextDim,Align::Right);
     const auto sections=shelves();
     const auto here=std::find(sections.begin(),sections.end(),section);
@@ -1167,7 +1167,7 @@ void DetailScreen::draw(IRenderer& r) {
 
     if(item_.watched()){r.fill_round_rect({kMargin+kPosterW-64,posterY+14,50,50},25,theme::kGreen);check_icon(r,kMargin+kPosterW-39,posterY+39,theme::kText);}
     const int x = kMargin + kPosterW + 60, w = kScreenW - x - kMargin;
-    r.draw_text(episode_layout?item_.pretty_title():item_title(item_), x, posterY, 60, theme::kText, Align::Left, w);
+    draw_title_block(r,episode_layout?item_.pretty_title():item_title(item_),{x,posterY,w,78},60);
     std::string meta = item_.type == "episode" ? (episode_layout?std::string("S") + std::to_string(item_.parent_index)+"E"+std::to_string(item_.index):item_subtitle(item_)) : std::string();
     auto add = [&](const std::string& s) { if (!s.empty()) meta += (meta.empty() ? "" : "   |   ") + s; };
     if (item_.type != "episode" && item_.year > 0) add(std::to_string(item_.year));
@@ -1238,7 +1238,7 @@ void DetailScreen::draw(IRenderer& r) {
     if(rating_menu_)draw_rating(r);
     if(track_busy_)draw_track_busy(r);
     if(watched_sync_){
-        hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);Rect panel{440,350,1040,380};r.fill_round_rect(panel,22,theme::kPanel);
+        hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);Rect panel{440,350,1040,380};draw_panel(r,panel);
         const auto& from=watched_sync_->to_emby?watched_sync_->plex:watched_sync_->emby;
         const auto& to=watched_sync_->to_emby?watched_sync_->emby:watched_sync_->plex;
         r.draw_text("Copy watched status?",960,395,42,theme::kText,Align::Center);
@@ -1249,7 +1249,7 @@ void DetailScreen::draw(IRenderer& r) {
     }
     if(confirm_watched_){
         hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
-        Rect panel{440,350,1040,380};r.fill_round_rect(panel,22,theme::kPanel);
+        Rect panel{440,350,1040,380};draw_panel(r,panel);
         const auto& type=confirm_watched_->type;
         const std::string kind=type=="season"?"season":type=="episode"?"episode":type=="movie"?"movie":"item";
         r.draw_text("Mark as watched",960,395,42,theme::kText,Align::Center);

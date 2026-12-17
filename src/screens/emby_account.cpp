@@ -141,7 +141,7 @@ void EmbyAccountScreen::draw(IRenderer& r){
 }
 void EmbyAccountScreen::draw_account(IRenderer& r,Rect pane){
     const bool saved=has_session();const int x=pane.x+36,y=pane.y,w=pane.w-72,cx=pane.x+pane.w/2;
-    r.fill_round_rect(pane,24,theme::kPanel);
+    draw_panel(r,pane);
     r.draw_text("Emby",x,y+26,42,theme::kAccent);
     r.draw_text(add_?"Add Emby user":ctx_.emby_status(),x,y+84,27,!add_&&ctx_.catalog(provider::Kind::Emby)?theme::kGreen:theme::kTextDim);
     if(ctx_.emby_busy){r.draw_text("Connecting to Emby...",cx,y+320,36,theme::kText,Align::Center,w);return;}
@@ -181,22 +181,23 @@ void EmbyAccountScreen::draw_account(IRenderer& r,Rect pane){
     }
 }
 void EmbyAccountScreen::draw_overlays(IRenderer& r){
-    if(selecting_connect_){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});r.fill_round_rect({360,135,1200,810},24,theme::kPanel);
+    if(selecting_connect_){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});draw_panel(r,{360,135,1200,810});
         r.draw_text("Choose an Emby Connect server",960,175,40,theme::kText,Align::Center);
         for(int i=connect_first_;i<std::min(connect_first_+8,int(connect_servers_.size()));++i){Rect rc{420,245+(i-connect_first_)*80,1080,70};const auto& server=connect_servers_[i];draw_button(r,rc,server.name.empty()?"Emby server":server.name,server_focus_==i);add_hit(rc,400+i);}
+        draw_scrollbar(r,{1510,245,5,8*80-10},int(connect_servers_.size()),8,connect_first_);
         r.draw_text("Back to cancel",960,902,26,theme::kTextDim,Align::Center);return;
     }
-    if(selecting_server_){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});r.fill_round_rect({360,135,1200,810},24,theme::kPanel);
+    if(selecting_server_){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});draw_panel(r,{360,135,1200,810});
         r.draw_text("Local Emby servers",960,175,40,theme::kText,Align::Center);
         for(int i=0;i<int(servers_.size());++i){Rect rc{420,245+i*80,1080,70};const auto& server=servers_[i];draw_button(r,rc,(server.name.empty()?"Emby":server.name)+"  •  "+server.address,server_focus_==i);add_hit(rc,300+i);}
         Rect refresh{420,245+int(servers_.size())*80,1080,55};draw_button(r,refresh,"Scan again",server_focus_==int(servers_.size()));add_hit(refresh,300+int(servers_.size()));
         return;
     }
-    if(editing_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});r.fill_round_rect({360,190,1200,690},24,theme::kPanel);const char* labels[]={"Server address",connect_mode_?"Username or email":"Username","Password"};r.draw_text(labels[editing_],960,235,40,theme::kText,Align::Center);r.fill_round_rect({430,310,1060,85},12,theme::kPanelLight);r.draw_text(editing_==2?mask(draft_):draft_,450,332,32,replace_?theme::kAccent:theme::kText,Align::Left,1020);
+    if(editing_>=0){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,220});draw_panel(r,{360,190,1200,690});const char* labels[]={"Server address",connect_mode_?"Username or email":"Username","Password"};r.draw_text(labels[editing_],960,235,40,theme::kText,Align::Center);r.fill_round_rect({430,310,1060,85},12,theme::kPanelLight);r.draw_text(editing_==2?mask(draft_):draft_,450,332,32,replace_?theme::kAccent:theme::kText,Align::Left,1020);
         if(keyboard()){auto layout=symbols_?symbols:letters;for(int i=0;i<40;++i){if(size_t(i)>=layout.size())continue;char c=layout[i];if(shift_&&c>='a'&&c<='z')c=char(c-'a'+'A');Rect rc{430+(i%10)*106,435+(i/10)*70,96,60};draw_button(r,rc,std::string(1,c),key_==i);add_hit(rc,200+i);}const char* controls[]={"Shift","Symbols","Space","Delete","Clear","Done"};for(int i=0;i<6;++i){Rect rc{430+i*178,735,166,65};draw_button(r,rc,controls[i],key_==40+i);add_hit(rc,240+i);}}
         else{Rect rc{740,530,440,72};draw_button(r,rc,"Done",true);add_hit(rc,245);}
         if(!error_.empty())r.draw_text(error_,960,825,25,theme::kAccent,Align::Center,1040);
     }
-    if(confirm_){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,200});r.fill_round_rect({520,330,880,360},22,theme::kPanel);r.draw_text("Sign out of Emby?",960,410,44,theme::kText,Align::Center);for(int i=0;i<2;++i){Rect rc{570+i*400,560,380,80};draw_button(r,rc,i?"Sign out":"Cancel",focus_==i);add_hit(rc,100+i);}}
+    if(confirm_){hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,200});draw_panel(r,{520,330,880,360});r.draw_text("Sign out of Emby?",960,410,44,theme::kText,Align::Center);for(int i=0;i<2;++i){Rect rc{570+i*400,560,380,80};draw_button(r,rc,i?"Sign out":"Cancel",focus_==i);add_hit(rc,100+i);}}
 }
 }

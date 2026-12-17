@@ -146,8 +146,7 @@ void LibraryScreen::filter_hit(int id,bool activate){
 }
 void LibraryScreen::draw_filters(IRenderer& r){
     r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,180});
-    r.fill_round_rect({kPanelX+8,kPanelY+10,kPanelW,kPanelH},24,theme::kShadow);
-    r.fill_round_rect({kPanelX,kPanelY,kPanelW,kPanelH},24,theme::kPanel);
+    draw_panel(r,{kPanelX,kPanelY,kPanelW,kPanelH});
     r.draw_text("Filters & Sort",250,130,40,theme::kText);
     r.draw_text("Match all selected filters",250,181,20,theme::kTextDim);
     const int count=int(draft_filters_.size())-int(draft_filters_.count("sort"));
@@ -625,13 +624,13 @@ void LibraryScreen::draw(IRenderer& r) {
     }
     if(group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()){draw_button(r,{1470,100,370,60},"Play all",filter_focus_&&!playlist_edit_focus_);add_hit({1470,100,370,60},99997);}
     if(playlist_edit_available()){Rect edit{group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()?1080:1470,100,370,60};draw_button(r,edit,"Edit playlist",filter_focus_&&playlist_edit_focus_);add_hit(edit,99996);}
-    if(group_play_pending_)r.draw_text("Loading playlist item…",960,115,26,theme::kTextDim,Align::Center);
-    else if(!error_.empty()&&!items_.empty())r.draw_text(error_,960,115,26,theme::kAccent,Align::Center,1000);
+    if(group_play_pending_)r.draw_text("Loading playlist item…",kMargin,120,26,theme::kTextDim,Align::Left,960);
+    else if(!error_.empty()&&!items_.empty())r.draw_text(error_,kMargin,120,26,theme::kAccent,Align::Left,960);
     if(error_.empty()&&!arr_scope_.empty()&&ctx_.settings_admin()&&ctx_.selected_settings_profile()==arr_scope_){
         std::string warning;
         for(int i=0;i<2;++i)if(arr_connections_[i].configured()&&!arr_pending_[i]&&arr_refresh_ms_[i]>0&&!arr_snapshots_[i].available){if(!warning.empty())warning+=" · ";warning+=i?"Radarr unavailable":"Sonarr unavailable";}
         if(is_watchlist()&&watchlist_seerr_.configured()&&!watchlist_seerr_pending_&&watchlist_seerr_ms_>0&&!watchlist_requests_.available){if(!warning.empty())warning+=" · ";warning+="Seerr unavailable";}
-        if(!warning.empty())r.draw_text(warning,960,115,25,theme::kTextDim,Align::Center,1300);
+        if(!warning.empty())r.draw_text(warning,kMargin,120,25,theme::kTextDim,Align::Left,960);
     }
     if (items_.empty()) {
         r.draw_text(!error_.empty() ? error_ : (loading_ ? "Loading..." : is_watchlist()?(watchlist_local_pending_||watchlist_seerr_pending_||arr_pending_[0]||arr_pending_[1]?"Checking availability…":active_filters()?"No matching titles":"Your Watchlist is empty"):group_?"No items available":active_filters()?"No matching titles":"This library is empty"), kScreenW / 2, 480, 36, theme::kTextDim, Align::Center, 1500);
@@ -641,7 +640,7 @@ void LibraryScreen::draw(IRenderer& r) {
     if(list_mode_&&(!group_||is_watchlist())){
         for(int i=first_row_;i<std::min(int(items_.size()),first_row_+visible_rows());++i){
             const auto& it=items_[i];Rect rc{100,180+(i-first_row_)*102,1720,94};bool focus=!filter_focus_&&i==grid_.index();
-            r.fill_round_rect(rc,12,focus?theme::kAccent:theme::kPanel);auto ink=focus?theme::kAccentText:theme::kText;
+            draw_list_surface(r,rc,focus);auto ink=focus?theme::kAccentText:theme::kText;
             int tex=is_watchlist()&&it.source.legacy_plex()?ctx_.images.get(plex::cloud_artwork(it.card_image(),shared_token_),168):ctx_.artwork(it,it.card_image(),112,168,168);r.fill_round_rect({rc.x+8,rc.y+5,56,84},6,theme::kPanelLight);if(tex)r.draw_texture_rounded(tex,{rc.x+8,rc.y+5,56,84},6);
             r.draw_text(item_title(it),rc.x+84,rc.y+12,30,ink,Align::Left,1320);
             const auto* acquisition=arr_status(it);
@@ -652,6 +651,7 @@ void LibraryScreen::draw(IRenderer& r) {
             else if(auto progress=item_progress(it);progress>0){r.fill_round_rect({rc.x+rc.w-208,rc.y+42,180,8},4,theme::kBar);r.fill_round_rect({rc.x+rc.w-208,rc.y+42,int(180*std::clamp(progress,0.,1.)),8},4,focus?theme::kAccentText:theme::kAccent);}
             add_hit(rc,i);
         }
+        draw_scrollbar(r,{1844,180,5,visible_rows()*102-8},int(items_.size()),visible_rows(),first_row_);
         for(int i=first_row_+visible_rows();i<std::min(int(items_.size()),first_row_+visible_rows()+4);++i){const auto& item=items_[i];if(is_watchlist()&&item.source.legacy_plex())ctx_.images.get(plex::cloud_artwork(item.card_image(),shared_token_),168);else ctx_.artwork(item,item.card_image(),112,168,168);}
         if(filters_open_)draw_filters(r);
         return;
@@ -674,6 +674,7 @@ void LibraryScreen::draw(IRenderer& r) {
             if(acquisition)draw_acquisition_bar(r,{rc.x+2,rc.y+rc.h+12,rc.w-4,8},acquisition->fraction,acquisition->downloading);
             add_hit({rc.x, rc.y, rc.w, rc.h + 70}, i);
         }
+    draw_scrollbar(r,{1844,kTop,5,kVisibleRows*kRowH-32},(int(items_.size())+kCols-1)/kCols,kVisibleRows,first_row_);
     // Visible cards get priority; warm the following two rows when slots are available.
     for(int i=(first_row_+kVisibleRows)*kCols;i<std::min<int>(items_.size(),(first_row_+kVisibleRows+2)*kCols);++i)artwork(items_[i]);
     if(filters_open_)draw_filters(r);

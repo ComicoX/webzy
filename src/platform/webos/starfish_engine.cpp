@@ -268,13 +268,14 @@ void playback(Session& s,const Api& api){
     bool seek_video=false, presentation_logged=false;
     auto last_progress=Clock::now(),seek_deadline=last_progress+10s,eos_deadline=last_progress;
     auto rate_sample_at=last_progress;
-    std::optional<uint64_t> rate_baseline;
+    uint64_t rate_baseline=0;
+    bool rate_baseline_valid=false;
     while(healthy(s)){
         uint64_t generation;int64_t requested;
         {std::lock_guard<std::mutex> lock(s.control);generation=s.seek_generation;requested=s.seek_target;}
         if(generation!=active_seek && s.first_frame){
             active_seek=generation;target=requested;pending=at_end=eos_sent=false;landing=true;seek_video=false;
-            s.buffer_sampled=false;s.input_rate=-1;rate_baseline.reset();
+            s.buffer_sampled=false;s.input_rate=-1;rate_baseline_valid=false;
             s.state=PlaybackState::Loading;s.eos=false;
             {std::lock_guard<std::mutex> lock(s.control);s.cues.clear();s.bitmaps.clear();}
             if(!demux.seek_ms(target)){s.network_failure=demux.transient_network_failure();fail(s,"demux seek failed");break;}
@@ -308,11 +309,11 @@ void playback(Session& s,const Api& api){
             s.buffer_sample_time_ms=std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
             s.buffer_sampled=true;
             const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(now-rate_sample_at).count();
-            if(!rate_baseline||snapshot->received<*rate_baseline||landing){
-                rate_baseline=snapshot->received;rate_sample_at=now;s.input_rate=-1;
+            if(!rate_baseline_valid||snapshot->received<rate_baseline||landing){
+                rate_baseline=snapshot->received;rate_baseline_valid=true;rate_sample_at=now;s.input_rate=-1;
             }else if(elapsed>=1000){
                 // Bytes accepted into the forward cache, not socket or link throughput.
-                const double rate=double(snapshot->received-*rate_baseline)*1000.0/double(elapsed);
+                const double rate=double(snapshot->received-rate_baseline)*1000.0/double(elapsed);
                 s.input_rate=elapsed<=5000&&rate<=1e12?static_cast<int64_t>(rate):-1;
                 rate_baseline=snapshot->received;rate_sample_at=now;
             }

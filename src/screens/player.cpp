@@ -1625,7 +1625,7 @@ void PlayerScreen::draw_up_next(IRenderer& r){
     r.fill_rect({0,0,850,1080},{10,13,18,255});
     r.draw_text("UP NEXT",100,170,32,theme::kAccent);
     r.draw_text(playlist_position_>=0?playlist_title_:e.grandparent_title,100,235,38,theme::kTextDim,Align::Left,740);
-    r.draw_text(e.pretty_title(),100,300,52,theme::kText,Align::Left,760);
+    draw_title_block(r,e.pretty_title(),{100,300,760,76},52);
     r.draw_text(e.type=="episode"?(playlist_position_>=0&&!e.grandparent_title.empty()?e.grandparent_title+" · ":std::string{})+"Season "+std::to_string(e.parent_index)+" · Episode "+std::to_string(e.index):item_subtitle(e),100,380,30,theme::kTextDim,Align::Left,740);
     int y=440;for(const auto& line:wrap_text(r,e.summary,30,720,5)){r.draw_text(line,100,y,30,theme::kText);y+=40;}
     r.draw_text((episode_switch_pending_||up_next_ms_==0)?(playlist_position_>=0?"Loading item…":"Loading episode…"):up_next_cleanup_pending_?(playlist_position_>=0?"Preparing next item…":"Preparing next episode…"):"Playing in "+std::to_string((up_next_ms_+999)/1000)+" seconds",100,720,34,theme::kText);
@@ -1637,19 +1637,21 @@ void PlayerScreen::draw_up_next(IRenderer& r){
 }
 void PlayerScreen::draw_episode_queue(IRenderer& r){
     r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,180});
-    r.fill_round_rect({860,75,980,930},22,theme::kPanel);
+    draw_panel(r,{860,75,980,930});
     r.draw_text("Play queue",900,105,44,theme::kText);
     r.draw_text(playlist_position_>=0?playlist_title_:item_.grandparent_title,900,165,27,theme::kTextDim,Align::Left,850);
     int first=std::max(0,std::min(queue_index_-3,int(episode_queue_.size())-6));
     for(int i=first;i<std::min(first+6,int(episode_queue_.size()));++i){
         const auto& e=episode_queue_[i];Rect row{890,215+(i-first)*120,920,108};
-        r.fill_round_rect(row,12,i==queue_index_?theme::kPanelLight:theme::kPanel);
-        if(i==queue_index_)r.fill_round_rect({row.x,row.y+10,5,88},2,theme::kAccent);
+        const bool current=playlist_position_>=0?i==playlist_position_:e.rating_key==item_.rating_key;
+        const bool focused=i==queue_index_;
+        draw_list_surface(r,row,focused,current);
         if(auto tex=ctx_.plex_artwork(e.landscape_image(),320,180,320,server_))r.draw_texture_cover(tex,{row.x+12,row.y+9,160,90});
-        r.draw_text(e.pretty_title(),row.x+190,row.y+12,30,theme::kText,Align::Left,710);
-        r.draw_text((e.type=="episode"?std::string("S") + std::to_string(e.parent_index)+" E"+std::to_string(e.index):item_subtitle(e))+((playlist_position_>=0?i==playlist_position_:e.rating_key==item_.rating_key)?" · Now playing":""),row.x+190,row.y+56,25,theme::kTextDim);
+        r.draw_text(e.pretty_title(),row.x+190,row.y+12,30,focused?theme::kAccentText:theme::kText,Align::Left,710);
+        r.draw_text((e.type=="episode"?std::string("S") + std::to_string(e.parent_index)+" E"+std::to_string(e.index):item_subtitle(e))+(current?" · Now playing":""),row.x+190,row.y+56,25,focused?theme::kAccentText:theme::kTextDim,Align::Left,710);
         add_hit(row,4200+i);
     }
+    draw_scrollbar(r,{1820,215,5,6*120-12},int(episode_queue_.size()),6,first);
     r.draw_text("Back: close",900,955,25,theme::kTextDim);
 }
 

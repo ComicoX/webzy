@@ -70,8 +70,7 @@ void OptionsMenu::draw(IRenderer& r, const std::function<void(Rect, int)>& add_h
     if (!open_) return;
     const int px=single_>=0?1080:kX, pw=single_>=0?760:kW;
     r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,static_cast<uint8_t>(single_>=0?90:165)});
-    r.fill_round_rect({px+5,kY+9,pw,kH},22,theme::kShadow);
-    r.fill_round_rect({px,kY,pw,kH},22,theme::kPanel);
+    draw_panel(r,{px,kY,pw,kH});
     r.fill_rect({px+30,kY+79,pw-60,2},theme::kPanelLight);
     for (int c = 0; c < 3; ++c) {
         if(single_ >= 0 && c != single_) continue;
@@ -82,17 +81,11 @@ void OptionsMenu::draw(IRenderer& r, const std::function<void(Rect, int)>& add_h
         if (list.empty()) { r.draw_text("Not available", cx, kY + 100, 28, theme::kTextDim); continue; }
         const int idx = idx_[c];
         const int first = std::max(0, std::min(idx - kVisible / 2, static_cast<int>(list.size()) - kVisible));
-        if(c==0&&titles_[c]=="Quality"&&int(list.size())>kVisible){
-            const int track=kVisible*kRowH-6;
-            const int thumb=std::max(30,track*kVisible/int(list.size()));
-            r.fill_round_rect({cx+width-4,kY+90,5,track},2,theme::kPanelLight);
-            r.fill_round_rect({cx+width-4,kY+90+(track-thumb)*first/(int(list.size())-kVisible),5,thumb},2,theme::kTextDim);
-        }
+        draw_scrollbar(r,{cx+width-4,kY+90,5,kVisible*kRowH-6},int(list.size()),kVisible,first);
         for (int i = first; i < std::min(static_cast<int>(list.size()), first + kVisible) && i < 100; ++i) {
             const Rect rc{cx - 10, kY + 90 + (i - first) * kRowH, width, kRowH - 6};
             const bool foc = !footer_focus_&&c == col_ && i == idx;
-            if (foc) r.fill_round_rect(rc, 14, theme::kAccent);
-            else if (list[i].current) r.fill_round_rect(rc, 14, theme::kPanelLight);
+            draw_list_surface(r,rc,foc,list[i].current);
             const std::string label=(list[i].current ? "* " : "  ") + list[i].label;
             const auto ink=foc?theme::kAccentText:theme::kText;
             const int excess=r.text_width(label,28)-(width-28);
@@ -110,7 +103,7 @@ void OptionsMenu::draw(IRenderer& r, const std::function<void(Rect, int)>& add_h
     }
     if(!footer_.empty()){
         Rect footer{px+30,kY+kH-76,single_>=0?pw-60:700,56};
-        r.fill_round_rect(footer,14,footer_focus_?theme::kAccent:theme::kPanelLight);
+        draw_list_surface(r,footer,footer_focus_);
         r.draw_text(footer_,footer.x+20,footer.y+12,27,footer_focus_?theme::kAccentText:theme::kText,Align::Left,footer.w-40);
         add_hit(footer,300);
         if(single_<0)r.draw_text("Back: close",px+pw-40,kY+kH-52,26,theme::kTextDim,Align::Right);

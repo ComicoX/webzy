@@ -574,7 +574,7 @@ void HomeScreen::draw(IRenderer& r) {
     if(featured&&visible_rows<3){
         const int preview_shift=visible_rows==1?0:-78;
         r.draw_text(row_>=2?discovery_[row_-2].title:!cw_.empty()?"CONTINUE WATCHING":"DISCOVER",kMargin,212+preview_shift,24,theme::kAccent);
-        r.draw_text(item_title(*featured),kMargin,253+preview_shift,62,theme::kText,Align::Left,1050);
+        draw_title_block(r,item_title(*featured),{kMargin,253+preview_shift,1050,76},62);
         std::string meta=item_subtitle(*featured);if(featured->year>0 && featured->type!="movie")meta+=(meta.empty()?"":"  |  ")+std::to_string(featured->year);
         if(!featured->content_rating.empty())meta+="  |  "+featured->content_rating;
         const auto ratings=item_ratings(*featured);if(!ratings.empty())meta+=(meta.empty()?"":"  |  ")+ratings;
@@ -584,7 +584,8 @@ void HomeScreen::draw(IRenderer& r) {
     }else if(!featured&&visible_rows<3)r.draw_text(!ctx_.server&&!ctx_.catalog(provider::Kind::Emby)?(ctx_.emby_busy?"Connecting to Emby...":"Emby disconnected · Settings"):cw_loaded_?"Browse your libraries":"Loading your library...",kMargin,280,46,theme::kText);
     auto draw_row=[&](const std::string& title,const std::vector<plex::MediaItem>& items,int selected,int base,bool focused,int y,bool cloud=false){
         if(items.empty())return;
-        r.draw_text(title,kMargin,y,32,theme::kText);
+        r.draw_text(title,kMargin,y,32,theme::kText,Align::Left,1450);
+        if(focused)r.draw_text(std::to_string(selected+1)+" / "+std::to_string(items.size()),kScreenW-kMargin,y+7,22,theme::kTextDim,Align::Right,240);
         const int visible=(kScreenW-2*kMargin+kGap)/(kCardW+kGap);
         const int first=std::max(0,selected-visible+1);
         for(int i=first;i<std::min(int(items.size()),first+visible)&&i<100;++i){
@@ -613,12 +614,12 @@ void HomeScreen::draw(IRenderer& r) {
         if(!drawer_logo_)drawer_logo_=r.create_texture(brand_icon,sizeof(brand_icon));
         if(drawer_logo_)r.draw_texture(drawer_logo_,{32,32,64,64});
         r.draw_text("webzy",112,42,46,theme::kText);
-        const auto tl=tiles();tile_col_=std::clamp(tile_col_,0,int(tl.size())-1);const int first=std::max(0,tile_col_-10);
+        const auto tl=tiles();tile_col_=std::clamp(tile_col_,0,int(tl.size())-1);const int first=std::clamp(tile_col_-10,0,std::max(0,int(tl.size())-11));
         for(int i=first;i<std::min(int(tl.size()),first+11);++i){
             Rect rc{28,125+(i-first)*74,kDrawerW-56,66};bool focus=i==tile_col_;if(focus)r.fill_round_rect(rc,12,theme::kText);
             r.draw_text(tl[i].label,rc.x+28,rc.y+17,30,focus?theme::kAccentText:theme::kText,Align::Left,rc.w-56);add_hit(rc,1000+i);
         }
-
+        draw_scrollbar(r,{kDrawerW-16,125,5,11*74-8},int(tl.size()),11,first);
     }
     if(!error_.empty())r.draw_text(error_,kMargin,1040,25,theme::kAccent,Align::Left,1700);
 }
@@ -896,7 +897,7 @@ void CatalogScreen::draw(IRenderer& r){
             if(auto bg=ctx_.images.get(plex::cloud_artwork(item.art.empty()?item.thumb:item.art,ctx_.auth.token),1280)){r.draw_texture_cover(bg,{0,0,kScreenW,kScreenH});r.fill_rect({0,0,kScreenW,kScreenH},{6,8,14,190});r.fill_gradient({0,480,kScreenW,600},{6,8,14,30},theme::kBg);draw_header(r,single_?"Title details":watchlist_?"Watchlist":"Discover",ctx_.auth.profile_name);}
             if(auto tex=ctx_.images.get(plex::cloud_artwork(item.thumb.empty()?item.art:item.thumb,ctx_.auth.token),800))r.draw_texture_cover(tex,{kMargin,180,360,540});
             else r.fill_round_rect({kMargin,180,360,540},15,theme::kPanel);
-            r.draw_text(item.pretty_title(),500,185,56,theme::kText,Align::Left,1300);
+            draw_title_block(r,item.pretty_title(),{500,185,1300,76},56);
             r.draw_text(cloud_meta(item),500,265,32,theme::kTextDim,Align::Left,1300);
             std::string tags;for(const auto& g:item.genres){if(!tags.empty())tags+="  ·  ";tags+=g;}int y=310;for(const auto& line:wrap_text(r,tags,26,1230,3)){r.draw_text(line,500,y,26,theme::kTextDim,Align::Left,1230);y+=32;}const auto ratings=item_ratings(item);if(!ratings.empty()){r.draw_text(ratings,500,y,25,theme::kAccent,Align::Left,1230);y+=34;}y+=12;for(const auto& line:wrap_text(r,item.summary,32,1230,std::max(1,(580-y)/42))){r.draw_text(line,500,y,32,theme::kText);y+=42;}
             if(const auto* arr=arr_detail_.entry(ctx_,item);arr&&arr->status.show_progress(ctx_.settings.hide_completed_arr)){r.draw_text(arr->status.label,500,730,26,theme::kTextDim,Align::Left,1000);draw_acquisition_bar(r,{500,768,500,12},arr->status.fraction,arr->status.downloading);}

@@ -97,6 +97,7 @@ int main(){
     check(until(p,[&]{return p.state()==PlaybackState::Paused&&p.first_frame_shown();}),"paused preroll");
     check(p.hardware_video_plane(),"owner thread placement");
     {const auto stats=p.playback_statistics();check(stats.buffered_bytes==1024&&stats.buffer_capacity_bytes==128*1048576&&!stats.output_dropped_frames&&!stats.decoder_dropped_frames&&!stats.av_sync_seconds,"native diagnostics report actual forward buffer without inventing firmware frame or sync measurements");}
+    check(until(p,[&]{return p.playback_statistics().input_bytes_per_second==0;}),"native rate baseline reports a measured zero for an unchanged paused cache");
     {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"default TV reference gain");check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end(),"default TV session uses PCM");}
     check(p.set_video_viewport(1392,24,448,252)&&last_viewport==std::array<int,4>{1392,24,448,252}&&windows==1,"native guide scales the existing exported window");
     check(!p.set_video_viewport(1900,0,448,252),"offscreen native viewport rejected");

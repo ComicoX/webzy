@@ -113,31 +113,33 @@ public:
         draw_background(r);draw_header(r,adding_?"Add to playlist":"Edit playlist",catalog_&&catalog_->scope().kind==provider::Kind::Emby?"Emby":"Plex");
         r.draw_text(title_,100,112,38,theme::kText,Align::Left,1700);
         if(!current()){r.draw_text("Playlist connection unavailable",100,220,32,theme::kTextDim);return;}
-        if(!message_.empty())r.draw_text(message_,100,166,25,theme::kTextDim,Align::Left,1700);
+        if(!message_.empty())r.draw_text(message_,100,166,25,theme::kTextDim,Align::Left,busy_?1420:1700);
         if(busy_)r.draw_text("Working…",1760,166,25,theme::kTextDim,Align::Right);
         if(!ready_||smart_){r.draw_text(smart_?"Smart or unverified playlists are read-only":busy_?"Loading playlist…":"Press OK to refresh",960,470,34,theme::kTextDim,Align::Center);return;}
         for(int i=first_;i<std::min(count(),first_+page);++i){
             Rect rc{100,220+(i-first_)*90,1720,80};bool f=mode_==Mode::List&&i==focus_;
-            r.fill_round_rect(rc,12,f?theme::kAccent:theme::kPanel);auto ink=f?theme::kAccentText:theme::kText;auto dim=f?theme::kAccentText:theme::kTextDim;
+            draw_list_surface(r,rc,f);auto ink=f?theme::kAccentText:theme::kText;auto dim=f?theme::kAccentText:theme::kTextDim;
             const int start=adding_?1:2;
             if(i<start){r.draw_text(adding_?"+  Create new playlist":i==0?"Rename playlist":"Delete playlist",rc.x+28,rc.y+22,30,ink);}
             else{const auto& item=rows_[i-start];auto art=ctx_.artwork(item,item.card_image(),72,108,108);if(art)r.draw_texture_rounded(art,{rc.x+10,rc.y+5,46,70},5);if(!adding_)r.draw_text(std::to_string(i-start+1),rc.x+76,rc.y+23,26,dim);r.draw_text(item_title(item),rc.x+(adding_?78:146),rc.y+9,29,ink,Align::Left,1450);r.draw_text(adding_?"Add to playlist":item_subtitle(item),rc.x+(adding_?78:146),rc.y+43,22,dim,Align::Left,1450);}
             if(mode_==Mode::List)add_hit(rc,i);
         }
+        draw_scrollbar(r,{1832,220,5,page*90-10},count(),page,first_);
         r.draw_text("OK: Select   ·   Green: Refresh   ·   Back: Return",100,1008,25,theme::kTextDim);
+        r.draw_text(std::to_string(focus_+1)+" / "+std::to_string(count()),1820,1008,24,theme::kTextDim,Align::Right);
         if(mode_==Mode::List)return;
         hits_.clear();r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);
         if(mode_==Mode::Name){
-            r.fill_round_rect({310,170,1300,740},22,theme::kPanel);r.draw_text(edit_.action==A::Create?"Create playlist":"Rename playlist",360,210,39,theme::kText);
+            draw_panel(r,{310,170,1300,740});r.draw_text(edit_.action==A::Create?"Create playlist":"Rename playlist",360,210,39,theme::kText);
             r.fill_round_rect({360,285,1200,76},12,theme::kPanelLight);r.draw_text(draft_.empty()?"Playlist name":draft_,385,302,35,draft_.empty()?theme::kTextDim:theme::kText,Align::Left,1140);
             if(!message_.empty())r.draw_text(message_,360,372,24,theme::kTextDim,Align::Left,1200);
             for(int i=keyboard()?0:40;i<42;++i){Rect rc=i<40?Rect{360+(i%10)*120,420+(i/10)*90,110,76}:Rect{360+(i-40)*610,795,590,70};draw_button(r,rc,key_label(i),key_==i);add_hit(rc,10000+i);}
         }else if(mode_==Mode::Confirm){
-            r.fill_round_rect({420,350,1080,360},22,theme::kPanel);r.draw_text(confirmation(),960,400,34,theme::kText,Align::Center,980);
+            draw_panel(r,{420,350,1080,360});r.draw_text(confirmation(),960,400,34,theme::kText,Align::Center,980);
             r.draw_text(edit_.action==A::Delete||edit_.action==A::Remove?"Media files will not be removed from your library.":"This will update the server playlist.",960,485,26,theme::kTextDim,Align::Center,980);
             for(int i=0;i<2;++i){Rect rc{470+i*500,590,480,72};draw_button(r,rc,i==0?"Cancel":"Yes",modal_==i);add_hit(rc,11000+i);}
         }else{
-            r.fill_round_rect({530,300,860,140+int(actions_.size())*90},22,theme::kPanel);r.draw_text("Playlist entry",570,332,36,theme::kText);
+            draw_panel(r,{530,300,860,140+int(actions_.size())*90});r.draw_text("Playlist entry",570,332,36,theme::kText);
             for(int i=0;i<int(actions_.size());++i){Rect rc{570,410+i*90,780,76};draw_button(r,rc,actions_[i].first,modal_==i);add_hit(rc,11000+i);}
         }
     }

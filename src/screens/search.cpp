@@ -131,7 +131,7 @@ void SearchScreen::draw(IRenderer& r) {
         const auto& it = results_[i];
         const int y = kResY + (i - first) * kResRowH;
         const bool foc = (in_results_||!keyboard_visible()) && i == result_idx_;
-        r.fill_round_rect({kResX, y, kScreenW-kResX-kMargin, kResRowH-10},12,foc?theme::kText:theme::kPanel);
+        draw_list_surface(r,{kResX,y,kScreenW-kResX-kMargin,kResRowH-10},foc);
         add_hit({kResX, y, kScreenW - kResX - kMargin, kResRowH - 10}, 1000 + i);
         const auto path=it.card_image();
         const int tex = remote_[i]?ctx_.images.get(plex::cloud_artwork(path,ctx_.auth.token),256):ctx_.artwork(it,path,120,180,256);
@@ -140,6 +140,7 @@ void SearchScreen::draw(IRenderer& r) {
         r.draw_text(item_title(it), kResX + 90, y + 14, 32, foc ? theme::kAccentText : theme::kText, Align::Left, kScreenW-kResX-120-kMargin);
         r.draw_text((remote_[i]?"Discover · ":"Library · ")+item_subtitle(it), kResX + 90, y + 54, 26, foc ? theme::kAccentText : theme::kTextDim, Align::Left, kScreenW-kResX-120-kMargin);
     }
+    draw_scrollbar(r,{kScreenW-kMargin+8,kResY,5,kResVisible*kResRowH-10},int(results_.size()),kResVisible,first);
 }
 
 }  // namespace screens

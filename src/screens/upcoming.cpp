@@ -48,26 +48,28 @@ public:
         if(visible_.empty())r.draw_text(pending_?"Loading upcoming releases…":"No known releases in this period",960,475,36,theme::kTextDim,Align::Center,1700);
         for(int row=first_;row<std::min(first_+7,int(visible_.size()));++row){
             const auto& e=data_.events[visible_[row]];const Rect rc{80,292+(row-first_)*94,1070,86};const bool focus=focus_==row;
-            r.fill_round_rect(rc,12,focus?theme::kText:theme::kPanel);
+            draw_list_surface(r,rc,focus);
             const auto color=focus?theme::kAccentText:theme::kText;const auto dim=focus?theme::kAccentText:theme::kTextDim;
             r.draw_text(e.day==from_?"Today":e.day,rc.x+18,rc.y+24,26,dim,Align::Left,165);
             r.draw_text(e.media.pretty_title(),rc.x+195,rc.y+10,29,color,Align::Left,840);
             auto line=uc::label(e);if(!e.episode_title.empty())line+=" · "+e.episode_title;
             r.draw_text(line,rc.x+195,rc.y+48,24,dim,Align::Left,840);add_hit(rc,row+3);
         }
+        draw_scrollbar(r,{1161,292,5,7*94-8},int(visible_.size()),7,first_);
         if(!visible_.empty()){
-            const auto& e=data_.events[visible_[selected_]];int x=1190,y=292;
+            draw_panel(r,{1180,278,660,690});
+            const auto& e=data_.events[visible_[selected_]];int x=1204,y=302;
             int tex=0;if(e.media.ref().valid())tex=ctx_.artwork(e.media,e.media.card_image(),160,240,240);else if(e.cloud)tex=ctx_.images.get(plex::cloud_artwork(e.media.card_image(),token_),240);
             if(tex){r.draw_texture_rounded(tex,{x,y,160,240},12);x+=184;}
-            const int w=1840-x;
-            for(const auto& line:wrap_text(r,e.media.pretty_title(),34,w,3)){r.draw_text(line,x,y,34,theme::kText);y+=43;}
-            r.draw_text(e.day,x,y+12,27,theme::kTextDim);r.draw_text(uc::label(e),x,y+52,27,theme::kAccent,Align::Left,w);
-            y=std::max(555,y+100);x=1190;
-            if(!e.episode_title.empty()){for(const auto& line:wrap_text(r,e.episode_title,30,650,2)){r.draw_text(line,x,y,30,theme::kText);y+=37;}}
+            const int w=1816-x;
+            for(const auto& line:wrap_text(r,e.media.pretty_title(),34,w,3)){r.draw_text(line,x,y,34,theme::kText,Align::Left,w);y+=40;}
+            r.draw_text(e.day,x,y+12,26,theme::kTextDim,Align::Left,w);r.draw_text(uc::label(e),x,y+48,25,theme::kAccent,Align::Left,w);
+            y=std::max(562,y+90);x=1204;
+            if(!e.episode_title.empty()){for(const auto& line:wrap_text(r,e.episode_title,28,612,2)){r.draw_text(line,x,y,28,theme::kText,Align::Left,612);y+=35;}}
             std::string sources="Source: ";for(const auto& s:e.sources){if(sources!="Source: ")sources+=" / ";sources+=s;}
-            r.draw_text(sources,x,y+10,23,theme::kTextDim,Align::Left,650);y+=48;
-            for(const auto& line:wrap_text(r,e.summary,26,650,7)){r.draw_text(line,x,y,26,theme::kText);y+=34;}
-            if(e.media.ref().valid()||e.cloud)r.draw_text("OK: Open title details",x,986,23,theme::kTextDim);
+            r.draw_text(sources,x,y+10,23,theme::kTextDim,Align::Left,612);y+=48;
+            for(const auto& line:wrap_text(r,e.summary,25,612,std::max(0,(928-y)/32))){r.draw_text(line,x,y,25,theme::kText,Align::Left,612);y+=32;}
+            if(e.media.ref().valid()||e.cloud)r.draw_text("OK: Open title details",x,934,23,theme::kTextDim);
             r.draw_text(std::to_string(selected_+1)+" / "+std::to_string(visible_.size()),80,978,24,theme::kTextDim);
         }
         r.draw_text("Green: Refresh     Yellow: Change type     Back: Return",80,1031,23,theme::kTextDim);

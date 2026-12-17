@@ -2,29 +2,59 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 
 namespace ui {
 
+namespace {
+size_t next_utf8(std::string_view text, size_t pos) {
+    ++pos;
+    while(pos<text.size() && (static_cast<unsigned char>(text[pos])&0xc0)==0x80)++pos;
+    return pos;
+}
+void fit_ellipsis(IRenderer& r,std::string& line,int px,int max_w) {
+    while(!line.empty()&&r.text_width(line+"...",px)>max_w){
+        size_t end=line.size()-1;
+        while(end>0&&(static_cast<unsigned char>(line[end])&0xc0)==0x80)--end;
+        line.resize(end);
+    }
+    if(r.text_width("...",px)<=max_w)line+="...";
+}
+}
+
 std::vector<std::string> wrap_text(IRenderer& r, std::string_view text, int px, int max_w, int max_lines) {
     std::vector<std::string> lines;
+    if(max_w<=0||max_lines<=0||px<=0)return lines;
     std::string cur;
-    size_t i = 0;
-    bool cut = false;
-    while (i < text.size() && !cut) {
-        size_t j = text.find(' ', i);
-        if (j == std::string_view::npos) j = text.size();
-        std::string word(text.substr(i, j - i));
-        i = j + 1;
-        if (word.empty()) continue;
-        std::string trial = cur.empty() ? word : cur + " " + word;
-        if (cur.empty() || r.text_width(trial, px) <= max_w) { cur = trial; continue; }
-        lines.push_back(cur);
-        cur = word;
-        if (static_cast<int>(lines.size()) == max_lines) { cut = true; }
+    size_t pos=0;
+    // Word-first wrapping keeps normal synopses cheap. Split oversized words only at UTF-8 boundaries.
+    auto flush=[&]{lines.push_back(std::move(cur));cur.clear();};
+    while(pos<text.size()&&int(lines.size())<max_lines){
+        if(text[pos]=='\n'){++pos;flush();continue;}
+        if(text[pos]==' '||text[pos]=='\t'||text[pos]=='\r'){++pos;continue;}
+        const size_t end=text.find_first_of(" \t\r\n",pos);
+        const auto word=text.substr(pos,end==std::string_view::npos?text.size()-pos:end-pos);
+        std::string trial=cur;
+        if(!trial.empty())trial+=' ';
+        trial.append(word);
+        if(r.text_width(trial,px)<=max_w){cur=std::move(trial);pos+=word.size();continue;}
+        if(!cur.empty()){flush();continue;}
+        size_t fit=0;
+        for(size_t after=next_utf8(word,0);;after=next_utf8(word,after)){
+            if(r.text_width(word.substr(0,after),px)>max_w)break;
+            fit=after;
+            if(after==word.size()||after>=1024)break;
+        }
+        if(!fit){ // A single glyph wider than the viewport must not overflow or loop forever.
+            pos+=next_utf8(word,0);fit_ellipsis(r,cur,px,max_w);flush();continue;
+        }
+        cur.assign(word.substr(0,fit));pos+=fit;
+        if(fit<word.size())flush();
     }
-    if (!cut && !cur.empty()) lines.push_back(cur);
-    if (static_cast<int>(lines.size()) > max_lines) { lines.resize(max_lines); cut = true; }
-    if (cut && !lines.empty()) lines.back() += "...";
+    if(!cur.empty()&&int(lines.size())<max_lines)flush();
+    while(pos<text.size()&&(text[pos]==' '||text[pos]=='\t'||text[pos]=='\r'||text[pos]=='\n'))++pos;
+    if(pos<text.size()&&!lines.empty())fit_ellipsis(r,lines.back(),px,max_w);
     return lines;
 }
 
@@ -105,7 +135,7 @@ void draw_badges(IRenderer& r, Rect img, const CardBadge& b) {
 }
 
 void draw_progress(IRenderer& r, Rect img, double progress) {
-    if (progress <= 0.0) return;
+    if (!std::isfinite(progress) || progress <= 0.0) return;
     const int bh = 8;
     r.fill_rect({img.x, img.y + img.h - bh, img.w, bh}, theme::kBar);
     r.fill_rect({img.x, img.y + img.h - bh, static_cast<int>(img.w * (progress > 1.0 ? 1.0 : progress)), bh}, theme::kAccent);
@@ -115,35 +145,36 @@ void draw_progress(IRenderer& r, Rect img, double progress) {
 void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
                bool focused, double progress, CardBadge badge, int image_radius, bool acquisition_space, bool unavailable) {
     Rect img = rc;
-    r.fill_round_rect({rc.x + 4, rc.y + 10, rc.w, rc.h}, 14, theme::kShadow);
+    r.fill_round_rect({rc.x + 2, rc.y + 6, rc.w, rc.h}, 10, theme::kShadow);
     if (focused) {
-        img = {rc.x - 5, rc.y - 5, rc.w + 10, rc.h + 10};
-        r.fill_round_rect({img.x - 5, img.y - 5, img.w + 10, img.h + 10}, 14, theme::kText);
+        img = {rc.x - 3, rc.y - 3, rc.w + 6, rc.h + 6};
+        r.fill_round_rect({img.x - 3, img.y - 3, img.w + 6, img.h + 6}, 10, theme::kText);
     }
-    r.fill_round_rect(img, 10, theme::kPanel);
+    r.fill_round_rect(img, 8, theme::kPanel);
     if (texture) r.draw_texture_rounded(texture, {img.x + 2, img.y + 2, img.w - 4, img.h - 4},image_radius);
-    else r.draw_text(title.empty() ? "?" : title.substr(0, 1), img.x + img.w / 2, img.y + img.h / 2 - 34, 68, theme::kTextDim, Align::Center);
+    else r.draw_text(title.empty() ? "?" : title.substr(0, next_utf8(title,0)), img.x + img.w / 2, img.y + img.h / 2 - 34, 68, theme::kTextDim, Align::Center);
     if(unavailable)r.fill_round_rect({img.x+2,img.y+2,img.w-4,img.h-4},image_radius?image_radius:8,texture?theme::kUnavailableScrim:theme::kUnavailableCard);
     draw_progress(r, {img.x + 2, img.y + 2, img.w - 4, img.h - 4}, progress);
     draw_badges(r, img, badge);
-    const int ty = rc.y + rc.h + (acquisition_space ? 23 : focused ? 20 : 12);
-    card_label(r,title,{rc.x,ty,rc.w,32},26,focused&&!unavailable?theme::kText:theme::kTextDim,focused,Align::Center);
+    const int ty = rc.y + rc.h + (acquisition_space ? 24 : 14);
+    card_label(r,title,{rc.x,ty,rc.w,32},26,unavailable?theme::kTextDim:theme::kText,focused,Align::Center);
     if (!subtitle.empty()) card_label(r,subtitle,{rc.x,ty+32,rc.w,28},22,theme::kTextDim,focused,Align::Center);
 }
 
 void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
                     bool focused, double progress, CardBadge badge, bool unavailable) {
     Rect img = rc;
-    r.fill_round_rect({rc.x + 4, rc.y + 10, rc.w, rc.h}, 14, theme::kShadow);
+    r.fill_round_rect({rc.x + 2, rc.y + 6, rc.w, rc.h}, 10, theme::kShadow);
     if (focused) {
-        img = {rc.x - 5, rc.y - 5, rc.w + 10, rc.h + 10};
-        r.fill_round_rect({img.x - 5, img.y - 5, img.w + 10, img.h + 10}, 14, theme::kText);
+        img = {rc.x - 3, rc.y - 3, rc.w + 6, rc.h + 6};
+        r.fill_round_rect({img.x - 3, img.y - 3, img.w + 6, img.h + 6}, 10, theme::kText);
     }
-    r.fill_round_rect(img, 10, theme::kPanel);
+    r.fill_round_rect(img, 8, theme::kPanel);
     const Rect in{img.x + 2, img.y + 2, img.w - 4, img.h - 4};
     if (texture) r.draw_texture_cover(texture, in);
+    else if(!unavailable)r.draw_text(title.empty()?"?":title.substr(0,next_utf8(title,0)),in.x+in.w/2,in.y+in.h/3-24,48,theme::kTextDim,Align::Center,in.w-24);
     if(unavailable)r.fill_round_rect(in,8,texture?theme::kUnavailableScrim:theme::kUnavailableCard);
-    r.fill_gradient({in.x, in.y + in.h * 45 / 100, in.w, in.h - in.h * 45 / 100}, {0, 0, 0, 0}, {0, 0, 0, 215});
+    if(texture)r.fill_gradient({in.x, in.y + in.h * 40 / 100, in.w, in.h - in.h * 40 / 100}, {0, 0, 0, 0}, {0, 0, 0, 232});
     if(unavailable)r.draw_text("Not available",in.x+16,in.y+12,22,theme::kTextDim,Align::Left,in.w-32);
     card_label(r,title,{in.x+16,in.y+in.h-64,in.w-32,34},28,unavailable?theme::kTextDim:theme::kText,focused,Align::Left);
     if (!subtitle.empty()) card_label(r,subtitle,{in.x+16,in.y+in.h-32,in.w-32,28},22,theme::kTextDim,focused,Align::Left);
@@ -166,16 +197,50 @@ void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused) 
 }
 
 void draw_chip(IRenderer& r, Rect rc, const std::string& label, bool focused, bool selected) {
-    if (focused) r.fill_round_rect(rc, rc.h / 2, theme::kText);
-    else if (selected) r.fill_round_rect(rc, rc.h / 2, theme::kPanelLight);
-    r.draw_text(label, rc.x + rc.w / 2, rc.y + rc.h / 2 - 16, 32,
-                focused ? theme::kAccentText : (selected ? theme::kText : theme::kTextDim), Align::Center, rc.w - 24);
+    if (focused || selected) r.fill_round_rect(rc, 12, focused ? theme::kText : theme::kPanelLight);
+    else r.fill_round_rect(rc,12,theme::kPanel);
+    if(selected)r.fill_round_rect({rc.x+16,rc.y+rc.h-6,rc.w-32,3},1,focused?theme::kAccentText:theme::kAccent);
+    int px=std::clamp(rc.h/2,20,30);
+    while(px>20&&r.text_width(label,px)>rc.w-24)px-=2;
+    r.draw_text(label, rc.x + rc.w / 2, rc.y + (rc.h-px)/2-2, px,
+                focused ? theme::kAccentText : theme::kText, Align::Center, rc.w - 24);
 }
 
 void draw_header(IRenderer& r, const std::string& left, const std::string& right) {
-    r.draw_text(left, kMargin, 44, 48, theme::kText);
-    r.fill_rect({kMargin,116,kScreenW-2*kMargin,2},theme::kPanelLight);
-    if (!right.empty()) r.draw_text(right, kScreenW - kMargin, 62, 30, theme::kTextDim, Align::Right);
+    const int right_w=right.empty()?0:std::min(640,r.text_width(right,26));
+    r.draw_text(left,kMargin,40,44,theme::kText,Align::Left,kScreenW-2*kMargin-right_w-(right.empty()?0:48));
+    if(!right.empty())r.draw_text(right,kScreenW-kMargin,51,26,theme::kTextDim,Align::Right,640);
+    r.fill_rect({kMargin,96,kScreenW-2*kMargin,1},theme::kPanelLight);
+}
+
+void draw_title_block(IRenderer& r,std::string_view title,Rect rc,int preferred_px){
+    const int px=std::min(preferred_px,rc.h);
+    if(px<=0||rc.w<=0)return;
+    if(r.text_width(title,px)<=rc.w){r.draw_text(title,rc.x,rc.y,px,theme::kText,Align::Left,rc.w);return;}
+    const int small=std::min(px,std::max(20,(rc.h-6)/2));
+    if(small>=px||rc.h<2*small+6){r.draw_text(title,rc.x,rc.y,px,theme::kText,Align::Left,rc.w);return;}
+    int y=rc.y;
+    for(const auto& line:wrap_text(r,title,small,rc.w,2)){r.draw_text(line,rc.x,y,small,theme::kText,Align::Left,rc.w);y+=small+6;}
+}
+
+void draw_list_surface(IRenderer& r,Rect rc,bool focused,bool selected){
+    r.fill_round_rect(rc,12,focused?theme::kText:selected?theme::kPanelLight:theme::kPanel);
+    if(selected)r.fill_round_rect({rc.x+3,rc.y+10,4,std::max(1,rc.h-20)},2,focused?theme::kAccentText:theme::kAccent);
+}
+
+void draw_scrollbar(IRenderer& r,Rect track,int total,int visible,int first){
+    if(total<=visible||visible<=0||track.h<=0||track.w<=0)return;
+    const int thumb=std::clamp(int(int64_t(track.h)*visible/total),std::min(28,track.h),track.h);
+    const int offset=int(int64_t(track.h-thumb)*std::clamp(first,0,total-visible)/(total-visible));
+    r.fill_round_rect(track,track.w/2,theme::kPanelLight);
+    r.fill_round_rect({track.x,track.y+offset,track.w,thumb},track.w/2,theme::kTextDim);
+}
+
+void draw_panel(IRenderer& r,Rect rc){
+    if(rc.w<4||rc.h<4)return;
+    r.fill_round_rect({rc.x+4,rc.y+8,rc.w,rc.h},20,theme::kShadow);
+    r.fill_round_rect(rc,20,theme::kPanelLight);
+    r.fill_round_rect({rc.x+1,rc.y+1,rc.w-2,rc.h-2},19,theme::kPanel);
 }
 
 }  // namespace ui

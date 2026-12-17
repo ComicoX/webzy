@@ -2,6 +2,7 @@
 
 ## 1.0.14
 
+- Polish ui and settings
 - Add Advanced playback statistics
 - Add bookmarks
 - Create, rename, delete and manage Playlists

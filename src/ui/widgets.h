@@ -33,5 +33,9 @@ void draw_acquisition_bar(IRenderer&, Rect, std::optional<double> fraction, bool
 void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused);   // pill
 void draw_chip(IRenderer& r, Rect rc, const std::string& label, bool focused, bool selected);  // tab
 void draw_header(IRenderer& r, const std::string& left, const std::string& right = {});
+void draw_title_block(IRenderer& r, std::string_view title, Rect rc, int preferred_px);
+void draw_list_surface(IRenderer& r, Rect rc, bool focused, bool selected = false);
+void draw_scrollbar(IRenderer& r, Rect track, int total, int visible, int first);
+void draw_panel(IRenderer& r, Rect rc);
 
 }  // namespace ui

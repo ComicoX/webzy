@@ -156,7 +156,7 @@ void PartyRoomScreen::draw(IRenderer& r){
         int n=static_cast<int>(owp::kCodeAlphabet.size());
         for(int i=0;i<n+2;++i){Rect rc{kMargin+(i%8)*200,300+(i/8)*110,184,94};std::string label=i<n?std::string(1,owp::kCodeAlphabet[i]):i==n?"Delete":"Join";draw_button(r,rc,label,focus_==i);add_hit(rc,i);}return;
     }
-    r.fill_round_rect({55,125,945,800},24,theme::kPanel);
+    draw_panel(r,{55,125,945,800});
     auto& p=ctx_.watch->party();r.draw_text(connection_label(p.connection()),kMargin,145,38,theme::kText);
     if(p.room()){
         r.draw_text("Code: "+owp::format_code(p.code()).value_or(p.code()),kMargin,210,56,theme::kAccent);

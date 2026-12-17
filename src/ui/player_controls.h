@@ -180,7 +180,8 @@ inline void draw_live_statistics(IRenderer& r,const PlaybackInfoSample& sample,c
     const bool capacity=stats.buffer_capacity_bytes&&*stats.buffer_capacity_bytes>0&&stats.buffered_bytes&&*stats.buffered_bytes>=0;
     r.fill_round_rect({x,y,w,550},22,{13,15,19,248});
     r.draw_text("Live statistics",x+24,y+22,29,theme::kText);
-    r.draw_text("Updates every second",x+24,y+61,19,theme::kTextDim);
+    r.draw_text("Updates every second",x+w-24,y+31,18,theme::kTextDim,Align::Right,225);
+    r.fill_rect({x+24,y+76,w-48,1},{255,255,255,40});
     int row_y=y+103;
     auto row=[&](const std::string& label,const std::string& value){
         r.draw_text(label,x+24,row_y,20,theme::kTextDim,Align::Left,228);
@@ -215,6 +216,7 @@ inline void draw_playback_info(IRenderer& r,const std::vector<std::string>& line
     r.fill_round_rect({80,65,1180,94+int(visible)*29},22,{13,15,19,248});
     r.draw_text("Playback information",112,89,29,theme::kText);
     r.draw_text("Green / I / Back: close",1220,100,18,theme::kTextDim,Align::Right);
+    r.fill_rect({112,132,1108,1},{255,255,255,40});
     int y=150;for(size_t i=0;i<visible;++i){
         if(i%2==0)r.fill_round_rect({100,y-3,1140,29},5,{255,255,255,12});
         const auto split=rows[i].find(": ");

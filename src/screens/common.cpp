@@ -75,7 +75,7 @@ std::vector<RoomAction> room_actions(AppContext& ctx,std::function<void()> close
 void draw_room_panel(AppContext& ctx,ui::IRenderer& r,int& focus,const std::vector<RoomAction>& a,const std::function<void(ui::Rect,int)>& hit){
     using namespace ui;
     if(!ctx.watch||a.empty())return;
-    r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,165});r.fill_round_rect({160,100,1600,880},24,theme::kPanel);
+    r.fill_rect({0,0,kScreenW,kScreenH},{0,0,0,165});draw_panel(r,{160,100,1600,880});
     auto& p=ctx.watch->party();r.draw_text("Watch Together - "+p.code(),200,145,42,theme::kAccent);
     if(p.room()){int y=240;for(auto& peer:p.room()->participants){
         if(y>870)break;

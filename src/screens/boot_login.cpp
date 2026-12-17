@@ -181,7 +181,7 @@ void LoginScreen::draw(IRenderer& r){
     draw_background(r);draw_header(r,"Webzy");
     r.draw_text("Connect your media servers",960,132,43,theme::kText,Align::Center);
     const Rect left{100,190,840,710},right{980,190,840,710};
-    r.fill_round_rect(left,24,theme::kPanel);
+    draw_panel(r,left);
     r.draw_text("Plex",left.x+38,left.y+26,42,theme::kAccent);
     r.draw_text(plex_token_.empty()?"Sign in to Plex":"Signed in",left.x+38,left.y+84,27,theme::kTextDim);
     const int cx=left.x+left.w/2;

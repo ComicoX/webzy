@@ -31,6 +31,8 @@ Back from the main screen opens the exit confirmation.
 
 ## Libraries and search
 
+The bright focus surface or outline identifies the active control; a separate underline or accent indicator marks a saved selection or current item. Scroll indicators are passive and reflect the visible portion of a loaded list. Existing remote, keyboard and pointer actions are unchanged.
+
 Open Filters / sort with Yellow/F3 or the button above the grid. Choose categories on the left and values on the right. Apply filters (Green/F2) commits changes; Reset filters (Red/F1) clears the draft criteria and sort. Back discards drafts. Choose View for poster grid or list.
 
 Discover has Type, Genre and Sort filters; filtered results load in a scrolling grid.
@@ -54,7 +56,7 @@ Desktop display mode and Home shelf preferences are under Interface. Configure t
 - Up reveals the timeline, returns from the action row or hides the controls. Down focuses the actions.
 - Left/Right on the timeline previews a seek. Releasing commits it; Back cancels. Pointer hover previews and click seeks. Plex thumbnails appear when available.
 - Down from the action row opens Chapters if there are enough chapter markers. Left/Right browses; OK seeks to the chapter. Up or Back closes the shelf.
-- Select Audio, Subtitles or Quality to change playback options. Green/I opens Info; Yellow/O opens combined options.
+- Select Audio, Subtitles or Quality to change playback options. Green/I opens Info (source/stream details, plus live statistics if Advanced playback statistics is enabled in Settings → Interface); Green/I or Back/Escape closes Info without stopping the video. Yellow/O opens combined options.
 - Previous/Next and Play queue follow the current show's episode order or the selected playlist. Selecting a queue entry starts it from zero. Back closes the queue.
 - Autoplay next episode and Autoplay countdown are in Playback settings. Up Next offers Play now and Cancel; Back cancels. Available countdowns: Instant, 5, 10, 15 or 30 seconds.
 
@@ -140,10 +142,12 @@ For supported matched titles, open More → Preferred playback source and choose
 
 In Media servers, choose a connected server’s Video quality row to set a server/account-specific override or Use default. Settings → Playback → Shared content preference offers Best available; More → Preferred playback source can override that setting for a matched title. More → Copy watched status also offers Enable/Disable progress sync for a matched movie or episode; enable only if you want subsequent normal playback to update the matching title on the other server.
 
-### Watchlist download status
+### Optional integrations and Watchlist download status
 
-For the administrator, open Settings → Account and enter each optional Sonarr/Radarr server URL and API key using the existing remote keyboard or physical keyboard. Addresses without a scheme receive `http://`; explicit HTTPS is preserved. Keys are masked. Clear the key to disable; changing the URL also clears the key. Back cancels editing. Open Watchlist or a movie/TV library to see acquisition status below matching posters. Details also display progress, and a tracked series includes aired missing episode cards in the normal season browser. Missing episode cards are greyed out and marked Not available; focus one to read its synopsis and status, but OK cannot play it. Hide completed Sonarr/Radarr progress in Account defaults On; turn it Off to show completed bars. Enter a missing season to browse its aired entries, and Back returns to the series overview. Reopen the series after Plex or Emby imports a new episode to refresh the local playable inventory.
+For the administrator, open Settings → Integrations and enter each optional Sonarr/Radarr server URL and API key using the existing remote keyboard or physical keyboard. Addresses without a scheme receive `http://`; explicit HTTPS is preserved. Keys are masked. Clear the key to disable; changing the URL also clears the key. Back cancels editing. Open Watchlist or a movie/TV library to see acquisition status below matching posters. Details also display progress, and a tracked series includes aired missing episode cards in the normal season browser. Missing episode cards are greyed out and marked Not available; focus one to read its synopsis and status, but OK cannot play it. Hide completed Sonarr/Radarr progress in Integrations defaults On; turn it Off to show completed bars. Enter a missing season to browse its aired entries, and Back returns to the series overview. Reopen the series after Plex or Emby imports a new episode to refresh the local playable inventory.
 
+
+Configure Seerr in the same Integrations category. Its address and masked API key are grouped separately from the Sonarr/Radarr credentials. The Configured status indicates saved credentials, not a live connection test.
 
 ### Watchlist filters and sorting
 
@@ -160,7 +164,7 @@ Choose Off, 1, 3, 5, 10 or 15 minutes in Settings → Interface → Screensaver 
 
 ### Home shelf editor
 
-In Settings → Interface → Home shelves, Up/Down selects a shelf, Left/Right selects Visibility / Up / Down, and OK performs the selected action. Green applies, Back cancels; Apply, Cancel and Restore visibility are also reachable at the bottom. Pointer clicks activate the same controls. Continue Watching stays pinned.
+In Settings → Interface → Home shelves, Up/Down selects a shelf, Left/Right selects Visibility / Up / Down, and OK performs the selected action. Green applies, Back cancels; Apply, Cancel and Restore visibility are also reachable at the bottom. Pointer clicks activate the same controls. Continue Watching stays pinned. Settings → Interface → Home rows is a separate choice list: 1 row / With preview, 2 rows / With preview, or 3 rows / No preview. The saved option is marked Selected. Up/Down moves focus, OK or a pointer click saves, and Back/Escape cancels without changing the layout. Other Settings selection lists use the same interaction; binary preferences are switches and navigation actions use a right chevron.
 
 ### Playback bookmarks
 

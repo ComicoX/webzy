@@ -296,9 +296,9 @@ void test_live_service_mode(){
 
 void test_launcher_management_screen(){
     Rig t;t.sign_in();auto& c=t.app->context();c.now_epoch=[] {return int64_t(1700000000);};
-    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,810);t.frame();
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,t.r.text_y("App information")+8);t.frame();
     CHECK(!t.shows("Webzy Launcher"),"desktop Settings excludes webOS launcher");t.key(Key::Back);
-    c.launcher_bridge=true;c.identity.platform="webOS";c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,810);t.frame();
+    c.launcher_bridge=true;c.identity.platform="webOS";c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,t.r.text_y("App information")+8);t.frame();
     CHECK(t.shows("Webzy Launcher"),"webOS administrator Settings exposes launcher management");
     t.app->on_pointer_click(700,t.r.text_y("Webzy Launcher")+8);t.tick();CHECK(t.shows("Launcher management service unavailable"),"missing manager requires explicit bootstrap");
     auto publish=[&](bool enabled,bool busy,std::string version,std::string id,std::string message,int64_t updated,bool live_enabled=false,bool live_configured=false,bool mode_known=true){auto j=util::Json::object();j.set("protocol",util::Json::integer(1));j.set("updated",util::Json::integer(updated));j.set("installed",util::Json::string(version));j.set("enabled",util::Json::boolean(enabled));j.set("ready",util::Json::boolean(enabled));j.set("busy",util::Json::boolean(busy));if(mode_known){j.set("liveEnabled",util::Json::boolean(live_enabled));j.set("liveConfigured",util::Json::boolean(live_configured));}j.set("id",util::Json::string(id));j.set("message",util::Json::string(message));t.storage.write("launcher-manager-status.json",j.dump());};
@@ -356,7 +356,7 @@ void test_update_screen(){
     t.sign_in();CHECK(t.http.count("api.github.com")==0,"empty TV update repository avoids startup network");
     c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();t.frame();t.app->on_pointer_click(200,710);t.frame();
     CHECK(!t.shows("Check for updates")&&!t.shows("Check for updates at startup"),"Account excludes application updates");
-    t.app->on_pointer_click(200,810);t.frame();
+    t.app->on_pointer_click(200,t.r.text_y("App information")+8);t.frame();
     CHECK(t.shows("Webzy 1.0.1-g123456789abc-dirty"),"settings shows full installed build ID");
     CHECK(t.shows("Check for updates")&&t.shows("Not configured"),"App information exposes unconfigured updater");
     t.key(Key::Down);t.key(Key::Ok);
@@ -569,11 +569,21 @@ void test_arr_watchlist_status(){
     CHECK(t.shows("Saved show")&&!t.shows("10/10 episodes"),"completed series hidden by default in Watchlist");
     ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);
     for(int i=0;i<5;++i)t.key(Key::Down);
-    t.key(Key::Right);for(int i=0;i<20;++i)t.key(Key::Down);
+    t.key(Key::Right);t.frame();
+    CHECK(t.r.has("Profiles")&&t.r.has("Activity")&&t.r.has("Connections")&&t.r.text_y("Profile management")<t.r.text_y("Ask profile at launch")&&t.r.text_y("Ask profile at launch")<t.r.text_y("Watch history"),"Account groups profiles, activity and connections in a logical order");
+    bool account_clean=true;
+    for(int i=0;i<12;++i){t.frame();account_clean=account_clean&&!t.r.has("Sonarr server")&&!t.r.has("Radarr server")&&!t.r.has("Seerr server")&&!t.r.has("Hide completed Sonarr/Radarr progress");t.key(Key::Down);}
+    CHECK(account_clean&&t.shows("Sign out of Plex"),"Account keeps sign-out last and excludes all acquisition settings");
+    t.key(Key::Left);t.key(Key::Down);t.key(Key::Right);t.frame();
+    CHECK(t.r.has("Integrations")&&t.r.has("Sonarr · Configured")&&t.r.has("Radarr · Not configured")&&t.r.has("Seerr · Not configured")&&t.r.has("Display preferences"),"Integrations groups all three services and display preferences with honest configuration status");
+    CHECK(t.r.text_y("Sonarr server")<t.r.text_y("Sonarr API key")&&t.r.text_y("Sonarr API key")<t.r.text_y("Radarr server")&&t.r.text_y("Radarr API key")<t.r.text_y("Seerr server")&&t.r.text_y("Seerr API key")<t.r.text_y("Hide completed Sonarr/Radarr progress"),"Integration rows follow service order and end with visibility toggle");
+    CHECK(!t.r.has(sonarr.key)&&arr::load(t.storage,scope,arr::Service::Sonarr)==sonarr,"moving the settings preserves scoped credentials without displaying the key");
+    t.key(Key::Down);t.key(Key::Ok);CHECK(t.app->top()->wants_text_input()&&t.shows("Sonarr API key")&&!t.shows(sonarr.key),"remote opens the masked integration key editor");
+    t.key(Key::Back);CHECK(arr::load(t.storage,scope,arr::Service::Sonarr)==sonarr,"Back cancels integration editing without changing credentials");
     t.frame();const int hide_y=t.r.text_y("Hide completed Sonarr/Radarr progress");
     CHECK(hide_y>=0,"administrator can navigate to completed Arr visibility setting");
     if(hide_y>=0)t.app->on_pointer_click(700,hide_y+8);
-    t.tick();CHECK(!ctx.settings.hide_completed_arr&&!ctx.stored_settings().hide_completed_arr,"completed progress toggle persists from Account settings");
+    t.tick();CHECK(!ctx.settings.hide_completed_arr&&!ctx.stored_settings().hide_completed_arr,"completed progress toggle persists from Integrations settings");
     t.key(Key::Back);for(int i=0;i<6;++i)t.tick();
     CHECK(t.shows("10/10 episodes"),"completed series shown after disabling hide setting");
 }
@@ -1305,6 +1315,28 @@ void test_playlist_management(){
     rig.key(Key::Ok);CHECK(deletes()==0,"Cancel is focused by default and sends no mutation");rig.key(Key::Ok);rig.key(Key::Down);rig.key(Key::Ok);rig.key(Key::Right);rig.key(Key::Ok);for(int i=0;i<4;++i)rig.tick();CHECK(deletes()==1,"confirmed removal sends exactly one entry DELETE");
 }
 
+void test_shared_ui_polish(){
+    NullRenderer r;
+    auto lines=ui::wrap_text(r,"șșșșșș",10,25,2);
+    CHECK(lines==std::vector<std::string>({"șș","ș..."}),"shared text wrapping preserves UTF-8 and fits ellipsis");
+    CHECK(ui::wrap_text(r,"First\n\nLast",10,100,3)==std::vector<std::string>({"First","","Last"}),"synopsis preserves explicit paragraphs");
+    CHECK(ui::wrap_text(r,"abc",20,0,3).empty()&&ui::wrap_text(r,"abc",20,10,0).empty(),"invalid text area is empty");
+    ui::draw_card(r,{100,100,220,330},0,"Épisode","Subtitle",false);
+    const auto normal=r.text_y("Épisode");
+    CHECK(r.has("É"),"placeholder uses a complete UTF-8 character");
+    r.clear(ui::theme::kBg);ui::draw_card(r,{100,100,220,330},0,"Épisode","Subtitle",true);
+    CHECK(normal==r.text_y("Épisode"),"card title baseline remains stable when focus changes");
+    r.clear(ui::theme::kBg);ui::draw_title_block(r,"A very long title with more than one word",{100,100,280,78},60);
+    CHECK(r.texts.size()==2&&std::all_of(r.text_boxes.begin(),r.text_boxes.end(),[](auto box){return box.y>=100&&box.y+box.h<=178&&box.w<=280;}),"long heading fits reserved block");
+    r.clear(ui::theme::kBg);ui::draw_scrollbar(r,{100,200,5,300},50,10,40);
+    CHECK(r.rounded.size()==2&&r.rounded.back().first.y+r.rounded.back().first.h==500,"scroll indicator reaches bottom at last viewport");
+    r.clear(ui::theme::kBg);ui::draw_scrollbar(r,{100,200,5,300},5,10,0);
+    CHECK(r.rounded.empty(),"no scroll indicator when all entries fit");
+    ui::draw_header(r,std::string(200,'A'),std::string(200,'B'));
+    CHECK(r.text_boxes.size()==2&&r.text_boxes[0].w+r.text_boxes[1].w+48<=ui::kScreenW-2*ui::kMargin,"header labels cannot overlap");
+    CHECK(!r.scanlines.empty()&&r.scanlines.back().first.y<100,"header rule does not cross toolbar buttons");
+}
+
 void test_stop_notice_layout(){
     NullRenderer r;
     auto lines=ui::wrap_server_notice(r,"Întreținere\nReveniți mâine",32,1400,7);
@@ -1548,13 +1580,13 @@ void test_home_layout_and_profiles(){
     CHECK(t.r.has("Continue Watching")&&t.r.has("Recently Added Movies")&&t.r.has("Recommended")&&std::count(t.r.texts.begin(),t.r.texts.end(),"Recently Added Movies")==1,"three rows deduplicate shelves and preserve priority");
     CHECK(!t.r.has("CONTINUE WATCHING")&&t.app->context().stored_settings().home_rows==3,"three rows hide preview and persist");
     t.http.on("GET","/home/users",200,kHomeUsers);ctx.auth.profile_uuid="u-admin";ctx.settings.admin_profile=ctx.plex_settings_profile("u-admin");ctx.save_settings();
-    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);t.tick();
     CHECK(t.shows("Profile management")&&t.shows("Kids")&&t.shows("Visible"),"settings loads profile visibility choices");
     t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);CHECK(t.app->context().stored_settings().hidden_profiles==std::vector<std::string>{ctx.plex_settings_profile("u-kid")},"profile hide persists by scoped identity");
     t.key(Key::Back);ctx.nav.push(std::make_unique<screens::ProfileScreen>(ctx,false));t.tick();t.tick();
     CHECK(t.shows("Cosmin")&&!t.shows("Kids"),"hidden profile excluded from picker");
     t.key(Key::Back);
-    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);t.tick();t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);
+    ctx.nav.push(std::make_unique<screens::SettingsScreen>(ctx));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);t.tick();t.key(Key::Down);t.key(Key::Ok);t.key(Key::Green);
     CHECK(t.app->context().stored_settings().hidden_profiles.empty(),"restore hidden profile persists");
 }
 void test_desktop_instance(){
@@ -1709,17 +1741,41 @@ void test_screensaver_settings_menu(){
     Rig t;t.sign_in();auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
     t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);
     for(int i=0;i<12;++i)t.key(Key::Down);
-    t.key(Key::Up); // Clock format is now the last Interface row, immediately after Screensaver.
+    t.key(Key::Up);t.key(Key::Up); // Clock and advanced statistics follow Screensaver.
     CHECK(t.shows("Screensaver")&&t.shows("5 minutes"),"Interface exposes five-minute saver default");
     t.key(Key::Ok);CHECK(t.shows("Off")&&t.shows("1 minute")&&t.shows("3 minutes")&&t.shows("5 minutes")&&t.shows("10 minutes")&&t.shows("15 minutes"),"all requested screensaver choices are in a selection menu");
     t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.screensaver_minutes==3&&c.stored_settings().screensaver_minutes==3,"selecting a timeout persists it");
     t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Back);CHECK(c.settings.screensaver_minutes==3,"Back cancels screensaver choice");
     t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.screensaver_minutes==0&&c.stored_settings().screensaver_minutes==0,"Off persists through existing profile settings");
+    t.frame();const int saver_y=t.r.text_y("Screensaver");
+    CHECK(std::any_of(t.r.rounded.begin(),t.r.rounded.end(),[&](const auto& entry){return entry.first.w==490&&entry.first.h==62&&entry.first.y==saver_y-14;}),"screensaver Off is still rendered as a choice field");
     t.key(Key::Down);CHECK(t.shows("Clock format")&&t.shows("24-hour"),"clock setting follows saver timeout");
     t.key(Key::Ok);CHECK(t.shows("Off")&&t.shows("12-hour")&&t.shows("24-hour"),"all clock choices are available");
     t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.clock_format==12&&c.stored_settings().clock_format==12,"12-hour setting persists");
     t.key(Key::Ok);t.key(Key::Up);t.key(Key::Back);CHECK(c.settings.clock_format==12,"Back cancels clock format selection");
     t.key(Key::Ok);t.key(Key::Up);t.key(Key::Ok);CHECK(c.settings.clock_format==0&&c.stored_settings().clock_format==0,"Off persists for both clocks");
+}
+
+void test_home_rows_dropdown(){
+    Rig t;t.sign_in();auto& c=t.app->context();c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+    t.key(Key::Left);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);
+    CHECK(t.shows("Home rows")&&t.shows("1 row · With preview"),"Home layout starts beside the shelf editor with the saved default");
+    t.key(Key::Ok);
+    CHECK(t.shows("1 row · With preview")&&t.shows("2 rows · With preview")&&t.shows("3 rows · No preview"),"Home rows opens all three choices together");
+    CHECK(c.settings.home_rows==1&&c.stored_settings().home_rows==1,"opening choice menu never changes Home rows");
+    const int saved_y=t.r.last_text_box("Selected").y;
+    CHECK(saved_y==t.r.last_text_box("1 row · With preview").y+4,"saved choice is marked separately");
+    t.key(Key::Down);CHECK(c.settings.home_rows==1&&t.shows("Selected")&&t.r.last_text_box("Selected").y==saved_y,"moving choice focus does not change saved value or marker");
+    t.key(Key::Back);CHECK(!t.shows("OK: Select   ·   Back: Cancel")&&c.settings.home_rows==1,"Escape / Back cancels without saving or leaving Settings");
+    t.key(Key::Ok);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(c.settings.home_rows==2&&c.stored_settings().home_rows==2,"OK saves two rows");
+    t.key(Key::Ok);t.frame();CHECK(t.r.last_text_box("Selected").y==t.r.last_text_box("2 rows · With preview").y+4,"reopening marks saved two-row choice");
+    const int third_y=t.r.last_text_box("3 rows · No preview").y;
+    t.app->on_pointer_click(800,third_y+10);t.tick();
+    CHECK(c.settings.home_rows==3&&c.stored_settings().home_rows==3,"pointer directly selects three rows");
+    t.key(Key::Ok);t.key(Key::Up);t.key(Key::Up);t.key(Key::Ok);
+    CHECK(c.settings.home_rows==1&&c.stored_settings().home_rows==1,"can select one row again without cycling");
+    CHECK(!c.settings.show_playlists&&!c.settings.show_collections&&!c.settings.advanced_playback_statistics&&!c.settings.playback_bookmarks,"layout editor preserves independent optional defaults");
 }
 
 void test_settings_contextual_help(){
@@ -2090,7 +2146,7 @@ void test_offline_plex_restart(){
     t.key(Key::Back);t.key(Key::Back);
     // Existing settings editor works for an authorized PMS, including replacement and cancel.
     offline.set_desktop_fullscreen=[](bool){return true;};offline.settings.desktop_onscreen_keyboard=false;
-    offline.nav.push(std::make_unique<screens::SettingsScreen>(offline));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<3;++i)t.key(Key::Down);t.key(Key::Ok);
+    offline.nav.push(std::make_unique<screens::SettingsScreen>(offline));t.tick();t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<4;++i)t.key(Key::Down);t.key(Key::Ok);
     CHECK(t.shows("Plex server address")&&t.app->top()->wants_text_input(),"manual endpoint uses physical keyboard preference");
     t.app->top()->on_text("192.168.1.9");t.key(Key::Back);CHECK(offline.auth.manual_endpoint.empty(),"manual endpoint cancel leaves saved connection unchanged");
     t.key(Key::Ok);t.app->top()->on_text("192.168.1.9");
@@ -2129,6 +2185,7 @@ void open_home_destination(Rig& t,const std::string& title){
 }
 void open_emby_account(Rig& t){
     open_home_destination(t,"Settings");t.frame();t.app->on_pointer_click(200,710);t.tick();t.frame();
+    for(int i=0;i<10&&!t.shows("Emby account");++i)t.key(Key::Down);
     const int y=t.r.text_y("Emby account");CHECK(y>=0,"Emby account settings visible");if(y>=0)t.app->on_pointer_click(700,y+8);t.tick();t.tick();
 }
 void test_emby_screensaver(){
@@ -2528,7 +2585,7 @@ void test_emby_authentication(){
     auto saved_profiles=ctx.emby_profiles;ctx.sign_out_plex();CHECK(!ctx.server&&!ctx.catalog(provider::Kind::Emby)&&!emby::Profiles::load(both.storage,ctx.auth).entries.empty(),"Plex signout preserves stored Emby credentials but ends matched access");
     if(plex_auth)both.storage.write("auth.json",*plex_auth);
     saved_profiles.save(both.storage);both.app.reset();both.app=std::make_unique<app::App>(both.exec,both.http,both.r,both.storage,both.player,plex::ClientIdentity{});both.app->start();for(int i=0;i<5;++i)both.tick();auto& restored=both.app->context();CHECK(restored.server&&restored.catalog(provider::Kind::Emby),"both matched providers restored simultaneously");
-    both.http.on("GET","/home/users",200,R"({"users":[]})");restored.nav.push(std::make_unique<screens::SettingsScreen>(restored));both.tick();both.key(Key::Left);for(int i=0;i<5;++i)both.key(Key::Down);both.key(Key::Right);for(int i=0;i<6;++i)both.key(Key::Down);CHECK(both.shows("Emby account"),"Emby account available in Settings");both.key(Key::Ok);both.tick();CHECK(both.shows("Profile management"),"settings opens profile matching");for(int i=0;i<3;++i)both.key(Key::Down);both.key(Key::Ok);CHECK(both.shows("Emby test"),"saved Emby account accessible");both.key(Key::Down);both.key(Key::Ok);both.key(Key::Right);both.key(Key::Ok);both.tick();CHECK(restored.server&&restored.auth.token==app::load_auth(both.storage).token&&!restored.catalog(provider::Kind::Emby),"Emby signout preserves Plex session");
+    both.http.on("GET","/home/users",200,R"({"users":[]})");restored.nav.push(std::make_unique<screens::SettingsScreen>(restored));both.tick();both.key(Key::Left);for(int i=0;i<5;++i)both.key(Key::Down);both.key(Key::Right);for(int i=0;i<7;++i)both.key(Key::Down);CHECK(both.shows("Emby account"),"Emby account available in Settings");both.key(Key::Ok);both.tick();CHECK(both.shows("Profile management"),"settings opens profile matching");for(int i=0;i<3;++i)both.key(Key::Down);both.key(Key::Ok);CHECK(both.shows("Emby test"),"saved Emby account accessible");both.key(Key::Down);both.key(Key::Ok);both.key(Key::Right);both.key(Key::Ok);both.tick();CHECK(restored.server&&restored.auth.token==app::load_auth(both.storage).token&&!restored.catalog(provider::Kind::Emby),"Emby signout preserves Plex session");
     // Failed login, redirects and expired saved credentials.
     both.http.on("POST","AuthenticateByName",401,"");CHECK(!emby::authenticate(both.http,restored.identity,"https://emby.example.com","Viewer","bad"),"invalid credentials rejected");
     both.http.on("GET","/System/Info/Public",302,"");int auths=both.http.count("AuthenticateByName");CHECK(!emby::authenticate(both.http,restored.identity,"https://emby.example.com","Viewer","bad")&&both.http.count("AuthenticateByName")==auths,"redirect refused before sending credentials");
@@ -2735,7 +2792,7 @@ void test_emby_setup_and_connection_policy(){
     Rig settings;emby_fixture(settings);settings.sign_in();auto& sc=settings.app->context();
     sc.set_desktop_fullscreen=[](bool){return true;};sc.settings.desktop_onscreen_keyboard=false;
     sc.nav.push(std::make_unique<screens::SettingsScreen>(sc));settings.tick();settings.key(Key::Left);for(int i=0;i<5;++i)settings.key(Key::Down);settings.key(Key::Right);
-    for(int i=0;i<7;++i)settings.key(Key::Down);
+    for(int i=0;i<8;++i)settings.key(Key::Down);
     CHECK(settings.shows("Allow insecure connections"),"HTTP permission accessible in Settings Account");settings.key(Key::Ok);CHECK(sc.settings.emby_allow_insecure&&app::load_settings(settings.storage).emby_allow_insecure,"Settings toggles same Emby HTTP permission");
     settings.http.on("GET","/home/users",200,R"({"users":[]})");settings.key(Key::Up);settings.key(Key::Ok);settings.tick();CHECK(settings.shows("Emby account"),"Settings Emby login remains available");settings.key(Key::Ok);CHECK(settings.app->top()->wants_text_input()&&settings.shows("Done")&&!settings.shows("Symbols"),"Settings login respects desktop virtual keyboard preference");
     Rig wrong;emby_fixture(wrong);auto& wc=wrong.app->context();
@@ -2762,7 +2819,7 @@ void test_expired_token_and_signout() {
         CHECK(t.shows("Continue Watching"), "saved token reconnects straight to home");
         CHECK(t.http.count("/pins") == 0, "no PIN requested when already signed in");
         t.key(Key::Ok); for (int i = 0; i < 7; ++i) t.key(Key::Down);
-        t.key(Key::Ok);t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Ok);
+        t.key(Key::Ok);t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<10;++i)t.key(Key::Down);t.key(Key::Ok);
         CHECK(t.shows("Sign out of Plex?"),"sign out requires confirmation");t.key(Key::Ok);CHECK(t.shows("Settings"),"cancel sign out");t.key(Key::Ok);t.key(Key::Right);t.key(Key::Ok);
         CHECK(t.shows("Sign in to Plex"), "Sign out returns to the login screen");
         auto a = util::parse_json(*t.storage.read("auth.json"));
@@ -4222,8 +4279,11 @@ void test_advanced_playback_statistics(){
     {
         Rig settings;settings.sign_in();auto& sc=settings.app->context();
         sc.nav.push(std::make_unique<screens::SettingsScreen>(sc));settings.tick();
-        for(int i=0;i<35&&!settings.shows("Advanced playback statistics");++i)settings.key(Key::Down);
-        const int y=settings.r.text_y("Advanced playback statistics");CHECK(y>=0,"Playback settings exposes advanced statistics toggle");
+        bool misplaced=false;for(int i=0;i<35;++i){misplaced|=settings.shows("Advanced playback statistics");settings.key(Key::Down);}
+        CHECK(!misplaced,"Playback settings no longer contains the advanced statistics toggle");
+        settings.key(Key::Left);for(int i=0;i<3;++i)settings.key(Key::Down);settings.key(Key::Right);
+        for(int i=0;i<20;++i)settings.key(Key::Down);
+        settings.frame();const int y=settings.r.text_y("Advanced playback statistics");CHECK(y>=0,"Interface settings exposes advanced statistics toggle");
         if(y>=0){settings.app->on_pointer_click(700,y+15);settings.tick();}
         CHECK(sc.settings.advanced_playback_statistics&&sc.stored_settings().advanced_playback_statistics,"advanced setting On persists through the UI");
         settings.frame();if(y>=0){settings.app->on_pointer_click(700,y+15);settings.tick();}
@@ -4486,7 +4546,7 @@ void test_profile_settings_and_launch(){
     CHECK(c.settings.live_quality==9&&c.settings.quality==0,"Live TV high quality is independently persisted");
     t.key(Key::Ok);for(int i=app::quality_display_position(9);i<app::quality_display_position(4);++i)t.key(Key::Down);
     t.key(Key::Ok);CHECK(c.settings.live_quality==4&&c.settings.quality==0,"Live TV setting does not change movie quality");
-    t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);for(int i=0;i<20;++i)t.key(Key::Down);
+    t.key(Key::Left);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Right);t.key(Key::Down);
     CHECK(t.shows("Ask profile at launch"),"administrator can find launch preference");t.key(Key::Ok);CHECK(c.settings.ask_profile_at_launch&&c.stored_settings().ask_profile_at_launch,"launch preference toggles and persists from settings");
     t.key(Key::Back);c.settings.home_rows=3;c.settings.subtitle_lang="rum";c.save_settings();
     c.nav.push(std::make_unique<screens::ProfileScreen>(c,false));t.tick();t.tick();t.key(Key::Right);t.key(Key::Ok);for(int i=0;i<5;++i)t.tick();
@@ -4598,7 +4658,7 @@ void test_app_information_and_reset(){
     CHECK(c.images.disk_usage().files==1&&c.images.disk_usage().bytes==3&&c.images.texture_count()>0,"app cache stats reflect persistent and resident artwork");
     c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
     CHECK(t.shows("App information"),"administrator sees App information tab");
-    t.key(Key::Left);for(int i=0;i<6;++i)t.key(Key::Down);t.key(Key::Right);
+    t.key(Key::Left);for(int i=0;i<7;++i)t.key(Key::Down);t.key(Key::Right);
     CHECK(t.shows("Reset app")&&t.shows("Version")&&t.shows("Artwork cache")&&t.shows("Plex + Emby"),"information panel shows stats and connected providers");
     t.key(Key::Ok);CHECK(t.shows("Reset Webzy?"),"reset requires confirmation");t.key(Key::Ok);
     CHECK(c.auth.token.size()>0&&c.emby_profiles.entries.size()==1&&t.storage.read("profile-settings.json"),"default Cancel keeps all accounts and preferences");
@@ -4614,7 +4674,7 @@ void test_app_information_and_reset(){
     CHECK(dynamic_cast<screens::LoginScreen*>(t.app->top())&&!t.app->context().catalog(),"restart after reset cannot restore old accounts");
     Rig guest;guest.sign_in();auto& g=guest.app->context();g.auth.profile_admin=true;g.settings.admin_profile=g.plex_settings_profile("another-profile");g.save_auth();
     g.nav.push(std::make_unique<screens::SettingsScreen>(g));guest.tick();
-    CHECK(!guest.shows("App information"),"non-admin cannot see App information");
+    CHECK(!guest.shows("App information")&&!guest.shows("Integrations"),"non-admin cannot see App information or Integrations");
     g.reset_app_requested=true;guest.tick();CHECK(!g.auth.token.empty()&&g.server,"non-admin reset request is rejected");
     std::filesystem::remove_all(disk);
 }
@@ -4686,6 +4746,7 @@ void run_app_tests() {
     test_library_screensaver();
     test_emby_screensaver();
     test_screensaver_settings_menu();
+    test_home_rows_dropdown();
     test_server_speed_test_flow();
     test_internal_containers();
     test_app_information_and_reset();
@@ -4738,6 +4799,7 @@ void run_app_tests() {
     test_playlist_management();
     test_collection_playlist_visibility();
     test_plex_skip_markers();
+    test_shared_ui_polish();
     test_stop_notice_layout();
     test_plex_server_stop();
     test_network_playback_recovery();

@@ -192,6 +192,7 @@ void ProfileScreen::draw(IRenderer& r) {
     }
     const int n = static_cast<int>(users_.size()+standalone_.size());
     const int first_row=std::clamp(first_row_,0,std::max(0,(n-1)/kCols-1));
+    if(n>kCols*2)draw_scrollbar(r,{1844,kTop,5,2*kRowH-24},(n+kCols-1)/kCols,2,first_row);
     for (int i = first_row*kCols; i < n && i<(first_row+2)*kCols; ++i) {
         const int row = i / kCols, col = i % kCols;
         const int in_row = std::min(kCols, n - row * kCols);
@@ -203,7 +204,7 @@ void ProfileScreen::draw(IRenderer& r) {
             const int tex = u.thumb.empty() ? 0 : ctx_.images.get(u.thumb);
             const bool admin=ctx_.settings.admin_profile.empty()?u.admin:ctx_.plex_settings_profile(u.uuid)==ctx_.settings.admin_profile;
             std::string label=u.protected_?"PIN":(admin?"Admin":(u.restricted?"Kids":""));
-            draw_card(r, rc, tex, u.name, label, foc);
+            draw_card(r, rc, tex, u.name, label, foc, -1.0, {}, 0);
         }else if(auto e=ctx_.emby_profiles.find(standalone_[i-users_.size()])){
             draw_card(r,rc,0,e->session.user_name,"",foc);
         }
@@ -223,10 +224,7 @@ void profile_avatar(IRenderer& r,Rect rc,int texture,const std::string& name){
     r.draw_text(name.empty()?"?":name.substr(0,n),rc.x+rc.w/2,rc.y+(rc.h-34)/2,34,theme::kText,Align::Center);
 }
 void scroll_indicator(IRenderer& r,Rect track,int first,int total){
-    if(total<=kMatchVisible)return;
-    r.fill_round_rect(track,3,theme::kPanelLight);
-    const int h=std::max(28,track.h*kMatchVisible/total);
-    r.fill_round_rect({track.x,track.y+(track.h-h)*first/(total-kMatchVisible),track.w,h},3,theme::kTextDim);
+    draw_scrollbar(r,track,total,kMatchVisible,first);
 }
 }
 void ProfileMatchScreen::suggest_matches(bool reconsider_unlinked){
@@ -449,7 +447,7 @@ void ProfileMatchScreen::draw(IRenderer& r){
         else r.draw_text("—",rc.x+rc.w/2,rc.y+20,26,muted,Align::Center);
     };
     if(!ctx_.auth.token.empty()){
-        r.fill_round_rect(left,20,theme::kPanel);
+        draw_panel(r,left);
         r.draw_text("Plex profiles",left.x+30,left.y+24,29,theme::kText);
         if(dual)r.draw_text("Linked Emby user",left.x+400,left.y+24,25,theme::kTextDim);
         r.draw_text("Visible",left.x+left.w-210,left.y+26,25,theme::kTextDim,Align::Center);
@@ -480,7 +478,7 @@ void ProfileMatchScreen::draw(IRenderer& r){
         scroll_indicator(r,{left.x+left.w-8,left.y+74,4,530},first_plex_,p);
     }
     if(show_emby_){
-        r.fill_round_rect(right,20,theme::kPanel);
+        draw_panel(r,right);
         r.draw_text(dual?"Emby-only profiles":"Emby profiles",right.x+28,right.y+24,29,theme::kText);
         r.draw_text(dual?"Standalone":"Visible",right.x+right.w-206,right.y+26,23,theme::kTextDim,Align::Center);
         r.draw_text("Admin",right.x+right.w-88,right.y+26,25,theme::kTextDim,Align::Center);

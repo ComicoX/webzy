@@ -721,9 +721,7 @@ void LiveTvScreen::draw(IRenderer& r) {
     for (int i = 0; i < 3; ++i) {
         const Rect rc{kMargin + i * 280, kTabY, 260, 60};
         const bool active=static_cast<int>(tab_)==i, focused=tab_focus_&&tab_cursor_==i;
-        r.fill_round_rect(rc,12,focused?theme::kText:active?theme::kPanelLight:theme::kPanel);
-        r.draw_text(names[i],rc.x+rc.w/2,rc.y+12,30,focused?theme::kAccentText:theme::kText,Align::Center);
-        if(active)r.fill_round_rect({rc.x+20,rc.y+rc.h-5,rc.w-40,4},2,theme::kAccent);
+        draw_chip(r,rc,names[i],focused,active);
         add_hit(rc, 9000 + i);
     }
     if (!loaded_) r.draw_text("Loading the guide...", kScreenW / 2, 500, 38, theme::kTextDim, Align::Center);
@@ -736,7 +734,7 @@ void LiveTvScreen::draw(IRenderer& r) {
     else draw_recordings(r);
     if (!status_.empty()) {
         r.fill_round_rect({kMargin, kScreenH - 90, std::min(1700, r.text_width(status_, 30) + 60), 56}, 28, theme::kPanelLight);
-        r.draw_text(status_, kMargin + 30, kScreenH - 78, 30, theme::kText);
+        r.draw_text(status_, kMargin + 30, kScreenH - 78, 30, theme::kText,Align::Left,1640);
     }
     if (sheet_ != Sheet::None) draw_sheet(r);
 }
@@ -828,6 +826,7 @@ void LiveTvScreen::draw_guide(IRenderer& r) {
             add_hit(rc, kGuideHitBase+row * 1000 + static_cast<int>(i));
         }
     }
+    draw_scrollbar(r,{1848,top,5,guide_row_count()*kGuideRowH-8},int(guide_rows_.size()),guide_row_count(),g_first_row_);
     if (now >= view_start_ && now < view_end) {
         const int x = kGuideX0 + static_cast<int>((now - view_start_) * kPxPerMin / 60);
         r.fill_rect({x, top - 6, 3, guide_row_count() * kGuideRowH + 4}, theme::kAccent);
@@ -916,7 +915,7 @@ void LiveTvScreen::draw_recordings(IRenderer& r) {
             if (g.recording_now()) {
                 r.fill_round_rect({rc.x + rc.w - 250, rc.y + 22, 230, 38}, 10, theme::kOverlay);
                 r.draw_text("RECORDING " + std::to_string(static_cast<int>(g.percent)) + "%", rc.x + rc.w - 135, rc.y + 27, 22, {255, 255, 255, 255}, Align::Center);
-            } else r.draw_text(g.status_label(), rc.x + rc.w - 24, rc.y + 26, 24, theme::kTextDim, Align::Right);
+            } else r.draw_text(g.status_label(), rc.x + rc.w - 24, rc.y + 26, 24, theme::kTextDim, Align::Right,240);
         } else {
             const auto& u = rules_[i];
             r.draw_text(std::to_string(i+1)+". "+u.title, rc.x + 24, rc.y + 10, 32, theme::kText, Align::Left, 700);
@@ -929,7 +928,7 @@ void LiveTvScreen::draw_recordings(IRenderer& r) {
     }
     // --- detail panel
     const Rect panel{listX + listW + 40, top, kScreenW - kMargin - (listX + listW + 40), kScreenH - top - 70};
-    r.fill_round_rect(panel, 18, theme::kPanel);
+    draw_panel(r,panel);
     add_hit(panel, 8000);
     if (rec_idx_ < 0 || rec_idx_ >= n) return;
     const int px = panel.x + 30, pw = panel.w - 60;
@@ -968,7 +967,7 @@ void LiveTvScreen::draw_recordings(IRenderer& r) {
 void LiveTvScreen::draw_sheet(IRenderer& r) {
     r.fill_rect({0, 0, kScreenW, kScreenH}, {0, 0, 0, 170});
     add_hit({0, 0, kScreenW, kScreenH}, 4999);  // modal backdrop: nothing underneath is clickable
-    r.fill_round_rect({kSheetX, kSheetY, kSheetW, kSheetH}, 20, theme::kPanel);
+    draw_panel(r,{kSheetX,kSheetY,kSheetW,kSheetH});
     const int x = kSheetX + 50, w = kSheetW - 100;
     if (sheet_ == Sheet::Busy) {
         r.draw_text("Please wait...", kScreenW / 2, kSheetY + kSheetH / 2 - 24, 44, theme::kText, Align::Center);
