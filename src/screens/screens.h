@@ -234,6 +234,8 @@ private:
     void refresh_local_shelves();
     std::optional<provider::Ref> alternative(const plex::MediaItem& item,bool continuing) const;
     void replace_shelf_group(std::vector<plex::Hub> hubs, int group);
+    std::optional<Tile> drawer_selection_;
+    void reconcile_drawer(const std::vector<Tile>& entries);
     bool drawer_open_=false;
     bool returning_from_settings_=false;
     int drawer_return_row_=1;
@@ -286,6 +288,7 @@ private:
 class CatalogScreen final : public ui::Screen {
 public:
     bool allows_screensaver() const override {return true;}
+    ~CatalogScreen() override { page_cancel_->store(true); initial_cancel_->store(true); }
     CatalogScreen(AppContext& c,bool watchlist):Screen(c),watchlist_(watchlist){}
     CatalogScreen(AppContext& c,plex::MediaItem item):Screen(c),single_(true){hubs_.push_back({"Search","search",{std::move(item)}});}
     void on_enter() override { if(single_)open_title();else load(); }
@@ -311,7 +314,16 @@ private:
     size_t catalog_next_source_=0;
     std::unordered_set<size_t> failed_recommendations_;
     std::vector<plex::Hub> catalog_sources_;
-    std::unordered_map<std::string,size_t> catalog_order_;
+    std::shared_ptr<std::atomic_bool> page_cancel_=std::make_shared<std::atomic_bool>(false);
+    std::shared_ptr<std::atomic_bool> initial_cancel_=std::make_shared<std::atomic_bool>(false);
+    std::unordered_set<size_t> failed_catalog_pages_;
+    std::unordered_set<std::string> result_ids_;
+    std::unordered_map<size_t,std::unordered_set<std::string>> source_ids_;
+    std::vector<size_t> projected_counts_;
+    bool retry_focus_=false, initial_failed_=false;
+    bool can_retry() const;
+    void retry_catalog();
+    void append_results(std::vector<plex::MediaItem> items);
     void refresh_catalog_results();
     ui::OptionsMenu catalog_filters_;
     std::vector<plex::Hub> all_hubs_;
@@ -371,6 +383,10 @@ private:
     std::string filter_scope() const;
     int active_filters() const;
     bool on_pointer_click(int x,int y) override;
+    enum class Retry { None, Page, Refresh, Merged, Watchlist };
+    Retry retry_ = Retry::None;
+    bool retry_focus_ = false;
+    void retry_library();
     void load_more();
     void refresh();
     void ensure_visible();

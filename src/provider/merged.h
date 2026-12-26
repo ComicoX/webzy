@@ -78,7 +78,7 @@ inline MergedLibrary collect_library(const std::shared_ptr<Catalog>& catalog,con
                     if(cat->scope().kind==Kind::Emby)q.emplace_back("mediaMetadata","1");
                     else q.emplace_back("includeMedia","1");
                 }
-                auto page=cat->library_page(lib.ref(),offset,page_size,q);
+                auto page=cat->library_page(lib.ref(),offset,page_size,q,cancelled);
                 if(!page||page->items.size()>page_size||page->total<0){failed=true;break;}
                 if(page->items.empty()){if(offset<page->total)failed=true;break;}
                 bool repeated=false;

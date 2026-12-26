@@ -113,6 +113,7 @@ void LibraryScreen::apply_filters(){
     if(is_watchlist()){rebuild_watchlist();return;}
     if(!changed){first_row_=std::max(0,grid_.row()-visible_rows()/2);ensure_visible();return;}
     first_row_=0;grid_.set_index(0);
+    retry_=Retry::None;retry_focus_=false;
     ++request_generation_;loading_=false;items_.clear();total_=-1;grid_.set_count(0);error_.clear();on_enter();
 }
 void LibraryScreen::select_filter_category(int n){
@@ -214,7 +215,7 @@ void LibraryScreen::on_enter(){
     if(merged_){init_filters();load_merged();return;}
     if(group_){
         if(loading_)return;
-        loading_=true;error_.clear();
+        loading_=true;error_.clear();retry_=Retry::None;retry_focus_=false;
         auto ec=emby_group_?ctx_.providers.find(lib_.source):nullptr;
         ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,id,ec,eg=emby_group_,group=*group_,cancel=group_cancel_]{if(eg){if(!ec)return util::Result<std::vector<plex::MediaItem>>::fail("Emby connection unavailable");return emby::browse(*ec,*eg,id,[cancel]{return cancel->load();});}return srv->group_items(group,id,[cancel]{return cancel->load();});},[this,ec](auto result){
             if(ec&&!ctx_.providers.current(ec))return;
@@ -237,7 +238,7 @@ void LibraryScreen::on_enter(){
 }
 void LibraryScreen::load_shared_group(){
     if(loading_||!accepts_library())return;
-    loading_=true;error_.clear();
+    loading_=true;error_.clear();retry_=Retry::None;retry_focus_=false;
     auto srv=ctx_.server;auto ec=merged_emby_;auto tv=ctx_.tv;auto token=shared_token_;auto mode=*shared_group_;auto cancel=group_cancel_;
     struct Result {std::vector<plex::MediaItem> items;std::string warning;};
     ctx_.exec.async<Result>([srv,ec,tv,token,mode,cancel]()mutable{
@@ -251,7 +252,7 @@ void LibraryScreen::load_shared_group(){
             if(mode==SharedGroup::Watchlist&&srv->supports(provider::Capability::Watchlist)){
                 int offset=0;std::set<std::string> pages;
                 for(int n=0;n<200&&!stopped();++n){
-                    auto page=tv.watchlist(token,offset,"watchlistedAt:desc");if(!page){warn("Plex");break;}
+                    auto page=tv.watchlist(token,offset,"watchlistedAt:desc",stopped);if(!page){warn("Plex");break;}
                     const int count=int(page->items.size());
                     if(!count){if(offset<page->total)warn("Plex");break;}
                     std::string signature;for(const auto& item:page->items)signature+=item.rating_key+"\n";
@@ -284,6 +285,14 @@ void LibraryScreen::load_shared_group(){
     },[this,cancel](Result result){
         if(cancel->load()||!accepts_library())return;
         loading_=false;
+        if (!result.warning.empty()) {
+            retry_=Retry::Watchlist;
+            if (is_watchlist() ? !watchlist_items_.empty() : !items_.empty()) {
+                error_=std::move(result.warning);
+                return;
+            }
+            if (result.items.empty()) retry_focus_=filter_focus_=true;
+        }
         if(is_watchlist()){
             // Preserve the same scoped title's confirmed status while a refresh is in flight.
             // Changed or removed identities never inherit a previous result.
@@ -308,7 +317,7 @@ void LibraryScreen::load_shared_group(){
 }
 void LibraryScreen::load_merged(){
     if(loading_||!accepts_library())return;
-    loading_=true;error_.clear();
+    loading_=true;error_.clear();retry_=Retry::None;retry_focus_=false;
     if(merged_cancel_)merged_cancel_->store(true);
     auto cancel=merged_cancel_=std::make_shared<std::atomic_bool>(false);
     struct Pending {std::optional<provider::MergedLibrary> plex,emby;};
@@ -350,6 +359,14 @@ void LibraryScreen::load_merged(){
                 if(filters_open_&& &f==&filter_fields_[filter_category_]){auto draft=value_of(draft_filters_,f.key);filter_value_=0;for(int n=0;n<int(f.choices.size());++n)if(f.choices[n].first==draft)filter_value_=n;value_first_=std::max(0,filter_value_-kValueRows+1);}
             }
             loading_=false;std::string selected;if(grid_.index()>=0&&grid_.index()<int(items_.size()))selected=items_[grid_.index()].ref().key();
+            if (!result.warning.empty()) {
+                retry_=Retry::Merged;
+                if (!items_.empty()) {
+                    error_=std::move(result.warning);
+                    return;
+                }
+                if (result.items.empty()) retry_focus_=filter_focus_=true;
+            }
             items_=std::move(result.items);alternatives_=std::move(result.alternatives);total_=int(items_.size());error_=std::move(result.warning);
             grid_.set_count(total_);if(!selected.empty()){auto it=std::find_if(items_.begin(),items_.end(),[&](const auto& m){return m.ref().key()==selected;});if(it!=items_.end())grid_.set_index(int(it-items_.begin()));}
             if(items_.empty())filter_focus_=true;
@@ -369,16 +386,23 @@ void LibraryScreen::load_more() {
     if(merged_){if(total_<0)load_merged();return;}
     if (loading_ || (total_ >= 0 && static_cast<int>(items_.size()) >= total_)) return;
     loading_ = true;
+    error_.clear();retry_=Retry::None;retry_focus_=false;
     auto srv = ctx_.providers.find(lib_.source);
     if(!srv){loading_=false;error_="Library connection unavailable";return;}
     const auto ref = lib_.ref();
     const int start = static_cast<int>(items_.size());
     ctx_.exec.async<util::Result<plex::Page>>(
-        [srv, ref, start,q=filters()] { return srv->library_page(ref, start, kPage,q); },
+        [srv, ref, start,q=filters(),cancel=group_cancel_] {
+            return srv->library_page(ref, start, kPage,q,[cancel]{return cancel->load();});
+        },
         [this,srv,generation=request_generation_](util::Result<plex::Page> r) {
             if(generation!=request_generation_||!ctx_.providers.current(srv))return;
             loading_ = false;
             if (!r) {
+                if (!r.unauthorized()) {
+                    retry_ = Retry::Page;
+                    retry_focus_ = items_.empty();
+                }
                 error_=r.unauthorized()?"Server denied access. Reconnect in Settings.":r.error;if(items_.empty())filter_focus_=true;
                 return;
             }
@@ -412,16 +436,19 @@ void LibraryScreen::refresh() {
     if(group_){on_enter();return;}
     if (loading_ || items_.empty()) return;
     loading_ = true;
+    error_.clear();retry_=Retry::None;retry_focus_=false;
     auto srv = ctx_.providers.find(lib_.source);
     if(!srv){loading_=false;error_="Library connection unavailable";return;}
     const auto ref = lib_.ref();
     const int n = lib_.source.kind==provider::Kind::Emby?std::min(100,std::max(static_cast<int>(items_.size()),kPage)):std::max(static_cast<int>(items_.size()), kPage);
     ctx_.exec.async<util::Result<plex::Page>>(
-        [srv, ref, n,q=filters()] { return srv->library_page(ref, 0, n,q); },
+        [srv, ref, n,q=filters(),cancel=group_cancel_] {
+            return srv->library_page(ref, 0, n,q,[cancel]{return cancel->load();});
+        },
         [this,srv,generation=request_generation_](util::Result<plex::Page> r) {
             if(generation!=request_generation_||!ctx_.providers.current(srv))return;
             loading_ = false;
-            if (!r) {error_=r.unauthorized()?"Server denied access. Reconnect in Settings.":r.error;return; }  // keep what is shown for transient errors
+            if (!r) {if(!r.unauthorized())retry_=Retry::Refresh;error_=r.unauthorized()?"Server denied access. Reconnect in Settings.":r.error;return; }  // keep what is shown for transient errors
             const auto selected=grid_.index()>=0&&grid_.index()<int(items_.size())?items_[grid_.index()].ref():provider::Ref{};
             items_=std::move(r->items);
             total_ = r->total;
@@ -545,9 +572,43 @@ void LibraryScreen::open_playlist_editor(){
     ctx_.nav.push(playlist_editor(ctx_,std::move(target),false,contents));
 }
 
+void LibraryScreen::retry_library() {
+    const auto retry = retry_;
+    retry_ = Retry::None;
+    retry_focus_ = filter_focus_ = collections_focus_ = false;
+    error_.clear();
+    switch (retry) {
+        case Retry::Page: load_more(); break;
+        case Retry::Refresh: refresh(); break;
+        case Retry::Merged: load_merged(); break;
+        case Retry::Watchlist: load_shared_group(); break;
+        case Retry::None: break;
+    }
+}
+
 void LibraryScreen::on_key(Key k) {
     if(!accepts_library()){if(k==Key::Back)ctx_.nav.pop();return;}
     if(filters_open_){filter_key(k);return;}
+    if (retry_ != Retry::None && !loading_) {
+        if (k==Key::Green || (!filter_focus_ && k==Key::Up && grid_.row()==0) ||
+            (filter_focus_ && k==Key::Left && (collections_focus_ || !collections_available()))) {
+            retry_focus_=filter_focus_=true;
+            collections_focus_=playlist_edit_focus_=false;
+            return;
+        }
+        if (retry_focus_) {
+            if (k==Key::Ok) { retry_library(); return; }
+            if (k==Key::Right && (!group_ || is_watchlist())) {
+                retry_focus_=false;
+                collections_focus_=collections_available();
+                return;
+            }
+            if (k==Key::Back) { ctx_.nav.pop(); return; }
+            if (k==Key::Down && !items_.empty()) { retry_focus_=filter_focus_=false; return; }
+            if (k!=Key::Yellow) return;
+            retry_focus_=false;
+        }
+    }
     if(k==Key::Yellow&&playlist_edit_available()){open_playlist_editor();return;}
     if(playlist_edit_focus_&&!playlist_edit_available())playlist_edit_focus_=false;
     if(filter_focus_&&playlist_edit_focus_){
@@ -557,7 +618,6 @@ void LibraryScreen::on_key(Key k) {
         if(k==Key::Right&&group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()){playlist_edit_focus_=false;return;}
         return;
     }
-    if(!group_&&(merged_||lib_.source.kind==provider::Kind::Emby)&&k==Key::Ok&&items_.empty()&&!loading_&&!error_.empty()){error_.clear();if(merged_)load_merged();else load_more();return;}
     if(group_play_pending_){if(k==Key::Back)ctx_.nav.pop();return;}
     const bool playlist=group_==plex::PlexServer::Group::PlaylistItems;
     if(!(collections_available()))collections_focus_=false;
@@ -630,6 +690,12 @@ void LibraryScreen::focus_hit(int id) {
     if(!accepts_library())return;
     if(filters_open_){filter_hit(id,false);return;}
     if(group_play_pending_)return;
+    retry_focus_=false;
+    if(id==99995 && retry_!=Retry::None && !loading_){
+        retry_focus_=filter_focus_=true;
+        collections_focus_=playlist_edit_focus_=false;
+        return;
+    }
     if(id==99998&&!(collections_available()))return;
     if(id==99996&&playlist_edit_available()){filter_focus_=true;playlist_edit_focus_=true;return;}
     if(id==99999||id==99998||id==99997){filter_focus_=true;playlist_edit_focus_=false;collections_focus_=id==99998;return;}
@@ -639,16 +705,21 @@ void LibraryScreen::focus_hit(int id) {
 void LibraryScreen::draw(IRenderer& r) {
     if(!accepts_library()){draw_background(r);draw_header(r,"Library");r.draw_text("Library connection unavailable",kMargin,200,32,theme::kText);return;}
     draw_background(r);
+    if(retry_!=Retry::None && !loading_){
+        Rect button{810,100,250,60};
+        draw_button(r,button,"Retry · Green",retry_focus_);
+        add_hit(button,99995);
+    }
     draw_header(r, lib_.title, total_ >= 0 ? std::to_string(total_) + " items" : std::string());
     if(!group_||is_watchlist()){
         if(!(collections_available()))collections_focus_=false;
-        draw_button(r,{1470,100,370,60},(active_filters()?"Filters / sort ("+std::to_string(active_filters())+")":"Filters / sort"),filter_focus_&&!collections_focus_);add_hit({1470,100,370,60},99999);
-        if((collections_available())){draw_button(r,{1080,100,370,60},"Collections",filter_focus_&&collections_focus_);add_hit({1080,100,370,60},99998);}
+        draw_button(r,{1470,100,370,60},(active_filters()?"Filters / sort ("+std::to_string(active_filters())+")":"Filters / sort"),filter_focus_&&!collections_focus_&&!retry_focus_);add_hit({1470,100,370,60},99999);
+        if((collections_available())){draw_button(r,{1080,100,370,60},"Collections",filter_focus_&&collections_focus_&&!retry_focus_);add_hit({1080,100,370,60},99998);}
     }
     if(group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()){draw_button(r,{1470,100,370,60},"Play all",filter_focus_&&!playlist_edit_focus_);add_hit({1470,100,370,60},99997);}
     if(playlist_edit_available()){Rect edit{group_==plex::PlexServer::Group::PlaylistItems&&!items_.empty()?1080:1470,100,370,60};draw_button(r,edit,"Edit playlist",filter_focus_&&playlist_edit_focus_);add_hit(edit,99996);}
     if(group_play_pending_)r.draw_text("Loading playlist item…",kMargin,120,26,theme::kTextDim,Align::Left,960);
-    else if(!error_.empty()&&!items_.empty())r.draw_text(error_,kMargin,120,26,theme::kAccent,Align::Left,960);
+    else if(!error_.empty()&&!items_.empty())r.draw_text(error_,kMargin,120,26,theme::kAccent,Align::Left,retry_==Retry::None?960:700);
     if(error_.empty()&&!arr_scope_.empty()&&ctx_.settings_admin()&&ctx_.selected_settings_profile()==arr_scope_){
         std::string warning;
         for(int i=0;i<2;++i)if(arr_connections_[i].configured()&&!arr_pending_[i]&&arr_refresh_ms_[i]>0&&!arr_snapshots_[i].available){if(!warning.empty())warning+=" · ";warning+=i?"Radarr unavailable":"Sonarr unavailable";}

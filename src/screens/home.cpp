@@ -72,7 +72,7 @@ void HomeScreen::on_resume() {
         refresh_local_shelves();replace_shelf_group(cloud_home_,0);load_custom_shelves();
         const auto entries=tiles();
         auto selected=std::find_if(entries.begin(),entries.end(),[](const Tile& t){return t.kind==5;});
-        if(selected!=entries.end())tile_col_=int(selected-entries.begin());
+        if(selected!=entries.end()){tile_col_=int(selected-entries.begin());drawer_selection_=*selected;}
     }
     auto emby=ctx_.catalog(provider::Kind::Emby);
     if(ctx_.catalog()!=plex_home_catalog_||emby!=emby_home_catalog_)update(0);else{load_continue();load_discovery();if(ctx_.server)load_cloud_shelves();load_dvr_availability();}
@@ -83,9 +83,9 @@ void HomeScreen::load_dvr_availability() {
     const auto generation = ++dvr_generation_;
     if(auto emby=ctx_.catalog(provider::Kind::Emby))ctx_.exec.async<util::Result<std::vector<plex::Channel>>>([emby]{return emby::live_channels(*emby);},[this,emby,generation](auto r){
         if(generation!=dvr_generation_||emby!=ctx_.catalog(provider::Kind::Emby))return;
-        const auto before=tiles();const int old=std::clamp(tile_col_,0,int(before.size())-1);const auto selected=before[old];
-        has_emby_dvr_=r&&!r->empty();const auto after=tiles();auto match=std::find_if(after.begin(),after.end(),[&](const Tile& t){return t.kind==selected.kind&&(t.kind!=1||(t.lib.id==selected.lib.id&&t.lib.source==selected.lib.source));});
-        tile_col_=match==after.end()?std::min(old,int(after.size())-1):int(match-after.begin());
+        reconcile_drawer(tiles());
+        has_emby_dvr_=r&&!r->empty();
+        reconcile_drawer(tiles());
     },life_);else has_emby_dvr_=false;
 #ifdef WEBZY_TV_LAUNCHER
     launcher_dvr_checked_=false;
@@ -102,19 +102,13 @@ void HomeScreen::load_dvr_availability() {
         [srv] { return srv->dvrs(); },
         [this, srv, generation](util::Result<std::vector<plex::Dvr>> r) {
             if (generation != dvr_generation_ || srv != ctx_.server) return;
-            const auto before = tiles();
-            const int old = std::clamp(tile_col_, 0, int(before.size()) - 1);
-            const auto selected = before[old];
+            reconcile_drawer(tiles());
             has_dvr_ = r && !r->empty();
 #ifdef WEBZY_TV_LAUNCHER
             launcher_dvr_checked_=true;
             if(ctx_.launcher_bridge&&!app::temporary_dvr_failure(r))app::publish_launcher_live_setup(ctx_.storage,ctx_.auth,has_dvr_,ctx_.now_epoch());
 #endif
-            const auto after = tiles();
-            auto match = std::find_if(after.begin(), after.end(), [&](const Tile& t) {
-                return t.kind == selected.kind && (t.kind != 1 || (t.lib.id == selected.lib.id&&t.lib.source==selected.lib.source));
-            });
-            tile_col_ = match == after.end() ? std::min(old, int(after.size()) - 1) : int(match - after.begin());
+            reconcile_drawer(tiles());
         }, life_);
 }
 
@@ -141,7 +135,11 @@ void HomeScreen::load_libraries() {
 
 void HomeScreen::reconcile_continue_focus(){
     cw_col_=std::clamp(cw_col_,0,std::max(0,int(cw_.size())-1));
-    if(cw_.empty()){if(row_==0)row_=1;if(drawer_return_row_==0)drawer_return_row_=1;}
+    if(cw_.empty()){
+        const int next=discovery_.empty()?1:2;
+        if(row_==0)row_=next;
+        if(drawer_return_row_==0)drawer_return_row_=next;
+    }
 }
 void HomeScreen::refresh_continue(){
     const auto selected=cw_.empty()?provider::Ref{}:cw_[std::clamp(cw_col_,0,int(cw_.size())-1)].ref();
@@ -200,7 +198,12 @@ void HomeScreen::load_custom_shelves(){
     const auto generation=++custom_generation_;
     auto p=ctx_.catalog(),e=ctx_.catalog(provider::Kind::Emby);
     auto settings=ctx_.settings;
-    replace_shelf_group({},1);
+    std::vector<plex::Hub> retained;
+    for (const auto& hub : discovery_) {
+        if (!app::home::custom(hub.identifier) || !app::home::visible(settings,hub.identifier)) continue;
+        if ((p && p->scope()==hub.source) || (e && e->scope()==hub.source)) retained.push_back(hub);
+    }
+    replace_shelf_group(std::move(retained),1);
     if(std::none_of(settings.home_shelf_order.begin(),settings.home_shelf_order.end(),[&](const auto& k){return app::home::custom(k)&&app::home::visible(settings,k);}))return;
     ctx_.exec.async<std::vector<plex::Hub>>([p,e,settings]{
         std::vector<plex::Hub> out;
@@ -240,12 +243,16 @@ void HomeScreen::replace_shelf_group(std::vector<plex::Hub> hubs,int group){
     int& content_row = drawer_open_ ? drawer_return_row_ : row_;
     std::string selected;
     int old_col = 0;
+    std::string cloud_id;
     provider::Ref selected_ref;
     if (content_row >= 2 && content_row - 2 < int(discovery_.size())) {
         const auto& h = discovery_[content_row - 2];
         selected = shelf_key(h);
         old_col = discovery_cols_[content_row - 2];
-        if (old_col >= 0 && old_col < int(h.items.size())) selected_ref = h.items[old_col].ref();
+        if (old_col >= 0 && old_col < int(h.items.size())) {
+            if (is_cloud(h)) cloud_id = h.items[old_col].rating_key;
+            else selected_ref = h.items[old_col].ref();
+        }
     }
     auto& inventory=shelf_inventory_[group];inventory.clear();
     std::vector<plex::MediaItem> recent_seen;
@@ -295,22 +302,36 @@ void HomeScreen::replace_shelf_group(std::vector<plex::Hub> hubs,int group){
     std::vector<plex::Hub> sorted;std::vector<int> cols;
     for(auto i:order){sorted.push_back(std::move(discovery_[i]));cols.push_back(discovery_cols_[i]);}discovery_=std::move(sorted);discovery_cols_=std::move(cols);
     if (content_row < 2) return;
-    content_row = 1;
-    for (size_t i = 0; i < discovery_.size(); ++i) {
-        const auto& h = discovery_[i];
-        if (shelf_key(h) != selected) continue;
-        content_row = 2 + int(i);
-        discovery_cols_[i] = std::clamp(old_col, 0, int(h.items.size()) - 1);
-        if (!selected_ref.valid()) break;
-        for (size_t n = 0; n < h.items.size(); ++n) {
-            const auto ref = h.items[n].ref();
-            const auto alt = home_alternatives_.find(ref.key());
-            if (ref == selected_ref || (alt != home_alternatives_.end() && alt->second == selected_ref)) {
-                discovery_cols_[i] = int(n);
-                break;
+    if (discovery_.empty()) {
+        content_row = cw_.empty() ? 1 : 0;
+        return;
+    }
+    int nearest = std::min(content_row - 2, int(discovery_.size()) - 1);
+    for (int i = 0; i < int(discovery_.size()); ++i)
+        if (shelf_key(discovery_[i]) == selected) { nearest = i; break; }
+    content_row = nearest + 2;
+    discovery_cols_[nearest] = std::min(old_col, int(discovery_[nearest].items.size()) - 1);
+    // A title can move to another shelf when a fallback is replaced or hidden.
+    for (int distance = 0; distance < int(discovery_.size()); ++distance) {
+        for (int i : {nearest + distance, nearest - distance}) {
+            if (i < 0 || i >= int(discovery_.size())) continue;
+            const auto& h = discovery_[i];
+            for (int n = 0; n < int(h.items.size()); ++n) {
+                const auto& item = h.items[n];
+                if (is_cloud(h)) {
+                    if (cloud_id.empty() || item.rating_key != cloud_id) continue;
+                } else {
+                    if (!selected_ref.valid()) continue;
+                    const auto ref = item.ref();
+                    const auto alt = home_alternatives_.find(ref.key());
+                    if (ref != selected_ref && (alt == home_alternatives_.end() || alt->second != selected_ref)) continue;
+                }
+                content_row = i + 2;
+                discovery_cols_[i] = n;
+                return;
             }
+            if (!distance) break;
         }
-        break;
     }
 }
 void HomeScreen::refresh_local_shelves(){
@@ -369,6 +390,11 @@ std::vector<plex::Hub> recent_fallback(provider::Catalog& srv,const std::vector<
 }
 }
 void HomeScreen::apply_plex_hubs(std::vector<plex::Hub> hubs,bool complete){
+    // Keep the previous fallback selectable until its replacement arrives.
+    if (!complete) for (const auto& old : plex_home_) {
+        if (old.identifier.starts_with("recent:") && std::none_of(hubs.begin(), hubs.end(),
+            [&](const auto& h){ return h.identifier == old.identifier; })) hubs.push_back(old);
+    }
     plex_home_=std::move(hubs);
 #ifdef WEBZY_TV_LAUNCHER
     if(complete){
@@ -514,14 +540,25 @@ std::vector<HomeScreen::Tile> HomeScreen::tiles() const {
     return t;
 }
 
+void HomeScreen::reconcile_drawer(const std::vector<Tile>& entries) {
+    if (drawer_selection_) {
+        auto it = std::find_if(entries.begin(), entries.end(), [&](const Tile& tile) {
+            return tile.kind == drawer_selection_->kind && tile.lib.ref() == drawer_selection_->lib.ref();
+        });
+        if (it != entries.end()) tile_col_ = int(it - entries.begin());
+    }
+    tile_col_ = std::clamp(tile_col_, 0, int(entries.size()) - 1);
+    drawer_selection_ = entries[tile_col_];
+}
+
 void HomeScreen::on_key(Key k) {
     if(ctx_.catalog()!=plex_home_catalog_||ctx_.catalog(provider::Kind::Emby)!=emby_home_catalog_||(ctx_.server&&cloud_token_!=ctx_.auth.token)){update(0);return;}
     const auto tl = tiles();
-    tile_col_=std::clamp(tile_col_,0,std::max(0,int(tl.size())-1));
+    reconcile_drawer(tl);
     if(drawer_open_){
         if(k==Key::Back||k==Key::Left||k==Key::Right){drawer_open_=false;row_=drawer_return_row_;if(row_>=2&&row_-2>=int(discovery_.size()))row_=1;if(row_==0&&cw_.empty())row_=1;return;}
-        if(k==Key::Up){tile_col_=std::max(0,tile_col_-1);return;}
-        if(k==Key::Down){tile_col_=std::min(int(tl.size())-1,tile_col_+1);return;}
+        if(k==Key::Up){tile_col_=std::max(0,tile_col_-1);drawer_selection_=tl[tile_col_];return;}
+        if(k==Key::Down){tile_col_=std::min(int(tl.size())-1,tile_col_+1);drawer_selection_=tl[tile_col_];return;}
         if(k!=Key::Ok)return;
         drawer_open_=false;
     }else if(row_==1&&(k==Key::Ok||k==Key::Left)){
@@ -556,7 +593,7 @@ void HomeScreen::on_key(Key k) {
                 else if (t.kind == 7) ctx_.nav.push(std::make_unique<CatalogScreen>(ctx_,false));
                 else if(t.kind==9&&ctx_.catalog(provider::Kind::Emby))ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Playlists","playlist"},LibraryScreen::SharedGroup::Playlists));
                 else if (t.kind == 9) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_,plex::Library{"","Playlists","playlist"},plex::PlexServer::Group::Playlists));
-                else if (t.kind == 5) {returning_from_settings_=true;ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_));}
+                else if (t.kind == 5) {row_=drawer_return_row_;returning_from_settings_=true;ctx_.nav.push(std::make_unique<SettingsScreen>(ctx_));}
                 else if (t.kind == 1) ctx_.nav.push(std::make_unique<LibraryScreen>(ctx_, t.lib));
                 else if (t.kind == 3) { ctx_.watch.reset(); ctx_.nav.push(std::make_unique<ProfileScreen>(ctx_,false,!ctx_.server&&ctx_.auth.token.empty())); }
                 else {
@@ -570,7 +607,7 @@ void HomeScreen::on_key(Key k) {
 }
 
 bool HomeScreen::on_pointer_click(int x,int y){
-    int id=hit_at(x,y);if(id==9500){if(drawer_open_){drawer_open_=false;row_=drawer_return_row_;}else{drawer_return_row_=row_;row_=1;drawer_open_=true;}return true;}
+    int id=hit_at(x,y);if(id==9500){if(drawer_open_){drawer_open_=false;row_=drawer_return_row_;}else{reconcile_drawer(tiles());drawer_return_row_=row_;row_=1;drawer_open_=true;}return true;}
     if(!drawer_open_&&id>=1000&&id<2000)return true;
     if(drawer_open_&&id==9501){drawer_open_=false;row_=drawer_return_row_;return true;}
     return Screen::on_pointer_click(x,y);
@@ -580,7 +617,7 @@ void HomeScreen::focus_hit(int id) {
     if(drawer_open_&&(id<1000||id>=2000))return;
     if(id>=2000&&id<20000)return;
     if (id < 1000) { if (id >= 0 && id < static_cast<int>(cw_.size())) { row_ = 0; cw_col_ = id; } }
-    else if(id<2000 && id-1000<int(tiles().size())) {row_=1;tile_col_=id-1000;}
+    else if(id<2000 && id-1000<int(tiles().size())) {row_=1;tile_col_=id-1000;drawer_selection_=tiles()[tile_col_];}
     else if(id>=20000){int hub=(id-20000)/100,col=(id-20000)%100;if(hub<int(discovery_.size())&&col<int(discovery_[hub].items.size())){row_=hub+2;discovery_cols_[hub]=col;}}
 }
 
@@ -602,8 +639,8 @@ void HomeScreen::draw(IRenderer& r) {
     }
     r.fill_gradient({0,0,kScreenW,180},{9,10,12,248},{9,10,12,70});
     const Rect menu{kMargin,38,68,60};
-    r.fill_round_rect(menu,12,row_==1?theme::kText:theme::kPanel);
-    for(int j=0;j<3;++j)r.fill_round_rect({menu.x+18,menu.y+17+j*12,32,4},2,row_==1?theme::kAccentText:theme::kText);
+    r.fill_round_rect(menu,12,row_==1&&!drawer_open_?theme::kText:theme::kPanel);
+    for(int j=0;j<3;++j)r.fill_round_rect({menu.x+18,menu.y+17+j*12,32,4},2,row_==1&&!drawer_open_?theme::kAccentText:theme::kText);
     add_hit(menu,9500);r.draw_text("webzy",kMargin+92,37,42,theme::kText);
     std::string right=ctx_.settings.show_home_server&&ctx_.server?ctx_.server->name():std::string();
     if(!ctx_.server){if(ctx_.settings.show_home_server&&ctx_.catalog(provider::Kind::Emby))right=ctx_.catalog(provider::Kind::Emby)->name();if(!ctx_.emby_auth.user_name.empty())right+=(right.empty()?"":"  /  ")+ctx_.emby_auth.user_name;}
@@ -654,7 +691,7 @@ void HomeScreen::draw(IRenderer& r) {
         if(!drawer_logo_)drawer_logo_=r.create_texture(brand_icon,sizeof(brand_icon));
         if(drawer_logo_)r.draw_texture(drawer_logo_,{32,32,64,64});
         r.draw_text("webzy",112,42,46,theme::kText);
-        const auto tl=tiles();tile_col_=std::clamp(tile_col_,0,int(tl.size())-1);const int first=std::clamp(tile_col_-10,0,std::max(0,int(tl.size())-11));
+        const auto tl=tiles();reconcile_drawer(tl);const int first=std::clamp(tile_col_-10,0,std::max(0,int(tl.size())-11));
         for(int i=first;i<std::min(int(tl.size()),first+11);++i){
             Rect rc{28,125+(i-first)*74,kDrawerW-56,66};bool focus=i==tile_col_;if(focus)r.fill_round_rect(rc,12,theme::kText);
             r.draw_text(tl[i].label,rc.x+28,rc.y+17,30,focus?theme::kAccentText:theme::kText,Align::Left,rc.w-56);add_hit(rc,1000+i);
@@ -722,14 +759,27 @@ void CatalogScreen::load(int offset){
     if(busy_)return;
     busy_=true;status_="Loading...";hydrated_.clear();preview_key_.clear();
     auto tv=ctx_.tv;auto token=ctx_.auth.token;
-    if(watchlist_)ctx_.exec.async<util::Result<plex::Page>>([tv,token,offset]()mutable{return tv.watchlist(token,offset);},[this,offset](auto p){if(!session_.current(ctx_))return;
+    if(watchlist_)ctx_.exec.async<util::Result<plex::Page>>([tv,token,offset,flag=initial_cancel_]()mutable{return tv.watchlist(token,offset,{},[flag]{return flag->load();});},[this,offset](auto p){if(!session_.current(ctx_))return;
         busy_=false;if(!p){status_=p.error;return;}offset_=offset;more_=int(p->items.size())==25&&offset+int(p->items.size())<p->total;hubs_.clear();
         p->items.erase(std::remove_if(p->items.begin(),p->items.end(),[](const auto& item){return item.rating_key.empty()||(item.type!="movie"&&item.type!="show");}),p->items.end());
         for(auto& item:p->items)item.watchlisted=true;
         if(!p->items.empty())hubs_.push_back({"Your Watchlist","watchlist",std::move(p->items)});
         row_=col_=0;status_=hubs_.empty()?"Your Watchlist is empty":"";
     },life_);
-    else ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token]()mutable{return tv.discover(token,false);},[this](auto p){if(!session_.current(ctx_))return;busy_=false;if(!p){status_=p.error;return;}all_hubs_=std::move(*p);collect_catalog_genres();apply_catalog_filters();},life_);
+    else ctx_.exec.async<util::Result<std::vector<plex::Hub>>>(
+        [tv,token,flag=initial_cancel_]()mutable{return tv.discover(token,false,[flag]{return flag->load();});},
+        [this](auto p){
+            if(!session_.current(ctx_))return;
+            busy_=false;
+            initial_failed_=!p;
+            if(!p){
+                if (!catalog_filtered()) { status_=p.error;retry_focus_=catalog_filter_focus_=true; }
+                return;
+            }
+            all_hubs_=std::move(*p);
+            collect_catalog_genres();
+            apply_catalog_filters();
+        },life_);
 }
 void CatalogScreen::open_title(){
     if (!session_.current(ctx_)) return;
@@ -792,7 +842,6 @@ void CatalogScreen::collect_catalog_genres(){
 }
 void CatalogScreen::open_catalog_filters(){
     ui::OptionsMenu::Columns c;
-    collect_catalog_genres();
     const char* types[]={"All titles","Movies","TV shows"};
     for(int i=0;i<3;++i)c[0].push_back({types[i],i,i==catalog_type_});
     c[1].push_back({"All genres",0,catalog_genre_==0});
@@ -811,7 +860,16 @@ void CatalogScreen::choose_catalog_filter(int c,int v){
         if (index < all_hubs_.size()) all_hubs_[index].page_more = true;
     }
     failed_recommendations_.clear();
-    ++catalog_generation_;catalog_sources_requested_=false;catalog_limited_=false;catalog_page_failed_=false;catalog_sources_.clear();catalog_order_.clear();catalog_next_source_=0;catalog_first_row_=0;catalog_focus_results_=true;
+    page_cancel_->store(true);
+    page_cancel_ = std::make_shared<std::atomic_bool>(false);
+    catalog_page_busy_ = retry_focus_ = false;
+    failed_catalog_pages_.clear();
+    source_ids_.clear();
+    result_ids_.clear();
+    projected_counts_.clear();
+    hubs_.clear();
+    row_ = col_ = 0;
+    ++catalog_generation_;catalog_sources_requested_=false;catalog_limited_=false;catalog_page_failed_=false;catalog_sources_.clear();catalog_next_source_=0;catalog_first_row_=0;catalog_focus_results_=true;
     apply_catalog_filters();
 }
 bool CatalogScreen::on_pointer_click(int x,int y){
@@ -819,50 +877,94 @@ bool CatalogScreen::on_pointer_click(int x,int y){
     if(catalog_filters_.is_open()){int c=0,v=0;if(catalog_filters_.choose_hit(hit_at(x,y)-100000,&c,&v))choose_catalog_filter(c,v);else if(!catalog_filters_.inside(x,y))catalog_filters_.close();return true;}
     return Screen::on_pointer_click(x,y);
 }
+void CatalogScreen::append_results(std::vector<plex::MediaItem> items) {
+    if (items.empty()) return;
+    auto before = [this](const auto& a, const auto& b) {
+        return catalog_sort_ == 1 ? a.title < b.title : a.year > b.year;
+    };
+    if (catalog_sort_) std::stable_sort(items.begin(), items.end(), before);
+
+    // Seven cards per row. Merge backwards so existing cards move at most
+    // once, and an already ordered page only touches the new slots.
+    size_t old = hubs_.empty() ? 0 : (hubs_.size()-1)*7 + hubs_.back().items.size();
+    size_t end = old + items.size();
+    for (size_t i = old; i < end; ++i) {
+        if (i % 7 == 0) {
+            hubs_.push_back({"Results","filtered",{}});
+            hubs_.back().items.reserve(7);
+        }
+        hubs_.back().items.emplace_back();
+    }
+    auto at = [this](size_t i) -> plex::MediaItem& { return hubs_[i/7].items[i%7]; };
+    const size_t selected = size_t(row_)*7 + col_;
+    while (!items.empty()) {
+        --end;
+        if (catalog_sort_ && old && before(items.back(), at(old-1))) {
+            --old;
+            at(end) = std::move(at(old));
+            if (old == selected) {
+                row_ = int(end/7);
+                col_ = int(end%7);
+            }
+        } else {
+            at(end) = std::move(items.back());
+            items.pop_back();
+        }
+    }
+}
+
 void CatalogScreen::apply_catalog_filters(){
     catalog_dirty_=false;
-    // A filtered catalog is a separate result set, never recommendation shelves.
-    // If catalog enumeration is unavailable, explicitly label the paged shelf fallback.
-    hubs_=catalog_filtered()&&!catalog_limited_?catalog_sources_:all_hubs_;
-    const auto genre=catalog_genre_>0?lower(catalog_genres_[catalog_genre_-1]):std::string{};
-    for(auto& h:hubs_){
-        const bool server_genre=catalog_filtered()&&!catalog_limited_&&std::any_of(h.page_params.begin(),h.page_params.end(),[](const auto& q){return q.first=="genre";});
-        std::erase_if(h.items,[&](const auto& i){
-            if(i.rating_key.empty()||(catalog_type_==1&&i.type!="movie")||(catalog_type_==2&&i.type!="show"))return true;
-            if(genre.empty()||(server_genre&&i.genres.empty()))return false;
-            return std::none_of(i.genres.begin(),i.genres.end(),[&](const auto& g){return lower(g)==genre;});
-        });
-    }
-    std::erase_if(hubs_,[](const auto& h){return h.items.empty();});
-    if(catalog_type_||catalog_genre_||catalog_sort_){
-        std::vector<plex::MediaItem> items;std::unordered_set<std::string> seen;
-        for(auto& h:hubs_)for(auto& i:h.items)if(seen.insert(i.rating_key).second)items.push_back(std::move(i));
-        if(catalog_sort_==0){
-            for(const auto& item:items)if(!catalog_order_.contains(item.rating_key))catalog_order_.emplace(item.rating_key,catalog_order_.size());
-            std::stable_sort(items.begin(),items.end(),[&](const auto& a,const auto& b){return catalog_order_.at(a.rating_key)<catalog_order_.at(b.rating_key);});
+    if (!catalog_filtered()) {
+        hubs_ = all_hubs_;
+        std::erase_if(hubs_, [](const auto& h){return h.items.empty();});
+        row_ = col_ = 0;
+    } else {
+        auto& sources = catalog_limited_ ? all_hubs_ : catalog_sources_;
+        projected_counts_.resize(sources.size());
+        const auto genre = catalog_genre_ ? lower(catalog_genres_[catalog_genre_-1]) : std::string{};
+        std::vector<plex::MediaItem> incoming;
+        for (size_t n = 0; n < sources.size(); ++n) {
+            auto& hub = sources[n];
+            const bool server_genre = !catalog_limited_ && std::any_of(hub.page_params.begin(), hub.page_params.end(),
+                [](const auto& q){return q.first=="genre";});
+            for (size_t i = projected_counts_[n]; i < hub.items.size(); ++i) {
+                auto& item = hub.items[i];
+                if (item.rating_key.empty() || (catalog_type_==1 && item.type!="movie") ||
+                    (catalog_type_==2 && item.type!="show")) continue;
+                if (!genre.empty() && !(server_genre && item.genres.empty()) &&
+                    std::none_of(item.genres.begin(),item.genres.end(),[&](const auto& g){return lower(g)==genre;})) continue;
+                if (!result_ids_.insert(item.rating_key).second) continue;
+                // Recommendations are reused when clearing filters. Dedicated
+                // catalog pages belong to this grid alone.
+                if (catalog_limited_) incoming.push_back(item);
+                else incoming.push_back(std::move(item));
+            }
+            if (!catalog_limited_) hub.items.clear();
+            projected_counts_[n] = hub.items.size();
         }
-        if(catalog_sort_==1)std::stable_sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.title<b.title;});
-        if(catalog_sort_==2)std::stable_sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.year>b.year;});
-        hubs_.clear();for(size_t n=0;n<items.size();n+=7){plex::Hub h{"Results","filtered",{}};for(size_t j=n;j<std::min(n+7,items.size());++j)h.items.push_back(std::move(items[j]));hubs_.push_back(std::move(h));}
+        append_results(std::move(incoming));
     }
-    row_=col_=0;
     if(!watchlist_&&!single_){
-        if(hubs_.empty())catalog_filter_focus_=true;
-        else if(catalog_focus_results_){catalog_filter_focus_=false;catalog_focus_results_=false;}
+        if(hubs_.empty()){catalog_filter_focus_=true;if(initial_failed_&&!catalog_filtered())retry_focus_=true;}
+        else if(catalog_focus_results_){retry_focus_=catalog_filter_focus_=false;catalog_focus_results_=false;}
     }
     const auto& sources=catalog_limited_?all_hubs_:catalog_sources_;
     bool pending=catalog_filtered()&&(!catalog_sources_requested_||catalog_page_busy_||std::any_of(sources.begin(),sources.end(),[](const auto& h){return h.page_more;}));
+    if (initial_failed_ && !catalog_filtered()) {status_="Discover unavailable";return;}
     status_=hubs_.empty()?(busy_?"Loading…":pending?"Searching catalog…":catalog_page_failed_?"Catalog page unavailable — change or reapply filters":catalog_limited_&&catalog_filtered()?"No matches in available recommendations":"No matching titles"):"";
 }
 void CatalogScreen::more_catalog(){
-    if(catalog_page_busy_)return;
+    if(catalog_page_busy_ || (retry_focus_ && !hubs_.empty()))return;
+    auto cancelled = [flag=page_cancel_]{ return flag->load(); };
     auto tv=ctx_.tv;auto token=ctx_.auth.token;
     if(catalog_filtered()&&!catalog_sources_requested_){
         catalog_sources_requested_=true;catalog_page_busy_=true;
         auto generation=catalog_generation_;auto type=catalog_type_;auto sort=catalog_sort_;
         auto genre=catalog_genre_?catalog_genres_[catalog_genre_-1]:std::string{};
-        ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token,type,genre,sort]()mutable{return tv.discover_sources(token,type,genre,sort);},[this,generation](auto result){if(!session_.current(ctx_))return;
-            catalog_page_busy_=false;if(generation!=catalog_generation_)return;
+        ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([tv,token,type,genre,sort,cancelled]()mutable{return tv.discover_sources(token,type,genre,sort,cancelled);},[this,generation](auto result){if(!session_.current(ctx_))return;
+            if(generation!=catalog_generation_)return;
+            catalog_page_busy_=false;
             if(result&&!result->empty())catalog_sources_=std::move(*result);
             else catalog_limited_=true;
             catalog_dirty_=true;
@@ -882,21 +984,34 @@ void CatalogScreen::more_catalog(){
         catalog_next_source_=(slot+1)%count;
         auto path=hub.page_path;auto params=hub.page_params;int offset=hub.page_offset;auto generation=catalog_generation_;
         catalog_page_busy_=true;
-        ctx_.exec.async<util::Result<plex::Page>>([tv,token,path,offset,params]()mutable{return tv.discover_page(token,path,offset,params);},[this,index,offset,browse,generation](auto page){if(!session_.current(ctx_))return;
-            catalog_page_busy_=false;if(browse&&generation!=catalog_generation_)return;
+        ctx_.exec.async<util::Result<plex::Page>>([tv,token,path,offset,params,cancelled]()mutable{return tv.discover_page(token,path,offset,params,cancelled);},[this,index,offset,browse,generation](auto page){if(!session_.current(ctx_))return;
+            if(generation!=catalog_generation_)return;
+            catalog_page_busy_=false;
             auto& sources=browse?catalog_sources_:all_hubs_;
             if(index>=sources.size())return;
             auto& hub=sources[index];
             if (!page) {
-                if (!browse && generation != catalog_generation_) return;
                 hub.page_more = false;
-                if (!browse) failed_recommendations_.insert(index);
-                if (catalog_filtered()) catalog_page_failed_ = true;
+                (browse ? failed_catalog_pages_ : failed_recommendations_).insert(index);
+                catalog_page_failed_ = true;
+                if (hubs_.empty()) retry_focus_ = catalog_filter_focus_ = true;
                 catalog_dirty_ = true;
                 return;
             }
-            int added=0;for(auto& i:page->items)if(!i.rating_key.empty()&&(i.type=="movie"||i.type=="show")&&std::none_of(hub.items.begin(),hub.items.end(),[&](const auto& old){return old.rating_key==i.rating_key;})){hub.items.push_back(std::move(i));++added;}
-            collect_catalog_genres();
+            auto [entry, first] = source_ids_.try_emplace(index);
+            auto& ids = entry->second;
+            if (first) for (const auto& item : hub.items) ids.insert(item.rating_key);
+            int added = 0;
+            for (auto& item : page->items) {
+                if (item.rating_key.empty() || (item.type!="movie" && item.type!="show") ||
+                    !ids.insert(item.rating_key).second) continue;
+                for (const auto& genre : item.genres) {
+                    if (std::none_of(catalog_genres_.begin(), catalog_genres_.end(),
+                        [&](const auto& old){ return lower(old)==lower(genre); })) catalog_genres_.push_back(genre);
+                }
+                hub.items.push_back(std::move(item));
+                ++added;
+            }
             hub.page_offset=offset+int(page->items.size());hub.page_more=!page->items.empty()&&hub.page_offset<page->total;
             // Stop a provider that ignores offsets rather than requesting forever.
             if(added==0&&++hub.empty_page_streak>=3&&hub.page_more){hub.page_more=false;if(generation==catalog_generation_&&catalog_filtered())catalog_page_failed_=true;}
@@ -909,6 +1024,7 @@ void CatalogScreen::more_catalog(){
 
 void CatalogScreen::refresh_catalog_results(){
     catalog_dirty_=false;
+    if (catalog_filtered()) { apply_catalog_filters(); return; }
     std::string selected, shelf;
     if(!hubs_.empty()&&row_<int(hubs_.size())&&col_<int(hubs_[row_].items.size())){selected=hubs_[row_].items[col_].rating_key;shelf=hubs_[row_].identifier;}
     apply_catalog_filters();
@@ -917,6 +1033,31 @@ void CatalogScreen::refresh_catalog_results(){
         for(size_t c=0;c<hubs_[r].items.size();++c)if(hubs_[r].items[c].rating_key==selected){row_=int(r);col_=int(c);return;}
     for(size_t r=0;r<hubs_.size();++r)for(size_t c=0;c<hubs_[r].items.size();++c)if(hubs_[r].items[c].rating_key==selected){row_=int(r);col_=int(c);return;}
 }
+bool CatalogScreen::can_retry() const {
+    if (watchlist_ || single_ || details_ || resolving_ || busy_ || catalog_page_busy_) return false;
+    if (!catalog_filtered() && initial_failed_) return true;
+    return catalog_filtered() && !catalog_limited_ ? !failed_catalog_pages_.empty() : !failed_recommendations_.empty();
+}
+
+void CatalogScreen::retry_catalog() {
+    retry_focus_ = false;
+    catalog_filter_focus_ = catalog_focus_results_ = hubs_.empty();
+    if (!catalog_filtered() && initial_failed_) {
+        initial_failed_ = false;
+        load();
+        return;
+    }
+    const bool browse = catalog_filtered() && !catalog_limited_;
+    auto& sources = browse ? catalog_sources_ : all_hubs_;
+    auto& failed = browse ? failed_catalog_pages_ : failed_recommendations_;
+    catalog_next_source_ = *failed.begin();
+    for (auto index : failed) sources[index].page_more = true;
+    failed.clear();
+    catalog_page_failed_ = false;
+    status_.clear();
+    more_catalog();
+}
+
 void CatalogScreen::on_key(Key k){
     if (!session_.current(ctx_)) {
         if (k == Key::Back) ctx_.nav.pop();
@@ -926,6 +1067,18 @@ void CatalogScreen::on_key(Key k){
     if(!resolving_&&!details_&&!watchlist_&&!single_){
         if(hubs_.empty())catalog_filter_focus_=true;
         if(k==Key::Yellow){open_catalog_filters();return;}
+        if (can_retry() && (k==Key::Green || (catalog_filter_focus_ && k==Key::Left) ||
+            (!catalog_filter_focus_ && k==Key::Up && row_==0))) {
+            retry_focus_=catalog_filter_focus_=true;
+            catalog_focus_results_=false;
+            return;
+        }
+        if (retry_focus_ && k!=Key::Back) {
+            if(k==Key::Right) retry_focus_=false;
+            if(k==Key::Down && !hubs_.empty()) retry_focus_=catalog_filter_focus_=false;
+            if(k==Key::Ok && can_retry()) retry_catalog();
+            return;
+        }
         if(catalog_filter_focus_){if(k==Key::Ok){open_catalog_filters();return;}if(k==Key::Down){if(!hubs_.empty())catalog_filter_focus_=false;return;}if(k!=Key::Back)return;}
         if(k==Key::Up&&row_==0){catalog_filter_focus_=true;catalog_focus_results_=false;return;}
     }
@@ -945,6 +1098,8 @@ void CatalogScreen::on_key(Key k){
 void CatalogScreen::focus_hit(int id){
     if (!session_.current(ctx_)) return;
     if(catalog_filters_.is_open()){catalog_filters_.hover(id-100000);return;}
+    retry_focus_=false;
+    if(id==9901 && can_retry()){retry_focus_=catalog_filter_focus_=true;catalog_focus_results_=false;return;}
     if(id==9900&&!details_&&!watchlist_&&!single_){catalog_filter_focus_=true;catalog_focus_results_=false;return;}
     if(busy_)return;
     if(!details_)catalog_filter_focus_=false;
@@ -986,7 +1141,7 @@ void CatalogScreen::draw(IRenderer& r){
                 }
             }
         }else{
-            r.draw_text(item.pretty_title(),kMargin,130,46,theme::kText,Align::Left,watchlist_?1700:1360);r.draw_text(cloud_meta(item)+(item_ratings(item).empty()?"":"  |  "+item_ratings(item)),kMargin,190,28,theme::kTextDim,Align::Left,1700);
+            r.draw_text(item.pretty_title(),kMargin,130,46,theme::kText,Align::Left,watchlist_?1700:can_retry()?1080:1360);r.draw_text(cloud_meta(item)+(item_ratings(item).empty()?"":"  |  "+item_ratings(item)),kMargin,190,28,theme::kTextDim,Align::Left,1700);
             int y=232;for(auto& line:wrap_text(r,item.summary,28,1600,2)){r.draw_text(line,kMargin,y,28,theme::kText);y+=35;}
             int first=std::clamp(row_,0,std::max(0,int(hubs_.size())-2));
             for(int h=first;h<std::min(first+2,int(hubs_.size()));++h){
@@ -1003,8 +1158,9 @@ void CatalogScreen::draw(IRenderer& r){
         if(catalog_limited_)r.draw_text("Limited catalog — available recommendations only",kMargin+150,125,23,theme::kTextDim);
     }
     if(catalog_page_busy_&&!details_&&!resolving_)r.draw_text("Loading more titles…",kMargin,990,24,theme::kTextDim);
-    else if(catalog_filtered()&&catalog_page_failed_&&!hubs_.empty()&&!details_)r.draw_text("Some catalog pages unavailable — reapply filters to retry",kMargin,990,24,theme::kTextDim);
-    if(!details_&&!watchlist_&&!single_&&!resolving_){Rect rc{1500,112,330,62};draw_button(r,rc,catalog_filtered()?"Filters / Sort (active)":"Filters / Sort",catalog_filter_focus_);add_hit(rc,9900);}
+    else if(catalog_page_failed_&&!hubs_.empty()&&!details_)r.draw_text(can_retry()?"Some catalog pages unavailable — Retry or reapply filters":"Catalog stopped returning new titles",kMargin,990,24,theme::kTextDim);
+    if(can_retry()){Rect retry{1200,112,270,62};draw_button(r,retry,"Retry · Green",retry_focus_);add_hit(retry,9901);}
+    if(!details_&&!watchlist_&&!single_&&!resolving_){Rect rc{1500,112,330,62};draw_button(r,rc,catalog_filtered()?"Filters / Sort (active)":"Filters / Sort",catalog_filter_focus_&&!retry_focus_);add_hit(rc,9900);}
     if(!status_.empty())r.draw_text(status_,kMargin,1020,27,theme::kAccent,Align::Left,1740);
     if(catalog_filters_.is_open())catalog_filters_.draw(r,[this](Rect rc,int id){add_hit(rc,id+100000);});
 }

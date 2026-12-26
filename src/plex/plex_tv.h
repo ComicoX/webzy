@@ -37,10 +37,10 @@ public:
     // Bounded metadata-provider season/episode reads; cloud IDs only.
     util::Result<Page> cloud_children(const std::string& token,const std::string& key,int offset,net::Cancelled cancelled={});
     util::Result<bool> watchlist_contains(const std::string& token,const std::string& key);
-    util::Result<Page> watchlist(const std::string& token,int offset=0,const std::string& sort={});
-    util::Result<std::vector<Hub>> discover(const std::string& token,bool eager=true);
-    util::Result<Page> discover_page(const std::string& token,const std::string& path,int offset,const util::Params& filters={});
-    util::Result<std::vector<Hub>> discover_sources(const std::string& token,int type,const std::string& genre,int sort);
+    util::Result<Page> watchlist(const std::string& token,int offset=0,const std::string& sort={},net::Cancelled cancel={});
+    util::Result<std::vector<Hub>> discover(const std::string& token,bool eager=true,net::Cancelled cancel={});
+    util::Result<Page> discover_page(const std::string& token,const std::string& path,int offset,const util::Params& filters={},net::Cancelled cancel={});
+    util::Result<std::vector<Hub>> discover_sources(const std::string& token,int type,const std::string& genre,int sort,net::Cancelled cancel={});
     util::Result<bool> set_watchlist(const std::string& token,const std::string& cloud_key,bool add);
     util::Result<MediaItem> discover_match(const std::string& token,const MediaItem& item);
 private:

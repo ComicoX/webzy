@@ -37,9 +37,9 @@ public:
     bool accepts(const provider::Scope& source) const {
         return source.legacy_plex() || (scope_.valid() && scope_.kind==provider::Kind::Plex && source==scope_);
     }
-    util::Result<Page> library_page(const provider::Ref& ref,int start,int size,const util::Params& filters={}) override {
+    util::Result<Page> library_page(const provider::Ref& ref,int start,int size,const util::Params& filters={},net::Cancelled cancel={}) override {
         if(!owns(ref,provider::Resource::Library))return util::Result<Page>::fail("Library belongs to another connection");
-        return library_items(ref.id,start,size,filters);
+        return library_items(ref.id,start,size,filters,std::move(cancel));
     }
     std::optional<Page> cached_page(const provider::Ref& ref,int size,const util::Params& filters={}) const override {
         if(!owns(ref,provider::Resource::Library))return {};
@@ -66,7 +66,7 @@ public:
     util::Result<std::vector<std::pair<std::string,std::string>>> library_genres(const std::string& section_id);
     util::Result<std::vector<std::pair<std::string,std::string>>> library_filter_choices(const std::string& section_id,const std::string& field,net::Cancelled cancelled={});
     std::optional<Page> cached_library_page(const std::string& section_id, int size, const util::Params& filters = {}) const;
-    util::Result<Page> library_items(const std::string& section_id, int start, int size, const util::Params& filters = {});
+    util::Result<Page> library_items(const std::string& section_id, int start, int size, const util::Params& filters = {}, net::Cancelled cancel = {});
     util::Result<bool> edit_playlist(const provider::playlist::Edit&,net::Cancelled cancelled={});
     enum class Group { Collections, CollectionItems, Playlists, PlaylistItems };
     util::Result<std::vector<MediaItem>> group_items(Group group,const std::string& id={},net::Cancelled cancelled={});

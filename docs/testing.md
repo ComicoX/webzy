@@ -124,3 +124,10 @@ Return to Home repeatedly, change shelf preferences, switch profiles and servers
 ### Shared input and artwork boundary regressions
 
 Retain coverage for out-of-range JSON and Plex numeric values, non-finite channel numbers and ratings, UTF-8 BOM and malformed subtitle markup, strict WebSocket authority and upgrade status parsing, and explicit missing-artwork invalidation across image sizes. Temporary artwork transport and server failures use bounded retries followed by a five-minute cooldown; permanent image decode failures retain their existing retry limit. No changes to the native firmware interface or updater are required for these checks.
+
+## Remote browsing
+
+1. Try each Home layout with one, two and three rows. Focus a recently added title and refresh while its library responds slowly. Confirm the same title stays selected when it moves. Hide a custom shelf in Settings and check that focus follows the title if available or moves to a nearby card.
+2. Open the drawer and select Settings while Live TV availability is still loading. Confirm OK opens Settings even if Live TV appears above it. Only one control should show focus.
+3. Filter a library or Discover, scroll several screens down and interrupt a page request. Leave the screen idle and check the failed offset is quiet. Restore connectivity, press Green then OK and confirm the filter, scroll position and selected title survive. Repeat with a pointer. Back during a retry should return immediately without showing late results.
+4. Sort Discover by title and by year. Check overlapping pages, distinct editions with the same title and a server that repeats its last page. Verify the last card is reachable and requests stop at the end.

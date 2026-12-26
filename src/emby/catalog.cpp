@@ -539,7 +539,7 @@ public:
         std::vector<Library> out;std::unordered_set<std::string> seen;
         for(const auto& l:arr.items()){auto type=text(l,"CollectionType"),id=text(l,"Id"),name=text(l,"Name"),server=text(l,"ServerId");if(!server.empty()&&server!=scope_.server)continue;if(!safe_id(id)||name.empty()||!seen.insert(id).second)continue;const auto view_type=util::lowercase_trimmed(text(l,"Type"));if(view_type=="livetv"||view_type=="tvchannel"||view_type=="channel"||util::lowercase_trimmed(type)=="livetv"||(type.empty()&&util::lowercase_trimmed(name)=="live tv"))continue;if(type=="movies"||type=="tvshows"||type=="mixed"||type.empty())out.push_back({id,name,type=="movies"?"movie":type=="tvshows"?"show":"mixed",scope_});}return util::Result<std::vector<Library>>::ok(std::move(out));
     }
-    util::Result<Page> library_page(const Ref& ref,int start,int size,const util::Params& filters)override{return page(ref,start,size,false,filters);}
+    util::Result<Page> library_page(const Ref& ref,int start,int size,const util::Params& filters,net::Cancelled cancel={})override{return page(ref,start,size,false,filters,std::move(cancel));}
     std::optional<Page> cached_page(const Ref&,int,const util::Params&)const override{return {};}
     util::Result<MediaItem> item(const Ref& ref,net::Cancelled cancel)override{
         if(!owns(ref,Resource::Item)||!safe_id(ref.id))return util::Result<MediaItem>::fail("Invalid Emby item request.");

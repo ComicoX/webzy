@@ -1,7 +1,9 @@
 # Changelog
 
-## 1.0.15 
+## 1.0.15
 
+- Keep Home selection when Recently Added arrives late, a custom shelf is hidden or the drawer changes.
+- Retry failed library and Discover pages without losing the current cards or filters. Press Green to focus Retry, then OK to try again.
 - Reduce desktop playback stalls at startup and after seeking by delaying subtitle clock reads until libmpv starts presenting frames.
 - Restore Home shelf focus after drawer refreshes and delay retries when Discover is unavailable.
 - Retry failed Discover recommendation pages when filters are reapplied. Stop Plex library prefetch when pages repeat.

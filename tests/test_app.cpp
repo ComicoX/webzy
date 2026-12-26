@@ -140,7 +140,7 @@ struct OtherCatalog : provider::Catalog {
     provider::Capabilities capabilities()const override{return 0;}
     const std::string& name()const override{return title;}
     util::Result<std::vector<provider::Library>> libraries()override{return util::Result<std::vector<provider::Library>>::ok({{"1","Other","movie",identity}});}
-    util::Result<provider::Page> library_page(const provider::Ref&,int,int,const util::Params&)override{return util::Result<provider::Page>::fail("not implemented");}
+    util::Result<provider::Page> library_page(const provider::Ref&,int,int,const util::Params&,net::Cancelled)override{return util::Result<provider::Page>::fail("not implemented");}
     std::optional<provider::Page> cached_page(const provider::Ref&,int,const util::Params&)const override{return {};}
     util::Result<provider::MediaItem> item(const provider::Ref&,net::Cancelled)override{return util::Result<provider::MediaItem>::fail("not implemented");}
     util::Result<std::vector<provider::MediaItem>> child_items(const provider::Ref&,net::Cancelled)override{return util::Result<std::vector<provider::MediaItem>>::ok({});}
@@ -1942,6 +1942,106 @@ void test_repeated_plex_page(){
     for(int i=0;i<8;++i)t.tick();
     CHECK(t.http.count(path)==2&&t.shows_part("Plex returned repeated items")&&t.shows("First film"),
           "A repeated Plex page stops prefetch and leaves the original library usable");
+}
+
+void test_home_partial_focus(){
+    for (int rows : {1,2,3}) {
+        Rig t;
+        t.http.on("GET","/hubs/promoted",200,R"({"MediaContainer":{"Hub":[{"title":"Films","hubIdentifier":"films","Metadata":[{"ratingKey":"901","type":"movie","title":"Other"}]}]}})");
+        t.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"801","type":"movie","title":"First"},{"ratingKey":"802","type":"movie","title":"Keep"}]}})");
+        t.sign_in();
+        auto& ctx=t.app->context();
+        ctx.settings.home_rows=rows;
+        auto* home=dynamic_cast<screens::HomeScreen*>(t.app->top());
+        CHECK(home,"Home opens with a Recently Added fallback");
+        if(!home)return;
+        home->focus_hit(20001);
+        CHECK(t.shows("2 / 2"),"Second fallback card selected");
+        t.http.on("GET","/library/sections/1/all",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"802","type":"movie","title":"Keep"},{"ratingKey":"801","type":"movie","title":"First"}]}})");
+        home->refresh_home_media();
+        t.tick();
+        CHECK(t.shows("2 / 2"),"Partial promoted response keeps the fallback and its column");
+        t.tick();t.tick();
+        CHECK(t.shows("1 / 2")&&!t.shows("1 / 1"),"Reordered fallback keeps exactly one focused card");
+        t.key(Key::Left);
+        ctx.settings.show_playlists=false;
+        for(int i=0;i<18;++i)t.key(Key::Down);
+        ctx.settings.show_playlists=true;
+        t.key(Key::Ok);
+        CHECK(dynamic_cast<screens::SettingsScreen*>(t.app->top()),"A drawer insertion preserves Settings activation");
+        const auto key=app::home::custom_key({ctx.catalog()->scope(),provider::Resource::Library,"1"},false);
+        ctx.settings.home_shelf_order={key};
+        app::home::set_visible(ctx.settings,key,true);
+        t.key(Key::Back);t.tick();t.tick();
+        home->focus_hit(20001);
+        CHECK(t.shows("2 / 2"),"Custom shelf is selectable");
+        t.frame();t.app->on_pointer_click(100,60);t.tick();t.key(Key::Ok);
+        CHECK(dynamic_cast<screens::SettingsScreen*>(t.app->top()),"Return to Settings from a custom shelf");
+        app::home::set_visible(ctx.settings,key,false);
+        t.key(Key::Back);t.tick();t.tick();
+        CHECK(t.shows("2 / 2")&&t.shows_part("Recently Added"),"Hiding a custom shelf preserves the scoped item on another row");
+    }
+}
+
+void test_library_page_retry(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    const std::string path="/library/sections/42/all";
+    t.http.on("GET",path,200,R"({"MediaContainer":{"totalSize":3,"Metadata":[{"ratingKey":"101","type":"movie","title":"First"},{"ratingKey":"102","type":"movie","title":"Keep"}]}})");
+    t.http.fail("X-Plex-Container-Start=2&");
+    ctx.nav.push(std::make_unique<screens::LibraryScreen>(ctx,plex::Library{"42","Movies","movie"}));
+    for(int i=0;i<6;++i)t.tick();
+    CHECK(t.http.count(path)==2&&t.shows("Retry · Green")&&t.shows("Keep"),"Partial library waits for Retry");
+    t.http.on("GET","X-Plex-Container-Start=2&",200,R"({"MediaContainer":{"totalSize":3,"Metadata":[{"ratingKey":"103","type":"movie","title":"Last"}]}})");
+    t.key(Key::Right);t.key(Key::Green);t.key(Key::Ok);
+    for(int i=0;i<5;++i)t.tick();
+    CHECK(t.http.count(path)==3&&t.shows("Keep")&&t.shows("Last")&&!t.shows("Retry · Green"),"Retry resumes the failed offset and stops at the end");
+    t.key(Key::Back);
+    t.http.fail("/library/sections/43/all");
+    ctx.nav.push(std::make_unique<screens::LibraryScreen>(ctx,plex::Library{"43","Other","movie"}));
+    t.tick();t.tick();
+    CHECK(t.shows("Retry · Green"),"Empty failed page offers Retry");
+    t.app->on_key(Key::Ok); // Leave before the retry callback runs.
+    net::Cancelled stopped;
+    for(const auto& req:t.http.log)if(req.url.find("/library/sections/43/all")!=std::string::npos)stopped=req.cancelled;
+    CHECK(t.http.count("/library/sections/43/all")==2&&stopped&&!stopped(),"Library request has a live cancellation token");
+    t.key(Key::Back);
+    CHECK(stopped&&stopped(),"Back cancels library work");
+}
+
+void test_discover_sorted_retry(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[]}})");
+    t.http.on("GET","discover.provider.plex.tv/library/sections",200,R"({"MediaContainer":{"Directory":[{"key":"movies","type":"movie","title":"Movies"}]}})");
+    const std::string path="/library/sections/movies/all?X-Plex-Container-Start=";
+    t.http.on("GET",path+"0",200,R"({"MediaContainer":{"totalSize":5,"Metadata":[{"ratingKey":"b","type":"movie","title":"Beta","editionTitle":"Extended"},{"ratingKey":"d","type":"movie","title":"Delta"}]}})");
+    t.http.fail(path+"2");
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();t.tick();
+    t.key(Key::Yellow);t.key(Key::Right);t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
+    for(int i=0;i<8;++i)t.tick();
+    CHECK(t.shows("Retry · Green")&&t.shows("Delta")&&t.http.count(path)==2,"Sorted partial grid keeps its results");
+    t.http.on("GET",path+"2",200,R"({"MediaContainer":{"totalSize":5,"Metadata":[{"ratingKey":"d","type":"movie","title":"Delta"},{"ratingKey":"a","type":"movie","title":"Alpha"},{"ratingKey":"c","type":"movie","title":"Beta","editionTitle":"Theatrical"}]}})");
+    t.key(Key::Right);t.frame();t.app->on_pointer_click(1300,140);
+    for(int i=0;i<6;++i)t.tick();
+    t.frame();
+    std::vector<std::string> cards;
+    for(const auto& text:t.r.texts)if(text=="Alpha"||text.starts_with("Beta")||text=="Delta")cards.push_back(text.substr(0,4));
+    CHECK(cards==std::vector<std::string>({"Alph","Beta","Beta","Delt"})&&t.http.count(path)==3,"Sorted retry inserts earlier titles, keeps both editions and discards repeated IDs");
+    net::Cancelled stopped;
+    for(const auto& req:t.http.log)if(req.url.find(path+"2")!=std::string::npos)stopped=req.cancelled;
+    CHECK(stopped&&!stopped(),"Discover page has a live cancellation token");
+    t.key(Key::Ok);
+    CHECK(t.http.count("/library/metadata/d?")>0,"Sorted insertions preserve the selected title");
+    t.key(Key::Back);t.key(Key::Back);
+    CHECK(stopped&&stopped(),"Back cancels Discover work");
+    const std::string initial="discover.provider.plex.tv/hubs/sections/home";
+    t.http.fail(initial);
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();t.tick();
+    CHECK(t.shows("Retry · Green"),"Discover initially unavailable offers Retry");
+    t.app->on_key(Key::Ok);
+    stopped=t.http.log.back().cancelled;
+    CHECK(stopped&&!stopped(),"Discover retry starts before its response is delivered");
+    t.key(Key::Back);
+    CHECK(stopped&&stopped()&&dynamic_cast<screens::HomeScreen*>(t.app->top()),"Back retires a pending Discover retry");
 }
 
 void test_discover_retry(){
@@ -5017,6 +5117,9 @@ void run_app_tests() {
     test_discover_filters();
     test_home_drawer_refresh();
     test_repeated_plex_page();
+    test_home_partial_focus();
+    test_library_page_retry();
+    test_discover_sorted_retry();
     test_discover_retry();
     test_discover_pagination();
     test_discover_catalog_genre_pages();

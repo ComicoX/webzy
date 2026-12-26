@@ -188,10 +188,10 @@ util::Result<Page> PlexTv::cloud_children(const std::string& token,const std::st
     auto p=parse_page(*j);if(p.items.size()>100||p.total<0||offset+int(p.items.size())>p.total||(p.items.empty()&&offset<p.total))return R::fail("Incomplete catalog children");
     return R::ok(std::move(p));
 }
-util::Result<Page> PlexTv::watchlist(const std::string& token,int offset,const std::string& sort){
+util::Result<Page> PlexTv::watchlist(const std::string& token,int offset,const std::string& sort,net::Cancelled cancel){
     util::Params q{{"X-Plex-Container-Start",std::to_string(std::max(0,offset))},{"X-Plex-Container-Size","25"},{"includeGuids","1"},{"includeMeta","1"},{"includeUserState","1"}};
     if(!sort.empty())q.emplace_back("sort",sort);
-    auto j=cloud_request(token,"/library/sections/watchlist/all",q);
+    auto j=cloud_request(token,"/library/sections/watchlist/all",q,"GET",cancel);
     if(!j)return util::Result<Page>::fail(j.error,j.http_status);
     auto p=parse_page(*j);for(auto& i:p.items){i.watchlisted=true;i.watchlist_known=true;}return util::Result<Page>::ok(std::move(p));
 }
@@ -221,19 +221,19 @@ util::Result<bool> PlexTv::watchlist_contains(const std::string& token,const std
     }
     return R::fail("Watchlist membership could not be verified within the page limit");
 }
-util::Result<Page> PlexTv::discover_page(const std::string& token,const std::string& path,int offset,const util::Params& filters){
+util::Result<Page> PlexTv::discover_page(const std::string& token,const std::string& path,int offset,const util::Params& filters,net::Cancelled cancel){
     util::Params params={{"X-Plex-Container-Start",std::to_string(offset)},{"X-Plex-Container-Size","25"},{"limit","25"},{"includeGuids","1"},{"includeMeta","1"},{"includeUserState","1"}};
     params.insert(params.end(),filters.begin(),filters.end());
-    auto j=cloud_request(token,path,params);
+    auto j=cloud_request(token,path,params,"GET",cancel);
     if(!j)return util::Result<Page>::fail(j.error,j.http_status);
     auto page=parse_page(*j);if(page.items.empty())for(const auto& h:parse_hubs(*j))page.items.insert(page.items.end(),h.items.begin(),h.items.end());
     // A provider may report only the current page size, not the total.
     if(j->get("MediaContainer").get("totalSize").is_null())page.total=offset+int(page.items.size())+(page.items.size()>=25?1:0);
     return util::Result<Page>::ok(std::move(page));
 }
-util::Result<std::vector<Hub>> PlexTv::discover_sources(const std::string& token,int type,const std::string& genre,int sort){
+util::Result<std::vector<Hub>> PlexTv::discover_sources(const std::string& token,int type,const std::string& genre,int sort,net::Cancelled cancel){
     using R=util::Result<std::vector<Hub>>;
-    auto j=cloud_request(token,"/library/sections");if(!j)return R::fail(j.error,j.http_status);
+    auto j=cloud_request(token,"/library/sections",{},"GET",cancel);if(!j)return R::fail(j.error,j.http_status);
     std::vector<Hub> out;
     for(const auto& section:parse_libraries(*j)){
         if((section.type!="movie"&&section.type!="show")||(type==1&&section.type!="movie")||(type==2&&section.type!="show"))continue;
@@ -245,7 +245,7 @@ util::Result<std::vector<Hub>> PlexTv::discover_sources(const std::string& token
         const auto base="/library/sections/"+section_id;
         Hub h;h.title=section.title;h.identifier="catalog:"+section_id;h.page_path=base+"/all";h.page_more=true;
         if(!genre.empty()){
-            auto g=cloud_request(token,base+"/genre");
+            auto g=cloud_request(token,base+"/genre",{},"GET",cancel);
             if(g){
                 const auto& dirs=g->get("MediaContainer").get("Directory");
                 auto add=[&](const util::Json& d){
@@ -267,9 +267,9 @@ util::Result<std::vector<Hub>> PlexTv::discover_sources(const std::string& token
     }
     return R::ok(std::move(out));
 }
-util::Result<std::vector<Hub>> PlexTv::discover(const std::string& token,bool eager){
+util::Result<std::vector<Hub>> PlexTv::discover(const std::string& token,bool eager,net::Cancelled cancel){
     using R=util::Result<std::vector<Hub>>;
-    auto j=cloud_request(token,"/hubs/sections/home",{{"includeMeta","1"}});if(!j)return R::fail(j.error,j.http_status);
+    auto j=cloud_request(token,"/hubs/sections/home",{{"includeMeta","1"}},"GET",cancel);if(!j)return R::fail(j.error,j.http_status);
     std::vector<Hub> hubs;std::string error;int attempts=0;
     const auto& entries=j->get("MediaContainer").get("Hub");
     auto add=[&](const util::Json& h){
@@ -281,7 +281,7 @@ util::Result<std::vector<Hub>> PlexTv::discover(const std::string& token,bool ea
         const auto& metadata=h.get("Metadata");
         if(metadata.is_object())hub.items.push_back(parse_item(metadata));else for(const auto& m:metadata.items())hub.items.push_back(parse_item(m));
         if(eager&&hub.items.empty()&&!key.empty()&&attempts++<12){
-            auto page=discover_page(token,key,0,browse_params);
+            auto page=discover_page(token,key,0,browse_params,cancel);
             if(!page){error=page.error;return;}hub.items=std::move(page->items);
         }
         hub.page_path=key;hub.page_params=std::move(browse_params);hub.page_offset=int(hub.items.size());hub.page_more=!key.empty()&&(!eager||!hub.items.empty());

@@ -31,7 +31,7 @@ public:
     }
     virtual const std::string& name() const = 0;
     virtual util::Result<std::vector<Library>> libraries() = 0;
-    virtual util::Result<Page> library_page(const Ref& library, int start, int size, const util::Params& filters = {}) = 0;
+    virtual util::Result<Page> library_page(const Ref& library, int start, int size, const util::Params& filters = {}, net::Cancelled cancelled = {}) = 0;
     virtual std::optional<Page> cached_page(const Ref& library, int size, const util::Params& filters = {}) const = 0;
     virtual util::Result<MediaItem> item(const Ref& ref, net::Cancelled cancelled = {}) = 0;
     virtual util::Result<std::vector<MediaItem>> child_items(const Ref& ref, net::Cancelled cancelled = {}) = 0;

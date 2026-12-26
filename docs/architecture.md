@@ -56,7 +56,11 @@ Device settings and profile overrides use separate files. The settings editor ch
 
 Cloud results are bound to their Plex catalog instance, token and authenticated scope. Search invalidates the combined result set when its sources change. A provider change replaces the shared Watchlist screen, retiring its old callbacks and rebuilding availability and acquisition data for the remaining accounts.
 
-Home uses a monotonic deadline for cloud shelf requests. A successful response schedules a refresh in five minutes. Temporary errors preserve the last successful shelves for a retry in 30 seconds. Authorization failure clears the shelves and deadline. Provider and token changes invalidate the request generation. Discover retains failed recommendation source indices only until the next filter selection, preserving completed pages and their offsets.
+Home uses a monotonic deadline for cloud shelf requests. A successful response schedules a refresh in five minutes. Temporary errors preserve the last successful shelves for a retry in 30 seconds. Authorization failure clears the shelves and deadline. Provider and token changes invalidate the request generation. Home remembers the drawer entry by action and library reference. Across shelf changes it looks for the selected scoped item on the original shelf first, then on nearby shelves. Cloud IDs stay separate from local references.
+
+Filtered Discover keeps a set of IDs per source and another for the displayed grid. The raw page length advances the provider offset, including duplicates. New results append in recommended order. For title and year sorting, only the incoming batch is sorted, then merged from the end of the grid while tracking the selected card. Dedicated catalog items move into the grid. Recommendation items remain available for clearing filters.
+
+Retry restarts failed pages at their saved offsets. Exhausted sources stay closed. Reapplying filters also retries failed recommendation pages. Library and Discover requests carry cancellation callbacks so leaving a screen can interrupt page reads. Generation checks discard late results from previous filters.
 
 `ui::ImageCache` bounds textures (160 / 48 MiB by default), failed records (512), concurrent requests and the disk cache (128 MiB). Texture creation and destruction run on the rendering thread. Visible artwork has priority over prefetch.
 
