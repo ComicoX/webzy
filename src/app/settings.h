@@ -72,13 +72,13 @@ struct PlaybackSettings {
 };
 
 PlaybackSettings load_settings(Storage& st);
-void save_settings(Storage& st, const PlaybackSettings& s);
+bool save_settings(Storage& st, const PlaybackSettings& s);
 // Commit device profile policy without copying the current profile's personal settings.
 bool begin_profile_setup(Storage& st, int mode);
 bool save_profile_policy(Storage& st, const std::string& administrator, const std::vector<std::string>& hidden, bool choose_profile);
 // Device settings remain in settings.json; personal overrides are keyed by authenticated profile.
 PlaybackSettings load_profile_settings(Storage& st, const std::string& profile);
-void save_profile_settings(Storage& st, const std::string& profile, const PlaybackSettings& s, bool administrator);
+bool save_profile_settings(Storage& st, const std::string& profile, const PlaybackSettings& s, bool administrator);
 inline int live_quality_index(const PlaybackSettings& s) { return s.live_quality < 0 ? s.quality : s.live_quality; }
 
 

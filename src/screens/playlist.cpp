@@ -1,3 +1,4 @@
+#include "ui/text_edit.h"
 #include "screens/screens.h"
 #include "provider/playlist_edit.h"
 #include "ui/widgets.h"
@@ -90,9 +91,11 @@ public:
     PlaylistEditor(AppContext& c,provider::MediaItem target,bool adding,bool from_contents):Screen(c),target_(std::move(target)),adding_(adding),from_contents_(from_contents),catalog_(c.providers.find(target_.source)),title_(target_.pretty_title()){}
     ~PlaylistEditor()override{stop_->store(true);}
     void on_enter()override{load();}
-    bool wants_text_input()const override{return mode_==Mode::Name&&!busy_;}
+    bool wants_text_input()const override{return current()&&mode_==Mode::Name&&!busy_;}
     Key text_enter_key()const override{return keyboard()?Key::Ok:Key::Green;}
-    void on_text(const std::string& s)override{if(!wants_text_input())return;for(unsigned char c:s){if(c=='\b'){if(!draft_.empty()){do{auto b=static_cast<unsigned char>(draft_.back());draft_.pop_back();if((b&0xc0)!=0x80)break;}while(!draft_.empty());}}else if(c>=32&&c!=127&&draft_.size()<160)draft_+=char(c);}}
+    void on_text(const std::string& s) override {
+        if (wants_text_input()) edit_text(draft_, s);
+    }
     void on_key(Key k)override{
         if(!current()){if(k==Key::Back&&!busy_)ctx_.nav.pop();return;}
         if(busy_){if(k==Key::Back&&!saving_)ctx_.nav.pop();return;}
@@ -111,8 +114,8 @@ public:
         focus_hit(id);on_key(Key::Ok);return true;}
     void draw(IRenderer& r)override{
         draw_background(r);draw_header(r,adding_?"Add to playlist":"Edit playlist",catalog_&&catalog_->scope().kind==provider::Kind::Emby?"Emby":"Plex");
-        r.draw_text(title_,100,112,38,theme::kText,Align::Left,1700);
         if(!current()){r.draw_text("Playlist connection unavailable",100,220,32,theme::kTextDim);return;}
+        r.draw_text(title_,100,112,38,theme::kText,Align::Left,1700);
         if(!message_.empty())r.draw_text(message_,100,166,25,theme::kTextDim,Align::Left,busy_?1420:1700);
         if(busy_)r.draw_text("Working…",1760,166,25,theme::kTextDim,Align::Right);
         if(!ready_||smart_){r.draw_text(smart_?"Smart or unverified playlists are read-only":busy_?"Loading playlist…":"Press OK to refresh",960,470,34,theme::kTextDim,Align::Center);return;}

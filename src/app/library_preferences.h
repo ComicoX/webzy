@@ -8,8 +8,8 @@ inline util::Json library_preferences(Storage& st) {
         if(auto j=util::parse_json(*text);j&&j->is_object())return std::move(*j);
     return util::Json::object();
 }
-inline void write_library_preferences(Storage& st,const util::Json& root) {
-    auto data=root.dump();if(data.size()<1024*1024)st.write("library-preferences.json",data);
+inline bool write_library_preferences(Storage& st,const util::Json& root) {
+    auto data=root.dump();return data.size()<1024*1024 && st.write("library-preferences.json",data);
 }
 inline util::Json without_library_preference(const util::Json& root,const std::string& key) {
     auto next=util::Json::object();for(const auto& k:root.keys())if(k!=key)next.set(k,root.get(k));return next;

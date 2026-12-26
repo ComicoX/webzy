@@ -39,7 +39,7 @@ Discover has Type, Genre and Sort filters; filtered results load in a scrolling 
 
 Enable Collections and Playlists in Settings → Interface. Collections are accessed from the relevant library. Playlists are in the drawer; select Play all or an entry to start playback in server order.
 
-On desktop, type or paste into Search and press Enter to submit or open results. On TV, use the on-screen keyboard. Settings → Interface → On-screen keyboard controls the virtual keyboard on desktop, including the relay editor.
+On desktop, type or paste into Search and press Enter to submit or open results. On TV, use the on-screen keyboard or enter digits directly with the remote. Search, playlist names and bookmark names accept up to 160 UTF-8 bytes. Backspace removes one Unicode code point at a time. Settings → Interface → On-screen keyboard controls the virtual keyboard on desktop, including the relay editor.
 
 ## Settings and watch history
 

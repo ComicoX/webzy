@@ -81,19 +81,22 @@ tv_ssh() { local h; h="$(tv_host)"; ssh "${SSH_OPTS[@]}" "root@$h" "$@"; }
 
 # Relay is a local deployment preference, never committed into the repository.
 configure_party_relay() {
-  local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/webzy/party-relay" url=''
+  local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/webzy/party-relay" url='' save=1
   if [[ ${WEBZY_PARTY_RELAY+x} ]]; then
     url="$WEBZY_PARTY_RELAY"
   elif [[ -f "$cfg" ]]; then
     IFS= read -r url < "$cfg" || true
+    save=0
   elif [[ -t 0 && -t 2 ]]; then
     read -r -p 'Watch Together relay (wss://host/v1/ws; blank disables): ' url || true
   else
     export WEBZY_PARTY_RELAY=''; return
   fi
   [[ -z "$url" || "$url" =~ ^wss://[^[:space:][:cntrl:]/?#]+(/[^[:space:][:cntrl:]?#]*)?/v1/ws$ ]] || die 'relay must be a secure wss:// URL ending in /v1/ws'
-  mkdir -p "$(dirname "$cfg")"
-  (umask 077; printf '%s\n' "$url" > "$cfg")
+  if [[ "$save" = 1 ]]; then
+    mkdir -p "$(dirname "$cfg")"
+    (umask 077; printf '%s\n' "$url" > "$cfg")
+  fi
   export WEBZY_PARTY_RELAY="$url"
 }
 

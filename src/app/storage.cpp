@@ -43,7 +43,13 @@ bool FileStorage::write(const std::string& name, const std::string& data) {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;
         f << data;
-        if (!f) return false;
+        // Buffered writes can fail only at close (for example on a full disk).
+        // Keep the previous settings intact if flushing the replacement fails.
+        f.close();
+        if (!f) {
+            fs::remove(tmp, ec);
+            return false;
+        }
     }
     fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
 #ifdef _WIN32

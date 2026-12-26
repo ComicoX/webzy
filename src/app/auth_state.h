@@ -64,7 +64,7 @@ inline AuthState load_auth(Storage& st) {
     return a;
 }
 
-inline void save_auth(Storage& st, AuthState& a) {
+inline bool save_auth(Storage& st, AuthState& a) {
     if (a.client_id.empty()) a.client_id = random_client_id();
     if (!a.token.empty() && a.account_scope.empty()) a.account_scope=random_client_id();
     if (a.token.empty()) a.account_scope.clear();
@@ -82,7 +82,7 @@ inline void save_auth(Storage& st, AuthState& a) {
         const auto& s=*a.known_server;auto k=util::Json::object();k.set("id",util::Json::string(s.client_identifier));k.set("profile",util::Json::string(a.profile_uuid));k.set("name",util::Json::string(s.name));k.set("accessToken",util::Json::string(s.access_token));k.set("owned",util::Json::boolean(s.owned));k.set("manualEndpoint",util::Json::string(a.manual_endpoint));k.set("historyAccount",util::Json::integer(a.history_account));auto cs=util::Json::array();
         for(const auto& c:s.connections){auto v=util::Json::object();v.set("uri",util::Json::string(c.uri));v.set("local",util::Json::boolean(c.local));v.set("relay",util::Json::boolean(c.relay));cs.push(std::move(v));}k.set("connections",std::move(cs));j.set("knownServer",std::move(k));
     }
-    st.write("auth.json", j.dump());
+    return st.write("auth.json", j.dump());
 }
 
 }  // namespace app

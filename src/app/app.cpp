@@ -20,6 +20,16 @@
 namespace app {
 
 namespace {
+constexpr ui::Rect exit_buttons[] = {{650,565,300,80}, {970,565,300,80}};
+std::optional<bool> exit_choice_at(int x, int y) {
+    for (int i = 0; i < 2; ++i) {
+        const auto& button = exit_buttons[i];
+        if (x >= button.x && x < button.x + button.w && y >= button.y && y < button.y + button.h)
+            return i == 1;
+    }
+    return std::nullopt;
+}
+
 const char* screen_type_name(const ui::Screen* screen) {
     return screen ? typeid(*screen).name() : "(none)";
 }
@@ -184,10 +194,14 @@ void App::on_key(ui::Key k, bool repeat) {
 
 void App::on_key_down(ui::Key k, bool repeat) { if(consume_screensaver_input(k,repeat)||k==ui::Key::None)return; if(resetting_||emby_message_ms_<0){on_key(k,repeat);return;}if(exit_confirm_){if(!repeat)exit_key(k);return;}if(auto* s=top()) s->on_key_down(k,repeat); apply_nav();intercept_quit(); }
 void App::on_text(const std::string& text) {
-    if(consume_screensaver_input())return;
+    if(consume_screensaver_input() || resetting_ || exit_confirm_ || emby_message_ms_<0)return;
     if(auto* s=top();s&&s->wants_text_input())s->on_text(text);
 }
 void App::on_text_enter(bool repeat) {
+    if (resetting_ || exit_confirm_ || emby_message_ms_ < 0) {
+        on_key_down(ui::Key::Ok, repeat);
+        return;
+    }
     auto* s=top();
     on_key_down(s&&s->wants_text_input()?s->text_enter_key():ui::Key::Ok,repeat);
 }
@@ -203,13 +217,22 @@ void App::cancel_input() { reset_screensaver();screensaver_wake_key_.reset();if(
 void App::on_pointer_move(int x, int y) {
     if(consume_screensaver_input())return;
     if(emby_message_ms_<0)return;
-    if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270)exit_yes_=x>=970;return;}
+    if (exit_confirm_) {
+        if (auto choice = exit_choice_at(x, y)) exit_yes_ = *choice;
+        return;
+    }
     if (ui::Screen* s = top()) s->on_pointer_move(x, y);
 }
 void App::on_pointer_click(int x, int y) {
     if(consume_screensaver_input())return;
     if(resetting_){if(reset_failed_&&x>=720&&x<1200&&y>=635&&y<715)reset_failed_=false;return;}
-    if(exit_confirm_){if(y>=565&&y<645&&x>=650&&x<1270){exit_yes_=x>=970;exit_key(ui::Key::Ok);}return;}
+    if (exit_confirm_) {
+        if (auto choice = exit_choice_at(x, y)) {
+            exit_yes_ = *choice;
+            exit_key(ui::Key::Ok);
+        }
+        return;
+    }
     if(emby_message_ms_<0){if(x>=810&&x<1110&&y>=745&&y<825)emby_message_ms_=0;return;}
     if (ui::Screen* s = top()) s->on_pointer_click(x, y);
     apply_nav();
@@ -534,6 +557,7 @@ void App::draw_screensaver(){
 }
 
 void App::tick(int dt_ms) {
+    ctx_.settings_error_ms = std::max(0, ctx_.settings_error_ms - std::max(0, dt_ms));
     ctx_.exec.drain_main();
     if(resetting_){retire_emby_remote();finish_reset();return;}
     if(ctx_.watch&&ctx_.watch->emby_catalog()&&!ctx_.providers.current(ctx_.watch->emby_catalog()))ctx_.watch.reset();
@@ -589,11 +613,17 @@ void App::draw() {
         if(emby_message_ms_<0){r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);r.fill_round_rect({410,245,1100,610},20,theme::kPanel);r.draw_text(emby_message_header_,960,285,38,theme::kText,Align::Center,1000);int y=360;for(const auto& line:wrap_text(r,emby_message_,30,1000,8)){r.draw_text(line,960,y,30,theme::kText,Align::Center);y+=43;}r.fill_round_rect({810,745,300,80},14,theme::kAccent);r.draw_text("OK",960,765,32,theme::kAccentText,Align::Center);}
         else{auto lines=wrap_text(r,emby_message_,26,810,5);r.fill_round_rect({kScreenW-kMargin-860,70,860,74+36*int(lines.size())},16,{13,15,19,238});r.draw_text(emby_message_header_,kScreenW-kMargin-835,84,25,theme::kAccent,Align::Left,810);int y=128;for(const auto& line:lines){r.draw_text(line,kScreenW-kMargin-835,y,26,theme::kText);y+=36;}}
     }
+    if (ctx_.settings_error_ms > 0 && !exit_confirm_ && emby_message_ms_ >= 0) {
+        auto& r = ctx_.renderer;
+        r.fill_round_rect({320, 45, 1280, 76}, 14, ui::theme::kPanel);
+        r.draw_text("Could not save settings. Check storage and try again.", 960, 64, 30,
+                    ui::theme::kAccent, ui::Align::Center, 1220);
+    }
     if(exit_confirm_){auto& r=ctx_.renderer;using namespace ui;
         r.fill_rect({0,0,kScreenW,kScreenH},theme::kOverlay);r.fill_round_rect({560,365,800,350},24,theme::kPanel);
         r.draw_text("Exit Webzy?",960,410,42,theme::kText,Align::Center);
         r.draw_text("Are you sure you want to exit?",960,478,30,theme::kTextDim,Align::Center);
-        for(int i=0;i<2;++i){bool focused=exit_yes_==(i==1);int x=650+i*320;r.fill_round_rect({x,565,300,80},14,focused?theme::kAccent:theme::kPanelLight);r.draw_text(i?"Exit":"Cancel",x+150,585,32,focused?theme::kAccentText:theme::kText,Align::Center);}
+        for(int i=0;i<2;++i){bool focused=exit_yes_==(i==1);const auto button=exit_buttons[i];r.fill_round_rect(button,14,focused?theme::kAccent:theme::kPanelLight);r.draw_text(i?"Exit":"Cancel",button.x+button.w/2,button.y+20,32,focused?theme::kAccentText:theme::kText,Align::Center);}
     }
     ctx_.renderer.present();
 }

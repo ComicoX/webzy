@@ -69,7 +69,7 @@ private:
     std::vector<uint8_t> buf_;
     std::string error_message_;
     bool have_frame_ = false, loaded_ = false, loading_ = false, ended_ = false, errored_ = false, want_pause_ = true;
-    bool cache_paused_=false, seeking_=false;
+    bool cache_paused_=false, seeking_=false, presentation_started_=false;
     int preferred_audio_index_=-1, preferred_subtitle_index_=-1;
     int64_t pos_ms_ = 0, dur_ms_ = 0;
     std::optional<int64_t> subtitle_pos_ms_;

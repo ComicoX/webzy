@@ -674,7 +674,7 @@ void DetailScreen::select_episode(int index){
 void DetailScreen::load() {
     if(!accepts_detail()){error_="Item belongs to another connection";return;}
     if(emby_detail()){load_emby();return;}
-    if(person_){if(loaded_)return;auto srv=ctx_.server;auto p=*person_;ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,p]{return srv->person_items(p);},[this](auto r){loaded_=true;if(r){children_=std::move(*r);select_shelf(0);}else error_=r.error;},life_);return;}
+    if(person_){if(loaded_)return;auto srv=ctx_.server;auto p=*person_;ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([srv,p]{return srv->person_items(p);},[this](auto r){if(!accepts_detail())return;loaded_=true;if(r){children_=std::move(*r);select_shelf(0);}else error_=r.error;},life_);return;}
     auto srv = ctx_.server;
     const std::string key = item_.rating_key;
     ctx_.exec.async<util::Result<plex::MediaItem>>(
@@ -1062,7 +1062,7 @@ void DetailScreen::on_key(Key k) {
     }
 }
 
-bool DetailScreen::on_pointer_click(int x,int y){if(sync_busy_)return true;if(watched_sync_){if(hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return true;return Screen::on_pointer_click(x,y);}if(source_checking_||track_busy_||trailer_loading_||continue_busy_||rating_busy_)return true;if(more_menu_){const int id=hit_at(x,y);if(id>=8100&&id<8100+int(more_actions().size())){more_focus_=id-8100;activate_more();}else more_menu_=false;return true;}if(rating_menu_){int id=hit_at(x,y);if(id>=8001&&id<=8013){focus_hit(id);if(id>8010)on_key(Key::Ok);}return true;}if(version_menu_.is_open()){int c=0,v=0;if(version_menu_.choose_hit(hit_at(x,y)-7000,&c,&v))choose_detail_option(v);else if(!version_menu_.inside(x,y))version_menu_.close();return true;}if(confirm_watched_&&hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return false;return Screen::on_pointer_click(x,y);}
+bool DetailScreen::on_pointer_click(int x,int y){if(!accepts_detail())return true;if(sync_busy_)return true;if(watched_sync_){if(hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return true;return Screen::on_pointer_click(x,y);}if(source_checking_||track_busy_||trailer_loading_||continue_busy_||rating_busy_)return true;if(more_menu_){const int id=hit_at(x,y);if(id>=8100&&id<8100+int(more_actions().size())){more_focus_=id-8100;activate_more();}else more_menu_=false;return true;}if(rating_menu_){int id=hit_at(x,y);if(id>=8001&&id<=8013){focus_hit(id);if(id>8010)on_key(Key::Ok);}return true;}if(version_menu_.is_open()){int c=0,v=0;if(version_menu_.choose_hit(hit_at(x,y)-7000,&c,&v))choose_detail_option(v);else if(!version_menu_.inside(x,y))version_menu_.close();return true;}if(confirm_watched_&&hit_at(x,y)!=6000&&hit_at(x,y)!=6001)return false;return Screen::on_pointer_click(x,y);}
 void DetailScreen::on_pointer_move(int x,int y){
     const int id=hit_at(x,y);
     // Do not move a different shelf out from under the pointer before a click.

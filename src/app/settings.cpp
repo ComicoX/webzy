@@ -210,8 +210,8 @@ void copy_personal(util::Json& dst,const util::Json& src) {
 PlaybackSettings load_settings(Storage& st) {
     auto j=read_object(st,"settings.json");return decode_settings(&j);
 }
-void save_settings(Storage& st,const PlaybackSettings& s) {
-    st.write("settings.json",encode_settings(s).dump());
+bool save_settings(Storage& st,const PlaybackSettings& s) {
+    return st.write("settings.json",encode_settings(s).dump());
 }
 bool begin_profile_setup(Storage& st,int mode) {
     auto s=load_settings(st);s.profile_setup_mode=mode;
@@ -231,19 +231,44 @@ PlaybackSettings load_profile_settings(Storage& st,const std::string& profile) {
     }
     return decode_settings(&j);
 }
-void save_profile_settings(Storage& st,const std::string& profile,const PlaybackSettings& s,bool administrator) {
-    if(profile.empty()){if(administrator)save_settings(st,s);return;}
-    auto encoded=encode_settings(s);
-    auto profiles=read_object(st,"profile-settings.json");
-    if(profile.size()<=2048&&(profiles.find(profile)||profiles.size()<256)){
-        auto personal=util::Json::object();copy_personal(personal,encoded);
-        profiles.set(profile,std::move(personal));st.write("profile-settings.json",profiles.dump());
+bool save_profile_settings(Storage& st,const std::string& profile,const PlaybackSettings& s,bool administrator) {
+    if (profile.empty()) return administrator && save_settings(st, s);
+    if (profile.size() > 2048) return false;
+
+    constexpr size_t limit = 2 * 1024 * 1024;
+    const auto previous = st.read("profile-settings.json");
+    if (previous && previous->size() > limit) return false;
+    auto profiles = previous ? util::parse_json(*previous) : std::optional{util::Json::object()};
+    if (!profiles || !profiles->is_object()) return false;
+    if (!profiles->find(profile) && profiles->size() >= 256) return false;
+
+    auto encoded = encode_settings(s);
+    auto personal = util::Json::object();
+    copy_personal(personal, encoded);
+    profiles->set(profile, std::move(personal));
+    const auto next = profiles->dump();
+    if (next.size() > limit) return false;
+
+    // Avoid rewriting device policy for a personal change. Preserve migration
+    // defaults for profiles that have not yet saved their own preferences.
+    std::string device;
+    if (administrator) {
+        const auto defaults = encode_settings(load_settings(st));
+        copy_personal(encoded, defaults);
+        device = encoded.dump();
+        if (device == defaults.dump()) device.clear();
     }
-    if(administrator){
-        // Preserve the migration defaults for profiles that have not set preferences.
-        copy_personal(encoded,encode_settings(load_settings(st)));
-        st.write("settings.json",encoded.dump());
+    const bool changed = previous != next;
+    if (changed && !st.write("profile-settings.json", next)) return false;
+    if (device.empty() || st.write("settings.json", device)) return true;
+
+    // A single action can change both scopes. Restore the first file on a
+    // device write failure. The UI reloads actual storage even if rollback fails.
+    if (changed) {
+        if (previous) st.write("profile-settings.json", *previous);
+        else st.remove("profile-settings.json");
     }
+    return false;
 }
 
 }  // namespace app

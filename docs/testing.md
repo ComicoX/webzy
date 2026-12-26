@@ -27,6 +27,10 @@ For sanitizer builds, set `WEBZY_SANITIZER=address` (ASan/UBSan) or `WEBZY_SANIT
 
 Demux tests require `libavformat-dev libavcodec-dev libswresample-dev libavutil-dev ffmpeg`. Live TV diagnostics may launch playback; use the default deploy command for standby-safe installation.
 
+### Desktop playback fixture
+
+After configuring the Linux build with `./scripts/dev-desktop.sh conformance`, run `./tools/test-desktop-playback.sh`. The optional target requires the desktop SDL2 and libmpv dependencies, FFmpeg with libx264, and a working SDL video driver. It creates temporary local Matroska and HLS fixtures, checks decoded color output in a hidden SDL window, switches audio and subtitles, seeks, reloads from the measured position, waits for natural completion and checks Stop. Audio tracks contain silence. Verify audible output, caption synchronization, server progress, live tuning and platform-specific playback separately using the [P0 checklist](battle-plan.md).
+
 ### Desktop Unicode coverage
 
 With `fontconfig`, `fonts-noto-core` and `fonts-noto-cjk` installed:

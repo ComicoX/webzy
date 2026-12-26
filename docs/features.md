@@ -36,6 +36,8 @@ Native HTTP ranges and HLS segments retry transient transport errors at the same
 
 ## Profiles and settings
 
+If a settings save fails, Webzy displays a storage warning and reloads the saved values. Check free space and write permissions before trying again. A failed bookmark rename keeps the edited name available for retry. If the server cannot confirm a playlist change, refresh and check the list before submitting another change.
+
 Use **Settings → Account → Profile management** to hide or restore profiles, choose the device administrator and manage provider links. The same page appears during setup, with only the connected providers shown. The first profile is the default administrator; only one profile can be administrator and it cannot be hidden. Linked Emby accounts cannot also be standalone profiles or administrators. For existing installations, the previous administrator rules apply until the new selection is saved. The administrator has full Settings access. Other profiles can change personal preferences: languages, subtitle appearance, Home layout, recommendations, collections/playlists visibility, marker skipping, autoplay and sleep timer. Personal settings are saved separately for each profile; existing preferences provide the initial defaults. Interface groups Home shelf customization, Home rows, library/drawer visibility, screensaver, clock format and advanced playback statistics. The Home rows selection list describes each layout (one or two rows with the title preview, or three without it); opening or canceling the list does not change the stored layout.
 
 Account groups profile management and launch behavior, personal watch history, media servers, Plex and Emby connection settings, and confirmed Plex sign-out (last). The separate administrator-only Integrations category groups Sonarr, Radarr and Seerr addresses and masked keys, followed by the completed-acquisition visibility preference. Configuration badges indicate whether an address and key are saved, not whether a service is currently reachable. Watch Together retains its own category.
@@ -47,6 +49,8 @@ Enable **Settings → Account → Ask profile at launch** to choose a profile on
 **Settings → App information** (administrators only) shows the version, playback engine, connected providers and artwork cache usage, alongside manual and startup update controls when supported. **Reset app** clears local accounts, profile links, settings, favorites, cached artwork and application logs, then returns to sign-in. It does not delete media or change server-side watch history.
 
 ## Browsing
+
+Closing the Home drawer restores the previous shelf if it is still available. Home keeps cached Discover shelves during temporary failures and waits 30 seconds before trying again. Reapply a Discover filter to retry failed recommendation pages. If a Plex library returns overlapping pages, Webzy stops loading more items and keeps the loaded cards available.
 
 The shared TV-first interface uses a compact focus ring on cards, stable label positions, a clearly distinguished selected state in tabs and lists, and bounded Unicode text wrapping. Scroll indicators show the position in longer lists and loaded library results. Home shows the focused shelf position; the Upcoming screen separates its selected release preview from the schedule. The same presentation conventions extend to the player options, queue, bookmarks, Live TV, profile/account, playlist and request screens. No changes to provider permissions or playback behavior are implied by these visual cues.
 

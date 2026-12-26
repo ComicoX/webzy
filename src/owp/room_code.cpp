@@ -1,4 +1,5 @@
 #include "owp/room_code.h"
+#include "util/utf8.h"
 
 #include <cctype>
 #include <cstdint>
@@ -22,22 +23,9 @@ bool is_separator(uint32_t cp) {
 bool decode_utf8(std::string_view s, std::vector<uint32_t>& out) {
     size_t i = 0;
     while (i < s.size()) {
-        const auto b0 = static_cast<uint8_t>(s[i]);
         uint32_t cp;
-        size_t n;
-        if (b0 < 0x80) { cp = b0; n = 1; }
-        else if (b0 >= 0xC2 && b0 <= 0xDF) { cp = b0 & 0x1F; n = 2; }
-        else if (b0 >= 0xE0 && b0 <= 0xEF) { cp = b0 & 0x0F; n = 3; }
-        else if (b0 >= 0xF0 && b0 <= 0xF4) { cp = b0 & 0x07; n = 4; }
-        else return false;
-        if (i + n > s.size()) return false;
-        for (size_t k = 1; k < n; ++k) {
-            const auto b = static_cast<uint8_t>(s[i + k]);
-            if ((b & 0xC0) != 0x80) return false;
-            cp = (cp << 6) | (b & 0x3F);
-        }
-        if ((n == 3 && cp < 0x800) || (n == 4 && (cp < 0x10000 || cp > 0x10FFFF))) return false;
-        if (cp >= 0xD800 && cp <= 0xDFFF) return false;
+        const auto n = util::read_utf8(s.substr(i), cp);
+        if (!n) return false;
         out.push_back(cp);
         i += n;
     }

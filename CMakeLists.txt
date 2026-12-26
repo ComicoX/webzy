@@ -269,6 +269,10 @@ if(WEBZY_TARGET_WEBOS)
 endif()
   if(SDL2_OK AND SDL2_TTF_OK AND SDL2_IMAGE_OK AND LIBCURL_OK AND (WEBZY_TARGET_WEBOS OR MPV_OK))
     if(WEBZY_BUILD_TESTS AND NOT WEBZY_TARGET_WEBOS AND NOT WIN32)
+      add_executable(webzy_desktop_playback_check EXCLUDE_FROM_ALL tests/test_desktop_playback.cpp
+        src/platform/mpv_engine.cpp src/platform/sdl_renderer.cpp)
+      target_link_libraries(webzy_desktop_playback_check PRIVATE webzy_core PkgConfig::MPV
+        PkgConfig::SDL2 PkgConfig::SDL2_TTF PkgConfig::SDL2_IMAGE ${CMAKE_DL_LIBS})
       add_executable(webzy_unicode_rendercheck EXCLUDE_FROM_ALL tests/test_sdl_unicode.cpp src/platform/sdl_renderer.cpp src/platform/internal_containers.cpp)
       target_include_directories(webzy_unicode_rendercheck PRIVATE src)
       target_link_libraries(webzy_unicode_rendercheck PRIVATE PkgConfig::SDL2 PkgConfig::SDL2_TTF PkgConfig::SDL2_IMAGE ${CMAKE_DL_LIBS})

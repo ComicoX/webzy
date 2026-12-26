@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.15 
+
+- Reduce desktop playback stalls at startup and after seeking by delaying subtitle clock reads until libmpv starts presenting frames.
+- Restore Home shelf focus after drawer refreshes and delay retries when Discover is unavailable.
+- Retry failed Discover recommendation pages when filters are reapplied. Stop Plex library prefetch when pages repeat.
+
 ## 1.0.14
 
 - Polish ui and settings

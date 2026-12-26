@@ -51,6 +51,7 @@ MpvPlaybackEngine::MpvPlaybackEngine() : buf_(static_cast<size_t>(kW) * kH * 4, 
     mpv_request_log_messages(h_, "warn");
     mpv_observe_property(h_, 0, "time-pos", MPV_FORMAT_DOUBLE);
     mpv_observe_property(h_, 0, "duration", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(h_, 0, "paused-for-cache", MPV_FORMAT_FLAG);
 
     mpv_render_param params[] = {{MPV_RENDER_PARAM_API_TYPE, const_cast<char*>(MPV_RENDER_API_TYPE_SW)},
                                  {MPV_RENDER_PARAM_INVALID, nullptr}};
@@ -143,7 +144,7 @@ bool MpvPlaybackEngine::load(const webzy::PlaybackSource& src) {
     drain_events();  // discard events still queued from the previous stream before the new one starts
     ended_ = errored_ = have_frame_ = loaded_ = false;
     loading_ = true;
-    cache_paused_=seeking_=false;
+    cache_paused_=seeking_=presentation_started_=false;
     want_pause_ = true;
     pos_ms_ = src.start_ms;
     subtitle_pos_ms_.reset();
@@ -176,6 +177,7 @@ bool MpvPlaybackEngine::try_seek_ms(int64_t ms) {
     const char* cmd[] = {"seek", t, "absolute+exact", nullptr};
     if (mpv_command(h_, cmd) < 0) return false;
     seeking_=true;
+    presentation_started_=false;
     subtitle_pos_ms_.reset();
     return true;
 }
@@ -209,7 +211,7 @@ void MpvPlaybackEngine::stop() {
     loading_ = loaded_ = ended_ = errored_ = have_frame_ = false;
     pos_ms_ = dur_ms_ = 0;
     subtitle_pos_ms_.reset();
-    cache_paused_=seeking_=false;
+    cache_paused_=seeking_=presentation_started_=false;
     preferred_audio_index_=preferred_subtitle_index_=-1;
     if (h_) drain_events();  // the stop's own end-of-file event must not be mistaken for the next stream's
     loading_ = loaded_ = ended_ = errored_ = false;
@@ -228,13 +230,16 @@ void MpvPlaybackEngine::drain_events() {
         mpv_event* ev = mpv_wait_event(h_, 0);
         if (ev->event_id == MPV_EVENT_NONE) return;
         switch (ev->event_id) {
-            case MPV_EVENT_SEEK: seeking_=true;subtitle_pos_ms_.reset();break;
-            case MPV_EVENT_PLAYBACK_RESTART: seeking_=false; break;
+            case MPV_EVENT_SEEK: seeking_=true;presentation_started_=false;subtitle_pos_ms_.reset();break;
+            case MPV_EVENT_PLAYBACK_RESTART: seeking_=false;presentation_started_=loaded_;break;
             case MPV_EVENT_FILE_LOADED: {
                 loaded_=true;loading_=false;
-                for(const auto& t:tracks())if(t.stream_index>=0){
-                    if(t.type=="audio"&&t.stream_index==preferred_audio_index_&&!t.selected)select_track("audio",t.id);
-                    if(t.type=="sub"&&t.stream_index==preferred_subtitle_index_&&!t.selected)select_track("sub",t.id);
+                if (preferred_audio_index_ >= 0 || preferred_subtitle_index_ >= 0) {
+                    for (const auto& t : tracks()) {
+                        if (t.stream_index < 0 || t.selected) continue;
+                        if (t.type == "audio" && t.stream_index == preferred_audio_index_) select_track("audio", t.id);
+                        if (t.type == "sub" && t.stream_index == preferred_subtitle_index_) select_track("sub", t.id);
+                    }
                 }
                 preferred_audio_index_=preferred_subtitle_index_=-1;
                 WLOG_I("mpv: file loaded");break;
@@ -252,6 +257,11 @@ void MpvPlaybackEngine::drain_events() {
             }
             case MPV_EVENT_PROPERTY_CHANGE: {
                 const auto* p = static_cast<mpv_event_property*>(ev->data);
+                if (std::strcmp(p->name, "paused-for-cache") == 0) {
+                    cache_paused_ = (loading_ || loaded_) && p->format == MPV_FORMAT_FLAG &&
+                                    p->data && *static_cast<int*>(p->data) != 0;
+                    break;
+                }
                 if (!loaded_) break;  // stale values from the previous stream until the new one is up
                 if (p->format == MPV_FORMAT_DOUBLE && p->data) {
                     const double v = *static_cast<double*>(p->data);
@@ -283,6 +293,10 @@ void MpvPlaybackEngine::render_frame() {
                             {MPV_RENDER_PARAM_INVALID, nullptr}};
     if (mpv_render_context_render(rc_, p) >= 0) {
         have_frame_ = true;
+        // During startup and seek, mpv can be waiting for this thread to
+        // submit another frame. A synchronous property read here can stall
+        // presentation long enough to exhaust the audio buffer.
+        if (!presentation_started_ || seeking_ || ended_ || errored_) return;
         // Rendering can wait for the next presentation. A time-pos event
         // drained before that wait belongs to the preceding video frame.
         double seconds=0;
@@ -296,8 +310,6 @@ void MpvPlaybackEngine::render_frame() {
 void MpvPlaybackEngine::update(int) {
     if (!ok()) return;
     drain_events();
-    int paused=0;
-    if(loaded_ && mpv_get_property(h_, "paused-for-cache", MPV_FORMAT_FLAG, &paused)>=0) cache_paused_=paused!=0;
     if (mpv_render_context_update(rc_) & MPV_RENDER_UPDATE_FRAME) render_frame();
 }
 

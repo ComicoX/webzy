@@ -1,3 +1,4 @@
+#include "ui/text_edit.h"
 #include <algorithm>
 
 #include "screens/screens.h"
@@ -26,7 +27,7 @@ void SearchScreen::changed(){
 }
 void SearchScreen::on_text(const std::string& text){
     auto before=query_;
-    for(unsigned char c:text){if(c=='\b'){if(!query_.empty()){do{auto b=static_cast<unsigned char>(query_.back());query_.pop_back();if((b&0xc0)!=0x80)break;}while(!query_.empty());}}else if(c>=32&&c!=127&&query_.size()<160)query_+=char(c);}
+    edit_text(query_, text);
     if(before!=query_)changed();
 }
 void SearchScreen::merge_results(){
@@ -53,10 +54,10 @@ void SearchScreen::run_search(){
     pending_ms_=-1;const unsigned my=seq_;if(query_.empty()){searching_=false;return;}
     search_cancel_=std::make_shared<std::atomic_bool>(false);
     auto cancelled=[flag=search_cancel_]{return flag->load();};
-    auto srv=ctx_.catalog();auto emby=ctx_.catalog(provider::Kind::Emby);plex_search_=srv;emby_search_=emby;auto tv=ctx_.tv;auto token=ctx_.auth.token;auto q=query_;local_pending_=bool(srv);emby_pending_=bool(emby);cloud_pending_=ctx_.supports(provider::Capability::Discover);
-    if(srv)ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([srv,q,cancelled]{if(cancelled())return util::Result<std::vector<plex::Hub>>::fail("Cancelled");return srv->search(q,20,cancelled); },[this,my,srv](auto r){if(my!=seq_||!ctx_.providers.current(srv))return;local_pending_=false;if(r){for(auto& h:*r)for(auto& i:h.items)if(i.type=="movie"||i.type=="show"||i.type=="episode")local_.push_back(std::move(i));}else error_=r.error;merge_results();},life_);
-    if(emby)ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([emby,q,cancelled]{return emby->search(q,20,cancelled);},[this,my,emby](auto r){if(my!=seq_||!ctx_.providers.current(emby))return;emby_pending_=false;if(r){for(auto& h:*r)for(auto& i:h.items)if(emby->owns(i.ref(),provider::Resource::Item)&&(i.type=="movie"||i.type=="show"||i.type=="episode"))emby_.push_back(std::move(i));}else error_=r.error;merge_results();},life_);
-    if(cloud_pending_)ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([tv,token,q,cancelled]()mutable{if(cancelled())return util::Result<std::vector<plex::MediaItem>>::fail("Cancelled");return tv.cloud_search(token,q,cancelled); },[this,my](auto r){if(my!=seq_)return;cloud_pending_=false;if(r)cloud_=std::move(*r);else error_="Discover search unavailable";merge_results();},life_);
+    auto srv=ctx_.catalog();auto emby=ctx_.catalog(provider::Kind::Emby);search_session_=PlexSession(ctx_);emby_search_=emby;auto tv=ctx_.tv;auto token=ctx_.auth.token;auto q=query_;local_pending_=bool(srv);emby_pending_=bool(emby);cloud_pending_=ctx_.supports(provider::Capability::Discover);
+    if(srv)ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([srv,q,cancelled]{if(cancelled())return util::Result<std::vector<plex::Hub>>::fail("Cancelled");return srv->search(q,20,cancelled); },[this,my,srv](auto r){if(my!=seq_||sources_changed()||!ctx_.providers.current(srv))return;local_pending_=false;if(r){for(auto& h:*r)for(auto& i:h.items)if(i.type=="movie"||i.type=="show"||i.type=="episode")local_.push_back(std::move(i));}else error_=r.error;merge_results();},life_);
+    if(emby)ctx_.exec.async<util::Result<std::vector<plex::Hub>>>([emby,q,cancelled]{return emby->search(q,20,cancelled);},[this,my,emby](auto r){if(my!=seq_||sources_changed()||!ctx_.providers.current(emby))return;emby_pending_=false;if(r){for(auto& h:*r)for(auto& i:h.items)if(emby->owns(i.ref(),provider::Resource::Item)&&(i.type=="movie"||i.type=="show"||i.type=="episode"))emby_.push_back(std::move(i));}else error_=r.error;merge_results();},life_);
+    if(cloud_pending_)ctx_.exec.async<util::Result<std::vector<plex::MediaItem>>>([tv,token,q,cancelled]()mutable{if(cancelled())return util::Result<std::vector<plex::MediaItem>>::fail("Cancelled");return tv.cloud_search(token,q,cancelled); },[this,my](auto r){if(my!=seq_||sources_changed())return;cloud_pending_=false;if(r)cloud_=std::move(*r);else error_="Discover search unavailable";merge_results();},life_);
     if(!local_pending_&&!emby_pending_&&!cloud_pending_)merge_results();
 }
 
@@ -66,12 +67,17 @@ void SearchScreen::focus_hit(int id) {
 }
 
 void SearchScreen::update(int dt_ms) {
-    if(!query_.empty()&&pending_ms_<0&&(plex_search_!=ctx_.catalog()||emby_search_!=ctx_.catalog(provider::Kind::Emby)))changed();
+    if(!query_.empty()&&pending_ms_<0&&sources_changed())changed();
     if (pending_ms_ >= 0) { pending_ms_ -= dt_ms; if (pending_ms_ < 0) run_search(); }
 }
 
 void SearchScreen::on_key(Key k) {
     if (k == Key::Back) { ctx_.nav.pop(); return; }
+    if (!query_.empty() && pending_ms_ < 0 && sources_changed()) { changed(); return; }
+    if (const int digit = digit_value(k); digit >= 0) {
+        on_text(std::to_string(digit));
+        return;
+    }
     if(k==Key::Green){if(pending_ms_>=0){run_search();in_results_=!keyboard_visible();return;}if(!in_results_){in_results_=!results_.empty()||!keyboard_visible();return;}k=Key::Ok;}
     if (!keyboard_visible()) in_results_=true;
     if (in_results_) {
@@ -93,12 +99,14 @@ void SearchScreen::on_key(Key k) {
             break;
         case Key::Ok: {
             const int i = keys_.index();
-            const std::string before = query_;
-            if (i < 36) { if (query_.size() < 40) query_ += key_label(i); }
-            else if (i == 36) { if (!query_.empty() && query_.back() != ' ') query_ += ' '; }
-            else if (i == 37) { on_text("\b"); return; }
-            else query_.clear();
-            if (query_ != before) changed();  // wait for a pause in typing
+            if (i < 36) on_text(key_label(i));
+            else if (i == 36) {
+                if (!query_.empty() && query_.back() != ' ') on_text(" ");
+            } else if (i == 37) on_text("\b");
+            else if (!query_.empty()) {
+                query_.clear();
+                changed();
+            }
             break;
         }
         default: break;
@@ -106,7 +114,7 @@ void SearchScreen::on_key(Key k) {
 }
 
 void SearchScreen::draw(IRenderer& r) {
-    if(!query_.empty()&&pending_ms_<0&&(plex_search_!=ctx_.catalog()||emby_search_!=ctx_.catalog(provider::Kind::Emby)))changed();
+    if(!query_.empty()&&pending_ms_<0&&sources_changed())changed();
     draw_background(r);
     draw_header(r, "Search");
     const int kResX=keyboard_visible()?1100:kMargin;

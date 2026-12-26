@@ -40,6 +40,8 @@ The optional Webzy Launcher uses the existing SSH deployment path, `supportGIP` 
 
 ## Profile preferences
 
+Device settings and profile overrides use separate files. The settings editor checks persistence before reconnecting or updating the active relay. A failed device write after a personal write triggers a best-effort restoration of the previous profile file. The UI reloads storage after failure. The two file replacements do not provide crash atomicity across files. Playlist mutations remain independent server operations and are never replayed by a local settings retry.
+
 `settings.json` retains device-wide administrator policy and legacy personal defaults. `profile-settings.json` stores allowlisted preferences by Plex account/profile or standalone Emby server/user identity. Switching profiles reloads preferences; profile overrides cannot change device policy. A single device-local administrator scope controls Settings visibility. Existing installations retain the previous server-role rules until a local administrator is selected. Pending initial management and profile selection are persisted to prevent bypass on restart.
 
 ## Plex connections
@@ -52,6 +54,10 @@ The optional Webzy Launcher uses the existing SSH deployment path, `supportGIP` 
 
 ## Artwork and browsing
 
+Cloud results are bound to their Plex catalog instance, token and authenticated scope. Search invalidates the combined result set when its sources change. A provider change replaces the shared Watchlist screen, retiring its old callbacks and rebuilding availability and acquisition data for the remaining accounts.
+
+Home uses a monotonic deadline for cloud shelf requests. A successful response schedules a refresh in five minutes. Temporary errors preserve the last successful shelves for a retry in 30 seconds. Authorization failure clears the shelves and deadline. Provider and token changes invalidate the request generation. Discover retains failed recommendation source indices only until the next filter selection, preserving completed pages and their offsets.
+
 `ui::ImageCache` bounds textures (160 / 48 MiB by default), failed records (512), concurrent requests and the disk cache (128 MiB). Texture creation and destruction run on the rendering thread. Visible artwork has priority over prefetch.
 
 Library and Discover results are paged. Changing filters invalidates pending requests. Library preferences are device-local and scoped by provider, server and user. Plex preferred versions use the existing exact media/part identity store. Emby detail choices use a separate bounded `emby-playback-choices.json` store keyed by authenticated item reference and source ID, with actual Emby stream indexes; application reset removes it. No credentials, file paths or URLs are stored there. Watch history resolves the active account before requesting records and fetches more pages when the viewport is not full; pagination advances by the raw server count, not the filtered count.
@@ -59,6 +65,8 @@ Library and Discover results are paged. Changing filters invalidates pending req
 The series overview and episode browser share detail components. Season and episode positions remain stable while metadata loads. Episode selection updates the preview and OK starts playback directly. Explicit watched actions use a confirmation dialog.
 
 ## Playback
+
+Desktop libmpv reports buffering through the observed `paused-for-cache` property. During startup and seek, the renderer waits for `MPV_EVENT_PLAYBACK_RESTART` before reading the presentation clock after a frame. This avoids synchronous property queries while the backend is waiting for a frame. The subtitle clock stays unavailable until a post-restart frame has a valid time sample.
 
 The player reports actual media position to Plex and Watch Together. Preview seeking does not change progress until committed. For multipart media, the UI and Plex use a combined timeline; the engine uses the current file's local clock.
 

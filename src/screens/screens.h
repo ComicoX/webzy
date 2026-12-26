@@ -38,6 +38,19 @@ namespace screens {
 using ui::AppContext;
 using ui::Key;
 
+// Cloud items can lack a local scope. Bind them to the session that requested
+// them, including reconnects to the same server under a different profile.
+struct PlexSession {
+    explicit PlexSession(const AppContext& ctx)
+        : catalog(ctx.catalog()), token(ctx.auth.token), scope(ctx.auth.scope()) {}
+    bool current(const AppContext& ctx) const {
+        return catalog == ctx.catalog() && token == ctx.auth.token && scope == ctx.auth.scope();
+    }
+    std::shared_ptr<provider::Catalog> catalog;
+    std::string token;
+    provider::Scope scope;
+};
+
 // Emby original-file playback uses the same native/desktop engine and controls.
 std::unique_ptr<ui::Screen> emby_player(AppContext&,provider::Ref,bool resume,std::string room_ref={},int64_t room_start_ms=0,std::string media_source_id={},int audio_index=-1,int subtitle_index=-1,std::vector<provider::MediaItem> playlist={},int playlist_index=-1,std::string playlist_title={},int64_t start_ms=-1);
 struct RoomAction { std::string label; std::function<void()> run; };
@@ -235,7 +248,8 @@ private:
     std::vector<plex::Hub> plex_home_,emby_home_;
     std::map<std::string,provider::Ref> cw_alternatives_,home_alternatives_;
     bool libs_loaded_ = false, libs_loading_=false, cw_loaded_ = false, has_dvr_ = false, has_emby_dvr_ = false;
-    std::chrono::steady_clock::time_point libs_fetched_{},cloud_fetched_{};
+    std::chrono::steady_clock::time_point libs_fetched_{};
+    std::optional<std::chrono::steady_clock::time_point> cloud_refresh_at_;
     std::vector<plex::Hub> cloud_home_;
     std::string cloud_token_;
     bool cloud_loading_=false;
@@ -281,6 +295,7 @@ public:
     void draw(ui::IRenderer& r) override;
     void focus_hit(int id) override;
 private:
+    const PlexSession session_{ctx_};
     void load(int offset=0);
     void action(int id);
     void open_title();
@@ -294,6 +309,7 @@ private:
     int catalog_first_row_=0;
     unsigned catalog_generation_=0;
     size_t catalog_next_source_=0;
+    std::unordered_set<size_t> failed_recommendations_;
     std::vector<plex::Hub> catalog_sources_;
     std::unordered_map<std::string,size_t> catalog_order_;
     void refresh_catalog_results();
@@ -351,7 +367,7 @@ private:
     void filter_key(Key k);
     void draw_filters(ui::IRenderer& r);
     void filter_hit(int id,bool activate);
-    void save_filter_preferences();
+    bool save_filter_preferences();
     std::string filter_scope() const;
     int active_filters() const;
     bool on_pointer_click(int x,int y) override;
@@ -461,7 +477,8 @@ private:
     const plex::MediaItem* selected_overview_season() const;
     void load();
     bool emby_detail() const {return !person_&&item_.source.kind==provider::Kind::Emby;}
-    bool accepts_detail() const {return emby_detail()?bool(ctx_.providers.find(item_.source))&&(!emby_detail_catalog_||ctx_.providers.current(emby_detail_catalog_)):ctx_.accepts_plex(person_?person_->source:item_.source);}
+    const PlexSession session_{ctx_};
+    bool accepts_detail() const {return emby_detail()?bool(ctx_.providers.find(item_.source))&&(!emby_detail_catalog_||ctx_.providers.current(emby_detail_catalog_)):session_.current(ctx_)&&ctx_.accepts_plex(person_?person_->source:item_.source);}
     void load_emby();
     void load_emby_season(int,const std::string&);
     void load_emby_episode();
@@ -1126,7 +1143,11 @@ private:
     std::shared_ptr<std::atomic_bool> search_cancel_;
     std::vector<plex::MediaItem> local_,emby_,cloud_;
     std::map<std::string,provider::Ref> alternatives_;
-    std::shared_ptr<provider::Catalog> plex_search_,emby_search_;
+    PlexSession search_session_{ctx_};
+    std::shared_ptr<provider::Catalog> emby_search_;
+    bool sources_changed() const {
+        return !search_session_.current(ctx_) || emby_search_ != ctx_.catalog(provider::Kind::Emby);
+    }
     std::vector<bool> remote_;
     bool local_pending_=false,emby_pending_=false,cloud_pending_=false;
     std::string query_;

@@ -100,7 +100,7 @@ struct Rig {
     util::Executor exec{0};  // inline work, results delivered on tick()
     std::unique_ptr<app::App> app;
 
-    Rig() {
+    explicit Rig(app::Storage* override_storage = nullptr) {
         http.on("POST", "/api/v2/pins", 201, R"({"id":777,"code":"AB12"})");
         http.on("GET", "/pins/777", 200, R"({"id":777,"authToken":null})");
         http.on("GET", "/resources", 200, kResources);
@@ -116,7 +116,7 @@ struct Rig {
         http.on("GET", "/:/scrobble", 200, "");
         http.on("GET", "/photo/:/transcode", 200, "IMG");
         plex::ClientIdentity id;
-        app = std::make_unique<app::App>(exec, http, r, storage, player, id);
+        app = std::make_unique<app::App>(exec, http, r, override_storage ? *override_storage : storage, player, id);
     }
     void tick(int ms = 0) { app->tick(ms); }
     void key(Key k) { app->on_key(k); tick(0); }
@@ -455,6 +455,8 @@ void test_sign_in_and_home() {
     CHECK(t.r.created > 0, "poster images were fetched and turned into textures");
     CHECK(t.http.count("192-168-1-9.abc.plex.direct:32400/library/sections") >= 1, "local connection preferred");
     t.key(Key::Back);CHECK(t.shows("Exit Webzy?")&&!t.app->wants_quit(),"root back opens exit confirmation");
+    t.app->on_pointer_click(960,600);
+    CHECK(t.shows("Exit Webzy?"),"Gap between exit buttons has no action");
     t.key(Key::Ok);CHECK(!t.app->wants_quit()&&!t.shows("Exit Webzy?"),"exit defaults to cancel");
     t.key(Key::Back);t.key(Key::Right);t.key(Key::Ok);CHECK(t.app->wants_quit(),"explicit exit confirms shutdown");
 }
@@ -1308,6 +1310,16 @@ void test_playlist_management(){
     Rig rig;rig.sign_in();auto& c=rig.app->context();
     rig.http.on("GET","/playlists?",200,page(list,1));rig.http.on("GET","/playlists/701/items?",200,page(item+","+repeated,2));rig.http.on("GET","/library/metadata/801",200,page(item,1));rig.http.on("POST","/playlists?",200,"{}");rig.http.on("DELETE","/playlists/701/items/101",200,"{}");
     auto seed=plex::parse_item(*util::parse_json(item));seed.source=c.server->scope();c.nav.push(screens::playlist_editor(c,seed,true));rig.tick();rig.tick();
+    rig.http.on("POST","/playlists?",503,"");
+    rig.key(Key::Ok);rig.app->on_text("Unconfirmed");rig.key(Key::Green);
+    for(int i=0;i<4;++i)rig.tick();
+    auto creates=[&]{return std::count_if(rig.http.log.begin(),rig.http.log.end(),[](const auto& req){
+        return req.method=="POST"&&req.url.find("/playlists?")!=std::string::npos;
+    });};
+    CHECK(rig.shows_part("Playlist update not confirmed")&&creates()==1,"Uncertain playlist creation refreshes without automatic resubmission");
+    rig.key(Key::Green);rig.tick();
+    CHECK(creates()==1,"Refreshing the playlist list does not repeat the mutation");
+    rig.http.on("POST","/playlists?",200,"{}");
     CHECK(rig.shows("Create new playlist")||rig.shows("+  Create new playlist"),"playlist chooser offers creation");rig.key(Key::Ok);rig.app->top()->on_text("Weekend favorites");rig.key(Key::Green);for(int i=0;i<4;++i)rig.tick();CHECK(rig.shows("Playlist created"),"playlist name editor submits and refreshes");rig.key(Key::Back);
     auto target=plex::parse_item(*util::parse_json(list));target.source=c.server->scope();c.nav.push(screens::playlist_editor(c,target,false));rig.tick();rig.tick();
     rig.key(Key::Down);rig.key(Key::Down);rig.key(Key::Down);rig.key(Key::Ok);rig.key(Key::Down);rig.key(Key::Ok);CHECK(rig.shows("Remove this entry from the playlist?"),"entry removal opens confirmation");
@@ -1814,7 +1826,9 @@ void test_audio_boost_dropdown(){
 }
 
 void test_cloud_home_shelves(){
+    std::chrono::steady_clock::time_point now{};
     Rig t;
+    t.app->context().steady_now = [&]{ return now; };
     t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"Trending movies","hubIdentifier":"trending","Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud movie"}]},{"title":"Followers’ Favorites","hubIdentifier":"followersFavorites","Metadata":[{"ratingKey":"social-a","type":"movie","title":"Social movie"}]}]}})");
     t.http.on("GET","discover.provider.plex.tv/library/sections/watchlist/all",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-b","type":"show","title":"Cloud show"}]}})");
     t.http.on("GET","discover.provider.plex.tv/library/metadata/cloud-a",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-a","type":"movie","title":"Cloud movie","summary":"Unowned movie synopsis","watchlisted":false}]}})");
@@ -1828,6 +1842,19 @@ void test_cloud_home_shelves(){
     t.key(Key::Back);t.key(Key::Down);
     CHECK(t.http.count("discover.provider.plex.tv/hubs/sections/home")==1,"returning Home reuses scoped Discover shelves");
     CHECK(!t.shows("Your Watchlist")&&!t.shows("Cloud show"),"Watchlist excluded from home shelves");
+    const std::string endpoint="discover.provider.plex.tv/hubs/sections/home";
+    t.http.fail(endpoint);
+    now+=std::chrono::minutes(5);
+    for(int i=0;i<8;++i)t.tick();
+    CHECK(t.http.count(endpoint)==2&&t.shows("Cloud movie"),"Transient failure preserves Home shelves without a retry loop");
+    now+=std::chrono::seconds(30);
+    t.http.on("GET",endpoint,200,R"({"MediaContainer":{"Hub":[{"title":"Trending movies","hubIdentifier":"trending","Metadata":[{"ratingKey":"next","type":"movie","title":"New arrival"}]}]}})");
+    t.tick();t.tick();
+    CHECK(t.http.count(endpoint)==3&&t.shows("New arrival"),"Home automatically refreshes after retry delay");
+    now+=std::chrono::minutes(5);
+    t.http.on("GET",endpoint,401,"");
+    t.tick();t.tick();
+    CHECK(!t.shows("New arrival"),"Authorization failure removes cloud shelves");
 }
 
 void test_cloud_catalog_and_relay(){
@@ -1888,6 +1915,48 @@ void test_discover_filters(){
     CHECK(t.shows("Movie Z")&&t.shows("Series A"),"reset restores original catalog");
     t.key(Key::Yellow);t.key(Key::Right);for(int i=0;i<5;++i)t.key(Key::Down);t.key(Key::Ok);for(int i=0;i<4;++i)t.tick();
     CHECK(t.shows("Series A")&&!t.shows("Movie Z"),"Discover genre filter applies to returned metadata");
+}
+
+void test_home_drawer_refresh(){
+    Rig t;
+    t.http.on("GET","/hubs/promoted",200,R"({"MediaContainer":{"Hub":[{"title":"Christmas movies","hubIdentifier":"season.christmas","Metadata":[{"ratingKey":"901","type":"movie","title":"Holiday film"}]}]}})");
+    t.sign_in();
+    auto* home=dynamic_cast<screens::HomeScreen*>(t.app->top());
+    CHECK(home,"Home opens before drawer refresh");
+    if(!home)return;
+    for(int i=0;i<8&&!t.shows("Christmas movies");++i)t.key(Key::Down);
+    CHECK(t.shows("Christmas movies"),"Seasonal shelf is reachable by remote");
+    t.key(Key::Left);
+    CHECK(t.shows("Search"),"Left opens drawer on seasonal shelf");
+    home->refresh_home_media();
+    for(int i=0;i<4;++i)t.tick();
+    t.key(Key::Back);
+    CHECK(t.shows("Christmas movies")&&t.shows("1 / 1"),"Drawer returns to focused shelf after asynchronous refresh");
+}
+
+void test_repeated_plex_page(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    const std::string path="/library/sections/42/all";
+    t.http.on("GET",path,200,R"({"MediaContainer":{"totalSize":500,"Metadata":[{"ratingKey":"101","type":"movie","title":"First film"}]}})");
+    ctx.nav.push(std::make_unique<screens::LibraryScreen>(ctx,plex::Library{"42","Movies","movie"}));
+    for(int i=0;i<8;++i)t.tick();
+    CHECK(t.http.count(path)==2&&t.shows_part("Plex returned repeated items")&&t.shows("First film"),
+          "A repeated Plex page stops prefetch and leaves the original library usable");
+}
+
+void test_discover_retry(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    t.http.on("GET","discover.provider.plex.tv/hubs/sections/home",200,R"({"MediaContainer":{"Hub":[{"title":"Films","key":"/hubs/retry","Metadata":[{"ratingKey":"m1","type":"movie","title":"First movie"}]}]}})");
+    const std::string page="/hubs/retry?X-Plex-Container-Start=1";
+    t.http.fail(page);
+    ctx.nav.push(std::make_unique<screens::CatalogScreen>(ctx,false));t.tick();t.tick();
+    t.key(Key::Yellow);t.key(Key::Down);t.key(Key::Ok);
+    for(int i=0;i<8;++i)t.tick();
+    CHECK(t.http.count(page)==1&&t.shows_part("reapply filters"),"Failed fallback page waits for explicit retry");
+    t.http.on("GET",page,200,R"({"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"m2","type":"movie","title":"Recovered film"}]}})");
+    t.key(Key::Yellow);t.key(Key::Ok);
+    for(int i=0;i<8;++i)t.tick();
+    CHECK(t.http.count(page)==2&&t.shows("Recovered film")&&t.shows("First movie"),"Reapplying filters retries the failed offset and retains loaded results");
 }
 
 void test_discover_pagination(){
@@ -2113,6 +2182,29 @@ void test_search() {
     CHECK(t.shows("Alpha"), "result drawn");
     t.key(Key::Back);
     CHECK(t.shows("Continue Watching"), "Back returns to home");
+}
+
+void test_search_input_boundaries(){
+    Rig t;t.sign_in();auto& ctx=t.app->context();
+    ctx.set_desktop_fullscreen=[](bool){return true;};ctx.settings.desktop_onscreen_keyboard=false;
+    ctx.nav.push(std::make_unique<screens::SearchScreen>(ctx));t.tick();
+    auto* search=t.app->top();
+    const std::string prefix(159,'a');
+    ctx.quit=true;
+    t.key(Key::Up);
+    CHECK(t.shows("Exit Webzy?"),"Exit prompt can cover a text field");
+    t.app->on_text("hidden");
+    t.app->on_text_enter(false);
+    CHECK(!t.shows("Exit Webzy?")&&t.shows("Type to search"),"Exit prompt consumes typing and Enter selects Cancel");
+    t.key(Key::Digit0);t.key(Key::Digit7);
+    CHECK(t.shows("07"),"Remote digits enter search text including leading zero");
+    search->on_text("\b\b");
+    search->on_text(prefix+"🎬");
+    CHECK(t.shows(prefix),"Search drops a partial UTF-8 character at the byte limit");
+    search->on_text("\bȘ");
+    CHECK(t.shows(std::string(158,'a')+"Ș"),"Search accepts a complete character at the limit");
+    search->on_text(std::string(159,'\b'));
+    CHECK(t.shows("Type to search"),"Backspace removes whole characters");
 }
 
 void test_unified_keyboard_search(){
@@ -2509,6 +2601,16 @@ void test_unified_provider_home_search(){
     mixed.key(Key::Back);mixed.key(Key::Back);mixed.tick();
     c.providers.disconnect(provider::Kind::Emby);mixed.frame();mixed.tick(700);mixed.tick();CHECK(!mixed.shows("Only Emby Result")&&mixed.shows("Alpha"),"disconnect clears Emby search results");
     mixed.key(Key::Back);mixed.tick();CHECK(!mixed.shows("Only Emby Resume")&&!mixed.shows("New Emby Movie"),"disconnect clears Emby home results");
+    CHECK(c.bind_emby(s),"Restore Emby for pending Watchlist request");
+    mixed.http.on("GET","IsFavorite=true",200,R"({"Items":[{"Id":"fav","Type":"Movie","Name":"Private Emby favorite"}],"TotalRecordCount":1})");
+    mixed.http.on("GET","/library/sections/watchlist/all",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"mine","type":"movie","title":"Plex favorite"}]}})");
+    c.nav.push(std::make_unique<screens::LibraryScreen>(c,plex::Library{"","Watchlist","movie"},screens::LibraryScreen::SharedGroup::Watchlist));
+    mixed.tick();
+    c.providers.disconnect(provider::Kind::Emby);
+    for(int i=0;i<4;++i)mixed.tick();
+    CHECK(mixed.http.count("IsFavorite=true")>0&&mixed.shows("Plex favorite")&&!mixed.shows("Private Emby favorite"),
+          "Emby disconnect during Watchlist load keeps Plex available");
+    mixed.key(Key::Back);
     Rig only;fixture(only);auto& ec=only.app->context();ec.settings.home_rows=3;ec.save_settings();ec.emby_profiles.put(s,true);ec.emby_profiles.standalone_selected=s.scope().key();ec.emby_profiles.save(only.storage);only.app->start();for(int i=0;i<8;++i)only.tick();
     CHECK(only.shows("Continue Watching")&&only.shows("Emby Alpha")&&only.shows("New Emby Movie")&&only.shows("Emby Show"),"Emby-only Home has real resume and latest shelves");
     open_home_destination(only,"Search");only.app->top()->on_text("alp");only.tick(700);only.tick();CHECK(only.shows("Emby Alpha")&&only.shows("Only Emby Result")&&!only.shows("Cloud Only")&&only.http.count("/hubs/search")==0,"Emby-only search without Plex");
@@ -3912,6 +4014,110 @@ void test_software_transcode(){
     int n=t.http.count("/transcode/universal/decision");t.tick(3000);t.tick();CHECK(t.http.count("/transcode/universal/decision")==n,"software fallback attempted only once per playback");
 }
 
+struct FailingStorage final : app::Storage {
+    app::MemoryStorage data;
+    std::string fail;
+    std::optional<std::string> read(const std::string& name) override { return data.read(name); }
+    bool write(const std::string& name, const std::string& value) override {
+        return name != fail && data.write(name, value);
+    }
+    void remove(const std::string& name) override { data.remove(name); }
+    bool reset_app_data() override { return data.reset_app_data(); }
+};
+
+void test_failed_settings_and_bookmarks() {
+    FailingStorage storage;
+    Rig t(&storage);t.sign_in();
+    auto& c=t.app->context();
+    c.nav.push(std::make_unique<screens::SettingsScreen>(c));t.tick();
+    const auto profile=c.settings_profile;
+    CHECK(!profile.empty(),"Save failure uses an authenticated profile");
+    storage.fail="settings.json";
+    t.key(Key::Right);t.key(Key::Down);t.key(Key::Ok);
+    CHECK(t.shows_part("Could not save settings")&&c.settings.quality==0&&
+          app::load_profile_settings(storage,profile).quality==0,"Failed device setting keeps prior quality and shows recovery guidance");
+    storage.fail.clear();t.key(Key::Ok);
+    CHECK(!t.shows_part("Could not save settings")&&c.stored_settings().quality==9,"Retry preserves the pending quality selection");
+    for(int i=0;i<35&&!t.shows("Playback bookmarks");++i)t.key(Key::Down);
+    const int y=t.r.text_y("Playback bookmarks");
+    CHECK(y>=0,"Bookmark preference is reachable");
+    if(y<0)return;
+    storage.fail="profile-settings.json";
+    t.app->on_pointer_click(700,y+15);t.tick();
+    CHECK(t.shows_part("Could not save settings")&&!c.settings.playback_bookmarks&&
+          !c.stored_settings().playback_bookmarks,"Failed personal switch rolls back immediately");
+    storage.fail.clear();t.frame();t.app->on_pointer_click(700,y+15);t.tick();
+    CHECK(c.stored_settings().playback_bookmarks&&!t.shows_part("Could not save settings"),"Personal switch can be retried");
+    auto both=c.settings;both.quality=1;both.playback_bookmarks=false;
+    storage.fail="settings.json";
+    CHECK(!app::save_profile_settings(storage,profile,both,true),"Combined write reports the second failure");
+    Rig restarted(&storage);
+    CHECK(restarted.app->context().settings.quality==9&&restarted.app->context().settings.playback_bookmarks,
+          "Restart retains both previous values after a partial save failure");
+
+    const auto key=app::Bookmarks::key({c.server->scope(),provider::Resource::Item,"101"},"movie");
+    CHECK(app::Bookmarks::save(storage,key,{{200,"Opening"}}),"Seed bookmark");
+    ui::BookmarkPanel panel;panel.open(storage,key,false);
+    auto press=[&](Key k){panel.key(k,storage,key,500,5000,[](int64_t){});};
+    press(Key::Down);press(Key::Ok);press(Key::Down);press(Key::Ok);panel.text(" credits");
+    storage.fail=app::Bookmarks::filename;press(Key::Green);
+    panel.draw(t.r,[](ui::Rect,int){},500,5000);
+    auto saved=app::Bookmarks::load(storage,key);
+    CHECK(panel.editing()&&t.r.has_part("Could not save bookmarks")&&saved.size()==1&&saved.front().title=="Opening",
+          "Failed rename keeps the draft open and original bookmark intact");
+    storage.fail.clear();press(Key::Green);saved=app::Bookmarks::load(storage,key);
+    CHECK(!panel.editing()&&saved.size()==1&&saved.front().title=="Opening credits","Retry saves only the pending rename");
+    storage.write("profile-settings.json","broken");
+    CHECK(!app::save_profile_settings(storage,profile,both,true)&&storage.read("profile-settings.json")=="broken",
+          "Malformed profile storage cannot be silently replaced");
+}
+
+void test_pending_provider_changes() {
+    // Rig runs workers inline and queues completion until the next tick.
+    Rig t;t.sign_in();auto& c=t.app->context();
+    const auto original=c.auth.token;
+    auto* home=dynamic_cast<screens::HomeScreen*>(t.app->top());
+    CHECK(home,"Signed-in Home for delayed responses");if(!home)return;
+    const std::string hubs="discover.provider.plex.tv/hubs/sections/home";
+    t.http.on("GET",hubs,200,R"({"MediaContainer":{"Hub":[{"title":"Old shelf","Metadata":[{"ratingKey":"old","type":"movie","title":"Private film"}]}]}})");
+    c.auth.token="first";t.tick();
+    t.http.on("GET",hubs,200,R"({"MediaContainer":{"Hub":[]}})");
+    c.auth.token=original;t.tick();t.tick();
+    CHECK(t.http.count(hubs)>=3&&std::none_of(c.home_shelves.begin(),c.home_shelves.end(),[](const auto& h){return h.second=="Old shelf";}),
+          "Pending Home shelf cannot survive a token change");
+    const std::string search="discover.provider.plex.tv/library/search";
+    t.http.on("GET",search,200,R"({"MediaContainer":{"SearchResults":[{"SearchResult":[{"Metadata":{"ratingKey":"old","type":"movie","title":"Old cloud result"}}]}]}})");
+    c.nav.push(std::make_unique<screens::SearchScreen>(c));t.tick();t.app->on_text("alp");t.tick(700);
+    t.http.on("GET",search,200,R"({"MediaContainer":{"SearchResults":[]}})");
+    c.auth.token="replacement";t.tick();t.tick(700);t.tick();
+    CHECK(t.http.count(search)==2&&t.shows("Alpha")&&!t.shows("Old cloud result"),"Search discards pending cloud results and reruns the query");
+    t.key(Key::Back);
+    plex::MediaItem item;item.rating_key="101";item.title="Private preview";item.type="movie";item.source=c.server->scope();
+    c.nav.push(std::make_unique<screens::DetailScreen>(c,item));t.tick();
+    c.auth.token=original;
+    c.auth.profile_uuid="second-profile";
+    const auto previous=c.server;
+    CHECK(c.bind_plex(std::make_shared<plex::PlexServer>(t.http,c.identity,previous->base_url(),
+          "second-profile-token",previous->name(),c.auth.scope())),"Switch Plex profile while awaiting Details");
+    c.activate_profile_settings();
+    t.tick();
+    CHECK(t.shows("Item connection unavailable")&&!t.shows("Private preview")&&!t.shows("A film."),"Details hides old preview and ignores late metadata");
+    t.key(Key::Ok);CHECK(t.player.loads==0,"Stale Details cannot start playback");t.key(Key::Back);
+    const std::string endpoint="discover.provider.plex.tv/library/sections/watchlist/all";
+    t.http.on("GET",endpoint,200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"old","type":"movie","title":"Private watchlist"}]}})");
+    c.nav.push(std::make_unique<screens::LibraryScreen>(c,plex::Library{"","Watchlist","movie"},screens::LibraryScreen::SharedGroup::Watchlist));t.tick();
+    t.http.on("GET",endpoint,200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"new","type":"movie","title":"Replacement film"}]}})");
+    c.auth.token="updated";t.tick();t.tick();t.tick();
+    CHECK(t.shows("Replacement film")&&!t.shows("Private watchlist"),"Watchlist rebuilds from the current session after an in-flight change");
+    t.key(Key::Back);
+    item.source={};item.rating_key="cloud-id";
+    t.http.on("GET","/metadata/cloud-id",200,R"({"MediaContainer":{"Metadata":[{"ratingKey":"cloud-id","type":"movie","title":"Private cloud details","watchlisted":false}]}})");
+    c.nav.push(std::make_unique<screens::CatalogScreen>(c,item));t.tick();
+    c.disconnect_plex();t.tick();
+    CHECK(t.shows_part("Plex connection changed")&&!t.shows("Private cloud details")&&!t.shows("Add to Watchlist"),"Disconnected cloud details hide artwork and actions");
+    t.key(Key::Ok);CHECK(t.http.count("/actions/addToWatchlist")==0,"Stale cloud title cannot mutate the Watchlist");
+}
+
 void test_settings_and_quality() {
     Rig t;
     t.sign_in();
@@ -4809,6 +5015,9 @@ void run_app_tests() {
     test_cloud_home_shelves();
     test_cloud_catalog_and_relay();
     test_discover_filters();
+    test_home_drawer_refresh();
+    test_repeated_plex_page();
+    test_discover_retry();
     test_discover_pagination();
     test_discover_catalog_genre_pages();
     test_discover_filtered_catalog_isolation();
@@ -4830,12 +5039,15 @@ void run_app_tests() {
     test_library_paging();
     test_advanced_library_filters();
     test_search();
+    test_search_input_boundaries();
     test_unified_keyboard_search();
     test_profiles();
     test_profile_skipped_for_single_user();
     test_pointer();
     test_video_frames_and_resume_guard();
     test_redaction();
+    test_pending_provider_changes();
+    test_failed_settings_and_bookmarks();
     test_settings_and_quality();
     test_software_transcode();
     test_advanced_playback_statistics();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "ui/text_edit.h"
 #include "app/bookmarks.h"
 #include "ui/player_controls.h"
 
@@ -14,7 +15,9 @@ public:
     bool editing()const{return open_&&mode_==Mode::Name;}
     void close(){open_=false;draft_.clear();}
     void open(app::Storage& s,std::string key,bool keyboard){if(key.empty())return;key_=std::move(key);rows_=app::Bookmarks::load(s,key_);open_=true;mode_=Mode::List;focus_=first_=0;message_.clear();keyboard_=keyboard;}
-    void text(const std::string& s){if(!editing())return;for(unsigned char c:s){if(c=='\b'){while(!draft_.empty()){auto b=static_cast<unsigned char>(draft_.back());draft_.pop_back();if((b&0xc0)!=0x80)break;}}else if(c>=32&&c!=127&&draft_.size()<160)draft_+=char(c);}}
+    void text(const std::string& s) {
+        if (editing()) edit_text(draft_, s);
+    }
     Key enter_key()const{return keyboard_?Key::Ok:Key::Green;}
     bool hover(int id){if(!open_)return false;int n=id-base;if(mode_==Mode::List&&n>=0&&n<=int(rows_.size())){focus_=n;visible();return true;}if(mode_==Mode::Actions&&n>=100&&n<103){choice_=n-100;return true;}if(mode_==Mode::Confirm&&n>=110&&n<112){choice_=n-110;return true;}if(mode_==Mode::Name&&n>=200&&n<242&&(keyboard_||n>=240)){key_focus_=n-200;return true;}return false;}
     void key(Key k,app::Storage& s,const std::string& scope,std::optional<int64_t> at,int64_t dur,const Seek& seek){
@@ -47,7 +50,7 @@ private:
     bool open_=false,keyboard_=true,shift_=false;int focus_=0,first_=0,choice_=0,key_focus_=0;
     std::string key_,draft_,message_;std::vector<app::Bookmark> rows_;
     void visible(){focus_=std::clamp(focus_,0,int(rows_.size()));if(focus_<first_)first_=focus_;if(focus_>=first_+7)first_=focus_-6;first_=std::min(first_,std::max(0,int(rows_.size())-6));}
-    bool commit(app::Storage& s,std::vector<app::Bookmark> next,const char* message){if(!app::Bookmarks::save(s,key_,next)){message_="Could not save bookmarks";return false;}rows_=std::move(next);message_=message;return true;}
+    bool commit(app::Storage& s,std::vector<app::Bookmark> next,const char* message){if(!app::Bookmarks::save(s,key_,next)){message_="Could not save bookmarks. Check storage and try again.";return false;}rows_=std::move(next);message_=message;return true;}
     void rename(app::Storage& s){if(!app::Bookmarks::valid_title(draft_)){message_="Enter a valid bookmark name";return;}auto next=rows_;next[focus_-1].title=draft_;if(commit(s,std::move(next),"Bookmark renamed"))mode_=Mode::List;}
     std::string key_label(int i)const{static constexpr std::string_view chars="abcdefghijklmnopqrstuvwxyz0123456789";if(i<36){char c=chars[size_t(i)];if(shift_&&c>='a'&&c<='z')c=char(c-'a'+'A');return std::string(1,c);}const char* labels[]={"Space","Del","Shift","Clear"};return labels[i-36];}
 };

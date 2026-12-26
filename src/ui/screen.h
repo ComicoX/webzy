@@ -105,7 +105,7 @@ struct AppContext {
     }
     void activate_profile_settings() {
         auto key=selected_settings_profile();if(key==settings_profile)return;
-        settings_profile=std::move(key);settings=app::load_profile_settings(storage,settings_profile);
+        settings_error_ms=0;settings_profile=std::move(key);settings=app::load_profile_settings(storage,settings_profile);
         home_shelves.clear();sleep_timer.reset();connection_measurements.clear();live_reminders.clear();live_reminder_notice_ms=0;
     }
     app::PlaybackSettings stored_settings() const {return app::load_profile_settings(storage,settings_profile);}
@@ -149,7 +149,8 @@ struct AppContext {
     }
     void toggle_emby_insecure() {
         if(emby_busy)return;
-        settings.emby_allow_insecure=!settings.emby_allow_insecure;save_settings();
+        settings.emby_allow_insecure=!settings.emby_allow_insecure;
+        if (!save_settings()) return;
         if(emby_auth.valid()&&!emby::address_allowed(emby_auth.endpoint,settings.emby_allow_insecure)){
             providers.disconnect(provider::Kind::Emby);emby_error="HTTP connection disabled. Enable insecure connections to reconnect.";
         }else emby_error.clear();
@@ -225,16 +226,25 @@ struct AppContext {
     bool quit = false;
     bool reset_app_requested = false;
     std::string default_party_relay; // packaged or environment default, not a saved user setting
+    std::function<std::chrono::steady_clock::time_point()> steady_now = std::chrono::steady_clock::now;
     std::function<int64_t()> now_epoch = [] { return static_cast<int64_t>(std::time(nullptr)); };  // tests replace it
 
-    void save_auth() {
-        app::save_auth(storage, auth);
+    bool save_auth() {
+        const bool saved = app::save_auth(storage, auth);
         if(auto raw=storage.read("launcher-live-setup.json")){
             auto j=util::parse_json(*raw);auto scope=util::Json::array();scope.push(util::Json::string(auth.server_id));scope.push(util::Json::string(auth.profile_uuid));
             if(auth.token.empty()||!j||j->get("scope").as_string()!=scope.dump()||j->get("account").as_string()!=auth.account_scope)storage.remove("launcher-live-setup.json");
         }
+        return saved;
     }
-    void save_settings() { app::save_profile_settings(storage,settings_profile,settings,settings_profile.empty()||settings_admin()); }
+    int settings_error_ms = 0;
+    bool save_settings() {
+        const bool saved = app::save_profile_settings(storage, settings_profile, settings,
+                                                     settings_profile.empty() || settings_admin());
+        settings_error_ms = saved ? 0 : 6000;
+        if (!saved) settings = stored_settings();
+        return saved;
+    }
     // Forget the account entirely (keeps only the client id) and persist.
     void sign_out_plex() {
         watch.reset();

@@ -77,12 +77,12 @@ void LibraryScreen::init_filters(){
     }
     grid_.set_columns(columns());
 }
-void LibraryScreen::save_filter_preferences(){
-    if(!lib_.ref().valid())return;
+bool LibraryScreen::save_filter_preferences(){
+    if(!lib_.ref().valid())return true;
     auto root=app::library_preferences(ctx_.storage);
-    auto values=util::Json::object();for(const auto& [key,v]:selected_filters_)values.set(key,util::Json::string(v));
-    values.set("layout",util::Json::string(list_mode_?"list":""));root.set(filter_scope(),std::move(values));
-    app::write_library_preferences(ctx_.storage,root);
+    auto values=util::Json::object();for(const auto& [key,v]:draft_filters_)values.set(key,util::Json::string(v));
+    values.set("layout",util::Json::string(draft_list_?"list":""));root.set(filter_scope(),std::move(values));
+    return app::write_library_preferences(ctx_.storage,root);
 }
 util::Params LibraryScreen::filters() const {
     util::Params q;for(const auto& f:filter_fields_){if(f.key=="layout")continue;auto v=value_of(selected_filters_,f.key);if(!v.empty()){if(f.key=="unwatched"&&v=="progress")q.emplace_back("inProgress","1");else q.emplace_back(f.key,v);}}return q;
@@ -104,7 +104,12 @@ void LibraryScreen::open_filters(){
     select_filter_category(0);
 }
 void LibraryScreen::apply_filters(){
-    filters_open_=false;bool changed=selected_filters_!=draft_filters_;selected_filters_=draft_filters_;list_mode_=draft_list_;grid_.set_columns(columns());save_filter_preferences();
+    if (!save_filter_preferences()) {
+        ctx_.settings_error_ms = 6000;
+        return;
+    }
+    ctx_.settings_error_ms = 0;
+    filters_open_=false;bool changed=selected_filters_!=draft_filters_;selected_filters_=draft_filters_;list_mode_=draft_list_;grid_.set_columns(columns());
     if(is_watchlist()){rebuild_watchlist();return;}
     if(!changed){first_row_=std::max(0,grid_.row()-visible_rows()/2);ensure_visible();return;}
     first_row_=0;grid_.set_index(0);
@@ -377,9 +382,19 @@ void LibraryScreen::load_more() {
                 error_=r.unauthorized()?"Server denied access. Reconnect in Settings.":r.error;if(items_.empty())filter_focus_=true;
                 return;
             }
-            if(lib_.source.kind==provider::Kind::Emby){
-                std::unordered_set<std::string> seen;for(const auto& item:items_)seen.insert(item.rating_key);
-                for(const auto& item:r->items)if(!seen.insert(item.rating_key).second){error_="Emby returned repeated items. Reopen this library to retry.";return;}
+            // Library entries have unique provider IDs. Playlist occurrences use
+            // a separate path where the same title can legitimately appear twice.
+            if (!items_.empty() || lib_.source.kind == provider::Kind::Emby) {
+                std::unordered_set<std::string_view> seen;
+                for (const auto& item : items_) seen.insert(item.rating_key);
+                for (const auto& item : r->items) {
+                    if (!seen.insert(item.rating_key).second) {
+                        error_ = lib_.source.kind == provider::Kind::Emby
+                            ? "Emby returned repeated items. Reopen this library to retry."
+                            : "Plex returned repeated items. Reopen this library to retry.";
+                        return;
+                    }
+                }
             }
             items_.insert(items_.end(),std::make_move_iterator(r->items.begin()),std::make_move_iterator(r->items.end()));
             total_ = r->items.empty() ? static_cast<int>(items_.size()) : r->total;  // empty page: stop paging
@@ -501,6 +516,14 @@ void LibraryScreen::refresh_watchlist(int dt_ms){
     }
 }
 void LibraryScreen::update(int dt_ms) {
+    if (!accepts_library()) {
+        // Rebuild every account-scoped filter, status and row together. Retire
+        // the old screen's callbacks before loading the remaining provider.
+        if (is_watchlist() && (ctx_.catalog() || ctx_.catalog(provider::Kind::Emby))) {
+            ctx_.nav.replace(std::make_unique<LibraryScreen>(ctx_, lib_, SharedGroup::Watchlist));
+        }
+        return;
+    }
     refresh_arr(dt_ms);
     refresh_watchlist(dt_ms);
     if(group_||merged_)return;
