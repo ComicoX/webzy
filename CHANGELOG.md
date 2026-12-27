@@ -2,6 +2,7 @@
 
 ## 1.0.15
 
+- Keep the selected Plex audio track and pause state through quality changes. On LG TVs, restore audio after startup and retry once with AAC if a stream unexpectedly has no audio track.
 - Refresh Home and Discover with larger artwork, clearer focus rings, drawer icons and a remaining-time indicator on the single-row Home layout.
 - Improve text contrast and eliminate gaps in gradients at scaled desktop resolutions.
 - Keep Home selection when Recently Added arrives late, a custom shelf is hidden or the drawer changes.

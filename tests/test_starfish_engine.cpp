@@ -82,6 +82,8 @@ int main(){
     check(allocator()!=static_cast<Allocate>(&::operator new),"firmware allocator is not interposed by app's private static runtime");
     dlclose(runtime);
     fake_pipeline_loaded=reinterpret_cast<bool(*)()>(dlsym(lib,"webzy_fake_pipeline_loaded"));
+    auto audio_enabled=reinterpret_cast<bool(*)()>(dlsym(lib,"webzy_fake_audio_enabled"));
+    check(audio_enabled!=nullptr,"fake audio sink probe");
     check(fake_pipeline_loaded!=nullptr,"fake firmware placement guard");
     platform::webos::StarfishFeedAbi feed;
     check(feed.resolve(lib),"matching Feed and destructor");
@@ -152,6 +154,16 @@ int main(){
     check(until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Playing;}),"HLS uses PCM without native refusal");
     {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end()&&std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"HLS PCM matches direct PCM reference gain");}
     p.stop();
+    webzy::PlaybackSource silent{"http://test.invalid/video-only.m3u8",0,0,true};
+    silent.expect_audio=true;
+    check(p.load(silent)&&until(p,[&]{return p.state()==PlaybackState::Error&&p.missing_audio();}),"missing expected audio reported before playing silent video");
+    p.play();
+    check(!p.recovery_paused(),"early audio discovery failure preserves play intent");
+    p.pause();
+    check(p.recovery_paused(),"paused replacement stays paused");
+    p.stop();silent.expect_audio=false;
+    check(p.load(silent)&&p.try_play()&&until(p,[&]{return p.first_frame_shown();}),"intentional video-only playback remains supported");
+    p.stop();
     check(p.load({"http://test.invalid/start.m3u8",0,0,true}),"default HLS load");
     check(p.try_play()&&until(p,[&]{return p.first_frame_shown()&&p.state()==PlaybackState::Playing;}),"default HLS presentation");
     {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end()&&std::find(info.begin(),info.end(),"Effective audio gain: 200%")!=info.end(),"ordinary HLS uses same PCM and gain as original file");}
@@ -160,6 +172,7 @@ int main(){
     check(p.load({"http://test.invalid/start.m3u8",0,0,true}),"HLS load");
     check(p.try_play(),"HLS play");
     check(until(p,[&]{return p.state()==PlaybackState::Playing&&p.first_frame_shown();}),"HLS presentation");
+    check(until(p,[&]{return audio_enabled();}),"replacement HLS sink receives volume after accepting audio");
     check(!p.try_seek_ms(5000),"HLS native seek rejected; restart at server offset");
     {auto info=p.playback_details();check(std::find(info.begin(),info.end(),"Effective audio gain: 700%")!=info.end(),"HLS session receives doubled selected audio boost");check(std::find(info.begin(),info.end(),"Audio path: PCM (stereo)")!=info.end(),"boosted mock demux advertises PCM");}
     p.stop();check(windows==0,"HLS plane release");

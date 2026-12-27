@@ -18,6 +18,7 @@ public:
     bool set_video_viewport(int,int,int,int) override;
     bool load(const webzy::PlaybackSource&) override;
     std::string error_message() const override;
+    bool missing_audio() const override;
     bool transient_network_failure() const override;
     bool recovery_paused() const override;
     void play() override;

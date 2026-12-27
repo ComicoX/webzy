@@ -25,6 +25,7 @@ struct PlaybackSource {
     bool low_latency=false; // live streams and synchronized rooms: smaller read-ahead
     bool live_offset=false; // server-positioned live HLS starts at the first available segment
     int64_t hls_sequence=-1; // exact retained media sequence for native Emby Live TV
+    bool expect_audio=false; // Plex VOD confirms this part has audio
 };
 
 // A decoded frame from a software engine (desktop). TV engines render to a hardware video
@@ -73,6 +74,7 @@ public:
     virtual bool load(const PlaybackSource& src) = 0;
     virtual std::string error_message() const { return {}; }
     // Only explicit transport failures qualify for a fresh standalone VOD session.
+    virtual bool missing_audio() const { return false; }
     virtual bool transient_network_failure() const { return false; }
     virtual bool recovery_paused() const { return false; }
     virtual void play() = 0;

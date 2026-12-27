@@ -274,6 +274,7 @@ void PlayerScreen::use_part(size_t index){
     preferred_audio_index_=preferred_subtitle_index_=-1;server_track_override_=false;
     external_cues_.clear();external_ass_.reset();external_styled_=false;subtitle_busy_=false;external_sub_pending_id_=0;subtitle_search_stage_=0;subtitle_results_.clear();subtitle_notice_.clear();
     preview_index_.reset();preview_index_requested_=false;++preview_index_generation_;last_seek_preview_key_.clear();
+    convert_audio_=false;
     software_fallback_=false;software_probe_ms_=0;
 }
 void PlayerScreen::change_part(int64_t at){
@@ -353,6 +354,7 @@ void PlayerScreen::start(int64_t start_ms) {
     o.resolution = q.resolution;
     o.start_ms = local_start;
     o.audio_stream_id = audio_id_;
+    o.convert_audio = convert_audio_;
     o.subtitle_stream_id = (external_sub_id_||initial_external_sub_)?0:sub_id_;
     o.allow_hevc = ctx_.settings.allow_hevc;
     if(software_fallback_&&(item_.video_codec=="hevc"||item_.video_codec=="h265"))o.allow_hevc=false;
@@ -391,6 +393,7 @@ void PlayerScreen::begin_stream(const std::string& url, int64_t engine_start_ms)
     WLOG_I("player: loading media source");
     const int64_t dur_hint = std::max<int64_t>(0, (part_timeline_?part_timeline_->length(active_part_):item_.duration_ms) - offset_ms_);
     webzy::PlaybackSource src{url, engine_start_ms, dur_hint, mode_==Mode::Transcode};src.low_latency=party_playback_;
+    src.expect_audio=src.hls && (audio_id_>0 || !item_.audio_streams().empty() || !item_.audio_codec.empty());
     if(mode_==Mode::Direct){src.preferred_audio_index=preferred_audio_index_;src.preferred_subtitle_index=preferred_subtitle_index_;if(server_bitmap_selected())src.preferred_subtitle_index=-2;}
     ctx_.player.set_subtitle_delay_ms(subtitle_delay_ms_);
     if (!ctx_.player.load(src)) { error_ = playback_error(ctx_.player.error_message()); WLOG_E("player: load failed"); if(!server_decision_.transcode_session.empty())report("stopped"); return; }
@@ -484,6 +487,11 @@ std::pair<int,int> PlayerScreen::timeline_streams(){
     else if(!subtitle_seen&&sub_id_>0)subtitle=sub_id_;
     return {audio,subtitle};
 }
+bool PlayerScreen::can_recover_audio() const {
+    return mode_==Mode::Transcode && !convert_audio_ && ctx_.settings.allow_server_transcoding &&
+           ctx_.player.missing_audio();
+}
+
 void PlayerScreen::report(const char* state, bool terminal) {
     if(stream_started_&&ctx_.player.progress_valid()&&!ctx_.player.seek_pending())last_report_pos_=pos();
     if(!stream_started_&&server_decision_.transcode_session.empty())return;
@@ -537,12 +545,16 @@ void PlayerScreen::report(const char* state, bool terminal) {
             if(sleep_stop_.active()||!terminal)return;
             if(ctx_.player.state()==webzy::PlaybackState::Error){
                 completion_pending_=false;completion_waiting_for_queue_=false;queue_open_=false;
-                if(!party_playback_&&!(ctx_.watch&&ctx_.watch->active())&&!network_recovery_attempted_&&ctx_.player.transient_network_failure()){
-                    network_recovery_attempted_=true;
+                const bool missing=can_recover_audio();
+                const bool network=!network_recovery_attempted_&&ctx_.player.transient_network_failure();
+                if(!party_playback_&&!(ctx_.watch&&ctx_.watch->active())&&(missing||network)){
+                    if(missing)convert_audio_=true;
+                    else network_recovery_attempted_=true;
                     const auto at=last_report_pos_.value_or(start_ms_);
                     resume_paused_=ctx_.player.recovery_paused();
                     preview_.cancel();hover_preview_.reset();released_preview_.reset();committed_seek_.reset();
-                    WLOG_I("player: recovering interrupted network stream");
+                    if(missing)WLOG_W("player: expected audio absent from HLS, requesting AAC conversion");
+                    else WLOG_I("player: recovering interrupted network stream");
                     // Retire the captured session before requesting a fresh one. An
                     // administrator can also stop the stream in the retirement reply.
                     auto srv=server_;auto old_gate=timeline_gate_;auto old_session=session_;auto key=item_.rating_key;
@@ -606,7 +618,7 @@ void PlayerScreen::update(int dt_ms) {
     if (finished_ || server_stopped_) return;
     if(sleep_stop_.active()){if(sleep_stop_.update(ctx_,life_,up_next_cleanup_pending_))finish();return;}
     if(!sleep_timer_allowed(ctx_,party_playback_)&&sleep_menu_&&menu_.is_open())menu_.close();
-    if(!sleep_timer_allowed(ctx_,party_playback_)||!error_.empty()||(stream_started_&&ctx_.player.state()==webzy::PlaybackState::Error&&(!ctx_.player.transient_network_failure()||network_recovery_attempted_||party_playback_)))ctx_.sleep_timer.reset();
+    if(!sleep_timer_allowed(ctx_,party_playback_)||!error_.empty()||(stream_started_&&ctx_.player.state()==webzy::PlaybackState::Error&&(party_playback_||(!can_recover_audio()&&(!ctx_.player.transient_network_failure()||network_recovery_attempted_)))))ctx_.sleep_timer.reset();
     if(ctx_.sleep_timer.due(ctx_.sleep_now())){expire_sleep_timer();return;}
     released_preview_ms_=std::max(0,released_preview_ms_-std::max(0,dt_ms));
     if(!released_preview_ms_)released_preview_.reset();
@@ -1058,6 +1070,19 @@ void PlayerScreen::menu_select(int col, int value) {
     if (col == 0) {
         if(party_playback_||!ctx_.player.supports_hls()||!ctx_.settings.allow_server_transcoding)return;
         if (value == quality_) return;
+        // Capture the actual local selection before switching to server IDs.
+        // Language-based Direct Play can differ from the Plex default.
+        if(mode_==Mode::Direct){
+            const auto selected=timeline_streams().first;
+            for(const auto* stream:item_.audio_streams()){
+                if(selected>0 && stream->id==selected){
+                    audio_id_=selected;
+                    preferred_audio_index_=stream->index;
+                    break;
+                }
+            }
+        }
+        resume_paused_=ctx_.player.state()==webzy::PlaybackState::Paused;
         quality_ = value;
         mode_ = (ctx_.settings.allow_direct_play && quality_ == 0 && !server_track_override_ && !server_bitmap_selected()) ? Mode::Direct : Mode::Transcode;
         if (ctx_.settings_admin()) {

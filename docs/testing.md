@@ -141,3 +141,9 @@ Use a test profile with artwork, a partially watched movie, a long Romanian titl
 3. Hover the gap between two cards, then click the middle of a card. Check the gap does nothing and the card opens the highlighted title.
 4. In Discover, move to the sixth recommendation. Check the first visible card opens the second title. Apply a filter, then verify the seven-column grid and any retry notice leave the bottom labels readable.
 5. On LG hardware repeat with the directional pad and Magic Remote. Keep device screenshots and account details private.
+
+## Plex quality switching on webOS
+
+Use a test movie with two identifiable spoken languages. Choose the second track, let playback run for a minute, then switch from Original to 4 Mbps, to another bitrate and back to Original. Repeat while paused. Check that the selected language and position survive each restart, that paused video stays paused and that speech resumes in sync. Repeat with audio downmix enabled and disabled.
+
+If the problem recurs, record the quality pair, audio codec, audio output device and whether a second switch restores sound. Check the native source and first audio feed milestones. An expected track missing from HLS should cause one request for AAC conversion. Confirm that a second missing track reports an error and that a genuine video-only item can still play. Keep authenticated URLs and account information out of reports.

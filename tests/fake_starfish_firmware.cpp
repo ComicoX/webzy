@@ -7,8 +7,10 @@
 using Callback=void(*)(int,long long,const char*,void*);
 struct Object {Callback cb=nullptr;void* ctx=nullptr;bool loaded=false,playing=false;bool presented=false;unsigned status_queries=0;};
 static int active=0;
+static std::atomic<bool> audio_ready{false},audio_enabled{false};
 static std::atomic<bool> pipeline_loaded{false};
 extern "C" {
+bool webzy_fake_audio_enabled(){return audio_enabled.load();}
 bool webzy_fake_pipeline_loaded(){return pipeline_loaded.load();}
 using Allocate=void*(*)(std::size_t);
 Allocate webzy_fake_allocator(){return static_cast<Allocate>(&::operator new);}
@@ -22,7 +24,7 @@ void ctor(void* self,const char*){new(self) Object;++active;}
 void foreground(void*) asm("_ZN17StarfishMediaAPIs16notifyForegroundEv");
 void foreground(void*){}
 int load(void* self,const char*,Callback cb,void* ctx) asm("_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_");
-int load(void* self,const char* json,Callback cb,void* ctx){auto& o=*static_cast<Object*>(self);if(active!=1||!std::strstr(json,"BUFFERSTREAM")||!std::strstr(json,"\"appId\":\"io.github.comicox.webzy\"")||(!std::strstr(json,"H264")&&!(std::strstr(json,"\"AV1\"")&&std::strstr(json,"\"PCM\"")&&!std::strstr(json,"DolbyHdrInfo"))))return 0;o.cb=cb;o.ctx=ctx;if(std::strstr(json,"AC3 PLUS")||std::strstr(json,"\"DTS\"")){hook(self,18,1,nullptr);return 0;}o.loaded=true;
+int load(void* self,const char* json,Callback cb,void* ctx){auto& o=*static_cast<Object*>(self);if(active!=1||!std::strstr(json,"BUFFERSTREAM")||!std::strstr(json,"\"appId\":\"io.github.comicox.webzy\"")||(!std::strstr(json,"H264")&&!(std::strstr(json,"\"AV1\"")&&std::strstr(json,"\"PCM\"")&&!std::strstr(json,"DolbyHdrInfo"))))return 0;o.cb=cb;o.ctx=ctx;if(std::strstr(json,"AC3 PLUS")||std::strstr(json,"\"DTS\"")){hook(self,18,1,nullptr);return 0;}o.loaded=true;audio_ready=false;audio_enabled=false;
 #if !_GLIBCXX_USE_CXX11_ABI
     pipeline_loaded=true;
 #endif
@@ -43,7 +45,11 @@ int unload(void* self){auto& o=*static_cast<Object*>(self);o.loaded=false;pipeli
 int eos(void* self) asm("_ZN17StarfishMediaAPIs7pushEOSEv");
 int eos(void* self){hook(self,28,0,reinterpret_cast<const char*>(1));return 1;}
 int volume(void*,const char*) asm("_ZN17StarfishMediaAPIs9setVolumeEPKc");
-int volume(void*,const char*){return 1;}
+int volume(void*,const char* json){
+    // Simulate firmware that drops volume commands before the audio sink exists.
+    if(audio_ready)audio_enabled=std::strstr(json,"\"volume\":100")!=nullptr;
+    return 1;
+}
 #if _GLIBCXX_USE_CXX11_ABI
 void feed(void* result,void* self,const char* json) asm("_ZN17StarfishMediaAPIs4FeedB5cxx11EPKc");
 #else
@@ -51,7 +57,9 @@ void feed(void* result,void* self,const char* json) asm("_ZN17StarfishMediaAPIs4
 #endif
 void feed(void* result,void* self,const char* json){
     auto& o=*static_cast<Object*>(self);const char* pts=std::strstr(json,"\"pts\":");
-    if(o.loaded&&o.playing&&pts){new(result) std::string("{\"returnValue\":\"Ok\"}");o.presented=true;hook(self,0,std::strtoll(pts+6,nullptr,10),reinterpret_cast<const char*>(1));}
+    if(o.loaded&&o.playing&&pts){
+        if(std::strstr(json,"\"esData\":2"))audio_ready=true;
+        new(result) std::string("{\"returnValue\":\"Ok\"}");o.presented=true;hook(self,0,std::strtoll(pts+6,nullptr,10),reinterpret_cast<const char*>(1));}
     else new(result) std::string("{\"returnValue\":\"Error\"}");
 }
 }

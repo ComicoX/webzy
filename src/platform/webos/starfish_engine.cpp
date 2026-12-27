@@ -82,6 +82,7 @@ struct Session {
     std::atomic<int> width{0},height{0},sar_num{1},sar_den{1};
     std::atomic<int64_t> position_ns{0},duration_ms{0};
     std::atomic<unsigned> frames{0},fed_video{0};
+    std::atomic<bool> missing_audio{false};
     bool feed_started[2]{}; // demux worker only; log first call per stream
     std::atomic<PlaybackState> state{PlaybackState::Loading};
     std::mutex control;
@@ -190,6 +191,11 @@ void playback(Session& s,const Api& api){
     std::string{}.swap(s.source.url);
     WLOG_I("Native compat: demux open returned");
     const auto info=demux.info();
+    if(s.source.hls && s.source.expect_audio && info.audio_codec.empty()){
+        s.missing_audio=true;
+        fail(s,"Plex stream is missing the expected audio track");
+        return;
+    }
     s.native_candidate=s.allow_audio_downmix&&!info.audio_codec.empty()&&info.audio_codec!="PCM";
     const bool hevc=info.video_codec=="H265";
     const bool compatible_base=hevc&&info.dovi_base&&!info.dovi_enhancement&&info.dovi_profile==8&&(info.dovi_compatibility==1||info.dovi_compatibility==2||info.dovi_compatibility==4);
@@ -252,7 +258,7 @@ void playback(Session& s,const Api& api){
     while(healthy(s)&&!s.placed&&!s.placement_failed&&Clock::now()<deadline)std::this_thread::sleep_for(10ms);
     if(!healthy(s))return;
     if(!s.placed){fail(s,"video plane placement failed");return;}
-    bool playing=true,muted=false;
+    bool playing=true,muted=false,audio_fed=false,volume_reapplied=false;
     if(api.volume){WLOG_I("Native compat: setVolume begin");api.volume(obj,"{\"volume\":100}");WLOG_I("Native compat: setVolume returned");}
     auto set_muted=[&](bool value){if(value==muted)return;if(api.volume)api.volume(obj,value?"{\"volume\":0}":"{\"volume\":100}");muted=value;};
     if(!s.want_play)set_muted(true);
@@ -303,6 +309,12 @@ void playback(Session& s,const Api& api){
             playing=should_play;last_progress=now;
         }
         set_muted(!s.want_play&&preroll);
+        // Load and Play can precede audio sink creation. Reapply the session
+        // volume once both streams have started, never during muted preroll.
+        if(!volume_reapplied && api.volume && audio_fed && !preroll && s.want_play && !muted){
+            api.volume(obj,R"({"volume":100})");
+            volume_reapplied=true;
+        }
         // Observe the existing read-ahead producer without changing read, feed or cache policy.
         if(const auto snapshot=demux.read_ahead_snapshot()){
             s.buffered_bytes=snapshot->buffered;
@@ -358,7 +370,14 @@ void playback(Session& s,const Api& api){
         const auto anchor=landing?target:std::max<int64_t>(0,at);
         if(packet.dts_ns/1000000>anchor+1500){std::this_thread::sleep_for(10ms);continue;}
         switch(feed(api,s,packet)){
-            case Feed::Accepted: if(packet.es==1){++s.fed_video;if(landing){if(!seek_video)seek_frames=s.frames.load();seek_video=true;}}pending=false;break;
+            case Feed::Accepted:
+                if(packet.es==2)audio_fed=true;
+                if(packet.es==1){
+                    ++s.fed_video;
+                    if(landing){if(!seek_video)seek_frames=s.frames.load();seek_video=true;}
+                }
+                pending=false;
+                break;
             case Feed::Full: std::this_thread::sleep_for(15ms);break;
             case Feed::Error: if(packet.es==2&&s.native_candidate)s.retry_audio=true;fail(s,"Feed failed");break;
         }
@@ -486,7 +505,11 @@ bool StarfishEngine::load(const webzy::PlaybackSource& src){
     try{p_->worker=std::thread(run,p_->s.get(),p_->api);}catch(...){p_->finish();return false;}
     return true;
 }
-void StarfishEngine::play(){try_play();}
+void StarfishEngine::play(){
+    // A missing track may be discovered before the owner issues its initial
+    // play command. Keep that intent for the replacement Plex session.
+    if(!try_play() && missing_audio())p_->s->want_play=true;
+}
 bool StarfishEngine::try_play(){if(!p_->s||p_->s->done||p_->s->failed)return false;p_->s->want_play=true;return true;}
 void StarfishEngine::pause(){if(p_->s)p_->s->want_play=false;}
 void StarfishEngine::seek_ms(int64_t ms){try_seek_ms(ms);}
@@ -509,6 +532,7 @@ void StarfishEngine::stop(){
     p_->finish();
 }
 std::string StarfishEngine::error_message() const {if(p_->s){std::lock_guard lock(p_->s->error_mutex);return p_->s->error;}return p_->retry_start_failed?"Audio compatibility retry could not start":"Native playback could not initialize; check firmware compatibility";}
+bool StarfishEngine::missing_audio() const{return p_->s&&p_->s->missing_audio&&!lifecycle_blocked;}
 bool StarfishEngine::transient_network_failure() const{return p_->s&&p_->s->network_failure&&!lifecycle_blocked;}
 bool StarfishEngine::recovery_paused() const{return p_->s&&!p_->s->want_play;}
 PlaybackState StarfishEngine::state()const{if(!p_->s)return p_->retry_start_failed?PlaybackState::Error:PlaybackState::Idle;if(p_->s->retry_audio&&!p_->s->cancel&&available())return PlaybackState::Loading;return p_->s->failed&&!p_->s->cancel?PlaybackState::Error:p_->s->state.load();}

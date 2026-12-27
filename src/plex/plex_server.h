@@ -150,6 +150,7 @@ public:
         bool prefer_hevc_fmp4 = false;  // desktop hardware fallback; never for native TS input
         int subtitle_size=100, audio_boost=100;
         std::string session;              // X-Plex-Session-Identifier (same id as timeline reports)
+        bool convert_audio=false; // retry a missing HLS audio stream without copying the original codec
     };
     // Asks the server's transcoder to prepare the stream (decision call), then returns the HLS URL.
     util::Result<bool> direct_play_decision(const MediaItem& item, const std::string& session, int audio, int subtitle, int64_t position, const std::string& decision_id={});

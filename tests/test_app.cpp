@@ -3094,6 +3094,31 @@ void open_alpha_player(Rig& t) {
     t.key(Key::Ok);                                                // Resume from 2:00
 }
 
+void test_quality_audio_recovery(){
+    Rig t;t.sign_in();open_alpha_player(t);
+    t.player.track_list={{7,"audio","Romanian","rum","ac3",6,true}};
+    t.player.track_list.front().stream_index=2;
+    t.tick(1000);t.player.pause();
+    t.key(Key::Yellow);
+    for(int i=0;i<app::quality_display_position(4);++i)t.key(Key::Down);
+    t.key(Key::Ok);t.tick();
+    CHECK(t.player.expect_audio&&t.player.last_url.find("audioStreamID=3")!=std::string::npos,
+          "Quality change carries the active container track as a Plex ID");
+    CHECK(t.player.state()==webzy::PlaybackState::Paused,"Changing quality preserves pause");
+    const auto loads=t.player.loads;
+    t.player.audio_absent=true;t.player.interrupted_paused=true;t.player.interrupted=true;
+    for(int i=0;i<10;++i)t.tick();
+    const auto& url=t.player.last_url;
+    CHECK(t.player.loads==loads+1&&t.player.state()==webzy::PlaybackState::Paused&&
+          url.find("directStreamAudio=0")!=std::string::npos&&url.find("audioCodec%3Daac%29")!=std::string::npos,
+          "Missing HLS audio requests one AAC conversion without resuming paused video");
+    CHECK(url.find("audioStreamID=3")!=std::string::npos&&url.find("maxVideoBitrate=4000")!=std::string::npos&&
+          url.find("offset=121")!=std::string::npos,"Audio recovery preserves track, quality and playback position");
+    t.player.interrupted=true;
+    for(int i=0;i<10;++i)t.tick();
+    CHECK(t.player.loads==loads+1&&t.player.state()==webzy::PlaybackState::Idle,"A missing replacement audio track cannot loop");
+}
+
 void test_playback_bookmarks(){
     using app::Bookmarks;
     app::MemoryStorage storage;
@@ -4354,6 +4379,7 @@ void run_app_tests() {
     test_stop_notice_layout();
     test_plex_server_stop();
     test_network_playback_recovery();
+    test_quality_audio_recovery();
     test_plex_session_lifecycle();
     test_settings_contextual_help();
     test_audio_boost_dropdown();

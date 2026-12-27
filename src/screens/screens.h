@@ -854,6 +854,8 @@ private:
     void use_part(size_t index);
     void change_part(int64_t at);
     bool resume_paused_=false, network_recovery_attempted_=false;
+    bool convert_audio_=false;
+    bool can_recover_audio() const;
     int64_t pos() const;                                // position in the whole item, whatever the mode
     int64_t duration() const;
     void seek_to(int64_t abs_ms);

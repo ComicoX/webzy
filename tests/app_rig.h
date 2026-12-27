@@ -45,10 +45,12 @@ struct FrameEngine : webzy::MockPlaybackEngine {
     bool reject_next_original=false;
     bool interrupted=false,interrupted_paused=false,transport_failure=false;
     webzy::PlaybackState state() const override {return interrupted?webzy::PlaybackState::Error:MockPlaybackEngine::state();}
+    bool audio_absent=false,expect_audio=false;
+    bool missing_audio() const override {return interrupted&&audio_absent;}
     bool transient_network_failure() const override {return interrupted&&transport_failure;}
     bool recovery_paused() const override {return interrupted_paused;}
     void stop() override {interrupted=false;MockPlaybackEngine::stop();}
-    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; interrupted=false; ++loads; if(reject_next_original&&!src.hls){reject_next_original=false;return false;} return webzy::MockPlaybackEngine::load(src); }
+    bool load(const webzy::PlaybackSource& src) override { last_url = src.url; expect_audio=src.expect_audio; interrupted=false; ++loads; if(reject_next_original&&!src.hls){reject_next_original=false;return false;} return webzy::MockPlaybackEngine::load(src); }
     std::vector<uint8_t> px = std::vector<uint8_t>(16 * 9 * 4, 0);
     bool video_frame(webzy::VideoFrame& f) override {
         if (!frames) return false;

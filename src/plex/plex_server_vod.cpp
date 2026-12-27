@@ -132,14 +132,14 @@ Result<PlexServer::PlaybackDecision> PlexServer::transcode_decision(const MediaI
     const std::string video_target =
         std::string("add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=") +
         (fmp4 ? "mp4&videoCodec=hevc%2Ch264" : o.allow_hevc ? "mpegts&videoCodec=h264%2Chevc" : "mpegts&videoCodec=h264") +
-        "&audioCodec=aac%2Cac3%2Ceac3%2Cmp3)";
+        (o.convert_audio ? "&audioCodec=aac)" : "&audioCodec=aac%2Cac3%2Ceac3%2Cmp3)");
     auto fallback=[&](){auto ts=o;ts.prefer_hevc_fmp4=false;ts.allow_hevc=false;return transcode_decision(item,ts);};
     const std::string profile_extra = "add-settings(DirectPlayStreamSelection=true)+" + video_target +
         "+add-transcode-target(type=subtitleProfile&context=streaming&protocol=hls&container=webvtt&subtitleCodec=webvtt)";
     const std::string session = o.session.empty() ? rnd_hex(16) : o.session;
     util::Params q = {
         {"hasMDE", "1"}, {"path", "/library/metadata/" + item.rating_key}, {"mediaIndex", std::to_string(item.media_index)}, {"partIndex", std::to_string(item.part_index)},
-        {"protocol", "hls"}, {"fastSeek", "1"}, {"directPlay", "0"}, {"directStream", o.allow_direct_stream?"1":"0"}, {"directStreamAudio", o.allow_direct_stream&&o.audio_boost<=100?"1":"0"},
+        {"protocol", "hls"}, {"fastSeek", "1"}, {"directPlay", "0"}, {"directStream", o.allow_direct_stream?"1":"0"}, {"directStreamAudio", o.allow_direct_stream&&!o.convert_audio&&o.audio_boost<=100?"1":"0"},
         {"subtitleSize", std::to_string(o.subtitle_size)}, {"audioBoost", std::to_string(o.audio_boost)}, {"location", "lan"}, {"addDebugOverlay", "0"},
         {"autoAdjustQuality", "0"}, {"mediaBufferSize", "157286"}, {"session", session},
         {"copyts", "0"}, {"Accept-Language", "en"},
