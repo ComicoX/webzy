@@ -96,6 +96,7 @@ SdlRenderer::~SdlRenderer() {
     for (auto& kv : text_cache_) SDL_DestroyTexture(kv.second.tex);
     for (auto& kv : textures_) SDL_DestroyTexture(kv.second);
     for (auto& kv : fonts_) if(kv.second)TTF_CloseFont(kv.second);
+    for (auto& entry : gradients_) SDL_DestroyTexture(entry.second);
     if (saver_gradient_) SDL_DestroyTexture(saver_gradient_);
     if (video_) SDL_DestroyTexture(video_);
     if (subtitle_overlay_) SDL_DestroyTexture(subtitle_overlay_);
@@ -104,6 +105,8 @@ SdlRenderer::~SdlRenderer() {
 void SdlRenderer::clear_cached_rendering() {
     for(auto& kv:text_cache_)SDL_DestroyTexture(kv.second.tex);
     text_cache_.clear();width_cache_.clear();fit_cache_.clear();
+    for (auto& entry : gradients_) SDL_DestroyTexture(entry.second);
+    gradients_.clear();
     if(saver_gradient_){SDL_DestroyTexture(saver_gradient_);saver_gradient_=nullptr;}
     saver_gradient_unavailable_=false;saver_geometry_rejected_=false;
     if(video_)SDL_DestroyTexture(video_);
@@ -206,10 +209,11 @@ void SdlRenderer::fill_round_rect(ui::Rect rc, int radius, ui::Color c) {
     SDL_RenderFillRects(r_,spans.data(),int(spans.size()));
 }
 
-void SdlRenderer::fill_gradient(ui::Rect rc, ui::Color top, ui::Color bottom) {
+void SdlRenderer::fill_gradient(ui::Rect rc, ui::Color top, ui::Color bottom, bool horizontal) {
+    if(rc.w<=0 || rc.h<=0)return;
     // The animated caption uses a black-to-transparent gradient. One cached
     // alpha ramp replaces dozens of tiny SDL calls on each animation frame.
-    if(rc.w>0&&rc.h>0&&top.r==0&&top.g==0&&top.b==0&&bottom.r==0&&bottom.g==0&&bottom.b==0&&(!top.a||!bottom.a)){
+    if(!horizontal&&top.r==0&&top.g==0&&top.b==0&&bottom.r==0&&bottom.g==0&&bottom.b==0&&(!top.a||!bottom.a)){
         const auto opacity=std::max(top.a,bottom.a);
         if(!opacity)return;
         if(!saver_gradient_&&!saver_gradient_unavailable_){
@@ -226,11 +230,36 @@ void SdlRenderer::fill_gradient(ui::Rect rc, ui::Color top, ui::Color bottom) {
             saver_gradient_unavailable_=true;
         }
     }
-    const int step = 4;  // strips of 4 px keep this cheap and visually smooth
-    for (int y = 0; y < rc.h; y += step) {
-        const double t = rc.h > 1 ? static_cast<double>(y) / (rc.h - 1) : 0.0;
-        auto mix = [&](uint8_t a, uint8_t b) { return static_cast<uint8_t>(a + (b - a) * t); };
-        fill_rect({rc.x, rc.y + y, rc.w, std::min(step, rc.h - y)}, {mix(top.r, bottom.r), mix(top.g, bottom.g), mix(top.b, bottom.b), mix(top.a, bottom.a)});
+    // Scale one continuous ramp. SDL software rendering can leave a one-pixel
+    // gap between individually scaled strips at fractional display scales.
+    auto sample=[&](double t){
+        auto mix=[&](uint8_t a,uint8_t b){return static_cast<uint8_t>(a+(b-a)*t);};
+        return ui::Color{mix(top.r,bottom.r),mix(top.g,bottom.g),mix(top.b,bottom.b),mix(top.a,bottom.a)};
+    };
+    const std::array<uint8_t,9> key{top.r,top.g,top.b,top.a,bottom.r,bottom.g,bottom.b,bottom.a,uint8_t(horizontal)};
+    auto it=gradients_.find(key);
+    if(it==gradients_.end() && gradients_.size()<16) {
+        if(auto* surface=SDL_CreateRGBSurfaceWithFormat(0,horizontal?256:1,horizontal?1:256,32,SDL_PIXELFORMAT_RGBA32)){
+            for(int i=0;i<256;++i){
+                const auto c=sample(i/255.);
+                const SDL_Rect pixel{horizontal?i:0,horizontal?0:i,1,1};
+                SDL_FillRect(surface,&pixel,SDL_MapRGBA(surface->format,c.r,c.g,c.b,c.a));
+            }
+            auto* ramp=SDL_CreateTextureFromSurface(r_,surface);
+            SDL_FreeSurface(surface);
+            if(ramp){
+                if(SDL_SetTextureBlendMode(ramp,SDL_BLENDMODE_BLEND)==0)it=gradients_.emplace(key,ramp).first;
+                else SDL_DestroyTexture(ramp);
+            }
+        }
+    }
+    const SDL_Rect dst{rc.x,rc.y,rc.w,rc.h};
+    if(it!=gradients_.end() && SDL_RenderCopy(r_,it->second,nullptr,&dst)==0)return;
+    const int length=horizontal?rc.w:rc.h;
+    for(int i=0;i<length;i+=4){
+        const int size=std::min(4,length-i);
+        fill_rect(horizontal?ui::Rect{rc.x+i,rc.y,size,rc.h}:ui::Rect{rc.x,rc.y+i,rc.w,size},
+                  sample(double(i)/std::max(1,length-1)));
     }
 }
 

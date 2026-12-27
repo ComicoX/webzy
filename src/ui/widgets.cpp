@@ -136,22 +136,29 @@ void draw_badges(IRenderer& r, Rect img, const CardBadge& b) {
 
 void draw_progress(IRenderer& r, Rect img, double progress) {
     if (!std::isfinite(progress) || progress <= 0.0) return;
-    const int bh = 8;
-    r.fill_rect({img.x, img.y + img.h - bh, img.w, bh}, theme::kBar);
-    r.fill_rect({img.x, img.y + img.h - bh, static_cast<int>(img.w * (progress > 1.0 ? 1.0 : progress)), bh}, theme::kAccent);
+    const Rect track{img.x+14, img.y+img.h-12, img.w-28, 5};
+    if (track.w<=0) return;
+    r.fill_round_rect(track, 2, {255,255,255,80});
+    const int width=std::max(1,int(track.w*std::min(progress,1.0)));
+    r.fill_round_rect({track.x,track.y,width,track.h},2,theme::kAccent);
+}
+
+Rect card_surface(IRenderer& r, Rect rc, bool focused) {
+    r.fill_round_rect({rc.x,rc.y+6,rc.w,rc.h},12,theme::kShadow);
+    if (focused) {
+        // Keep the focus outline outside the artwork, even on a white poster.
+        r.fill_round_rect({rc.x-7,rc.y-7,rc.w+14,rc.h+14},15,theme::kText);
+        rc = {rc.x-3,rc.y-3,rc.w+6,rc.h+6};
+    }
+    r.fill_round_rect(rc,11,focused?theme::kBg:theme::kPanel);
+    return rc;
 }
 }  // namespace
 
 void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
                bool focused, double progress, CardBadge badge, int image_radius, bool acquisition_space, bool unavailable) {
-    Rect img = rc;
-    r.fill_round_rect({rc.x + 2, rc.y + 6, rc.w, rc.h}, 10, theme::kShadow);
-    if (focused) {
-        img = {rc.x - 3, rc.y - 3, rc.w + 6, rc.h + 6};
-        r.fill_round_rect({img.x - 3, img.y - 3, img.w + 6, img.h + 6}, 10, theme::kText);
-    }
-    r.fill_round_rect(img, 8, theme::kPanel);
-    if (texture) r.draw_texture_rounded(texture, {img.x + 2, img.y + 2, img.w - 4, img.h - 4},image_radius);
+    const Rect img = card_surface(r,rc,focused);
+    if (texture) r.draw_texture_rounded(texture, {img.x + 2, img.y + 2, img.w - 4, img.h - 4},focused && !image_radius ? 8 : image_radius);
     else r.draw_text(title.empty() ? "?" : title.substr(0, next_utf8(title,0)), img.x + img.w / 2, img.y + img.h / 2 - 34, 68, theme::kTextDim, Align::Center);
     if(unavailable)r.fill_round_rect({img.x+2,img.y+2,img.w-4,img.h-4},image_radius?image_radius:8,texture?theme::kUnavailableScrim:theme::kUnavailableCard);
     draw_progress(r, {img.x + 2, img.y + 2, img.w - 4, img.h - 4}, progress);
@@ -163,21 +170,18 @@ void draw_card(IRenderer& r, Rect rc, int texture, const std::string& title, con
 
 void draw_wide_card(IRenderer& r, Rect rc, int texture, const std::string& title, const std::string& subtitle,
                     bool focused, double progress, CardBadge badge, bool unavailable) {
-    Rect img = rc;
-    r.fill_round_rect({rc.x + 2, rc.y + 6, rc.w, rc.h}, 10, theme::kShadow);
-    if (focused) {
-        img = {rc.x - 3, rc.y - 3, rc.w + 6, rc.h + 6};
-        r.fill_round_rect({img.x - 3, img.y - 3, img.w + 6, img.h + 6}, 10, theme::kText);
-    }
-    r.fill_round_rect(img, 8, theme::kPanel);
+    const Rect img = card_surface(r,rc,focused);
     const Rect in{img.x + 2, img.y + 2, img.w - 4, img.h - 4};
-    if (texture) r.draw_texture_cover(texture, in);
+    if (texture) {
+        if(focused)r.draw_texture_rounded(texture,in,8);
+        else r.draw_texture_cover(texture,in);
+    }
     else if(!unavailable)r.draw_text(title.empty()?"?":title.substr(0,next_utf8(title,0)),in.x+in.w/2,in.y+in.h/3-24,48,theme::kTextDim,Align::Center,in.w-24);
     if(unavailable)r.fill_round_rect(in,8,texture?theme::kUnavailableScrim:theme::kUnavailableCard);
-    if(texture)r.fill_gradient({in.x, in.y + in.h * 40 / 100, in.w, in.h - in.h * 40 / 100}, {0, 0, 0, 0}, {0, 0, 0, 232});
+    if(texture)r.fill_gradient({in.x, in.y + in.h * 27 / 100, in.w, in.h - in.h * 27 / 100}, {0, 0, 0, 0}, {5, 6, 9, 247});
     if(unavailable)r.draw_text("Not available",in.x+16,in.y+12,22,theme::kTextDim,Align::Left,in.w-32);
-    card_label(r,title,{in.x+16,in.y+in.h-64,in.w-32,34},28,unavailable?theme::kTextDim:theme::kText,focused,Align::Left);
-    if (!subtitle.empty()) card_label(r,subtitle,{in.x+16,in.y+in.h-32,in.w-32,28},22,theme::kTextDim,focused,Align::Left);
+    card_label(r,title,{in.x+16,rc.y+rc.h-(subtitle.empty()?55:78),in.w-32,34},28,unavailable?theme::kTextDim:theme::kText,focused,Align::Left);
+    if (!subtitle.empty()) card_label(r,subtitle,{in.x+16,rc.y+rc.h-46,in.w-32,28},22,theme::kTextDim,focused,Align::Left);
     draw_progress(r, in, progress);
     draw_badges(r,img,badge);
 }
@@ -189,7 +193,7 @@ void draw_acquisition_bar(IRenderer& r,Rect rc,std::optional<double> fraction,bo
     if(fraction){const int width=int(inner.w*std::clamp(*fraction,0.,1.));if(width>0)r.fill_round_rect({inner.x,inner.y,width,inner.h},2,downloading?theme::kAccent:theme::kGreen);}
 }
 void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused) {
-    r.fill_round_rect(rc, std::min(14,rc.h/4), focused ? theme::kText : theme::kPanelLight);
+    r.fill_round_rect(rc, std::min(rc.w,rc.h)/2, focused ? theme::kText : theme::kPanelLight);
     const int inset = std::min(40,std::max(12,rc.w/5));
     int size = std::clamp(rc.h/2,20,34);
     while(size>20 && r.text_width(label,size)>rc.w-inset) size-=2;
@@ -197,9 +201,9 @@ void draw_button(IRenderer& r, Rect rc, const std::string& label, bool focused) 
 }
 
 void draw_chip(IRenderer& r, Rect rc, const std::string& label, bool focused, bool selected) {
-    if (focused || selected) r.fill_round_rect(rc, 12, focused ? theme::kText : theme::kPanelLight);
-    else r.fill_round_rect(rc,12,theme::kPanel);
-    if(selected)r.fill_round_rect({rc.x+16,rc.y+rc.h-6,rc.w-32,3},1,focused?theme::kAccentText:theme::kAccent);
+    if (focused || selected) r.fill_round_rect(rc, rc.h/2, focused ? theme::kText : theme::kPanelLight);
+    else r.fill_round_rect(rc,rc.h/2,theme::kPanel);
+    if(selected)r.fill_round_rect({rc.x+rc.w/3,rc.y+rc.h-6,rc.w/3,3},1,focused?theme::kAccentText:theme::kAccent);
     int px=std::clamp(rc.h/2,20,30);
     while(px>20&&r.text_width(label,px)>rc.w-24)px-=2;
     r.draw_text(label, rc.x + rc.w / 2, rc.y + (rc.h-px)/2-2, px,
@@ -208,9 +212,11 @@ void draw_chip(IRenderer& r, Rect rc, const std::string& label, bool focused, bo
 
 void draw_header(IRenderer& r, const std::string& left, const std::string& right) {
     const int right_w=right.empty()?0:std::min(640,r.text_width(right,26));
-    r.draw_text(left,kMargin,40,44,theme::kText,Align::Left,kScreenW-2*kMargin-right_w-(right.empty()?0:48));
+    r.set_text_style(0,true);
+    r.draw_text(left,kMargin,35,46,theme::kText,Align::Left,kScreenW-2*kMargin-right_w-(right.empty()?0:48));
+    r.set_text_style(0,false);
     if(!right.empty())r.draw_text(right,kScreenW-kMargin,51,26,theme::kTextDim,Align::Right,640);
-    r.fill_rect({kMargin,96,kScreenW-2*kMargin,1},theme::kPanelLight);
+    r.fill_rect({kMargin,96,kScreenW-2*kMargin,1},{255,255,255,32});
 }
 
 void draw_title_block(IRenderer& r,std::string_view title,Rect rc,int preferred_px){

@@ -25,7 +25,7 @@ public:
     virtual void fill_rect(Rect r, Color c) = 0;
     virtual void stroke_rect(Rect r, Color c, int thickness) = 0;
     virtual void fill_round_rect(Rect r, int radius, Color c) = 0;
-    virtual void fill_gradient(Rect r, Color top, Color bottom) = 0;  // vertical blend
+    virtual void fill_gradient(Rect r, Color from, Color to, bool horizontal=false) = 0;
     // y is the top of the text line. If max_w > 0 the text is cut with an ellipsis to fit.
     virtual void draw_text(std::string_view text, int x, int y, int px, Color c, Align a = Align::Left, int max_w = 0) = 0;
     virtual void draw_marquee(std::string_view text, Rect rc, int px, Color c, int offset) { (void)offset; draw_text(text,rc.x,rc.y,px,c,Align::Left,rc.w); }

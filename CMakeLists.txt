@@ -50,7 +50,8 @@ add_library(webzy_core STATIC
   src/plex/parse.cpp src/plex/connectivity.cpp src/plex/plex_tv.cpp src/plex/plex_server.cpp src/plex/plex_server_livetv.cpp src/plex/plex_server_vod.cpp src/plex/livetv_parse.cpp
   src/emby/auth.cpp src/emby/catalog.cpp src/screens/emby_library.cpp src/screens/emby_player.cpp src/screens/emby_account.cpp src/app/app.cpp src/app/storage.cpp src/app/settings.cpp src/app/update.cpp
   src/arr/status.cpp src/seerr/client.cpp src/provider/upcoming.cpp src/screens/upcoming.cpp src/screens/seerr.cpp src/ui/image_cache.cpp src/ui/widgets.cpp src/ui/options_menu.cpp
-  src/screens/common.cpp src/screens/boot_login.cpp src/screens/profile.cpp src/screens/home.cpp src/screens/library.cpp src/screens/playlist.cpp
+  src/screens/common.cpp src/screens/boot_login.cpp src/screens/profile.cpp src/screens/home.cpp
+  src/screens/discover.cpp src/screens/discover_view.cpp src/screens/library.cpp src/screens/playlist.cpp
   src/screens/detail.cpp src/screens/player.cpp src/screens/search.cpp src/screens/live_tv.cpp src/screens/live_player.cpp src/screens/settings.cpp src/screens/update.cpp)
 if(WEBZY_TARGET_WEBOS OR WEBZY_WEBOS_HOST_TESTS)
   target_sources(webzy_core PRIVATE src/platform/webos_input.cpp)
@@ -82,7 +83,8 @@ endfunction()
 
 if(WEBZY_BUILD_TESTS)
   enable_testing()
-  add_executable(webzy_tests tests/test_main.cpp tests/test_read_ahead.cpp tests/test_network_quality.cpp tests/test_log.cpp tests/test_plex.cpp tests/test_livetv.cpp tests/test_owp_protocol.cpp tests/test_websocket.cpp tests/test_party.cpp tests/test_matching.cpp tests/test_plex_resolver.cpp tests/test_app.cpp)
+  add_executable(webzy_tests tests/test_main.cpp tests/test_read_ahead.cpp tests/test_network_quality.cpp tests/test_log.cpp tests/test_plex.cpp tests/test_livetv.cpp tests/test_owp_protocol.cpp tests/test_websocket.cpp tests/test_party.cpp tests/test_matching.cpp tests/test_plex_resolver.cpp tests/test_app.cpp
+    tests/test_app_home.cpp tests/test_app_discover.cpp tests/test_app_library.cpp)
   if(WEBZY_TARGET_WEBOS OR WEBZY_WEBOS_HOST_TESTS)
     target_sources(webzy_tests PRIVATE tests/test_webos_input.cpp)
   endif()

@@ -131,3 +131,13 @@ Retain coverage for out-of-range JSON and Plex numeric values, non-finite channe
 2. Open the drawer and select Settings while Live TV availability is still loading. Confirm OK opens Settings even if Live TV appears above it. Only one control should show focus.
 3. Filter a library or Discover, scroll several screens down and interrupt a page request. Leave the screen idle and check the failed offset is quiet. Restore connectivity, press Green then OK and confirm the filter, scroll position and selected title survive. Repeat with a pointer. Back during a retry should return immediately without showing late results.
 4. Sort Discover by title and by year. Check overlapping pages, distinct editions with the same title and a server that repeats its last page. Verify the last card is reachable and requests stop at the end.
+
+## TV layout checks
+
+Use a test profile with artwork, a partially watched movie, a long Romanian title, an unbroken CJK title and a mixed-script title. Check at 1920×1080 and 1280×720 with the same logical canvas.
+
+1. Switch Home between one, two and three rows. Check the preview title and summary fit above the first shelf. Remaining time appears for partially watched titles in the one-row layout.
+2. Open the drawer over bright artwork. Inspect the panel and backdrop for horizontal or vertical gaps. Move between entries and activate an icon and its label separately.
+3. Hover the gap between two cards, then click the middle of a card. Check the gap does nothing and the card opens the highlighted title.
+4. In Discover, move to the sixth recommendation. Check the first visible card opens the second title. Apply a filter, then verify the seven-column grid and any retry notice leave the bottom labels readable.
+5. On LG hardware repeat with the directional pad and Magic Remote. Keep device screenshots and account details private.

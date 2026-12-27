@@ -28,7 +28,7 @@ public:
     void fill_rect(ui::Rect r, ui::Color c) override;
     void stroke_rect(ui::Rect r, ui::Color c, int thickness) override;
     void fill_round_rect(ui::Rect r, int radius, ui::Color c) override;
-    void fill_gradient(ui::Rect r, ui::Color top, ui::Color bottom) override;
+    void fill_gradient(ui::Rect r, ui::Color from, ui::Color to, bool horizontal=false) override;
     void draw_text(std::string_view text, int x, int y, int px, ui::Color c, ui::Align a, int max_w) override;
     void draw_marquee(std::string_view text, ui::Rect rc, int px, ui::Color c, int offset) override;
     int text_width(std::string_view text, int px) override;
@@ -71,6 +71,7 @@ private:
     std::unordered_map<std::string,int> width_cache_;
     std::unordered_map<std::string,std::string> fit_cache_;
     std::unordered_map<int, SDL_Texture*> textures_;
+    std::map<std::array<uint8_t,9>,SDL_Texture*> gradients_;
     SDL_Texture* saver_gradient_ = nullptr;
     bool saver_gradient_unavailable_ = false;
     bool saver_geometry_rejected_ = false;

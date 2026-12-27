@@ -59,7 +59,7 @@ struct NullRenderer : ui::IRenderer {
         }
         if(rc.w==330&&rc.h==72&&c.r==34&&c.g==40&&c.b==48&&c.a>0&&c.a<255)glass_prompt=true;
     }
-    void fill_gradient(ui::Rect, ui::Color, ui::Color) override { ++fills; }
+    void fill_gradient(ui::Rect, ui::Color, ui::Color, bool=false) override { ++fills; }
     void draw_text(std::string_view t, int x, int y, int px, ui::Color c, ui::Align, int max_w) override { if(clipping&&(y+px<=clip.y||y>=clip.y+clip.h))return; texts.emplace_back(t); text_colors.push_back(c); text_positions_y.push_back(y); text_boxes.push_back({x,y,max_w,px}); }
     int text_width(std::string_view t, int px) override { return static_cast<int>(t.size()) * px / 2; }
     int create_texture(const uint8_t* d, size_t n) override { if (!d || n == 0) return 0; ++created; return next_id++; }

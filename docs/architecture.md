@@ -54,6 +54,10 @@ Device settings and profile overrides use separate files. The settings editor ch
 
 ## Artwork and browsing
 
+Home handles local, custom and cloud shelves in `home.cpp`. The Discover screen owns its page requests, filters and input in `discover.cpp`. Its renderer in `discover_view.cpp` uses the current grid and records hit targets for visible cards. Recommendation rows show five landscape cards. Filtered results use seven poster columns.
+
+The SDL renderer scales a single gradient texture to each destination so adjacent strips cannot leave gaps at fractional display scales. It caches up to 16 static ramps by endpoint colors and direction, with a separate opacity ramp for animated black overlays. Clearing rendering resources releases both caches. Only focused cards opt into extra corner masking by default.
+
 Cloud results are bound to their Plex catalog instance, token and authenticated scope. Search invalidates the combined result set when its sources change. A provider change replaces the shared Watchlist screen, retiring its old callbacks and rebuilding availability and acquisition data for the remaining accounts.
 
 Home uses a monotonic deadline for cloud shelf requests. A successful response schedules a refresh in five minutes. Temporary errors preserve the last successful shelves for a retry in 30 seconds. Authorization failure clears the shelves and deadline. Provider and token changes invalidate the request generation. Home remembers the drawer entry by action and library reference. Across shelf changes it looks for the selected scoped item on the original shelf first, then on nearby shelves. Cloud IDs stay separate from local references.

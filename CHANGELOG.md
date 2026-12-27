@@ -2,6 +2,8 @@
 
 ## 1.0.15
 
+- Refresh Home and Discover with larger artwork, clearer focus rings, drawer icons and a remaining-time indicator on the single-row Home layout.
+- Improve text contrast and eliminate gaps in gradients at scaled desktop resolutions.
 - Keep Home selection when Recently Added arrives late, a custom shelf is hidden or the drawer changes.
 - Retry failed library and Discover pages without losing the current cards or filters. Press Green to focus Retry, then OK to try again.
 - Reduce desktop playback stalls at startup and after seeking by delaying subtitle clock reads until libmpv starts presenting frames.
